@@ -1,0 +1,2187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Job Genie — Brain</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0a0a0a;color:#ddd;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+
+/* ── top nav ── */
+header{display:flex;align-items:center;padding:0 0 0 18px;border-bottom:1px solid #1a1a1a;background:#0f0f0f;flex-shrink:0;height:46px;gap:0}
+.logo{font-size:15px;font-weight:700;color:#fff;margin-right:20px;white-space:nowrap}.logo span{color:#7c6af7}
+.tabs{display:flex;height:100%}
+.tab{display:flex;align-items:center;gap:5px;padding:0 14px;font-size:12px;color:#555;background:none;border:none;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;transition:all .15s;height:100%}
+.tab:hover{color:#aaa}.tab.active{color:#a78bfa;border-bottom-color:#7c6af7}
+.hdr-r{margin-left:auto;display:flex;align-items:center;gap:8px;padding-right:18px}
+.badge{font-size:10px;background:#1a1728;color:#7c6af7;padding:2px 7px;border-radius:99px;border:1px solid #2a2040}
+.sdot{width:7px;height:7px;border-radius:50%;background:#333}.sdot.on{background:#4ade80;box-shadow:0 0 5px #4ade8066}
+.stxt{font-size:11px;color:#444}
+
+/* ── panels ── */
+.panel{display:none;flex:1;overflow:hidden}.panel.active{display:flex}
+
+/* ── shared ── */
+.btn{background:#1a1a1a;color:#888;border:1px solid #252525;border-radius:5px;padding:5px 11px;font-size:12px;cursor:pointer;transition:all .15s;white-space:nowrap}
+.btn:hover{background:#222;color:#ccc}
+.btn-p{background:#7c6af7;color:#fff;border-color:#7c6af7}.btn-p:hover{background:#6d5de6}
+.btn-sm{padding:3px 9px;font-size:11px}
+input,select,textarea{background:#181818;border:1px solid #252525;color:#ddd;font-size:12px;padding:5px 9px;border-radius:5px;outline:none;transition:border-color .15s;font-family:inherit}
+input:focus,select:focus,textarea:focus{border-color:#7c6af7}
+.tag{font-size:10px;padding:2px 7px;border-radius:3px;border:1px solid #252525;color:#555}
+.tag-p{color:#7c6af7;border-color:#2a2040;background:#100f18}
+.tag-g{color:#4ade80;border-color:#1a3020;background:#0a180e}
+.tag-b{color:#0ea5e9;border-color:#0c2535;background:#051218}
+.tag-o{color:#fb923c;border-color:#2a1a10;background:#180e08}
+.scard{background:#111;border:1px solid #1e1e1e;border-radius:7px}
+.sh{font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:#3a3a3a;margin-bottom:6px}
+.spinner{width:16px;height:16px;border:2px solid #222;border-top-color:#7c6af7;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes fi{from{opacity:0;transform:translateY(4px)}to{opacity:1}}
+
+/* ── sidebar layout ── */
+.sb-layout{display:flex;flex:1;overflow:hidden}
+.sb{width:210px;border-right:1px solid #1a1a1a;background:#0d0d0d;display:flex;flex-direction:column;flex-shrink:0;overflow-y:auto}
+.sb-lbl{font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:#333;padding:12px 10px 4px}
+.sb-btn{display:block;width:100%;text-align:left;background:none;border:none;color:#777;font-size:12px;padding:7px 10px;border-radius:5px;cursor:pointer;margin:1px 0;transition:all .15s}
+.sb-btn:hover{background:#181818;color:#ccc}.sb-btn.active{background:#1a1728;color:#a78bfa}
+.sb-sub{display:block;font-size:10px;color:#3a3a3a;margin-top:1px}.sb-btn.active .sb-sub{color:#6855d0}
+.sb-div{border:none;border-top:1px solid #181818;margin:5px 8px}
+.sb-settings{padding:8px 8px 12px;display:flex;flex-direction:column;gap:7px}
+.sb-field label{font-size:10px;color:#3a3a3a;display:block;margin-bottom:3px}
+.sb-field input,.sb-field select{width:100%}
+
+/* ── main content ── */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.cbar{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid #181818;background:#0d0d0d;flex-shrink:0}
+.cbar-lbl{font-size:11px;color:#3a3a3a}
+.resp{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+.empty{margin:auto;text-align:center;color:#2a2a2a}
+.empty-ico{font-size:42px;margin-bottom:8px}.empty p{font-size:13px;color:#333}
+.rcard{background:#111;border:1px solid #1e1e1e;border-radius:7px;overflow:hidden;animation:fi .2s ease}
+.rcard-h{display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid #1a1a1a;background:#121212}
+.rcard-t{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.6px;color:#7c6af7;background:#1a1728;padding:2px 7px;border-radius:3px}
+.rcard-m{font-size:11px;color:#333;margin-left:auto;display:flex;gap:12px}
+.rcard-b{padding:13px}
+.ans{font-size:13px;line-height:1.7;color:#ccc;margin-bottom:11px}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin-bottom:11px}
+.mi{background:#181818;border-radius:5px;padding:7px 9px}
+.mi .k{font-size:9px;color:#3a3a3a;text-transform:uppercase;letter-spacing:.5px}
+.mi .v{font-size:12px;color:#ddd;margin-top:1px;font-weight:500}
+.rtog{font-size:10px;color:#2a2a2a;cursor:pointer;padding:5px 0;display:flex;align-items:center;gap:5px;border:none;background:none}
+.rtog:hover{color:#555}
+pre.rjson{background:#070707;border:1px solid #181818;border-radius:5px;padding:9px;font-size:10px;color:#444;overflow-x:auto;margin-top:5px;display:none;white-space:pre-wrap;word-break:break-all}
+pre.rjson.vis{display:block}
+.lcard{background:#111;border:1px solid #1a1a1a;border-radius:7px;padding:14px;display:flex;align-items:center;gap:9px}
+.ltxt{font-size:12px;color:#3a3a3a}
+.iarea{border-top:1px solid #181818;padding:13px 16px;background:#0d0d0d;flex-shrink:0}
+.irow{display:flex;gap:7px;align-items:flex-end}
+textarea.inp{flex:1;resize:none;min-height:40px;max-height:120px;font-size:13px;padding:9px 11px;border-radius:6px;line-height:1.5}
+.sbtn{background:#7c6af7;color:#fff;border:none;border-radius:6px;padding:9px 16px;font-size:13px;font-weight:500;cursor:pointer;transition:background .15s;white-space:nowrap;align-self:flex-end}
+.sbtn:hover{background:#6d5de6}.sbtn:disabled{opacity:.4;cursor:not-allowed}
+.hint{font-size:10px;color:#252525;margin-top:5px}
+.errc{background:#180d0d;border:1px solid #3d1515;border-radius:7px;padding:11px 13px;font-size:12px;color:#f87171}
+
+/* ── profile ── */
+.prof-layout{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:18px}
+.prof-hero{background:#111;border:1px solid #1e1e1e;border-radius:8px;padding:18px 20px;display:flex;gap:16px;align-items:flex-start}
+.prof-avatar{width:52px;height:52px;border-radius:50%;background:#1a1728;display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0}
+.prof-name{font-size:18px;font-weight:700;color:#fff;margin-bottom:2px}
+.prof-role{font-size:13px;color:#888;margin-bottom:8px}
+.prof-tags{display:flex;gap:6px;flex-wrap:wrap}
+.completeness-bar{height:5px;background:#181818;border-radius:3px;overflow:hidden;margin-top:8px}
+.completeness-fill{height:100%;background:linear-gradient(90deg,#7c6af7,#a78bfa);border-radius:3px;transition:width .5s ease}
+.section-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.section-grid.full{grid-template-columns:1fr}
+.psec{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:14px}
+.psec-title{font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:#3a3a3a;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between}
+.role-item{padding:8px 0;border-bottom:1px solid #181818;display:flex;gap:10px}
+.role-item:last-child{border-bottom:none}
+.role-dot{width:8px;height:8px;border-radius:50%;background:#2a2040;margin-top:5px;flex-shrink:0}
+.role-dot.cur{background:#7c6af7}
+.role-title{font-size:13px;color:#ddd;font-weight:500}
+.role-co{font-size:11px;color:#666}
+.role-date{font-size:10px;color:#3a3a3a;margin-top:2px}
+.skill-grid{display:flex;flex-wrap:wrap;gap:5px}
+.skill-tag{font-size:11px;padding:3px 9px;border-radius:4px;background:#181818;border:1px solid #252525;color:#888}
+.skill-tag.high{background:#1a1728;border-color:#2a2040;color:#a78bfa}
+.goal-item{padding:7px 0;border-bottom:1px solid #181818;font-size:12px;color:#ccc}
+.goal-item:last-child{border-bottom:none}
+.mot-item{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px;color:#ccc}
+.mot-bar{flex:1;height:3px;background:#181818;border-radius:2px;overflow:hidden}
+.mot-fill{height:100%;background:#7c6af7;border-radius:2px}
+.proof-item{padding:7px 0;border-bottom:1px solid #181818;display:flex;align-items:center;gap:8px}
+.proof-item:last-child{border-bottom:none}
+.proof-stars{font-size:11px;color:#facc15}
+.proof-name{font-size:12px;color:#ccc;flex:1}
+.proof-lang{font-size:10px;color:#0ea5e9;background:#051218;border:1px solid #0c2535;padding:1px 6px;border-radius:3px}
+
+/* ── tracker ── */
+.tracker-layout{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+.status-bar{display:flex;gap:10px;flex-wrap:wrap}
+.status-chip{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:12px 16px;display:flex;flex-direction:column;align-items:center;min-width:90px;cursor:default}
+.status-chip .cnt{font-size:24px;font-weight:700;color:#ddd}
+.status-chip .lbl{font-size:10px;color:#444;text-transform:uppercase;letter-spacing:.5px;margin-top:2px}
+.status-chip.applied .cnt{color:#7c6af7}
+.status-chip.interview .cnt{color:#0ea5e9}
+.status-chip.offer .cnt{color:#4ade80}
+.status-chip.rejected .cnt{color:#f87171}
+.status-chip.hired .cnt{color:#facc15}
+.app-list{display:flex;flex-direction:column;gap:8px}
+.app-card{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:12px 14px;display:flex;align-items:center;gap:12px;cursor:pointer;transition:border-color .15s}
+.app-card:hover{border-color:#2a2a3e}
+.app-status-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
+.dot-applied{background:#7c6af7}.dot-interview{background:#0ea5e9}.dot-offer{background:#4ade80}.dot-rejected{background:#f87171}.dot-hired{background:#facc15}.dot-other{background:#444}
+.app-info{flex:1}
+.app-title{font-size:13px;font-weight:600;color:#ddd}
+.app-co{font-size:11px;color:#666}
+.app-meta{font-size:11px;color:#3a3a3a;margin-left:auto;text-align:right}
+.timeline{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding-left:12px;border-left:2px solid #1e1e1e}
+.tl-item{font-size:11px;color:#666;padding:3px 0 3px 10px;position:relative}
+.tl-item::before{content:'';position:absolute;left:-5px;top:8px;width:7px;height:7px;border-radius:50%;background:#2a2a2a;border:1px solid #3a3a3a}
+
+/* ── job discovery ── */
+.disc-layout{display:flex;flex:1;overflow:hidden;flex-direction:column}
+.disc-tb{display:flex;align-items:center;gap:9px;padding:9px 14px;border-bottom:1px solid #1a1a1a;background:#0d0d0d;flex-shrink:0;flex-wrap:wrap}
+.jlist{flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:9px}
+.jcard{background:#111;border:1px solid #1e1e1e;border-radius:8px;overflow:hidden;transition:border-color .15s}
+.jcard:hover{border-color:#2a2a3e}
+.jcard-main{padding:13px 14px;display:flex;gap:11px}
+.jscore{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;flex-shrink:0}
+.sh{background:#0a1f0a;color:#4ade80;border:2px solid #1a3a1a}
+.sm{background:#1f1208;color:#fb923c;border:2px solid #3a2008}
+.sl{background:#181818;color:#444;border:2px solid #222}
+.jinfo{flex:1;min-width:0}
+.jtitle{font-size:13px;font-weight:600;color:#ddd;margin-bottom:2px}
+.jco{font-size:11px;color:#666;margin-bottom:5px}
+.jtags{display:flex;gap:5px;flex-wrap:wrap}
+.jrec{font-size:10px;color:#4ade80;margin-top:5px}
+.jact{display:flex;flex-direction:column;gap:5px;align-items:flex-end;flex-shrink:0}
+.jdate{font-size:10px;color:#2a2a2a}
+.stat-chips{display:flex;gap:7px;flex-wrap:wrap;margin-left:auto}
+.schip{font-size:10px;padding:2px 9px;border-radius:99px;border:1px solid #1e1e1e;color:#444}
+.schip.h{border-color:#1a3a1a;color:#4ade80;background:#0a150a}
+.schip.m{border-color:#3a2010;color:#fb923c;background:#150e06}
+.empty-jobs{margin:auto;text-align:center;color:#2a2a2a;padding:30px}
+/* 11D panel */
+.jdims{border-top:1px solid #181818;padding:10px 14px;background:#0d0d0d;display:none}
+.jdims.vis{display:block}
+.dims-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:8px}
+.dim-item{display:flex;flex-direction:column;gap:3px}
+.dim-label{font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:#3a3a3a}
+.dim-bar-wrap{height:4px;background:#181818;border-radius:2px;overflow:hidden}
+.dim-bar{height:100%;border-radius:2px;transition:width .4s ease}
+.dim-score{font-size:11px;font-weight:600}
+.dim-rationale{font-size:10px;color:#555;line-height:1.4;margin-top:2px}
+.reasons-row{display:flex;gap:12px;font-size:11px}
+.reasons-col{flex:1}
+.reasons-col .rlbl{font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:#3a3a3a;margin-bottom:4px}
+.reason-item{padding:2px 0;color:#888;display:flex;gap:5px;align-items:flex-start;line-height:1.4}
+.reason-item.good{color:#4ade80}.reason-item.risk{color:#f87171}
+.dim-loading{display:flex;align-items:center;gap:7px;font-size:11px;color:#3a3a3a;padding:6px 0}
+.jtog{font-size:10px;color:#2a2a2a;background:none;border:none;cursor:pointer;padding:0;display:flex;align-items:center;gap:4px}
+.jtog:hover{color:#555}
+
+/* ── role switcher ── */
+.role-switcher{display:flex;gap:0;border:1px solid #252525;border-radius:7px;overflow:hidden;margin-bottom:18px;flex-shrink:0}
+.role-btn{flex:1;padding:9px 0;font-size:12px;font-weight:500;border:none;background:#111;color:#444;cursor:pointer;transition:all .15s;text-align:center}
+.role-btn:hover{background:#181818;color:#aaa}
+.role-btn.active{background:#1a1728;color:#a78bfa}
+.role-view{display:none}.role-view.active{display:flex;flex-direction:column;flex:1;overflow:hidden}
+/* ── status badges ── */
+.st-draft{background:#1a1a1a;color:#555;border:1px solid #252525}
+.st-pending{background:#1f1208;color:#fb923c;border:1px solid #3a2010}
+.st-approved{background:#0a1f0a;color:#4ade80;border:1px solid #1a3a1a}
+.st-rejected{background:#1f0808;color:#f87171;border:1px solid #3a1010}
+.st-pub{background:#0a0d20;color:#818cf8;border:1px solid #1a2050}
+.st-badge{font-size:10px;padding:2px 8px;border-radius:99px;font-weight:500}
+/* ── approval card ── */
+.appr-card{background:#111;border:1px solid #1e1e1e;border-radius:8px;padding:16px;margin-bottom:10px}
+.appr-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
+.appr-title{font-size:14px;font-weight:600;color:#ddd}
+.appr-co{font-size:11px;color:#555;margin-top:2px}
+.appr-meta{font-size:10px;color:#3a3a3a;display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.appr-body{font-size:12px;color:#888;line-height:1.6;max-height:120px;overflow-y:auto;margin-bottom:10px;padding:8px;background:#0d0d0d;border-radius:5px}
+.appr-actions{display:flex;gap:7px}
+.btn-approve{background:#0a1f0a;color:#4ade80;border:1px solid #1a3a1a}
+.btn-approve:hover{background:#0f2a0f}
+.btn-reject{background:#1f0808;color:#f87171;border:1px solid #3a1010}
+.btn-reject:hover{background:#2a1010}
+/* ── rewrite panel ── */
+.rewrite-panel{display:flex;flex-direction:column;gap:12px}
+.mode-tabs{display:flex;gap:0;border:1px solid #252525;border-radius:6px;overflow:hidden;margin-bottom:4px;width:fit-content}
+.mode-tab{padding:6px 16px;font-size:12px;border:none;background:#111;color:#444;cursor:pointer;transition:all .15s}
+.mode-tab.active{background:#1a1728;color:#a78bfa}
+.rewritten-preview{background:#0d0d0d;border:1px solid #1e1e1e;border-radius:7px;padding:14px;display:none}
+.rewritten-preview.vis{display:block}
+.rw-field{margin-bottom:12px}
+.rw-field-label{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#3a3a3a;margin-bottom:4px}
+.rw-field-value{font-size:12px;color:#ccc;line-height:1.6}
+.brain-note{background:#1a1030;border:1px solid #2a2040;border-radius:5px;padding:8px 10px;font-size:11px;color:#a78bfa;margin-top:8px}
+/* ── audit trail ── */
+.audit-item{display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-bottom:1px solid #181818;font-size:11px}
+.audit-item:last-child{border:none}
+.audit-dot{width:6px;height:6px;border-radius:50%;background:#3a3a3a;flex-shrink:0;margin-top:3px}
+.audit-dot.approve{background:#4ade80}.audit-dot.reject{background:#f87171}.audit-dot.submit{background:#fb923c}
+/* ── resume upload ── */
+.upload-zone{border:2px dashed #252525;border-radius:8px;padding:28px;text-align:center;cursor:pointer;transition:border-color .2s;margin-bottom:12px}
+.upload-zone:hover,.upload-zone.drag{border-color:#7c6af7;background:#0d0d18}
+.upload-zone-ico{font-size:32px;margin-bottom:8px}
+.upload-zone-txt{font-size:13px;color:#555}
+.upload-zone-sub{font-size:11px;color:#333;margin-top:4px}
+/* ── archetype card ── */
+.archetype-card{background:linear-gradient(135deg,#0d0d20,#1a1030);border:1px solid #2a2040;border-radius:8px;padding:16px;display:flex;align-items:center;gap:14px}
+.arch-icon{font-size:36px;flex-shrink:0}
+.arch-label{font-size:18px;font-weight:700;color:#a78bfa}
+.arch-desc{font-size:12px;color:#888;margin-top:3px;line-height:1.5}
+.arch-traits{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
+/* ── narrative card ── */
+.narrative-card{background:#111;border:1px solid #1e1e1e;border-radius:8px;padding:16px}
+.narrative-text{font-size:13px;color:#bbb;line-height:1.8;font-style:italic}
+/* ── interview focus modal ── */
+.modal-overlay{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:100}
+.modal{background:#111;border:1px solid #252525;border-radius:10px;padding:20px;width:520px;max-height:80vh;overflow-y:auto}
+.modal-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.modal-title{font-size:14px;font-weight:600;color:#ddd}
+.modal-close{background:none;border:none;color:#555;font-size:18px;cursor:pointer;padding:0;line-height:1}
+.modal-close:hover{color:#ddd}
+.focus-area{background:#181818;border-radius:6px;padding:10px 12px;margin-bottom:7px}
+.focus-area-title{font-size:12px;font-weight:600;color:#a78bfa;margin-bottom:4px}
+.focus-q{font-size:11px;color:#888;padding:3px 0;border-bottom:1px solid #222;display:flex;gap:6px}
+.focus-q:last-child{border-bottom:none}
+.focus-q::before{content:'Q';font-size:9px;color:#3a3a3a;flex-shrink:0;padding-top:2px}
+/* ── peer benchmark ── */
+.bench-card{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:14px}
+.bench-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.bench-item{text-align:center}
+.bench-val{font-size:18px;font-weight:700;color:#a78bfa}
+.bench-lbl{font-size:10px;color:#444;margin-top:2px}
+.timeline-chart{display:flex;align-items:flex-end;gap:6px;height:70px;margin:10px 0}
+.tl-bar-col{display:flex;flex-direction:column;align-items:center;gap:3px;flex:1}
+.tl-bar{width:100%;background:linear-gradient(180deg,#7c6af7,#4a3a9a);border-radius:3px 3px 0 0;transition:height .4s ease}
+.tl-yr{font-size:9px;color:#333}
+.tl-val{font-size:9px;color:#888}
+/* ── career intel extra ── */
+.ci-extra{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.culture-item{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #181818;font-size:12px}
+.culture-item:last-child{border-bottom:none}
+.culture-dot{width:8px;height:8px;border-radius:50%;background:#7c6af7;flex-shrink:0}
+.mkt-item{padding:6px 0;border-bottom:1px solid #181818;font-size:12px;color:#ccc}
+.mkt-item:last-child{border-bottom:none}
+.mkt-trend{font-size:10px;color:#4ade80}
+.mkt-trend.down{color:#f87171}
+/* ── career intel ── */
+.ci-layout{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+.ci-form{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.ci-form .fg{display:flex;flex-direction:column;gap:4px}
+.ci-form .fg label{font-size:10px;color:#444}
+.ci-form .fg input{min-width:200px}
+.ci-results{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+.ci-card{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:14px}
+.ci-card-title{font-size:11px;font-weight:600;color:#7c6af7;text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px}
+.salary-bands{display:flex;flex-direction:column;gap:5px}
+.salary-row{display:flex;align-items:center;gap:8px}
+.salary-lbl{font-size:10px;color:#555;width:30px}
+.salary-bar-wrap{flex:1;height:5px;background:#181818;border-radius:3px;overflow:hidden}
+.salary-bar{height:100%;background:linear-gradient(90deg,#7c6af7,#a78bfa);border-radius:3px}
+.salary-val{font-size:11px;color:#aaa;width:80px;text-align:right}
+.path-item{padding:8px 0;border-bottom:1px solid #181818;font-size:12px;color:#ccc}
+.path-item:last-child{border-bottom:none}
+.path-type{font-size:10px;color:#7c6af7;text-transform:uppercase;letter-spacing:.4px;margin-bottom:2px}
+
+/* ── resume optimizer ── */
+.ro-layout{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+.ro-form{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:14px}
+.ro-fg{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.ro-fg label{font-size:10px;color:#444}
+.ro-fg input,.ro-fg textarea{width:100%}
+.ro-row{display:flex;gap:10px;margin-bottom:10px}
+.ro-row .ro-fg{flex:1}
+.ats-score-ring{width:70px;height:70px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;border:4px solid #2a2040;color:#a78bfa;flex-shrink:0}
+.ats-hero{display:flex;gap:14px;align-items:center;margin-bottom:12px}
+.ats-info{flex:1}
+.ats-grade{font-size:20px;font-weight:700;color:#ddd}
+.kw-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.kw{font-size:10px;padding:2px 7px;border-radius:3px}
+.kw-match{background:#0a180e;color:#4ade80;border:1px solid #1a3020}
+.kw-miss{background:#180808;color:#f87171;border:1px solid #3a1010}
+.fix-list{display:flex;flex-direction:column;gap:6px}
+.fix-item{background:#181818;border-radius:5px;padding:8px 10px;display:flex;gap:8px;align-items:flex-start}
+.fix-sev{font-size:10px;padding:1px 6px;border-radius:3px}
+.sev-high{background:#1f0808;color:#f87171;border:1px solid #3a1010}
+.sev-med{background:#1f1208;color:#fb923c;border:1px solid #3a2010}
+.sev-low{background:#181818;color:#666;border:1px solid #252525}
+.bullet-pair{background:#181818;border-radius:5px;padding:9px 11px;margin-bottom:7px}
+.bullet-orig{font-size:12px;color:#555;margin-bottom:5px}
+.bullet-new{font-size:12px;color:#a78bfa;font-weight:500}
+.bullet-why{font-size:10px;color:#3a3a3a;margin-top:4px}
+.badge-row{display:flex;align-items:center;gap:7px;padding:6px 0;border-bottom:1px solid #181818;font-size:12px}
+.badge-row:last-child{border-bottom:none}
+.vbadge{font-size:11px;padding:2px 7px;border-radius:3px;flex-shrink:0}
+.v-v{background:#0a1f0a;color:#4ade80;border:1px solid #1a3020}
+.v-p{background:#1a1408;color:#fb923c;border:1px solid #302010}
+.v-u{background:#180808;color:#f87171;border:1px solid #3a1010}
+.v-n{background:#181818;color:#666;border:1px solid #252525}
+
+/* ── workspaces ── */
+.ws-layout{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+.ws-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.ws-card{background:#111;border:1px solid #1e1e1e;border-radius:8px;padding:16px;cursor:pointer;transition:border-color .2s}
+.ws-card:hover{border-color:#2a2040}
+.ws-icon{font-size:28px;margin-bottom:10px}
+.ws-name{font-size:14px;font-weight:600;color:#ddd;margin-bottom:4px}
+.ws-desc{font-size:12px;color:#555;margin-bottom:10px;line-height:1.5}
+.ws-phases{display:flex;flex-wrap:wrap;gap:4px}
+.ws-phase{font-size:10px;padding:2px 7px;border-radius:3px;background:#1a1728;color:#7c6af7;border:1px solid #2a2040}
+.ws-active{background:#111;border:1px solid #1e1e1e;border-radius:8px;padding:18px}
+.ws-active-h{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.ws-active-title{font-size:16px;font-weight:600;color:#ddd}
+.ws-phase-bar{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
+.ws-ph-chip{font-size:11px;padding:5px 11px;border-radius:5px;border:1px solid #1e1e1e;color:#444;background:#111;cursor:pointer}
+.ws-ph-chip.done{background:#1a1728;color:#a78bfa;border-color:#2a2040}
+.ws-ph-chip.current{background:#7c6af7;color:#fff;border-color:#7c6af7}
+.ws-result{background:#181818;border-radius:6px;padding:13px}
+
+/* ── referrals ── */
+.ref-layout{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:14px}
+.ref-form{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:14px}
+.ref-fg{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.ref-fg label{font-size:10px;color:#444}
+.ref-fg input{width:100%}
+.cand-card{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:12px 14px;display:flex;align-items:center;gap:12px}
+.cand-score{font-size:14px;font-weight:700;color:#a78bfa;width:30px}
+.cand-info{flex:1}
+.cand-name{font-size:12px;font-weight:600;color:#ddd}
+.cand-role{font-size:11px;color:#666}
+
+/* ── recruiter ── */
+.rec-layout{display:flex;flex:1;overflow:hidden}
+.rec-sb{width:190px;border-right:1px solid #1a1a1a;background:#0d0d0d;overflow-y:auto;flex-shrink:0;padding:12px 8px}
+.rec-main{flex:1;overflow-y:auto;padding:20px}
+.rec-sec{display:none}.rec-sec.active{display:block}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.form-grid.full{grid-template-columns:1fr}
+.fg{display:flex;flex-direction:column;gap:4px}
+.fg label{font-size:10px;color:#555}
+.fg input,.fg select,.fg textarea{width:100%}
+.fg textarea{min-height:90px;resize:vertical}
+.fsec{font-size:11px;font-weight:600;color:#7c6af7;text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px;padding-bottom:5px;border-bottom:1px solid #1e1e2e}
+.ht-box{background:#0d0d1a;border:1px solid #1e1e3a;border-radius:7px;padding:13px;margin-bottom:13px}
+.ht-box p{font-size:11px;color:#555;margin-bottom:10px;line-height:1.5}
+.jd-item{background:#111;border:1px solid #1e1e1e;border-radius:7px;padding:12px 14px;display:flex;align-items:center;gap:12px;margin-bottom:7px}
+.jd-info{flex:1}.jd-title{font-size:13px;font-weight:600;color:#ddd}.jd-co{font-size:11px;color:#555}
+.jd-ht{font-size:10px;color:#7c6af7;margin-top:3px}
+.jd-st{font-size:10px;padding:2px 7px;border-radius:99px}
+.st-draft{background:#1a1a1a;color:#555;border:1px solid #252525}
+.st-pub{background:#0a180a;color:#4ade80;border:1px solid #1a3020}
+
+/* ── search configs ── */
+.cfg-layout{flex:1;overflow-y:auto;padding:18px}
+.cfg-add{display:flex;gap:7px;margin-bottom:14px}
+.cfg-add input{flex:1;padding:7px 11px;font-size:12px}
+.cfg-item{background:#111;border:1px solid #1a1a1a;border-radius:6px;padding:9px 12px;display:flex;align-items:center;gap:9px;margin-bottom:7px}
+.cfg-q{flex:1;font-size:12px;color:#ccc;font-family:monospace}
+.cfg-src{font-size:10px;padding:2px 6px;border-radius:3px}
+.src-li{background:#051218;color:#0ea5e9;border:1px solid #0c2535}
+.src-na{background:#100815;color:#c084fc;border:1px solid #281440}
+.src-ge{background:#181818;color:#666;border:1px solid #252525}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Job <span>Genie</span></div>
+  <nav class="tabs">
+    <button class="tab active" onclick="switchTab('brain',this)">🧠 Brain Chat</button>
+    <button class="tab" onclick="switchTab('profile',this)">👤 Profile</button>
+    <button class="tab" onclick="switchTab('tracker',this)">📋 Applications</button>
+    <button class="tab" onclick="switchTab('discovery',this)">🔍 Jobs</button>
+    <button class="tab" onclick="switchTab('career',this)">📈 Career Intel</button>
+    <button class="tab" onclick="switchTab('resume',this)">📄 Resume Optimizer</button>
+    <button class="tab" onclick="switchTab('workspaces',this)">🏗️ Workspaces</button>
+    <button class="tab" onclick="switchTab('referrals',this)">🤝 Referrals</button>
+    <button class="tab" onclick="switchTab('recruiter',this)">🏢 Recruiter</button>
+    <button class="tab" onclick="switchTab('configs',this)">⚙️ Search Config</button>
+  </nav>
+  <div class="hdr-r">
+    <div class="badge">Temporary UI</div>
+    <div class="stxt" id="stxt">checking...</div>
+    <div class="sdot" id="sdot"></div>
+  </div>
+</header>
+
+<!-- ════════════════════════════════════ BRAIN CHAT -->
+<div class="panel active" id="tab-brain">
+<div class="sb-layout">
+<aside class="sb">
+  <div class="sb-lbl">Candidate Brain</div>
+  <button class="sb-btn active" data-type="career_map" onclick="st(this)">Career Map<span class="sb-sub">Trajectory to target</span></button>
+  <button class="sb-btn" data-type="skill_gap" onclick="st(this)">Skill Gap<span class="sb-sub">Missing skills</span></button>
+  <button class="sb-btn" data-type="job_match" onclick="st(this)">Job Match<span class="sb-sub">11D fit score</span></button>
+  <button class="sb-btn" data-type="cover_letter" onclick="st(this)">Cover Letter<span class="sb-sub">AI-written, no clichés</span></button>
+  <button class="sb-btn" data-type="ats_score" onclick="st(this)">ATS Score<span class="sb-sub">Resume vs JD</span></button>
+  <button class="sb-btn" data-type="bullet_improve" onclick="st(this)">Bullet Improver<span class="sb-sub">Stronger + quantified</span></button>
+  <button class="sb-btn" data-type="interview_prep" onclick="st(this)">Interview Prep<span class="sb-sub">Predicted Q&As</span></button>
+  <button class="sb-btn" data-type="salary_intelligence" onclick="st(this)">Salary Intel<span class="sb-sub">Market bands</span></button>
+  <button class="sb-btn" data-type="alternate_path" onclick="st(this)">Alternate Path<span class="sb-sub">Non-linear pivots</span></button>
+  <button class="sb-btn" data-type="rejection_analysis" onclick="st(this)">Rejection Analysis<span class="sb-sub">Root cause + next</span></button>
+  <button class="sb-btn" data-type="achievement_verify" onclick="st(this)">Achievement Verify<span class="sb-sub">Badge claims</span></button>
+  <button class="sb-btn" data-type="offer_evaluation" onclick="st(this)">Offer Eval<span class="sb-sub">Full offer analysis</span></button>
+  <button class="sb-btn" data-type="mentor_session" onclick="st(this)">Mentor Session<span class="sb-sub">Career coaching</span></button>
+  <hr class="sb-div"/>
+  <div class="sb-lbl">Settings</div>
+  <div class="sb-settings">
+    <div class="sb-field"><label>User ID</label><input id="uid" value="demo-user-prajesh-001"/></div>
+    <div class="sb-field"><label>Surface</label><select id="surf"><option value="web_app">Web App</option><option value="extension">Extension</option><option value="recruiter_saas">Recruiter SaaS</option></select></div>
+    <div class="sb-field"><label>Brain</label><select id="brain"><option value="candidate">Candidate</option><option value="recruiter">Recruiter</option></select></div>
+    <div class="sb-field"><label>API</label><input id="api" value="http://localhost:8000"/></div>
+  </div>
+</aside>
+<div class="main">
+  <div class="cbar"><span class="cbar-lbl">Type:</span><span id="ctlbl" style="font-size:12px;color:#a78bfa;font-weight:500">career_map</span></div>
+  <div class="resp" id="resp"><div class="empty"><div class="empty-ico">🧠</div><p>Select a type and describe your request.<br/>The Brain responds here.</p></div></div>
+  <div class="iarea"><div class="irow"><textarea class="inp" id="inp" rows="2" onkeydown="hk(event)" placeholder='E.g. "I want to become VP Engineering in 3 years"'></textarea><button class="sbtn" id="sbtn" onclick="sendBrain()">Send</button></div><div class="hint">Enter to send · Shift+Enter new line</div></div>
+</div>
+</div>
+</div>
+
+<!-- ════════════════════════════════════ PROFILE -->
+<div class="panel" id="tab-profile">
+<div class="prof-layout" id="profLayout">
+  <div style="display:flex;gap:10px;align-items:center;margin-bottom:4px">
+    <input id="profUserId" placeholder="Enter person_id" style="flex:1;padding:7px 11px" value="demo-user-prajesh-001"/>
+    <button class="btn btn-p" onclick="loadProfile()">Load Profile</button>
+    <button class="btn" onclick="loadArchetype()">🧬 Detect Archetype</button>
+    <button class="btn" onclick="loadNarrative()">📖 AI Narrative</button>
+  </div>
+  <!-- upload zone -->
+  <div class="upload-zone" id="uploadZone" ondragover="event.preventDefault();this.classList.add('drag')" ondragleave="this.classList.remove('drag')" ondrop="handleDrop(event)" onclick="document.getElementById('resumeFileIn').click()">
+    <div class="upload-zone-ico">📄</div>
+    <div class="upload-zone-txt">Drop resume PDF/DOCX here or click to upload</div>
+    <div class="upload-zone-sub">Ingests via Pipeline 1 → updates Career DNA instantly</div>
+  </div>
+  <input type="file" id="resumeFileIn" style="display:none" accept=".pdf,.docx,.txt" onchange="uploadResume(this.files[0])"/>
+  <div id="uploadStatus" style="display:none;font-size:12px;padding:6px 0"></div>
+  <!-- archetype -->
+  <div id="archetypeCard" style="display:none" class="archetype-card">
+    <div class="arch-icon" id="archIcon">🧠</div>
+    <div>
+      <div class="arch-label" id="archLabel">—</div>
+      <div class="arch-desc" id="archDesc"></div>
+      <div class="arch-traits" id="archTraits"></div>
+    </div>
+  </div>
+  <!-- narrative -->
+  <div id="narrativeCard" style="display:none" class="narrative-card">
+    <div class="sh">AI-Written Career Narrative</div>
+    <div class="narrative-text" id="narrativeText"></div>
+  </div>
+  <!-- main profile -->
+  <div id="profContent">
+    <div class="empty" style="margin:20px auto;text-align:center">
+      <div class="empty-ico">👤</div><p>Enter a person_id and click Load Profile</p>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ════════════════════════════════════ APPLICATIONS -->
+<div class="panel" id="tab-tracker">
+<div class="tracker-layout" id="trackerLayout">
+  <div style="display:flex;gap:10px;align-items:center">
+    <input id="trackUserId" placeholder="Enter person_id" style="flex:1;padding:7px 11px" value="demo-user-prajesh-001"/>
+    <button class="btn btn-p" onclick="loadTracker()">Load Tracker</button>
+  </div>
+  <div class="empty" style="margin:30px auto;text-align:center"><div class="empty-ico">📋</div><p>Enter a person_id to see application tracker</p></div>
+</div>
+</div>
+<!-- Interview Focus Modal -->
+<div class="modal-overlay" id="ifModal" style="display:none" onclick="if(event.target===this)closeIFModal()">
+  <div class="modal">
+    <div class="modal-h">
+      <div class="modal-title" id="ifModalTitle">Interview Focus Prediction</div>
+      <button class="modal-close" onclick="closeIFModal()">✕</button>
+    </div>
+    <div id="ifModalBody"><div class="lcard"><div class="spinner"></div><div class="ltxt">Predicting interview focus areas…</div></div></div>
+  </div>
+</div>
+<!-- Similar Roles Modal -->
+<div class="modal-overlay" id="srModal" style="display:none" onclick="if(event.target===this)closeSRModal()">
+  <div class="modal">
+    <div class="modal-h">
+      <div class="modal-title" id="srModalTitle">Similar Roles to Target</div>
+      <button class="modal-close" onclick="closeSRModal()">✕</button>
+    </div>
+    <div id="srModalBody"><div class="lcard"><div class="spinner"></div><div class="ltxt">Finding similar roles…</div></div></div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════ JOB DISCOVERY -->
+<div class="panel" id="tab-discovery">
+<div class="disc-layout">
+  <div class="disc-tb">
+    <div style="display:flex;align-items:center;gap:6px"><span style="font-size:11px;color:#444">Source:</span><select id="fSrc" style="padding:4px 8px;font-size:12px"><option value="">All</option><option value="linkedin">LinkedIn</option><option value="naukri">Naukri</option><option value="general">General</option></select></div>
+    <div style="display:flex;align-items:center;gap:6px"><span style="font-size:11px;color:#444">Quality:</span><select id="fQual" style="padding:4px 8px;font-size:12px"><option value="">All</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option></select></div>
+    <div style="display:flex;align-items:center;gap:6px"><span style="font-size:11px;color:#444">Min Score:</span><input type="number" id="fScore" value="0" min="0" max="100" style="width:50px;padding:4px 8px;font-size:12px"/></div>
+    <button class="btn" onclick="loadJobs()">Refresh</button>
+    <button class="btn btn-p" onclick="triggerScrape()">⚡ Run Scrape</button>
+    <button class="btn" id="matchAllBtn" onclick="runMatchAll()" title="Score all loaded jobs against your Career DNA using 11 dimensions">🧬 Match DNA</button>
+    <div class="stat-chips">
+      <span class="schip" id="sc-tot">— total</span>
+      <span class="schip h" id="sc-hi">— high</span>
+      <span class="schip m" id="sc-me">— medium</span>
+      <span class="schip" id="sc-td">— today</span>
+    </div>
+  </div>
+  <div id="disc-match-bar" style="display:none;padding:8px 14px;background:#0d0d12;border-bottom:1px solid #1a1a1a;font-size:11px;color:#7c6af7;align-items:center;gap:8px">
+    <div class="spinner"></div><span id="disc-match-msg">Running 11D Career DNA match…</span>
+  </div>
+  <div class="jlist" id="jlist"><div class="empty-jobs"><div style="font-size:34px;margin-bottom:8px">🔍</div><p style="font-size:13px">Click <strong>Refresh</strong> to load jobs<br/>or <strong>Run Scrape</strong> to discover new ones</p></div></div>
+</div>
+</div>
+
+<!-- ════════════════════════════════════ CAREER INTEL -->
+<div class="panel" id="tab-career">
+<div class="ci-layout">
+  <div class="ci-form">
+    <div class="fg"><label>Current Role</label><input id="ci-role" placeholder="e.g. Senior Marketing Manager" style="min-width:220px"/></div>
+    <div class="fg"><label>Target Role (optional)</label><input id="ci-target" placeholder="e.g. VP Marketing" style="min-width:200px"/></div>
+    <div class="fg"><label>Location</label><input id="ci-loc" value="India" style="min-width:100px"/></div>
+    <button class="btn btn-p" onclick="loadCareerIntel()">Analyse</button>
+    <button class="btn" onclick="loadPeerBenchmark()" id="benchBtn">💹 Peer Benchmark</button>
+  </div>
+  <div class="ci-results" id="ci-results" style="display:none">
+    <div class="ci-card"><div class="ci-card-title">🗺️ Career Map</div><div id="ci-map"></div></div>
+    <div class="ci-card">
+      <div class="ci-card-title">💰 Salary Intelligence</div>
+      <div id="ci-sal"></div>
+      <div style="margin-top:10px">
+        <div class="sh">Salary Growth Timeline</div>
+        <div class="timeline-chart" id="ci-timeline"></div>
+      </div>
+    </div>
+    <div class="ci-card"><div class="ci-card-title">🔄 Alternate Paths</div><div id="ci-paths"></div></div>
+  </div>
+  <div id="ci-extra" class="ci-extra" style="display:none">
+    <div class="ci-card">
+      <div class="ci-card-title">🏢 Culture Mapping</div>
+      <div id="ci-culture"></div>
+    </div>
+    <div class="ci-card">
+      <div class="ci-card-title">📊 Market Intelligence</div>
+      <div id="ci-market"></div>
+    </div>
+  </div>
+  <div id="ci-bench" style="display:none">
+    <div class="bench-card">
+      <div class="ci-card-title">💹 Peer Benchmark</div>
+      <div class="bench-grid" id="bench-grid"></div>
+      <div class="sh">Salary Growth Timeline</div>
+      <div class="timeline-chart" id="bench-timeline"></div>
+      <div style="margin-top:10px;font-size:12px;color:#888" id="bench-strategy"></div>
+    </div>
+  </div>
+  <div id="ci-loading" style="display:none" class="lcard"><div class="spinner"></div><div class="ltxt">Running Career Intelligence analysis (3 agents in parallel)…</div></div>
+</div>
+</div>
+
+<!-- ════════════════════════════════════ RESUME OPTIMIZER -->
+<div class="panel" id="tab-resume">
+<div class="ro-layout">
+  <div class="ro-form">
+    <div class="ro-row">
+      <div class="ro-fg"><label>Job Title</label><input id="ro-title" placeholder="e.g. Senior Marketing Manager"/></div>
+      <div class="ro-fg"><label>Company</label><input id="ro-co" placeholder="e.g. Acme Corp"/></div>
+    </div>
+    <div class="ro-fg"><label>Job Description (paste JD)</label><textarea id="ro-jd" style="min-height:80px" placeholder="Paste the full job description here…"></textarea></div>
+    <div class="ro-fg"><label>Resume Text (paste resume)</label><textarea id="ro-cv" style="min-height:100px" placeholder="Paste your resume text here…"></textarea></div>
+    <div style="margin-top:10px"><button class="btn btn-p" onclick="runResumeOptimizer()">Optimize Resume</button></div>
+  </div>
+  <div id="ro-loading" style="display:none" class="lcard"><div class="spinner"></div><div class="ltxt">Running ATS Score, Bullet Improver, and Achievement Verifier in parallel…</div></div>
+  <div id="ro-results" style="display:none;flex-direction:column;gap:12px"></div>
+  <!-- Peer Benchmark section (loads independently) -->
+  <div id="ro-bench-section" style="display:none">
+    <div class="ro-form">
+      <div class="ci-card-title">💹 Peer Benchmarking</div>
+      <div style="font-size:12px;color:#555;margin-bottom:10px">How do you compare to others applying for similar roles?</div>
+      <div id="ro-bench-loading" style="display:none" class="lcard"><div class="spinner"></div><div class="ltxt">Fetching market peer data…</div></div>
+      <div id="ro-bench-result"></div>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ════════════════════════════════════ WORKSPACES -->
+<div class="panel" id="tab-workspaces">
+<div class="ws-layout" id="wsLayout">
+  <div style="font-size:13px;color:#888;margin-bottom:4px">Goal-oriented AI environments. Each workspace runs a multi-phase agent chain.</div>
+  <div class="ws-grid" id="wsGrid"></div>
+  <div id="wsActive" style="display:none"></div>
+</div>
+</div>
+
+<!-- ════════════════════════════════════ REFERRALS -->
+<div class="panel" id="tab-referrals">
+<div class="ref-layout">
+  <div class="ref-form">
+    <div style="font-size:13px;color:#888;margin-bottom:12px">Post a job you want to refer candidates for. Brain matches best-fit candidates from the Career DNA graph.</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+      <div class="ref-fg"><label>Job Title</label><input id="ref-title" placeholder="e.g. Senior Marketing Manager"/></div>
+      <div class="ref-fg"><label>Company</label><input id="ref-co" placeholder="e.g. Acme Corp"/></div>
+    </div>
+    <div class="ref-fg"><label>Required Skills (comma-separated)</label><input id="ref-skills" placeholder="e.g. Growth Marketing, B2B, SaaS, GTM Strategy"/></div>
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+      <div class="ref-fg" style="flex:1"><label>Seniority</label><select id="ref-sen" style="width:100%"><option value="senior">Senior</option><option value="mid">Mid</option><option value="junior">Junior</option><option value="any">Any</option></select></div>
+      <button class="btn btn-p" style="align-self:flex-end" onclick="findCandidates()">Find Candidates</button>
+    </div>
+  </div>
+  <div id="ref-loading" style="display:none" class="lcard"><div class="spinner"></div><div class="ltxt">Searching Career DNA graph for matching candidates…</div></div>
+  <div id="ref-results" style="display:none;display:flex;flex-direction:column;gap:8px"></div>
+</div>
+</div>
+
+<!-- ════════════════════════════════════ RECRUITER (Step 17+18) -->
+<div class="panel" id="tab-recruiter">
+<div class="rec-layout" style="flex-direction:column">
+
+  <!-- Role Switcher -->
+  <div style="padding:10px 18px 0;border-bottom:1px solid #1a1a1a;background:#0d0d0d;flex-shrink:0">
+    <div style="display:flex;align-items:center;gap:12px;padding-bottom:10px">
+      <span style="font-size:11px;color:#444">You are:</span>
+      <div class="role-switcher" style="margin-bottom:0">
+        <button class="role-btn active" onclick="switchRole('hm',this)">🧑‍💼 Hiring Manager</button>
+        <button class="role-btn" onclick="switchRole('approver',this)">✅ Approver</button>
+        <button class="role-btn" onclick="switchRole('recruiter',this)">📋 Recruiter / TA</button>
+      </div>
+      <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
+        <span style="font-size:10px;color:#333">Org ID:</span>
+        <input id="rec-org-id" value="org-001" style="width:90px;padding:3px 7px;font-size:11px"/>
+        <button class="btn btn-sm" onclick="swRec('hierarchy',this)">⚙ Hierarchy</button>
+      </div>
+    </div>
+  </div>
+
+  <div style="display:flex;flex:1;overflow:hidden">
+  <div class="rec-sb">
+
+    <!-- HM sidebar -->
+    <div id="sb-hm">
+      <div class="sb-lbl">Hiring Manager</div>
+      <button class="sb-btn active" id="hm-sb-discovery" onclick="swRec('hm-discovery',this)">💬 AI Discovery</button>
+      <button class="sb-btn" id="hm-sb-write" onclick="swRec('hm-write',this)">✍️ Write JD</button>
+      <button class="sb-btn" id="hm-sb-jds" onclick="swRec('hm-jds',this);loadHMJDs()">📁 My JDs</button>
+    </div>
+
+    <!-- Approver sidebar -->
+    <div id="sb-approver" style="display:none">
+      <div class="sb-lbl">Approver</div>
+      <button class="sb-btn active" onclick="swRec('appr-queue',this);loadApprovalQueue()">⏳ Pending Approval</button>
+      <button class="sb-btn" onclick="swRec('appr-history',this);loadApprovalHistory()">📜 History</button>
+    </div>
+
+    <!-- Recruiter sidebar -->
+    <div id="sb-recruiter" style="display:none">
+      <div class="sb-lbl">Recruiter / TA</div>
+      <button class="sb-btn active" onclick="swRec('rec-approved',this);loadApprovedJDs()">✅ Ready to Publish</button>
+      <button class="sb-btn" onclick="swRec('my-jds',this);loadJDs()">📋 All JDs</button>
+      <hr class="sb-div"/>
+      <div class="sb-lbl">Company DNA</div>
+      <button class="sb-btn" onclick="swRec('company-dna',this);loadCompanyList()">🏢 Companies</button>
+      <button class="sb-btn" onclick="swRec('create-company',this)">+ Add Company</button>
+      <hr class="sb-div"/>
+      <div class="sb-lbl">Recruiter Brain</div>
+      <button class="sb-btn" onclick="swRec('brain-jd',this)">🧠 JD Analyser</button>
+      <button class="sb-btn" onclick="swRec('brain-shortlist',this)">📊 Shortlist</button>
+      <button class="sb-btn" onclick="swRec('brain-interview',this)">🎯 Interview Qs</button>
+      <button class="sb-btn" onclick="swRec('brain-offer',this)">💰 Offer Strategy</button>
+      <button class="sb-btn" onclick="swRec('brain-pipeline',this)">📈 Pipeline</button>
+    </div>
+
+  </div>
+  <div class="rec-main">
+
+    <!-- ════ HIERARCHY SETTINGS ════ -->
+    <div class="rec-sec" id="rec-hierarchy">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:4px">⚙ Authority Hierarchy</div>
+      <div style="font-size:12px;color:#555;margin-bottom:16px">Defines who can create JDs, who approves them, and who publishes. Set during onboarding — editable anytime. If Hiring Manager and Approver are the same person, JDs auto-approve on submission.</div>
+      <div class="form-grid">
+        <div class="fg"><label>Hiring Manager Name</label><input id="hier-hmn" placeholder="e.g. Priya Sharma"/></div>
+        <div class="fg"><label>Hiring Manager ID</label><input id="hier-hmid" placeholder="e.g. user-hm-001"/></div>
+        <div class="fg"><label>Approval Authority Name</label><input id="hier-apn" placeholder="e.g. Rahul Gupta"/></div>
+        <div class="fg"><label>Approval Authority Title</label><select id="hier-apt"><option>CHRO</option><option>CEO</option><option>Founder</option><option>VP HR</option><option>Head of People</option><option>COO</option><option>CFO</option><option>Hiring Manager</option></select></div>
+        <div class="fg"><label>Approver ID</label><input id="hier-apid" placeholder="e.g. user-ceo-001 (same as HM ID for auto-approve)"/></div>
+      </div>
+      <div style="background:#1a1030;border:1px solid #2a2040;border-radius:6px;padding:10px 12px;font-size:11px;color:#a78bfa;margin:8px 0 14px">
+        💡 If Approver ID matches Hiring Manager ID, JDs submitted by this HM will be <strong>automatically approved</strong> — no separate approval step needed.
+      </div>
+      <button class="btn btn-p" onclick="saveHierarchy()">Save Hierarchy</button>
+      <div id="hier-msg" style="font-size:12px;margin-top:8px"></div>
+    </div>
+
+    <!-- ════ HM: AI DISCOVERY SESSION ════ -->
+    <div class="rec-sec active" id="rec-hm-discovery">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:2px">💬 AI Discovery Session</div>
+      <div style="font-size:12px;color:#555;margin-bottom:12px">Brain asks you structured questions to understand exactly what you need — then writes the JD for you.</div>
+
+      <!-- Session setup (shown before session starts) -->
+      <div id="disc-setup">
+        <div class="form-grid" style="margin-bottom:10px">
+          <div class="fg"><label>Your Company</label><input id="disc-co" placeholder="e.g. Razorpay"/></div>
+          <div class="fg"><label>Role Hint (optional)</label><input id="disc-role" placeholder="e.g. Head of Growth"/></div>
+          <div class="fg"><label>Your Name</label><input id="disc-hm" placeholder="Your first name"/></div>
+        </div>
+        <button class="btn btn-p" onclick="startDiscovery()">Start Discovery Session →</button>
+      </div>
+
+      <!-- Chat interface (shown after session starts) -->
+      <div id="disc-chat" style="display:none;flex-direction:column;flex:1;min-height:0">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 10px;background:#0d0d12;border-radius:6px;font-size:11px;color:#555">
+          <span>Session: <span id="disc-session-id" style="color:#7c6af7;font-family:monospace">—</span></span>
+          <span style="margin-left:auto">Turn <span id="disc-turn">0</span></span>
+        </div>
+        <div class="disc-messages" id="disc-messages" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:4px 0;min-height:300px;max-height:420px"></div>
+        <div style="margin-top:10px;display:flex;gap:8px;align-items:flex-end">
+          <textarea id="disc-inp" placeholder="Type your answer…" style="flex:1;min-height:60px;max-height:120px;resize:vertical" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendDiscovery()}"></textarea>
+          <button class="btn btn-p" onclick="sendDiscovery()" id="disc-send">Send</button>
+        </div>
+        <div id="disc-jd-ready" style="display:none;margin-top:12px">
+          <div style="background:#0a1f0a;border:1px solid #1a3a1a;border-radius:7px;padding:12px;margin-bottom:10px">
+            <div style="font-size:12px;color:#4ade80;font-weight:600;margin-bottom:4px">✅ JD Draft Ready</div>
+            <div style="font-size:11px;color:#555">Brain has generated your JD. Review and edit it below before submitting for approval.</div>
+          </div>
+          <button class="btn btn-p" onclick="openDiscoveryJD()">Review & Submit JD →</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ════ HM: WRITE JD (Mode B — form + AI assist) ════ -->
+    <div class="rec-sec" id="rec-hm-write">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:2px">✍️ Write Job Description</div>
+      <div style="font-size:12px;color:#555;margin-bottom:14px">Write the JD yourself. Paste rough notes into the description and click <strong>AI Polish</strong> to let Brain clean and structure it.</div>
+      <div class="fsec">Company & Role</div>
+      <div class="form-grid">
+        <div class="fg"><label>Company Name *</label><input id="jd-co" placeholder="e.g. Acme Corp"/></div>
+        <div class="fg"><label>Job Title *</label><input id="jd-ti" placeholder="e.g. Senior Marketing Manager"/></div>
+        <div class="fg"><label>Department</label><input id="jd-dep" placeholder="e.g. Marketing"/></div>
+        <div class="fg"><label>Location</label><input id="jd-loc" placeholder="Remote / Bangalore"/></div>
+        <div class="fg"><label>Employment Type</label><select id="jd-et"><option>Full-time</option><option>Part-time</option><option>Contract</option><option>Internship</option></select></div>
+        <div class="fg"><label>Experience (years)</label><div style="display:flex;gap:6px"><input id="jd-emn" placeholder="Min" style="flex:1"/><input id="jd-emx" placeholder="Max" style="flex:1"/></div></div>
+        <div class="fg"><label>Salary Min</label><input id="jd-smn" type="number" placeholder="e.g. 20"/></div>
+        <div class="fg"><label>Salary Max</label><input id="jd-smx" type="number" placeholder="e.g. 35"/></div>
+      </div>
+      <div class="fsec" style="display:flex;align-items:center;gap:8px">
+        Job Description
+        <button class="btn btn-sm" onclick="aiPolishJD()" style="font-size:10px">✨ AI Polish</button>
+      </div>
+      <div class="form-grid full">
+        <div class="fg"><label>Full Description *</label><textarea id="jd-body" style="min-height:100px" placeholder="Paste rough notes or write the description…"></textarea></div>
+        <div class="fg"><label>Requirements</label><textarea id="jd-req" placeholder="Required skills, qualifications…" style="min-height:70px"></textarea></div>
+        <div class="fg"><label>Nice to Have</label><textarea id="jd-nic" style="min-height:55px" placeholder="Bonus skills…"></textarea></div>
+        <div class="fg"><label>Benefits & Perks</label><textarea id="jd-ben" style="min-height:55px" placeholder="Equity, WFH, health…"></textarea></div>
+      </div>
+      <div class="fsec">Hiring Team <span style="font-size:10px;color:#444;font-weight:400;text-transform:none">(shown to candidates when they apply)</span></div>
+      <div class="ht-box">
+        <p>Candidates who know their future hiring manager apply with more intent. This builds trust and improves offer acceptance rates.</p>
+        <div class="form-grid">
+          <div class="fg"><label>Hiring Manager Name</label><input id="jd-hmn" placeholder="e.g. Anita Sharma"/></div>
+          <div class="fg"><label>Hiring Manager Title</label><input id="jd-hmt" placeholder="e.g. VP of Marketing"/></div>
+          <div class="fg"><label>TA Lead / Recruiter Name</label><input id="jd-tan" placeholder="e.g. Rahul Singh"/></div>
+          <div class="fg"><label>TA Lead Email</label><input id="jd-tae" placeholder="e.g. rahul@company.com"/></div>
+        </div>
+      </div>
+      <div class="fsec">Submit for Approval</div>
+      <div class="form-grid" style="margin-bottom:10px">
+        <div class="fg"><label>Approver Name</label><input id="jd-apn" placeholder="e.g. Suresh Iyer"/></div>
+        <div class="fg"><label>Approver Title</label><select id="jd-apt"><option value="">Select…</option><option>CHRO</option><option>CEO</option><option>Founder</option><option>VP HR</option><option>Head of People</option><option>COO</option><option>Hiring Manager</option></select></div>
+        <div class="fg"><label>Approver ID</label><input id="jd-apid" placeholder="e.g. user-chro-001"/></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:4px">
+        <button class="btn btn-p" onclick="createAndSubmitJD()">Save & Submit for Approval</button>
+        <button class="btn" onclick="createJD()">Save as Draft</button>
+        <button class="btn" onclick="clearJD()">Clear</button>
+      </div>
+      <div id="jd-msg" style="margin-top:8px;font-size:12px;color:#4ade80"></div>
+    </div>
+
+    <!-- ════ HM: MY JDs ════ -->
+    <div class="rec-sec" id="rec-hm-jds">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:14px">📁 My Job Descriptions</div>
+      <div id="hm-jd-list"><div class="lcard"><div class="spinner"></div><div class="ltxt">Loading…</div></div></div>
+    </div>
+
+    <!-- ════ APPROVER: PENDING QUEUE ════ -->
+    <div class="rec-sec" id="rec-appr-queue">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:4px">⏳ Pending Approvals</div>
+      <div style="font-size:12px;color:#555;margin-bottom:14px">JDs awaiting your approval. Review, add notes, and approve or send back with feedback.</div>
+      <div id="appr-queue-list"><div class="lcard"><div class="spinner"></div><div class="ltxt">Loading queue…</div></div></div>
+    </div>
+
+    <!-- ════ APPROVER: HISTORY ════ -->
+    <div class="rec-sec" id="rec-appr-history">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:14px">📜 Approval History</div>
+      <div id="appr-history-list"><div class="lcard"><div class="spinner"></div><div class="ltxt">Loading…</div></div></div>
+    </div>
+
+    <!-- ════ RECRUITER: APPROVED JDs ════ -->
+    <div class="rec-sec" id="rec-approved">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:4px">✅ Ready to Publish</div>
+      <div style="font-size:12px;color:#555;margin-bottom:14px">Approved JDs waiting for you to publish and start sourcing candidates.</div>
+      <div id="approved-jd-list"><div class="lcard"><div class="spinner"></div><div class="ltxt">Loading…</div></div></div>
+    </div>
+
+    <!-- ════ (legacy) Create JD — kept for recruiter sidebar ════ -->
+    <div class="rec-sec" id="rec-create-jd">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:2px">Create Job Description</div>
+      <div style="font-size:12px;color:#555;margin-bottom:16px">Hiring team info is surfaced to candidates when they apply.</div>
+      <div class="fsec">Company & Role</div>
+      <div class="form-grid">
+        <div class="fg"><label>Company Name *</label><input id="jd-co" placeholder="e.g. Acme Corp"/></div>
+        <div class="fg"><label>Job Title *</label><input id="jd-ti" placeholder="e.g. Senior Marketing Manager"/></div>
+        <div class="fg"><label>Department</label><input id="jd-dep" placeholder="e.g. Marketing"/></div>
+        <div class="fg"><label>Location</label><input id="jd-loc" placeholder="Remote / Bangalore"/></div>
+        <div class="fg"><label>Employment Type</label><select id="jd-et"><option>Full-time</option><option>Part-time</option><option>Contract</option><option>Internship</option></select></div>
+        <div class="fg"><label>Experience (years)</label><div style="display:flex;gap:6px"><input id="jd-emn" placeholder="Min" style="flex:1"/><input id="jd-emx" placeholder="Max" style="flex:1"/></div></div>
+        <div class="fg"><label>Salary Min</label><input id="jd-smn" type="number" placeholder="e.g. 20"/></div>
+        <div class="fg"><label>Salary Max</label><input id="jd-smx" type="number" placeholder="e.g. 35"/></div>
+      </div>
+      <div class="fsec">Job Description</div>
+      <div class="form-grid full">
+        <div class="fg"><label>Full Description *</label><textarea id="jd-body" style="min-height:100px" placeholder="Responsibilities, success criteria, team context…"></textarea></div>
+        <div class="fg"><label>Requirements</label><textarea id="jd-req" placeholder="Required skills, qualifications…" style="min-height:70px"></textarea></div>
+        <div class="fg"><label>Nice to Have</label><textarea id="jd-nic" style="min-height:55px" placeholder="Bonus skills…"></textarea></div>
+        <div class="fg"><label>Benefits & Perks</label><textarea id="jd-ben" style="min-height:55px" placeholder="Equity, WFH, health…"></textarea></div>
+      </div>
+      <div class="fsec">Hiring Team <span style="font-size:10px;color:#444;font-weight:400;text-transform:none">(shown to candidates when they apply)</span></div>
+      <div class="ht-box">
+        <p>Candidates who know their future hiring manager apply with more intent. This information builds trust and improves offer acceptance rates.</p>
+        <div class="form-grid">
+          <div class="fg"><label>Hiring Manager Name</label><input id="jd-hmn" placeholder="e.g. Anita Sharma"/></div>
+          <div class="fg"><label>Hiring Manager Title</label><input id="jd-hmt" placeholder="e.g. VP of Marketing"/></div>
+          <div class="fg"><label>TA Lead / Recruiter Name</label><input id="jd-tan" placeholder="e.g. Rahul Singh"/></div>
+          <div class="fg"><label>TA Lead Email</label><input id="jd-tae" placeholder="e.g. rahul@company.com"/></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:4px">
+        <button class="btn btn-p" onclick="createJD()">Create JD</button>
+        <button class="btn" onclick="clearJD()">Clear</button>
+      </div>
+      <div id="jd-msg" style="margin-top:8px;font-size:12px;color:#4ade80"></div>
+    </div>
+
+    <!-- ── My JDs ── -->
+    <div class="rec-sec" id="rec-my-jds">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:14px">My Job Descriptions</div>
+      <div id="jd-list"><div style="font-size:13px;color:#333">No JDs yet. Create one to get started.</div></div>
+    </div>
+
+    <!-- ── Company DNA: List ── -->
+    <div class="rec-sec" id="rec-company-dna">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+        <div style="font-size:16px;font-weight:600;color:#ddd">Company DNA</div>
+        <button class="btn btn-p btn-sm" onclick="swRec('create-company',document.querySelector('.sb-btn:nth-child(9)'))">+ Add Company</button>
+      </div>
+      <div id="co-list"><div class="lcard"><div class="spinner"></div><div class="ltxt">Loading companies…</div></div></div>
+    </div>
+
+    <!-- ── Company DNA: Create ── -->
+    <div class="rec-sec" id="rec-create-company">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:14px">Add Company</div>
+      <div class="fsec">Company Info</div>
+      <div class="form-grid">
+        <div class="fg"><label>Company Name *</label><input id="co-name" placeholder="e.g. Razorpay"/></div>
+        <div class="fg"><label>Industry</label><input id="co-ind" placeholder="e.g. Fintech"/></div>
+        <div class="fg"><label>HQ Location</label><input id="co-hq" placeholder="e.g. Bangalore"/></div>
+        <div class="fg"><label>Size</label><select id="co-sz"><option value="">Select…</option><option>1-10</option><option>11-50</option><option>51-200</option><option>201-500</option><option>501-2000</option><option>2000+</option></select></div>
+        <div class="fg"><label>Website</label><input id="co-web" placeholder="https://…"/></div>
+        <div class="fg"><label>Founded Year</label><input id="co-fy" type="number" placeholder="e.g. 2014"/></div>
+      </div>
+      <div class="fsec">Culture DNA</div>
+      <div class="form-grid">
+        <div class="fg"><label>Culture Values (comma-separated)</label><input id="co-vals" placeholder="e.g. Ownership, Speed, Transparency"/></div>
+        <div class="fg"><label>Work Style</label><select id="co-ws"><option value="">Select…</option><option>Fast-paced startup</option><option>Process-driven enterprise</option><option>Research-first</option><option>Sales-driven</option><option>Product-led</option></select></div>
+        <div class="fg"><label>Remote Policy</label><select id="co-rp"><option value="">Select…</option><option>Fully remote</option><option>Hybrid 2-3 days</option><option>Office first</option><option>Flexible</option></select></div>
+        <div class="fg"><label>Interview Style</label><select id="co-is"><option value="">Select…</option><option>Case study heavy</option><option>Behavioural focus</option><option>Technical screening</option><option>Portfolio review</option><option>Culture conversation</option></select></div>
+      </div>
+      <div class="fsec">Compensation Bands</div>
+      <div id="co-bands-list" style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px"></div>
+      <button class="btn btn-sm" onclick="addBandRow()">+ Add Band</button>
+      <div style="margin-top:14px;display:flex;gap:8px">
+        <button class="btn btn-p" onclick="createCompany()">Save Company</button>
+        <button class="btn" onclick="swRec('company-dna',document.querySelector('.rec-sb .sb-btn:nth-child(6))'))">Cancel</button>
+      </div>
+      <div id="co-msg" style="margin-top:8px;font-size:12px;color:#4ade80"></div>
+    </div>
+
+    <!-- ── Recruiter Brain: JD Analyser ── -->
+    <div class="rec-sec" id="rec-brain-jd">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:4px">🧠 JD Analyser</div>
+      <div style="font-size:12px;color:#555;margin-bottom:14px">Brain parses your JD and extracts structured intelligence — required skills, ideal candidate profile, culture signals, red flags, and time-to-fill estimate.</div>
+      <div class="fg" style="margin-bottom:10px"><label>Select JD to Analyse</label>
+        <select id="brain-jd-sel" style="width:100%;padding:7px 9px"></select>
+      </div>
+      <button class="btn btn-p" onclick="runJDAnalysis()">Analyse JD</button>
+      <div id="brain-jd-result" style="margin-top:14px"></div>
+    </div>
+
+    <!-- ── Recruiter Brain: Shortlist ── -->
+    <div class="rec-sec" id="rec-brain-shortlist">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:4px">📊 Shortlist Manager</div>
+      <div style="font-size:12px;color:#555;margin-bottom:14px">Match candidates against a JD, manage stages, and generate a shortlist rationale memo for the hiring manager.</div>
+      <div class="form-grid" style="margin-bottom:10px">
+        <div class="fg"><label>Select JD</label><select id="sl-jd-sel" style="width:100%;padding:7px 9px" onchange="loadShortlist()"></select></div>
+        <div class="fg"><label>Add Candidate (Person ID)</label><div style="display:flex;gap:6px"><input id="sl-pid" placeholder="person_id"/><button class="btn btn-p btn-sm" onclick="addToShortlist()">Add</button></div></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <button class="btn" onclick="loadShortlist()">Refresh List</button>
+        <button class="btn" onclick="runShortlistRationale()">🧠 Generate Rationale Memo</button>
+      </div>
+      <div id="sl-list"><div style="font-size:12px;color:#333">Select a JD to view shortlist.</div></div>
+      <div id="sl-rationale" style="margin-top:14px;display:none">
+        <div class="ci-card-title">Shortlist Rationale Memo</div>
+        <div id="sl-rationale-body"></div>
+      </div>
+    </div>
+
+    <!-- ── Recruiter Brain: Interview Qs ── -->
+    <div class="rec-sec" id="rec-brain-interview">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:4px">🎯 Interview Question Generator</div>
+      <div style="font-size:12px;color:#555;margin-bottom:14px">Brain generates a tailored question set — opening, technical, behavioural, culture, and red-flag probes. Optionally provide a candidate DNA for personalised questions.</div>
+      <div class="form-grid" style="margin-bottom:10px">
+        <div class="fg"><label>Select JD</label><select id="iq-jd-sel" style="width:100%;padding:7px 9px"></select></div>
+        <div class="fg"><label>Candidate Person ID (optional)</label><input id="iq-pid" placeholder="For personalised questions"/></div>
+        <div class="fg"><label>Interview Type</label><select id="iq-type"><option value="comprehensive">Comprehensive</option><option value="screening">Screening (30 min)</option><option value="technical">Technical Deep-Dive</option><option value="culture">Culture Fit</option><option value="final">Final Round</option></select></div>
+      </div>
+      <button class="btn btn-p" onclick="runInterviewQs()">Generate Questions</button>
+      <div id="iq-result" style="margin-top:14px"></div>
+    </div>
+
+    <!-- ── Recruiter Brain: Offer Strategy ── -->
+    <div class="rec-sec" id="rec-brain-offer">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:4px">💰 Offer Strategy</div>
+      <div style="font-size:12px;color:#555;margin-bottom:14px">Brain recommends an offer structure based on comp bands, candidate motivators, and market data.</div>
+      <div class="form-grid" style="margin-bottom:10px">
+        <div class="fg"><label>Select JD</label><select id="of-jd-sel" style="width:100%;padding:7px 9px"></select></div>
+        <div class="fg"><label>Candidate Motivators</label><input id="of-mots" placeholder="e.g. growth, remote work, equity"/></div>
+        <div class="fg"><label>Candidate Current CTC</label><input id="of-ctc" placeholder="e.g. 18 LPA"/></div>
+        <div class="fg"><label>Market Data (optional)</label><input id="of-mkt" placeholder="e.g. P50 = 28 LPA for this role"/></div>
+      </div>
+      <button class="btn btn-p" onclick="runOfferStrategy()">Get Offer Strategy</button>
+      <div id="of-result" style="margin-top:14px"></div>
+    </div>
+
+    <!-- ── Recruiter Brain: Pipeline ── -->
+    <div class="rec-sec" id="rec-brain-pipeline">
+      <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:4px">📈 Pipeline Intelligence</div>
+      <div style="font-size:12px;color:#555;margin-bottom:14px">Brain analyses your hiring funnel and surfaces bottlenecks, quality signals, and predicted hire dates.</div>
+      <div class="fg" style="margin-bottom:10px"><label>Company ID</label><input id="pipe-co" placeholder="e.g. company-id from Company DNA"/></div>
+      <button class="btn btn-p" onclick="runPipelineInsight()">Analyse Pipeline</button>
+      <div id="pipe-result" style="margin-top:14px"></div>
+    </div>
+
+  </div>
+</div>
+</div>
+
+<!-- ════════════════════════════════════ SEARCH CONFIGS -->
+<div class="panel" id="tab-configs">
+<div class="cfg-layout">
+  <div style="font-size:16px;font-weight:600;color:#ddd;margin-bottom:2px">Search Configurations</div>
+  <div style="font-size:12px;color:#555;margin-bottom:14px">Queries run hourly to discover new jobs. Add role-specific queries to target the right opportunities.</div>
+  <div class="cfg-add">
+    <input id="cfg-q" placeholder='e.g. site:linkedin.com/jobs "head of marketing" B2B India remote' style="font-family:monospace"/>
+    <select id="cfg-s" style="padding:7px 9px;font-size:12px"><option value="general">General</option><option value="linkedin">LinkedIn</option><option value="naukri">Naukri</option></select>
+    <button class="btn btn-p" onclick="addCfg()">Add</button>
+  </div>
+  <div id="cfg-list"><div style="font-size:12px;color:#333">Loading…</div></div>
+</div>
+</div>
+
+<script>
+const BAPI = () => (document.getElementById('api')?.value || 'http://localhost:8000').replace(/\/$/,'');
+const DAPI = 'http://localhost:8001';
+let ctype = 'career_map', isBusy = false;
+
+/* ─── TAB SWITCH ─────────────────────────────────────────────────── */
+function switchTab(id, btn) {
+  document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('tab-'+id).classList.add('active');
+  if(id==='discovery'){loadJobStats();loadJobs();document.getElementById('disc-match-bar').style.display='none';}
+  if(id==='configs')loadCfgs();
+  if(id==='workspaces')loadWorkspaceTypes();
+  if(id==='recruiter'){syncJDSelects();}
+}
+
+/* ─── BRAIN CHAT ──────────────────────────────────────────────────── */
+function st(btn){
+  document.querySelectorAll('.sb-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  ctype=btn.dataset.type;
+  document.getElementById('ctlbl').textContent=ctype;
+}
+function hk(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendBrain();}}
+async function sendBrain(){
+  const txt=document.getElementById('inp').value.trim();
+  if(!txt||isBusy)return;
+  const uid=document.getElementById('uid').value.trim()||'demo-user';
+  isBusy=true;document.getElementById('sbtn').disabled=true;
+  clrEmpty('resp');
+  const el=addLoad('resp');
+  const body={request_type:ctype,user_id:uid,surface:document.getElementById('surf').value,brain:document.getElementById('brain').value,payload:buildPL(txt)};
+  try{
+    const t0=Date.now();
+    const r=await fetch(`${BAPI()}/brain/invoke`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json();el.remove();
+    if(!r.ok)addErr('resp',d.detail||JSON.stringify(d));
+    else addRCard(d,ctype,Date.now()-t0);
+  }catch(e){el.remove();addErr('resp',`Cannot reach Brain API.\n${e.message}`);}
+  document.getElementById('inp').value='';
+  isBusy=false;document.getElementById('sbtn').disabled=false;
+}
+function buildPL(txt){
+  const rm=txt.match(/(?:to|for|as|become)\s+(?:a\s+)?([A-Za-z\s]+(?:Engineer|Manager|Director|VP|Lead|CTO|Head|Principal|Staff|Senior))/i);
+  const role=rm?rm[1].trim().toLowerCase().replace(/\s+/g,'-'):null;
+  const types={
+    career_map:{target_role:role||'vp-engineering',max_years:5},
+    skill_gap:{target_role:role||'staff-engineer',context:txt},
+    offer_evaluation:{offer_ctc:txt,context:txt},
+    mentor_session:{message:txt,conversation_history:[]},
+    job_match:{job_title:role||'engineer',context:txt},
+    cover_letter:{job_title:role||'role',company:'target company',context:txt},
+    ats_score:{job_title:role||'role',context:txt},
+    bullet_improve:{bullets:[txt],target_role:role||'role',seniority:'senior'},
+    interview_prep:{job_title:role||'role',company:'target company',seniority:'senior',context:txt},
+    salary_intelligence:{target_role:role||'role',location:'India',context:txt},
+    alternate_path:{current_role:role||'current role',context:txt},
+    rejection_analysis:{job_title:role||'role',company:'company',context:txt},
+    achievement_verify:{claims:[txt]},
+  };
+  return types[ctype]||{context:txt};
+}
+
+/* ─── PROFILE ─────────────────────────────────────────────────────── */
+async function loadProfile(){
+  const pid=document.getElementById('profUserId').value.trim();
+  if(!pid)return;
+  const content=document.getElementById('profContent');
+  content.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Loading Career DNA profile…</div></div>';
+  try{
+    const r=await fetch(`${DAPI}/career-dna/profile/${pid}`);
+    const d=await r.json();
+    renderProfile(d,pid,content);
+  }catch(e){content.innerHTML=`<div class="errc">Error: ${esc(e.message)}</div>`;}
+}
+function renderProfile(d,pid,el){
+  const s=d.summary||{};const cur=s.current_role;
+  const skills=d.skills||[];const roles=d.roles||[];
+  const goals=d.goals||[];const mots=d.motivators||[];
+  const proof=d.proof_of_work||[];const hidden=d.hidden_strengths||[];
+  el.innerHTML=`
+    <div class="prof-hero">
+      <div class="prof-avatar">👤</div>
+      <div style="flex:1">
+        <div class="prof-name">${esc(pid)}</div>
+        <div class="prof-role">${cur?esc(cur.title||'')+'  ·  '+esc(cur.company||''):'No current role yet'}</div>
+        <div class="prof-tags">
+          <span class="tag tag-p">DNA ${d.completeness_pct||0}% complete</span>
+          <span class="tag">${roles.length} roles</span>
+          <span class="tag">${skills.length} skills</span>
+          <span class="tag">${proof.length} proofs</span>
+        </div>
+        <div class="completeness-bar"><div class="completeness-fill" style="width:${d.completeness_pct||0}%"></div></div>
+      </div>
+    </div>
+    <div class="section-grid">
+      <div class="psec">
+        <div class="psec-title">Career Roles <span class="tag">${roles.length}</span></div>
+        ${roles.map(r=>`<div class="role-item"><div class="role-dot ${r.is_current?'cur':''}"></div><div><div class="role-title">${esc(r.title||r.canonical||'')}</div><div class="role-co">${esc(r.company||'')}</div><div class="role-date">${esc(r.start_date||'')} ${r.end_date?'→ '+esc(r.end_date):r.is_current?'→ Present':''}</div></div></div>`).join('')||'<div class="role-co" style="font-size:12px;color:#333">No roles yet. Upload a resume above.</div>'}
+      </div>
+      <div class="psec">
+        <div class="psec-title">Skills <span class="tag">${skills.length}</span></div>
+        <div class="skill-grid">${skills.map(s=>`<span class="skill-tag ${(s.confidence||0)>0.8?'high':''}">${esc(s.name||s.id||'')}</span>`).join('')||'<span style="font-size:12px;color:#333">No skills yet</span>'}</div>
+      </div>
+      <div class="psec">
+        <div class="psec-title">Goals</div>
+        ${goals.map(g=>`<div class="goal-item">🎯 ${esc(g.description||'')} ${g.timeline_years?'('+g.timeline_years+'y)':''}</div>`).join('')||'<div style="font-size:12px;color:#333">No goals yet. Run Discovery Chat.</div>'}
+      </div>
+      <div class="psec">
+        <div class="psec-title">Motivators</div>
+        ${mots.map(m=>`<div class="mot-item"><span style="font-size:11px;color:#888;width:110px;flex-shrink:0">${esc(m.type||'')}</span><div class="mot-bar"><div class="mot-fill" style="width:${Math.min(100,(m.strength||0.5)*100)}%"></div></div></div>`).join('')||'<div style="font-size:12px;color:#333">No motivators yet.</div>'}
+      </div>
+    </div>
+    ${hidden.length?`<div class="psec"><div class="psec-title">Hidden Strengths</div>${hidden.map(h=>`<div class="goal-item">⚡ ${esc(h.description||'')} ${h.evidence?'<span style="color:#555">— '+esc(h.evidence)+'</span>':''}</div>`).join('')}</div>`:''}
+    ${proof.length?`<div class="psec"><div class="psec-title">Proof of Work <span class="tag">${proof.length}</span></div>${proof.map(p=>`<div class="proof-item">${p.stars?`<span class="proof-stars">★ ${p.stars}</span>`:''}<span class="proof-name">${esc(p.title||p.url||'')}</span>${p.language?`<span class="proof-lang">${esc(p.language)}</span>`:''}</div>`).join('')}</div>`:''}`;
+}
+
+async function loadArchetype(){
+  const pid=document.getElementById('profUserId').value.trim();if(!pid)return;
+  const card=document.getElementById('archetypeCard');
+  card.style.display='flex';
+  document.getElementById('archLabel').textContent='Detecting…';
+  document.getElementById('archDesc').textContent='';
+  document.getElementById('archTraits').innerHTML='';
+  try{
+    const r=await fetch(`${BAPI()}/candidate/archetype/${pid}`);
+    const d=await r.json();
+    const ARCH_ICONS={'Builder':'🏗️','Strategist':'♟️','Creator':'🎨','Connector':'🤝','Executor':'⚡','Pioneer':'🚀','Mentor':'🧭','Analyst':'🔬'};
+    document.getElementById('archIcon').textContent=ARCH_ICONS[d.archetype]||'🧠';
+    document.getElementById('archLabel').textContent=d.archetype||'Builder';
+    document.getElementById('archDesc').textContent=d.archetype_description||'';
+    document.getElementById('archTraits').innerHTML=(d.dominant_traits||[]).map(t=>`<span class="tag tag-p">${esc(t)}</span>`).join('');
+  }catch(e){document.getElementById('archLabel').textContent='Error';document.getElementById('archDesc').textContent=e.message;}
+}
+
+async function loadNarrative(){
+  const pid=document.getElementById('profUserId').value.trim();if(!pid)return;
+  const card=document.getElementById('narrativeCard');
+  card.style.display='block';
+  document.getElementById('narrativeText').textContent='Generating AI narrative…';
+  try{
+    const r=await fetch(`${DAPI}/career-dna/narrative/${pid}`);
+    const d=await r.json();
+    document.getElementById('narrativeText').textContent=d.narrative||'No narrative yet. Upload a resume and run Discovery Chat first.';
+  }catch(e){document.getElementById('narrativeText').textContent='Error: '+e.message;}
+}
+
+async function uploadResume(file){
+  if(!file)return;
+  const pid=document.getElementById('profUserId').value.trim()||'demo-user-prajesh-001';
+  const status=document.getElementById('uploadStatus');
+  status.style.display='block';status.style.color='#7c6af7';status.textContent=`Uploading ${file.name}…`;
+  document.getElementById('uploadZone').classList.remove('drag');
+  const fd=new FormData();fd.append('file',file);fd.append('person_id',pid);
+  try{
+    const r=await fetch(`${DAPI}/career-dna/ingest/resume/upload`,{method:'POST',body:fd});
+    const d=await r.json();
+    if(r.ok){status.style.color='#4ade80';status.textContent=`✅ Resume ingested — ${d.nodes_created||0} nodes created. Loading profile…`;
+      setTimeout(()=>{loadProfile();status.style.display='none';},1500);
+    }else{status.style.color='#f87171';status.textContent='Error: '+(d.detail||JSON.stringify(d));}
+  }catch(e){status.style.color='#f87171';status.textContent='Upload failed: '+e.message;}
+}
+function handleDrop(e){e.preventDefault();document.getElementById('uploadZone').classList.remove('drag');const f=e.dataTransfer.files[0];if(f)uploadResume(f);}
+
+/* ─── APPLICATION TRACKER ─────────────────────────────────────────── */
+async function loadTracker(){
+  const pid=document.getElementById('trackUserId').value.trim();
+  if(!pid)return;
+  const layout=document.getElementById('trackerLayout');
+  layout.innerHTML=`<div style="display:flex;gap:10px;align-items:center"><input id="trackUserId" value="${esc(pid)}" style="flex:1;padding:7px 11px"/><button class="btn btn-p" onclick="loadTracker()">Reload</button></div><div class="lcard" style="margin-top:12px"><div class="spinner"></div><div class="ltxt">Loading application tracker…</div></div>`;
+  try{
+    const r=await fetch(`${DAPI}/career-dna/tracker/${pid}`);
+    const d=await r.json();
+    renderTracker(d,pid,layout);
+  }catch(e){layout.innerHTML+=`<div class="errc">${esc(e.message)}</div>`;}
+}
+function renderTracker(d,pid,layout){
+  const sc=d.status_counts||{};
+  const apps=d.applications||[];
+  const pstats=d.pipeline_stats||{};
+  const chips=['applied','screening','interview','offer','rejected','hired','withdrawn'].map(s=>`<div class="status-chip ${s}"><div class="cnt">${sc[s]||0}</div><div class="lbl">${s}</div></div>`).join('');
+  layout.innerHTML=`
+    <div style="display:flex;gap:10px;align-items:center"><input id="trackUserId" value="${esc(pid)}" style="flex:1;padding:7px 11px"/><button class="btn btn-p" onclick="loadTracker()">Reload</button></div>
+    <div style="display:flex;align-items:center;gap:10px"><div class="sh">Pipeline</div><span class="tag">${d.total||0} total applications</span></div>
+    <div class="status-bar">${chips}</div>
+    ${pstats.top_rejection_reasons?.length?`<div class="psec"><div class="psec-title">Top Rejection Reasons</div><div style="display:flex;flex-wrap:wrap;gap:5px">${pstats.top_rejection_reasons.map(r=>`<span class="tag tag-o">${esc(r.reason||'')} (${r.cnt})</span>`).join('')}</div></div>`:''}
+    <div class="sh">Applications (${apps.length})</div>
+    <div class="app-list">${apps.length?apps.map(a=>{
+      const dotCls=a.status==='interview'||a.status==='technical_interview'?'dot-interview':a.status==='offer_received'?'dot-offer':a.status==='rejected'?'dot-rejected':a.status==='hired'?'dot-hired':a.status==='applied'?'dot-applied':'dot-other';
+      const evts=(a.events||[]).filter(e=>e.type).map(e=>`<div class="tl-item">${esc(e.type)} ${e.date?'· '+e.date.slice(0,10):''}</div>`).join('');
+      const isRej=a.status==='rejected'||a.status==='ghosted';
+      return `<div class="app-card">
+        <div class="app-status-dot ${dotCls}"></div>
+        <div class="app-info">
+          <div class="app-title">${esc(a.job_title||'Role')}</div>
+          <div class="app-co">${esc(a.company||'—')}</div>
+          ${evts?`<div class="timeline">${evts}</div>`:''}
+        </div>
+        <div class="app-meta">
+          <div>${esc(a.status||'')}</div>
+          <div>${a.applied_at?a.applied_at.slice(0,10):''}</div>
+          <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">
+            <button class="btn btn-sm" onclick='openIFModal(${JSON.stringify(a.job_title||"")},${JSON.stringify(a.company||"")},${JSON.stringify(pid)})' title="Predict interview focus areas">🎯 Interview Focus</button>
+            ${isRej?`<button class="btn btn-sm" onclick='openSRModal(${JSON.stringify(a.job_title||"")},${JSON.stringify(a.company||"")},${JSON.stringify(pid)})' title="Find similar roles to target">🔍 Similar Roles</button>`:''}
+          </div>
+        </div>
+      </div>`;
+    }).join(''):'<div style="font-size:13px;color:#333;padding:10px">No applications tracked yet.</div>'}</div>`;
+}
+
+/* ─── JOB DISCOVERY ──────────────────────────────────────────────── */
+let _loadedJobs = [];   // raw jobs from API
+let _dimCache   = {};   // url → 11D result
+
+async function loadJobStats(){
+  try{const r=await fetch(`${DAPI}/jobs/stats`);const d=await r.json();
+    document.getElementById('sc-tot').textContent=`${d.total||0} total`;
+    document.getElementById('sc-hi').textContent=`${d.high_match||0} high`;
+    document.getElementById('sc-me').textContent=`${d.medium_match||0} medium`;
+    document.getElementById('sc-td').textContent=`${d.added_today||0} today`;
+  }catch{}
+}
+
+async function loadJobs(){
+  const src=document.getElementById('fSrc').value;
+  const qual=document.getElementById('fQual').value;
+  const sc=document.getElementById('fScore').value||0;
+  const p=new URLSearchParams({min_score:sc,limit:50});
+  if(src)p.set('source',src);if(qual)p.set('quality',qual);
+  try{const r=await fetch(`${DAPI}/jobs/discovered?${p}`);const d=await r.json();
+    _loadedJobs=d.jobs||[];renderJobs(_loadedJobs);}
+  catch{_loadedJobs=[];renderJobs([]);}
+}
+
+function renderJobs(jobs){
+  const list=document.getElementById('jlist');
+  if(!jobs.length){list.innerHTML='<div class="empty-jobs"><div style="font-size:34px;margin-bottom:8px">🔍</div><p style="font-size:13px">No jobs found.<br/>Click <strong>Run Scrape</strong> to discover jobs.</p></div>';return;}
+  list.innerHTML=jobs.map((j,i)=>{
+    const sc=j.match_quality==='High'?'sh':j.match_quality==='Medium'?'sm':'sl';
+    const cached=_dimCache[j.url||i];
+    const dimHtml=cached?buildDimPanel(cached):'<div class="dim-loading"><div class="spinner"></div> Click 🧬 Match DNA to run 11-dimension analysis</div>';
+    return `<div class="jcard" id="jcard-${i}">
+      <div class="jcard-main">
+        <div class="jscore ${sc}">${cached?cached.overall_score:j.match_score}</div>
+        <div class="jinfo">
+          <div class="jtitle">${esc(j.title||j.role||'')}</div>
+          <div class="jco">${esc(j.company||'—')} ${j.location?'· '+esc(j.location):''}</div>
+          <div class="jtags" style="margin-top:4px">
+            <span class="tag tag-b">${esc(j.source||'')}</span>
+            ${j.salary?`<span class="tag">${esc(j.salary)}</span>`:''}
+            ${cached?`<span class="tag tag-g">${cached.tier||''}</span>`:''}
+          </div>
+          ${j.recruiter_name?`<div class="jrec">👤 ${esc(j.recruiter_name)}${j.recruiter_title?' · '+esc(j.recruiter_title):''}</div>`:''}
+        </div>
+        <div class="jact">
+          <div class="jdate">${j.discovered_at?new Date(j.discovered_at).toLocaleDateString():''}</div>
+          ${j.url?`<a href="${esc(j.url)}" target="_blank" class="btn btn-sm" style="text-decoration:none">Apply →</a>`:''}
+          <button class="jtog" onclick="togDims(${i})" id="jtog-${i}">▶ Details</button>
+        </div>
+      </div>
+      <div class="jdims" id="jdims-${i}">${dimHtml}</div>
+    </div>`;
+  }).join('');
+}
+
+function togDims(i){
+  const panel=document.getElementById('jdims-'+i);
+  const tog=document.getElementById('jtog-'+i);
+  panel.classList.toggle('vis');
+  tog.textContent=panel.classList.contains('vis')?'▼ Details':'▶ Details';
+}
+
+function buildDimPanel(result){
+  const dims=result.dimensions||{};
+  // 4 key dims for summary bar
+  const KEY_DIMS=[
+    {key:'skill_alignment',label:'Skill Alignment'},
+    {key:'career_narrative_fit',label:'Career Fit'},
+    {key:'financial_alignment',label:'Salary Alignment'},
+    {key:'growth_trajectory',label:'Growth Potential'},
+    {key:'motivational_alignment',label:'Motivation Fit'},
+    {key:'cultural_fit',label:'Culture Fit'},
+    {key:'behavioral_fit',label:'Behavioral Fit'},
+    {key:'retention_probability',label:'Retention'},
+  ];
+  const dimsGrid=KEY_DIMS.map(({key,label})=>{
+    const d=dims[key]||{};
+    const sc=d.score||0;
+    const col=sc>=70?'#4ade80':sc>=50?'#fb923c':'#f87171';
+    return `<div class="dim-item">
+      <div class="dim-label">${label}</div>
+      <div class="dim-bar-wrap"><div class="dim-bar" style="width:${sc}%;background:${col}"></div></div>
+      <div class="dim-score" style="color:${col}">${sc}</div>
+      ${d.rationale?`<div class="dim-rationale">${esc(d.rationale.slice(0,80))}</div>`:''}
+    </div>`;
+  }).join('');
+
+  const pros=(result.top_3_reasons||[]).map(r=>`<div class="reason-item good">✓ ${esc(r)}</div>`).join('');
+  const cons=(result.top_3_risks||[]).map(r=>`<div class="reason-item risk">✗ ${esc(r)}</div>`).join('');
+
+  return `<div class="dims-grid">${dimsGrid}</div>
+    <div class="reasons-row">
+      <div class="reasons-col"><div class="rlbl">Why apply</div>${pros||'<div class="reason-item">—</div>'}</div>
+      <div class="reasons-col"><div class="rlbl">Watch out</div>${cons||'<div class="reason-item">—</div>'}</div>
+    </div>`;
+}
+
+async function runMatchAll(){
+  if(!_loadedJobs.length)return;
+  const uid=document.getElementById('uid').value||'demo-user-prajesh-001';
+  const bar=document.getElementById('disc-match-bar');
+  const msg=document.getElementById('disc-match-msg');
+  bar.style.display='flex';bar.style.alignItems='center';
+
+  // fetch career narrative for context
+  let narrative='';
+  try{const nr=await fetch(`${DAPI}/career-dna/narrative/${uid}`);const nd=await nr.json();narrative=nd.narrative||'';}catch{}
+
+  // build job list — take up to 20
+  const jobs=_loadedJobs.slice(0,20).map(j=>({
+    job_title:j.title||j.role||'',
+    company:j.company||'',
+    job_description:j.description||j.snippet||`${j.title} at ${j.company} in ${j.location||'India'}`,
+    url:j.url||'',
+  }));
+
+  // chunk in batches of 5 to show progress
+  const total=jobs.length;
+  let done=0;
+  for(let i=0;i<jobs.length;i+=5){
+    const chunk=jobs.slice(i,i+5);
+    msg.textContent=`Running 11D match… ${done}/${total} jobs`;
+    try{
+      const r=await fetch(`${BAPI()}/candidate/jobs/match-batch`,{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({person_id:uid,career_dna_summary:narrative||`Career profile for ${uid}`,jobs:chunk})
+      });
+      const d=await r.json();
+      (d.scored_jobs||[]).forEach(sj=>{
+        _dimCache[sj.url]=sj;
+        // also cache by index for jobs without url
+        const idx=_loadedJobs.findIndex(j=>(j.url||'')===(sj.url||'')&&(j.title||j.role||'')===(sj.job_title||''));
+        if(idx>=0)_dimCache[idx]=sj;
+      });
+    }catch{}
+    done+=chunk.length;
+  }
+  bar.style.display='none';
+  // re-render with dimension data injected
+  renderJobs(_loadedJobs);
+  // auto-expand first card
+  const firstDims=document.getElementById('jdims-0');
+  if(firstDims){firstDims.classList.add('vis');const t=document.getElementById('jtog-0');if(t)t.textContent='▼ Details';}
+}
+
+async function triggerScrape(){
+  const btn=event.currentTarget;btn.disabled=true;btn.textContent='Running…';
+  try{await fetch(`${DAPI}/jobs/scrape`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    setTimeout(()=>{loadJobStats();loadJobs();},3000);}catch{}
+  setTimeout(()=>{btn.disabled=false;btn.textContent='⚡ Run Scrape';},5000);
+}
+
+/* ─── CAREER INTEL ────────────────────────────────────────────────── */
+async function loadCareerIntel(){
+  const role=document.getElementById('ci-role').value.trim();
+  if(!role)return;
+  const target=document.getElementById('ci-target').value.trim();
+  const loc=document.getElementById('ci-loc').value.trim()||'India';
+  document.getElementById('ci-loading').style.display='flex';
+  document.getElementById('ci-results').style.display='none';
+  document.getElementById('ci-extra').style.display='none';
+  document.getElementById('ci-bench').style.display='none';
+  try{
+    const r=await fetch(`${BAPI()}/candidate/career-intelligence`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:document.getElementById('uid').value||'demo',current_role:role,target_role:target||undefined,location:loc})});
+    const d=await r.json();
+    document.getElementById('ci-loading').style.display='none';
+    document.getElementById('ci-results').style.display='grid';
+    renderCareerIntel(d);
+    // also render culture + market sections from same data
+    renderCultureMarket(d);
+  }catch(e){document.getElementById('ci-loading').style.display='none';alert('Error: '+e.message);}
+}
+
+function renderCareerIntel(d){
+  // Career Map
+  const cm=d.career_map||{};
+  const phases=cm.milestones||cm.trajectory||[];
+  document.getElementById('ci-map').innerHTML=`<div style="font-size:12px;color:#ccc;margin-bottom:8px">${esc(cm.summary||cm.content||JSON.stringify(cm).slice(0,200))}</div>`+
+    (phases.length?phases.slice(0,4).map(p=>`<div style="font-size:11px;color:#888;padding:4px 0;border-bottom:1px solid #181818">${esc(typeof p==='string'?p:p.milestone||p.description||JSON.stringify(p))}</div>`).join(''):'');
+  // Salary
+  const si=d.salary_intelligence||{};
+  const md=si.market_data||si.result||si;
+  document.getElementById('ci-sal').innerHTML=`
+    <div class="salary-bands">
+      ${['p25','p50','p75','p90'].map(p=>`<div class="salary-row"><span class="salary-lbl">${p}</span><div class="salary-bar-wrap"><div class="salary-bar" style="width:${['25','50','75','100'][['p25','p50','p75','p90'].indexOf(p)]}%"></div></div><span class="salary-val">${esc(String(md[p]||md[p.toUpperCase()]||'—'))}</span></div>`).join('')}
+    </div>
+    ${si.negotiation_strategy?`<div style="margin-top:10px;font-size:11px;color:#888">${esc(typeof si.negotiation_strategy==='string'?si.negotiation_strategy:JSON.stringify(si.negotiation_strategy).slice(0,200))}</div>`:''}`;
+  // Salary growth timeline
+  const timeline=si.salary_growth_timeline||si.growth_timeline||si.timeline||[];
+  renderTimeline('ci-timeline', timeline);
+  // Paths
+  const ap=d.alternate_paths||{};
+  const paths=ap.alternate_paths||ap.paths||[];
+  document.getElementById('ci-paths').innerHTML=paths.slice(0,4).map(p=>`<div class="path-item"><div class="path-type">${esc(p.path_type||p.category||'')}</div>${esc(p.title||p.role||p.description||JSON.stringify(p).slice(0,100))}</div>`).join('')||`<div style="font-size:12px;color:#333">${esc(JSON.stringify(ap).slice(0,300))}</div>`;
+}
+
+function renderCultureMarket(d){
+  const si=d.salary_intelligence||{};
+  const cm=d.career_map||{};
+  // Culture signals from agent data
+  const culture=si.culture_signals||cm.culture_signals||[];
+  const market=si.market_intelligence||si.market_insights||cm.market_intelligence||[];
+  if(culture.length||market.length){
+    document.getElementById('ci-extra').style.display='grid';
+    document.getElementById('ci-culture').innerHTML=culture.length
+      ?culture.slice(0,6).map(c=>`<div class="culture-item"><div class="culture-dot"></div><span>${esc(typeof c==='string'?c:c.signal||c.trait||JSON.stringify(c))}</span></div>`).join('')
+      :'<div style="font-size:12px;color:#333">Run Analyse to load culture signals from career map data.</div>';
+    document.getElementById('ci-market').innerHTML=market.length
+      ?market.slice(0,5).map(m=>`<div class="mkt-item">${esc(typeof m==='string'?m:m.insight||m.trend||JSON.stringify(m))}</div>`).join('')
+      :'<div style="font-size:12px;color:#333">Market intelligence loads with career map analysis.</div>';
+  }
+}
+
+function renderTimeline(elId, timeline){
+  const el=document.getElementById(elId);if(!el)return;
+  if(!timeline||!timeline.length){el.innerHTML='<div style="font-size:11px;color:#333;align-self:flex-end">Timeline loads after analysis</div>';return;}
+  const max=Math.max(...timeline.map(t=>t.salary||t.value||0),1);
+  el.innerHTML=timeline.slice(0,8).map(t=>{
+    const val=t.salary||t.value||0;
+    const pct=Math.round((val/max)*100);
+    const yr=t.year||t.label||'';
+    return `<div class="tl-bar-col"><div class="tl-val">${val>999?Math.round(val/100)/10+'L':val||''}</div><div class="tl-bar" style="height:${Math.max(4,pct*0.6)}px"></div><div class="tl-yr">${yr}</div></div>`;
+  }).join('');
+}
+
+async function loadPeerBenchmark(){
+  const role=document.getElementById('ci-role').value.trim();
+  if(!role){alert('Enter a role first');return;}
+  const loc=document.getElementById('ci-loc').value.trim()||'India';
+  const btn=document.getElementById('benchBtn');
+  btn.disabled=true;btn.textContent='Loading…';
+  document.getElementById('ci-bench').style.display='block';
+  try{
+    const r=await fetch(`${BAPI()}/candidate/peer-benchmark`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:document.getElementById('uid').value||'demo',job_title:role,location:loc})});
+    const d=await r.json();
+    renderPeerBenchmark(d);
+  }catch(e){document.getElementById('ci-bench').innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+  btn.disabled=false;btn.textContent='💹 Peer Benchmark';
+}
+
+function renderPeerBenchmark(d){
+  const md=d.market_data||{};const pc=d.peer_comparison||d.benchmarks||{};
+  const grid=document.getElementById('bench-grid');
+  grid.innerHTML=[
+    {label:'P50 Market',val:md.p50||pc.median||'—'},
+    {label:'Your Target',val:pc.your_target||md.p75||'—'},
+    {label:'Position',val:d.market_position||'Competitive'},
+  ].map(i=>`<div class="bench-item"><div class="bench-val">${esc(String(i.val))}</div><div class="bench-lbl">${i.label}</div></div>`).join('');
+  renderTimeline('bench-timeline', d.salary_timeline||[]);
+  document.getElementById('bench-strategy').textContent=typeof d.negotiation_strategy==='string'?d.negotiation_strategy:JSON.stringify(d.negotiation_strategy||'').slice(0,200);
+}
+
+/* ─── INTERVIEW FOCUS MODAL ──────────────────────────────────────── */
+async function openIFModal(title,company,pid){
+  document.getElementById('ifModalTitle').textContent=`Interview Focus — ${title} @ ${company}`;
+  document.getElementById('ifModalBody').innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Predicting interview focus areas…</div></div>';
+  document.getElementById('ifModal').style.display='flex';
+  try{
+    const r=await fetch(`${BAPI()}/candidate/interview-focus`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:pid||document.getElementById('uid').value,job_title:title,company:company})});
+    const d=await r.json();
+    const areas=(d.predicted_focus_areas||[]).map(a=>`<div class="focus-area"><div class="focus-area-title">${esc(typeof a==='string'?a:a.area||a.topic||a)}</div>${typeof a==='object'&&a.questions?a.questions.map(q=>`<div class="focus-q">${esc(q)}</div>`).join(''):''}</div>`).join('');
+    const qs=(d.likely_questions||[]).map(q=>`<div class="focus-q">${esc(q)}</div>`).join('');
+    const tips=(d.preparation_tips||[]).map(t=>`<div style="font-size:11px;color:#888;padding:3px 0">• ${esc(typeof t==='string'?t:t.tip||t.action||JSON.stringify(t))}</div>`).join('');
+    const red=(d.red_flags_to_address||[]).map(f=>`<div style="font-size:11px;color:#f87171;padding:2px 0">⚠ ${esc(typeof f==='string'?f:f.flag||JSON.stringify(f))}</div>`).join('');
+    document.getElementById('ifModalBody').innerHTML=`
+      ${areas||'<div style="font-size:12px;color:#555">Focus area prediction complete.</div>'}
+      ${qs?`<div class="sh" style="margin-top:12px">Likely Questions</div>${qs}`:''}
+      ${red?`<div class="sh" style="margin-top:12px">Address Before Interview</div>${red}`:''}
+      ${tips?`<div class="sh" style="margin-top:12px">Preparation Tips</div>${tips}`:''}`;
+  }catch(e){document.getElementById('ifModalBody').innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+function closeIFModal(){document.getElementById('ifModal').style.display='none';}
+
+/* ─── SIMILAR ROLES MODAL ────────────────────────────────────────── */
+async function openSRModal(title,company,pid){
+  document.getElementById('srModalTitle').textContent=`Similar Roles to ${title}`;
+  document.getElementById('srModalBody').innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Finding similar roles…</div></div>';
+  document.getElementById('srModal').style.display='flex';
+  try{
+    const r=await fetch(`${BAPI()}/candidate/similar-roles`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:pid||document.getElementById('uid').value,current_role:title,rejected_company:company,context:`Rejected from ${title} at ${company}`})});
+    const d=await r.json();
+    const roles=(d.similar_roles||[]).map(r=>`<div class="path-item" style="font-size:13px;font-weight:500;color:#ddd">→ ${esc(r)}</div>`).join('');
+    const cos=(d.adjacent_companies||[]).map(c=>`<span class="tag tag-b" style="margin:2px">${esc(c)}</span>`).join('');
+    const paths=(d.paths||[]).map(p=>`<div class="path-item"><div class="path-type">${esc(p.path_type||p.category||'Adjacent')}</div>${esc(p.title||p.role||p.description||'')}</div>`).join('');
+    document.getElementById('srModalBody').innerHTML=`
+      <div class="sh">Similar Roles to Target</div>${roles||'<div style="font-size:12px;color:#333">No similar roles found.</div>'}
+      ${cos?`<div class="sh" style="margin-top:12px">Target Companies</div><div style="display:flex;flex-wrap:wrap;gap:4px">${cos}</div>`:''}
+      ${paths?`<div class="sh" style="margin-top:12px">Alternate Paths</div>${paths}`:''}`;
+  }catch(e){document.getElementById('srModalBody').innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+function closeSRModal(){document.getElementById('srModal').style.display='none';}
+
+/* ─── RESUME OPTIMIZER ────────────────────────────────────────────── */
+async function runResumeOptimizer(){
+  const title=document.getElementById('ro-title').value.trim();
+  const jd=document.getElementById('ro-jd').value.trim();
+  const cv=document.getElementById('ro-cv').value.trim();
+  if(!title||!jd||!cv)return alert('Fill in Job Title, JD, and Resume Text.');
+  document.getElementById('ro-loading').style.display='flex';
+  document.getElementById('ro-results').style.display='none';
+  document.getElementById('ro-results').innerHTML='';
+  try{
+    const r=await fetch(`${BAPI()}/candidate/resume/optimize`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:document.getElementById('uid').value||'demo',resume_text:cv,job_title:title,company:document.getElementById('ro-co').value,job_description:jd})});
+    const d=await r.json();
+    document.getElementById('ro-loading').style.display='none';
+    document.getElementById('ro-results').style.display='flex';
+    renderResumeOpt(d);
+    // auto-load peer benchmark
+    loadRoPeerBenchmark(title, document.getElementById('ro-co').value.trim(), document.getElementById('ci-loc').value||'India');
+  }catch(e){document.getElementById('ro-loading').style.display='none';document.getElementById('ro-results').style.display='flex';document.getElementById('ro-results').innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+function renderResumeOpt(d){
+  const el=document.getElementById('ro-results');
+  // ATS
+  const ats=d.ats_score||{};
+  const score=ats.score||0;
+  const kw_match=ats.keyword_matches||[];
+  const kw_miss=ats.missing_keywords||[];
+  const fixes=ats.critical_fixes||[];
+  let html=`<div class="ro-form">
+    <div class="sh">ATS Score</div>
+    <div class="ats-hero">
+      <div class="ats-score-ring">${score}</div>
+      <div class="ats-info">
+        <div class="ats-grade">${ats.grade||'—'} · ${ats.percentile||''}</div>
+        <div style="font-size:12px;color:#666;margin-top:3px">ATS Compatibility Score</div>
+        <div class="kw-list">
+          ${kw_match.slice(0,6).map(k=>`<span class="kw kw-match">✓ ${esc(k)}</span>`).join('')}
+          ${kw_miss.slice(0,6).map(k=>`<span class="kw kw-miss">✗ ${esc(k)}</span>`).join('')}
+        </div>
+      </div>
+    </div>
+    ${fixes.length?`<div class="sh">Critical Fixes</div><div class="fix-list">${fixes.map(f=>`<div class="fix-item"><span class="fix-sev sev-${(f.impact||'low').toLowerCase()}">${esc(f.impact||'')}</span><div><div style="font-size:12px;color:#ddd">${esc(f.issue||'')}</div><div style="font-size:11px;color:#666;margin-top:2px">${esc(f.fix||'')}</div></div></div>`).join('')}</div>`:''}
+  </div>`;
+  // Bullets
+  const bi=d.bullet_improvements||{};
+  const bullets=bi.improved_bullets||bi.bullets||[];
+  if(bullets.length){
+    html+=`<div class="ro-form"><div class="sh">Bullet Improvements</div>${bullets.map(b=>`<div class="bullet-pair"><div class="bullet-orig">Before: ${esc(b.original||b.before||'')}</div><div class="bullet-new">After: ${esc(b.improved||b.after||'')}</div>${b.reason?`<div class="bullet-why">${esc(b.reason)}</div>`:''}</div>`).join('')}</div>`;
+  }
+  // Verify
+  const av=d.achievement_verification||{};
+  const claims=av.claims||av.verified_claims||[];
+  if(claims.length){
+    const bmap={VERIFIED:'v-v',PARTIALLY_VERIFIED:'v-p',UNVERIFIED:'v-u',NEEDS_EVIDENCE:'v-n'};
+    html+=`<div class="ro-form"><div class="sh">Achievement Verification</div><div>${claims.map(c=>`<div class="badge-row"><span class="vbadge ${bmap[c.status]||'v-n'}">${c.badge||c.status||'?'}</span><span style="flex:1;font-size:12px;color:#ccc">${esc(c.claim||c.description||'')}</span>${c.confidence!==undefined?`<span style="font-size:11px;color:#3a3a3a">${Math.round((c.confidence||0)*100)}%</span>`:''}</div>`).join('')}</div></div>`;
+  }
+  el.innerHTML=html;
+}
+
+async function loadRoPeerBenchmark(jobTitle, company, loc){
+  document.getElementById('ro-bench-section').style.display='block';
+  document.getElementById('ro-bench-loading').style.display='flex';
+  document.getElementById('ro-bench-result').innerHTML='';
+  try{
+    const r=await fetch(`${BAPI()}/candidate/peer-benchmark`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:document.getElementById('uid').value||'demo',job_title:jobTitle,location:loc||'India'})});
+    const d=await r.json();
+    document.getElementById('ro-bench-loading').style.display='none';
+    const md=d.market_data||{};const pc=d.peer_comparison||{};
+    document.getElementById('ro-bench-result').innerHTML=`
+      <div class="bench-grid">${[
+        {label:'P25 Salary',val:md.p25||'—'},{label:'P50 Salary',val:md.p50||'—'},{label:'P75 Salary',val:md.p75||'—'},
+        {label:'Market Position',val:d.market_position||'Competitive'},{label:'Your Target',val:pc.your_target||md.p75||'—'},{label:'Location',val:d.location||loc},
+      ].map(i=>`<div class="bench-item"><div class="bench-val" style="font-size:14px">${esc(String(i.val))}</div><div class="bench-lbl">${i.label}</div></div>`).join('')}</div>
+      ${d.salary_timeline?.length?`<div class="sh">Salary Growth Timeline</div><div class="timeline-chart" id="ro-bench-chart"></div>`:'' }
+      ${d.negotiation_strategy?`<div style="font-size:11px;color:#888;margin-top:8px">${esc(typeof d.negotiation_strategy==='string'?d.negotiation_strategy:JSON.stringify(d.negotiation_strategy).slice(0,200))}</div>`:''}`;
+    if(d.salary_timeline?.length)renderTimeline('ro-bench-chart', d.salary_timeline);
+  }catch(e){document.getElementById('ro-bench-loading').style.display='none';document.getElementById('ro-bench-result').innerHTML=`<div style="font-size:11px;color:#555">${esc(e.message)}</div>`;}
+}
+
+/* ─── WORKSPACES ──────────────────────────────────────────────────── */
+const WS_ICONS={offer_negotiation:'💼',interview_war_room:'🎯',career_pivot:'🔄',executive_track:'📊'};
+async function loadWorkspaceTypes(){
+  try{const r=await fetch(`${BAPI()}/brain/workspaces/types`);const d=await r.json();
+    const grid=document.getElementById('wsGrid');
+    grid.innerHTML=(d.workspaces||[]).map(w=>`<div class="ws-card" onclick="startWorkspace('${esc(w.type)}','${esc(w.title)}',${JSON.stringify(w.phases||[])})"><div class="ws-icon">${WS_ICONS[w.type]||'🏗️'}</div><div class="ws-name">${esc(w.title)}</div><div class="ws-desc">${esc(w.description||'')}</div><div class="ws-phases">${(w.phases||[]).map(p=>`<span class="ws-phase">${esc(p.replace(/_/g,' '))}</span>`).join('')}</div></div>`).join('');
+  }catch{}
+}
+async function startWorkspace(type,title,phases){
+  document.getElementById('wsGrid').style.display='none';
+  const uid=document.getElementById('uid').value||'demo-user';
+  const wsA=document.getElementById('wsActive');
+  wsA.style.display='block';
+  wsA.innerHTML=`<div class="ws-active-h"><button class="btn btn-sm" onclick="backToWs()">← Back</button><div class="ws-active-title">${WS_ICONS[type]||'🏗️'} ${esc(title)}</div></div>
+    <div class="ws-phase-bar" id="wsPBar"></div>
+    <div class="lcard"><div class="spinner"></div><div class="ltxt">Creating ${esc(title)} workspace…</div></div>`;
+  try{
+    const r=await fetch(`${BAPI()}/brain/workspace/create`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspace_type:type,person_id:uid,initial_context:{context:`Starting ${title} workspace`}})});
+    const d=await r.json();
+    renderWorkspace(d,phases,type,uid);
+  }catch(e){wsA.innerHTML+=`<div class="errc">${esc(e.message)}</div>`;}
+}
+function renderWorkspace(d,phases,type,uid){
+  const wsA=document.getElementById('wsActive');
+  const wid=d.workspace_id;
+  const cur=d.current_phase||phases[0];
+  const done=d.completed_phases||[];
+  wsA.innerHTML=`<div class="ws-active-h"><button class="btn btn-sm" onclick="backToWs()">← Back</button><div class="ws-active-title">${WS_ICONS[type]||'🏗️'} Workspace <span style="font-size:11px;color:#555">${esc(wid)}</span></div></div>
+    <div class="ws-phase-bar">${phases.map(p=>`<div class="ws-ph-chip ${done.includes(p)?'done':p===cur?'current':''}">${esc(p.replace(/_/g,' '))}</div>`).join('')}</div>
+    <div class="ws-result"><div class="sh">Phase: ${esc(cur)}</div><pre style="font-size:11px;color:#888;white-space:pre-wrap;word-break:break-all">${esc(JSON.stringify(d.result||d.current_result||{},null,2).slice(0,1000))}</pre></div>
+    ${phases.indexOf(cur)<phases.length-1?`<button class="btn btn-p" style="margin-top:10px" onclick="advWs('${esc(wid)}',${JSON.stringify(phases)},${phases.indexOf(cur)+1},'${type}')">Advance to next phase →</button>`:'<div style="font-size:12px;color:#4ade80;margin-top:10px">✅ All phases complete</div>'}`;
+}
+async function advWs(wid,phases,nextIdx,type){
+  const btn=event.currentTarget;btn.disabled=true;btn.textContent='Working…';
+  try{
+    const r=await fetch(`${BAPI()}/brain/workspace/${wid}/advance`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:phases[nextIdx],context:{}})});
+    const d=await r.json();
+    renderWorkspace({...d,workspace_id:wid},phases,type,document.getElementById('uid').value);
+  }catch(e){alert('Error: '+e.message);}
+}
+function backToWs(){
+  document.getElementById('wsGrid').style.display='grid';
+  document.getElementById('wsActive').style.display='none';
+}
+
+/* ─── REFERRALS ───────────────────────────────────────────────────── */
+async function findCandidates(){
+  const title=document.getElementById('ref-title').value.trim();
+  const co=document.getElementById('ref-co').value.trim();
+  const skills=document.getElementById('ref-skills').value.split(',').map(s=>s.trim()).filter(Boolean);
+  const sen=document.getElementById('ref-sen').value;
+  if(!title||!skills.length)return alert('Fill in Job Title and at least one skill.');
+  document.getElementById('ref-loading').style.display='flex';
+  document.getElementById('ref-results').style.display='none';
+  try{
+    const r=await fetch(`${DAPI}/referrals/find-candidates`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({referrer_person_id:document.getElementById('uid').value||'demo',job_title:title,company:co,required_skills:skills,seniority:sen})});
+    const d=await r.json();
+    document.getElementById('ref-loading').style.display='none';
+    document.getElementById('ref-results').style.display='flex';
+    renderCandidates(d);
+  }catch(e){document.getElementById('ref-loading').style.display='none';document.getElementById('ref-results').innerHTML=`<div class="errc">${esc(e.message)}</div>`;document.getElementById('ref-results').style.display='flex';}
+}
+function renderCandidates(d){
+  const el=document.getElementById('ref-results');
+  const cands=d.matched_candidates||[];
+  el.innerHTML=`<div style="font-size:12px;color:#888;margin-bottom:8px">${cands.length} candidates matched for <strong>${esc(d.job_title)}</strong></div>`+
+    (cands.length?cands.map(c=>`<div class="cand-card"><div class="cand-score">${c.skill_matches}</div><div class="cand-info"><div class="cand-name">${esc(c.display_name||c.person_id)}</div><div class="cand-role">${esc(c.latest_role||'')} ${c.latest_company?'at '+esc(c.latest_company):''}</div></div><span class="tag">${c.skill_matches} skill match${c.skill_matches!==1?'es':''}</span></div>`).join(''):'<div style="font-size:13px;color:#333">No matching candidates found in the Career DNA graph yet.</div>');
+}
+
+/* ─── RECRUITER JD ────────────────────────────────────────────────── */
+function swRec(id,btn){
+  document.querySelectorAll('.rec-sec').forEach(s=>s.classList.remove('active'));
+  document.querySelectorAll('.rec-sb .sb-btn').forEach(b=>b.classList.remove('active'));
+  const panel=document.getElementById('rec-'+id);
+  if(panel)panel.classList.add('active');
+  if(btn&&btn.classList&&btn.classList.contains('sb-btn'))btn.classList.add('active');
+}
+async function createJD(){
+  const body={recruiter_id:document.getElementById('uid').value||'rec-001',company_name:document.getElementById('jd-co').value.trim(),job_title:document.getElementById('jd-ti').value.trim(),department:document.getElementById('jd-dep').value.trim()||null,location:document.getElementById('jd-loc').value.trim()||'Remote',employment_type:document.getElementById('jd-et').value,experience_min:+document.getElementById('jd-emn').value||null,experience_max:+document.getElementById('jd-emx').value||null,salary_min:+document.getElementById('jd-smn').value||null,salary_max:+document.getElementById('jd-smx').value||null,currency:'INR',job_description:document.getElementById('jd-body').value.trim(),requirements:document.getElementById('jd-req').value.trim()||null,nice_to_have:document.getElementById('jd-nic').value.trim()||null,benefits:document.getElementById('jd-ben').value.trim()||null,hiring_manager_name:document.getElementById('jd-hmn').value.trim()||null,hiring_manager_title:document.getElementById('jd-hmt').value.trim()||null,ta_lead_name:document.getElementById('jd-tan').value.trim()||null,ta_lead_email:document.getElementById('jd-tae').value.trim()||null};
+  if(!body.company_name||!body.job_title||!body.job_description){document.getElementById('jd-msg').style.color='#f87171';document.getElementById('jd-msg').textContent='Company, title, and description required.';return;}
+  try{const r=await fetch(`${BAPI()}/recruiter/jd/create`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();
+    if(r.ok){document.getElementById('jd-msg').style.color='#4ade80';document.getElementById('jd-msg').textContent=`✅ JD created: ${d.jd_id}`;}
+    else{document.getElementById('jd-msg').style.color='#f87171';document.getElementById('jd-msg').textContent=JSON.stringify(d.detail||d);}
+  }catch(e){document.getElementById('jd-msg').style.color='#f87171';document.getElementById('jd-msg').textContent=e.message;}
+}
+function clearJD(){['jd-co','jd-ti','jd-dep','jd-loc','jd-emn','jd-emx','jd-smn','jd-smx','jd-body','jd-req','jd-nic','jd-ben','jd-hmn','jd-hmt','jd-tan','jd-tae'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});document.getElementById('jd-msg').textContent='';}
+async function loadJDs(){
+  try{const r=await fetch(`${BAPI()}/recruiter/jds`);const d=await r.json();
+    const el=document.getElementById('jd-list');
+    const jds=d.jds||[];
+    el.innerHTML=jds.length?jds.map(j=>{const ht=j.hiring_team||{};const hts=[ht.hiring_manager_name,ht.ta_lead_name].filter(Boolean).join(' · ');return`<div class="jd-item"><div class="jd-info"><div class="jd-title">${esc(j.job_title)}</div><div class="jd-co">${esc(j.company_name)} · ${esc(j.location||'Remote')}</div>${hts?`<div class="jd-ht">👥 ${esc(hts)}</div>`:''}</div><span class="jd-st ${j.status==='published'?'st-pub':'st-draft'}">${j.status}</span>${j.status==='draft'?`<button class="btn btn-p btn-sm" onclick="pubJD('${j.jd_id}',this)">Publish</button>`:''}</div>`}).join(''):'<div style="font-size:13px;color:#333">No JDs yet.</div>';
+  }catch{}
+}
+async function pubJD(id,btn){try{await fetch(`${BAPI()}/recruiter/jd/${id}/publish`,{method:'PUT'});btn.closest('.jd-item').querySelector('.jd-st').className='jd-st st-pub';btn.closest('.jd-item').querySelector('.jd-st').textContent='published';btn.remove();}catch{}}
+
+async function syncJDSelects(){
+  try{const r=await fetch(`${BAPI()}/recruiter/jds`);const d=await r.json();
+    const jds=d.jds||[];
+    _jdStore={};jds.forEach(j=>{_jdStore[j.jd_id]=j;});
+    const opts=jds.length?jds.map(j=>`<option value="${j.jd_id}">${esc(j.job_title||j.jd_id)} — ${esc(j.company_name||'')}</option>`).join(''):'<option value="">No JDs yet</option>';
+    ['brain-jd-sel','sl-jd-sel','iq-jd-sel','of-jd-sel'].forEach(id=>{const el=document.getElementById(id);if(el)el.innerHTML=opts;});
+  }catch{}
+}
+
+/* ─── COMPANY DNA ─────────────────────────────────────────────────── */
+let _bandRows = 0;
+function addBandRow(){
+  _bandRows++;
+  const div=document.createElement('div');div.className='form-grid';div.id='band-row-'+_bandRows;
+  div.innerHTML=`<div class="fg"><label>Level</label><input placeholder="e.g. Senior" class="band-level"/></div><div class="fg"><label>Min Salary</label><input type="number" placeholder="e.g. 20" class="band-min"/></div><div class="fg"><label>Max Salary</label><input type="number" placeholder="e.g. 35" class="band-max"/></div><div class="fg"><label>Currency</label><select class="band-cur"><option>INR</option><option>USD</option><option>EUR</option></select></div>`;
+  document.getElementById('co-bands-list').appendChild(div);
+}
+
+async function createCompany(){
+  const name=document.getElementById('co-name').value.trim();
+  if(!name){document.getElementById('co-msg').style.color='#f87171';document.getElementById('co-msg').textContent='Company name required.';return;}
+  const vals=document.getElementById('co-vals').value.trim().split(',').map(v=>v.trim()).filter(Boolean);
+  const body={
+    name, industry:document.getElementById('co-ind').value.trim()||null,
+    hq_location:document.getElementById('co-hq').value.trim()||null,
+    size:document.getElementById('co-sz').value||null,
+    website:document.getElementById('co-web').value.trim()||null,
+    founded_year:+document.getElementById('co-fy').value||null,
+    culture:{values:vals,work_style:document.getElementById('co-ws').value||null,remote_policy:document.getElementById('co-rp').value||null,interview_style:document.getElementById('co-is').value||null},
+    comp_bands:[...document.querySelectorAll('[id^=band-row-]')].map(row=>({role_level:row.querySelector('.band-level').value,min_salary:+row.querySelector('.band-min').value||0,max_salary:+row.querySelector('.band-max').value||0,currency:row.querySelector('.band-cur').value})).filter(b=>b.role_level),
+  };
+  try{
+    const r=await fetch(`${DAPI}/company`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json();
+    if(r.ok){document.getElementById('co-msg').style.color='#4ade80';document.getElementById('co-msg').textContent=`✅ Company saved: ${d.id}`;}
+    else{document.getElementById('co-msg').style.color='#f87171';document.getElementById('co-msg').textContent=JSON.stringify(d.detail||d);}
+  }catch(e){document.getElementById('co-msg').style.color='#f87171';document.getElementById('co-msg').textContent=e.message;}
+}
+
+async function loadCompanyList(){
+  document.getElementById('co-list').innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Loading…</div></div>';
+  try{
+    const r=await fetch(`${DAPI}/companies`);const d=await r.json();
+    const cos=d.companies||[];
+    document.getElementById('co-list').innerHTML=cos.length?cos.map(c=>`
+      <div class="jd-item">
+        <div class="jd-info">
+          <div class="jd-title">${esc(c.name||'')}</div>
+          <div class="jd-co">${esc(c.industry||'—')} · ${esc(c.hq_location||'—')} · ${esc(c.size||'')}</div>
+          <div class="jd-ht">${c.open_jds||0} open JDs</div>
+        </div>
+        <span class="tag tag-p" style="font-size:10px">${esc(c.id||'')}</span>
+      </div>`).join(''):'<div style="font-size:13px;color:#333">No companies yet. Add one to get started.</div>';
+  }catch(e){document.getElementById('co-list').innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+
+/* ─── RECRUITER BRAIN: JD Analyser ──────────────────────────────── */
+function populateJDSelects(){
+  const jds=Object.entries(_jdStore||{});
+  ['brain-jd-sel','sl-jd-sel','iq-jd-sel','of-jd-sel'].forEach(id=>{
+    const el=document.getElementById(id);if(!el)return;
+    el.innerHTML=jds.length?jds.map(([id,j])=>`<option value="${id}">${esc(j.job_title||id)} — ${esc(j.company_name||'')}</option>`).join(''):'<option value="">No JDs yet — create one first</option>';
+  });
+}
+let _jdStore = {};
+
+// Intercept createJD to cache JDs locally too
+const _origCreateJD = window.createJD;
+
+async function runJDAnalysis(){
+  const jdId=document.getElementById('brain-jd-sel').value;if(!jdId)return;
+  const el=document.getElementById('brain-jd-result');
+  el.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Brain is analysing the JD…</div></div>';
+  try{
+    const r=await fetch(`${BAPI()}/recruiter/jd/${jdId}/analyse`,{method:'POST'});
+    const d=await r.json();
+    const a=d.analysis||{};
+    el.innerHTML=`
+      <div class="ci-card" style="margin-bottom:10px">
+        <div class="ci-card-title">Required Skills</div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px">${(a.required_skills||[]).map(s=>`<span class="tag tag-p">${esc(s)}</span>`).join('')}</div>
+        ${a.nice_to_have_skills?.length?`<div style="margin-top:8px;font-size:10px;color:#444">Nice to have:</div><div style="display:flex;flex-wrap:wrap;gap:5px">${a.nice_to_have_skills.map(s=>`<span class="tag">${esc(s)}</span>`).join('')}</div>`:''}
+      </div>
+      <div class="ci-card" style="margin-bottom:10px">
+        <div class="ci-card-title">Ideal Candidate Profile</div>
+        <div style="font-size:12px;color:#bbb;line-height:1.6">${esc(a.ideal_candidate_profile||'—')}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          ${a.seniority_band?`<span class="tag tag-b">Seniority: ${esc(a.seniority_band)}</span>`:''}
+          ${a.time_to_fill_estimate?`<span class="tag tag-g">Est. fill: ${esc(a.time_to_fill_estimate)}</span>`:''}
+          ${a.compensation_expectation?`<span class="tag">${esc(a.compensation_expectation)}</span>`:''}
+        </div>
+      </div>
+      <div class="form-grid" style="gap:10px">
+        <div class="ci-card">
+          <div class="ci-card-title">Culture Signals</div>
+          ${(a.culture_signals||[]).map(s=>`<div class="culture-item"><div class="culture-dot"></div>${esc(s)}</div>`).join('')||'—'}
+        </div>
+        <div class="ci-card">
+          <div class="ci-card-title">Interview Focus Areas</div>
+          ${(a.interview_focus_areas||[]).map(s=>`<div class="mkt-item">${esc(s)}</div>`).join('')||'—'}
+        </div>
+        ${a.red_flags_in_jd?.length?`<div class="ci-card"><div class="ci-card-title" style="color:#f87171">⚠ Red Flags in JD</div>${a.red_flags_in_jd.map(s=>`<div class="reason-item risk">✗ ${esc(s)}</div>`).join('')}</div>`:''}
+      </div>`;
+  }catch(e){el.innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+
+/* ─── RECRUITER BRAIN: Shortlist ─────────────────────────────────── */
+async function addToShortlist(){
+  const jdId=document.getElementById('sl-jd-sel').value;
+  const pid=document.getElementById('sl-pid').value.trim();
+  if(!jdId||!pid)return;
+  try{
+    await fetch(`${DAPI}/jd/${jdId}/shortlist`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:pid,stage:'sourced'})});
+    document.getElementById('sl-pid').value='';
+    loadShortlist();
+  }catch(e){alert(e.message);}
+}
+
+async function loadShortlist(){
+  const jdId=document.getElementById('sl-jd-sel').value;if(!jdId)return;
+  document.getElementById('sl-list').innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Loading shortlist…</div></div>';
+  try{
+    const r=await fetch(`${DAPI}/jd/${jdId}/shortlist`);const d=await r.json();
+    const candidates=d.candidates||[];
+    const STAGES=['sourced','screening','interview','offer','hired','rejected'];
+    document.getElementById('sl-list').innerHTML=candidates.length?candidates.map(c=>`
+      <div class="app-card" style="margin-bottom:7px">
+        <div class="app-status-dot ${c.tier==='Strong Hire'?'dot-hired':c.tier==='Hire'?'dot-interview':c.tier==='Maybe'?'dot-applied':'dot-rejected'}"></div>
+        <div class="app-info">
+          <div class="app-title">${esc(c.display_name||c.person_id)}</div>
+          <div class="app-co">Score: ${c.match_score||0} · ${esc(c.tier||'—')}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${(c.top_skills||[]).map(s=>`<span class="tag">${esc(s)}</span>`).join('')}</div>
+        </div>
+        <div class="app-meta">
+          <select onchange="updateStage('${jdId}','${c.person_id}',this.value)" style="font-size:11px;padding:3px 6px">
+            ${STAGES.map(s=>`<option ${c.stage===s?'selected':''}>${s}</option>`).join('')}
+          </select>
+          <button class="btn btn-sm" onclick="evalCandidate('${jdId}','${c.person_id}')">🧠 Evaluate</button>
+          <div id="eval-${c.person_id}" style="margin-top:5px;font-size:11px;color:#888"></div>
+        </div>
+      </div>`).join(''):'<div style="font-size:13px;color:#333">No candidates shortlisted yet.</div>';
+  }catch(e){document.getElementById('sl-list').innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+
+async function updateStage(jdId,personId,stage){
+  try{await fetch(`${DAPI}/jd/${jdId}/shortlist/stage`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:personId,stage})});}catch{}
+}
+
+async function evalCandidate(jdId,personId){
+  const el=document.getElementById('eval-'+personId);
+  el.textContent='Evaluating…';
+  try{
+    const r=await fetch(`${BAPI()}/recruiter/jd/${jdId}/candidate/${personId}/evaluate`,{method:'POST'});
+    const d=await r.json();const ev=d.evaluation||{};
+    el.innerHTML=`<span class="tag ${ev.tier==='Strong Hire'?'tag-g':ev.tier==='Hire'?'tag-b':ev.tier==='Maybe'?'tag-o':''}">Score: ${ev.overall_score||0} · ${esc(ev.tier||'—')}</span>`;
+  }catch(e){el.textContent=e.message;}
+}
+
+async function runShortlistRationale(){
+  const jdId=document.getElementById('sl-jd-sel').value;if(!jdId)return;
+  document.getElementById('sl-rationale').style.display='block';
+  document.getElementById('sl-rationale-body').innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Generating rationale memo…</div></div>';
+  try{
+    const r=await fetch(`${BAPI()}/recruiter/jd/${jdId}/shortlist-rationale`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();const m=d.rationale||{};
+    document.getElementById('sl-rationale-body').innerHTML=`
+      <div style="font-size:12px;color:#bbb;line-height:1.6;margin-bottom:10px">${esc(m.memo_summary||'')}</div>
+      ${m.top_pick?`<div class="focus-area"><div class="focus-area-title">🥇 Top Pick: ${esc(m.top_pick.display_name||'')}</div><div style="font-size:11px;color:#888">${esc(m.top_pick.reason||'')}</div></div>`:''}
+      ${(m.candidate_comparison||[]).map(c=>`<div class="app-card" style="margin-bottom:5px"><div class="app-info"><div class="app-title">${esc(c.display_name||'')} <span class="tag">${c.score||0}</span> <span class="tag tag-b">${esc(c.tier||'')}</span></div><div style="font-size:11px;color:#4ade80">✓ ${esc(c.key_strength||'')}</div><div style="font-size:11px;color:#f87171">✗ ${esc(c.key_risk||'')}</div></div></div>`).join('')}
+      ${m.hiring_timeline_suggestion?`<div style="font-size:11px;color:#888;margin-top:8px">⏱ ${esc(m.hiring_timeline_suggestion)}</div>`:''}`;
+  }catch(e){document.getElementById('sl-rationale-body').innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+
+/* ─── RECRUITER BRAIN: Interview Questions ───────────────────────── */
+async function runInterviewQs(){
+  const jdId=document.getElementById('iq-jd-sel').value;if(!jdId)return;
+  const el=document.getElementById('iq-result');
+  el.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Generating interview questions…</div></div>';
+  try{
+    const r=await fetch(`${BAPI()}/recruiter/jd/${jdId}/interview-questions`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person_id:document.getElementById('iq-pid').value.trim()||null,interview_type:document.getElementById('iq-type').value})});
+    const d=await r.json();const q=d.questions||{};
+    const section=(title,items,field='question')=>{
+      if(!items?.length)return'';
+      return`<div class="ci-card" style="margin-bottom:10px"><div class="ci-card-title">${title}</div>${items.map(i=>`<div class="focus-area" style="margin-bottom:6px"><div class="focus-area-title">${esc(typeof i==='string'?i:i[field]||i.question||'')}</div>${i.purpose?`<div style="font-size:10px;color:#555">Purpose: ${esc(i.purpose)}</div>`:''}${i.good_answer_signal?`<div style="font-size:10px;color:#4ade80">✓ ${esc(i.good_answer_signal)}</div>`:''}${i.what_to_watch_for?`<div style="font-size:10px;color:#f87171">Watch: ${esc(i.what_to_watch_for)}</div>`:''}</div>`).join('')}</div>`;
+    };
+    el.innerHTML=section('🤝 Opening',q.opening_questions)+section('⚙️ Technical',q.technical_questions)+section('🎭 Behavioural',q.behavioral_questions)+section('🌱 Culture',q.culture_questions)+section('🚩 Red Flag Probes',q.red_flag_probes)+
+      (q.candidate_questions_to_expect?.length?`<div class="ci-card"><div class="ci-card-title" style="color:#888">Questions Candidate Will Ask You</div>${q.candidate_questions_to_expect.map(q=>`<div class="mkt-item">${esc(q)}</div>`).join('')}</div>`:'');
+  }catch(e){el.innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+
+/* ─── RECRUITER BRAIN: Offer Strategy ───────────────────────────── */
+async function runOfferStrategy(){
+  const jdId=document.getElementById('of-jd-sel').value;if(!jdId)return;
+  const el=document.getElementById('of-result');
+  el.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Crafting offer strategy…</div></div>';
+  try{
+    const r=await fetch(`${BAPI()}/recruiter/jd/${jdId}/offer-strategy`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({candidate_motivators:document.getElementById('of-mots').value,current_ctc:document.getElementById('of-ctc').value,market_data:document.getElementById('of-mkt').value})});
+    const d=await r.json();const o=d.offer_strategy||{};
+    el.innerHTML=`
+      <div class="bench-card">
+        <div class="ci-card-title">💰 Recommended Offer</div>
+        <div class="bench-grid">
+          <div class="bench-item"><div class="bench-val">${esc(o.recommended_base||'—')}</div><div class="bench-lbl">Base</div></div>
+          <div class="bench-item"><div class="bench-val">${esc(o.recommended_total_ctc||'—')}</div><div class="bench-lbl">Total CTC</div></div>
+          <div class="bench-item"><div class="bench-val">${esc(o.equity_suggestion||'—')}</div><div class="bench-lbl">Equity</div></div>
+        </div>
+        ${o.non_monetary_levers?.length?`<div class="sh">Non-Monetary Levers</div><div style="display:flex;flex-wrap:wrap;gap:5px">${o.non_monetary_levers.map(l=>`<span class="tag tag-g">${esc(l)}</span>`).join('')}</div>`:''}
+        ${o.offer_framing?`<div style="font-size:12px;color:#bbb;margin-top:10px;line-height:1.6;font-style:italic">"${esc(o.offer_framing)}"</div>`:''}
+        ${o.negotiation_risks?.length?`<div class="sh" style="margin-top:10px">Negotiation Risks</div>${o.negotiation_risks.map(r=>`<div class="reason-item risk">✗ ${esc(r)}</div>`).join('')}`:''}
+        ${o.walk_away_indicators?.length?`<div class="sh" style="margin-top:8px">Walk-Away Signals</div>${o.walk_away_indicators.map(w=>`<div style="font-size:11px;color:#888;padding:2px 0">⚠ ${esc(w)}</div>`).join('')}`:''}
+      </div>`;
+  }catch(e){el.innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+
+/* ─── RECRUITER BRAIN: Pipeline ──────────────────────────────────── */
+async function runPipelineInsight(){
+  const coId=document.getElementById('pipe-co').value.trim();if(!coId)return;
+  const el=document.getElementById('pipe-result');
+  el.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Analysing pipeline…</div></div>';
+  try{
+    const r=await fetch(`${BAPI()}/recruiter/company/${coId}/pipeline-insight`);
+    const d=await r.json();const ins=d.insight||{};const an=d.analytics||{};
+    el.innerHTML=`
+      <div class="ci-card" style="margin-bottom:10px">
+        <div class="ci-card-title">Pipeline Health</div>
+        <div style="font-size:13px;color:#ddd;margin-bottom:8px">${esc(ins.headline||'')}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <span class="tag ${ins.time_to_fill_status==='on track'?'tag-g':ins.time_to_fill_status==='at risk'?'tag-o':''}">⏱ ${esc(ins.time_to_fill_status||'—')}</span>
+          ${ins.predicted_hire_date?`<span class="tag">Hire date: ${esc(ins.predicted_hire_date)}</span>`:''}
+        </div>
+      </div>
+      <div class="form-grid" style="gap:10px">
+        ${ins.bottlenecks?.length?`<div class="ci-card"><div class="ci-card-title" style="color:#f87171">🚧 Bottlenecks</div>${ins.bottlenecks.map(b=>`<div class="mkt-item">${esc(b)}</div>`).join('')}</div>`:''}
+        ${ins.recommendations?.length?`<div class="ci-card"><div class="ci-card-title">✅ Recommendations</div>${ins.recommendations.map(r=>`<div class="mkt-item">${esc(r)}</div>`).join('')}</div>`:''}
+      </div>
+      ${an.funnel?.length?`<div class="ci-card" style="margin-top:10px"><div class="ci-card-title">Funnel</div>${an.funnel.map(f=>`<div class="salary-row"><span class="salary-lbl" style="width:90px">${esc(f.stage||'')}</span><div class="salary-bar-wrap"><div class="salary-bar" style="width:${Math.min(100,((f.cnt||0)/Math.max(...(an.funnel.map(x=>x.cnt||1))))*100)}%"></div></div><span class="salary-val">${f.cnt}</span></div>`).join('')}</div>`:''}`;
+  }catch(e){el.innerHTML=`<div class="errc">${esc(e.message)}</div>`;}
+}
+
+/* ─── SEARCH CONFIGS ──────────────────────────────────────────────── */
+async function loadCfgs(){
+  try{const r=await fetch(`${DAPI}/jobs/search-configs`);const d=await r.json();
+    document.getElementById('cfg-list').innerHTML=(d.configs||[]).map(c=>`<div class="cfg-item"><span class="cfg-src src-${c.source.slice(0,2)}">${c.source}</span><span class="cfg-q">${esc(c.query)}</span><span style="font-size:10px;color:#333">${c.enabled?'active':'off'}</span></div>`).join('')||'<div style="font-size:12px;color:#333">No configs</div>';
+  }catch{document.getElementById('cfg-list').innerHTML='<div style="font-size:12px;color:#555">Career DNA service offline</div>';}
+}
+async function addCfg(){
+  const q=document.getElementById('cfg-q').value.trim();const s=document.getElementById('cfg-s').value;
+  if(!q)return;
+  try{await fetch(`${DAPI}/jobs/search-configs`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,source:s})});
+    document.getElementById('cfg-q').value='';loadCfgs();}catch{}
+}
+
+/* ─── UI HELPERS ──────────────────────────────────────────────────── */
+function clrEmpty(id){const e=document.getElementById(id).querySelector('.empty');if(e)e.remove();}
+function addLoad(id){const a=document.getElementById(id);const el=document.createElement('div');el.className='lcard';el.innerHTML='<div class="spinner"></div><div class="ltxt">Brain is thinking…</div>';a.appendChild(el);el.scrollIntoView({behavior:'smooth'});return el;}
+function addErr(id,msg){const a=document.getElementById(id);const el=document.createElement('div');el.className='errc';el.textContent=msg;a.appendChild(el);el.scrollIntoView({behavior:'smooth'});}
+function addRCard(data,type,ms){
+  const a=document.getElementById('resp');const el=document.createElement('div');el.className='rcard';
+  const expl=data.explanation||{};const audit=data.audit||{};const conf=data.confidence||0;const agents=data.agents_invoked||[];
+  const summary=expl.summary||JSON.stringify(data.result||{}).slice(0,400);
+  const cid='c'+Date.now();
+  el.innerHTML=`<div class="rcard-h"><span class="rcard-t">${type.replace(/_/g,' ')}</span><div class="rcard-m"><span>${(ms/1000).toFixed(1)}s</span><span>$${(data.cost_usd||0).toFixed(4)}</span><span>${audit.verdict||'—'}</span></div></div>
+    <div class="rcard-b"><div class="ans">${esc(summary)}</div>
+    <div class="mgrid"><div class="mi"><div class="k">Confidence</div><div class="v">${(conf*100).toFixed(0)}%</div></div><div class="mi"><div class="k">Tokens</div><div class="v">${((data.tokens_used?.input||0)+(data.tokens_used?.output||0)).toLocaleString()}</div></div><div class="mi"><div class="k">Mode</div><div class="v">${expl.mode||'—'}</div></div><div class="mi"><div class="k">Agents</div><div class="v">${agents.length}</div></div></div>
+    <button class="rtog" onclick="trgl('${cid}')">▶ Raw JSON</button><pre class="rjson" id="${cid}">${esc(JSON.stringify(data,null,2))}</pre></div>`;
+  a.appendChild(el);el.scrollIntoView({behavior:'smooth'});
+}
+function trgl(id){const p=document.getElementById(id);p.classList.toggle('vis');p.previousElementSibling.textContent=p.classList.contains('vis')?'▼ Raw JSON':'▶ Raw JSON';}
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+/* ─── ROLE SWITCHER ───────────────────────────────────────────────── */
+function switchRole(role, btn){
+  document.querySelectorAll('.role-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  ['hm','approver','recruiter'].forEach(r=>{
+    const sb=document.getElementById('sb-'+r);
+    if(sb)sb.style.display=r===role?'block':'none';
+  });
+  const firstBtn=document.querySelector('#sb-'+role+' .sb-btn');
+  if(firstBtn)firstBtn.click();
+}
+
+/* ─── HIERARCHY ───────────────────────────────────────────────────── */
+async function saveHierarchy(){
+  const orgId=document.getElementById('rec-org-id').value.trim()||'org-default';
+  const hmId=document.getElementById('hier-hmid').value.trim();
+  const apId=document.getElementById('hier-apid').value.trim();
+  if(!hmId||!apId){document.getElementById('hier-msg').style.color='#f87171';document.getElementById('hier-msg').textContent='HM ID and Approver ID are required.';return;}
+  const body={org_id:orgId,hiring_manager_id:hmId,hiring_manager_name:document.getElementById('hier-hmn').value.trim()||'Hiring Manager',approver_id:apId,approver_name:document.getElementById('hier-apn').value.trim()||'Approver',approver_title:document.getElementById('hier-apt').value};
+  try{const r=await fetch(`${BAPI()}/recruiter/settings/hierarchy`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json();
+    document.getElementById('hier-msg').style.color=r.ok?'#4ade80':'#f87171';
+    document.getElementById('hier-msg').textContent=r.ok?(d.auto_approve?'✅ Saved — Auto-approve enabled (HM = Approver)':'✅ Saved — Approval flow active'):'Error: '+JSON.stringify(d.detail||d);
+  }catch(e){document.getElementById('hier-msg').style.color='#f87171';document.getElementById('hier-msg').textContent=e.message;}
+}
+
+/* ─── HM: AI DISCOVERY ────────────────────────────────────────────── */
+let _discSession=null,_discTurn=0;
+async function startDiscovery(){
+  const co=document.getElementById('disc-co').value.trim();
+  if(!co){alert('Please enter your company name.');return;}
+  const body={company_name:co,role_hint:document.getElementById('disc-role').value.trim()||null,hiring_manager_name:document.getElementById('disc-hm').value.trim()||'Hiring Manager'};
+  const btn=document.querySelector('#disc-setup button');btn.disabled=true;btn.textContent='Starting…';
+  try{const r=await fetch(`${BAPI()}/recruiter/jd/discovery/start`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json();if(!r.ok)throw new Error(JSON.stringify(d.detail||d));
+    _discSession=d.session_id;_discTurn=0;
+    document.getElementById('disc-session-id').textContent=_discSession;
+    document.getElementById('disc-setup').style.display='none';
+    document.getElementById('disc-chat').style.display='flex';
+    _appendDiscMsg('brain',d.message);
+  }catch(e){btn.disabled=false;btn.textContent='Start Discovery Session →';alert('Error: '+e.message);}
+}
+async function sendDiscovery(){
+  const inp=document.getElementById('disc-inp');const msg=inp.value.trim();
+  if(!msg||!_discSession)return;
+  inp.value='';document.getElementById('disc-send').disabled=true;
+  _appendDiscMsg('hm',msg);_discTurn++;document.getElementById('disc-turn').textContent=_discTurn;
+  const tid='dtyp-'+Date.now();
+  _appendDiscMsg('brain','<span style="color:#555;letter-spacing:2px">• • •</span>',tid);
+  try{const r=await fetch(`${BAPI()}/recruiter/jd/discovery/${_discSession}/message`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})});
+    const d=await r.json();
+    document.getElementById(tid)?.remove();
+    _appendDiscMsg('brain',esc(d.message||'…'));
+    if(d.jd_ready){
+      document.getElementById('disc-jd-ready').style.display='block';
+      inp.disabled=true;inp.placeholder='JD generated — click Review to continue.';
+      sessionStorage.setItem('disc_jd_'+_discSession,JSON.stringify(d.jd_draft||{}));
+    } else {document.getElementById('disc-send').disabled=false;}
+  }catch(e){document.getElementById(tid)?.remove();_appendDiscMsg('brain','⚠ '+esc(e.message));document.getElementById('disc-send').disabled=false;}
+}
+function _appendDiscMsg(role,html,id){
+  const el=document.getElementById('disc-messages');
+  const div=document.createElement('div');if(id)div.id=id;
+  div.style.cssText='padding:8px 12px;border-radius:8px;font-size:12px;max-width:85%;'+(role==='hm'?'align-self:flex-end;background:#1a1728;color:#ddd;':'align-self:flex-start;background:#0d1117;border:1px solid #1a1a2a;color:#aaa;');
+  div.innerHTML=html;el.appendChild(div);el.scrollTop=el.scrollHeight;
+}
+function openDiscoveryJD(){
+  const stored=sessionStorage.getItem('disc_jd_'+_discSession);
+  if(!stored){alert('JD not found.');return;}
+  const jd=JSON.parse(stored);
+  const f=(id,v)=>{const e=document.getElementById(id);if(e&&v!=null)e.value=v;};
+  f('jd-co',jd.company_name);f('jd-ti',jd.job_title);f('jd-dep',jd.department);
+  f('jd-loc',jd.location);f('jd-body',jd.job_description||jd.full_description);
+  f('jd-req',jd.requirements);f('jd-nic',jd.nice_to_have);f('jd-ben',jd.benefits);
+  f('jd-smn',jd.salary_min);f('jd-smx',jd.salary_max);
+  document.getElementById('hm-sb-write')?.click();
+  document.getElementById('jd-msg').style.color='#a78bfa';
+  document.getElementById('jd-msg').textContent='✨ Pre-filled from Discovery — review and submit for approval.';
+}
+
+/* ─── HM: AI POLISH ───────────────────────────────────────────────── */
+async function aiPolishJD(){
+  const notes=document.getElementById('jd-body').value.trim();
+  if(!notes){alert('Add rough notes in the Job Description field first.');return;}
+  document.getElementById('jd-msg').style.color='#a78bfa';document.getElementById('jd-msg').textContent='✨ AI polishing…';
+  try{const r=await fetch(`${BAPI()}/recruiter/jd/ai-rewrite`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_title:document.getElementById('jd-ti').value.trim()||'[Role]',company_name:document.getElementById('jd-co').value.trim()||'[Co]',rough_notes:notes,requirements:document.getElementById('jd-req').value.trim()||null})});
+    const d=await r.json();if(!r.ok)throw new Error(JSON.stringify(d.detail||d));
+    if(d.rewritten_jd?.job_description)document.getElementById('jd-body').value=d.rewritten_jd.job_description;
+    if(d.rewritten_jd?.requirements&&!document.getElementById('jd-req').value)document.getElementById('jd-req').value=d.rewritten_jd.requirements;
+    document.getElementById('jd-msg').style.color='#4ade80';document.getElementById('jd-msg').textContent='✅ AI Polish done!';
+  }catch(e){document.getElementById('jd-msg').style.color='#f87171';document.getElementById('jd-msg').textContent='Error: '+e.message;}
+}
+
+/* ─── HM: BUILD JD BODY ───────────────────────────────────────────── */
+function _buildJDBody(){
+  const co=document.getElementById('jd-co').value.trim(),ti=document.getElementById('jd-ti').value.trim(),body=document.getElementById('jd-body').value.trim();
+  if(!co||!ti||!body){document.getElementById('jd-msg').style.color='#f87171';document.getElementById('jd-msg').textContent='Company, title, and description required.';return null;}
+  return{company_name:co,job_title:ti,department:document.getElementById('jd-dep').value.trim()||null,location:document.getElementById('jd-loc').value.trim()||'Remote',employment_type:document.getElementById('jd-et').value,experience_min:+document.getElementById('jd-emn').value||null,experience_max:+document.getElementById('jd-emx').value||null,salary_min:+document.getElementById('jd-smn').value||null,salary_max:+document.getElementById('jd-smx').value||null,currency:'INR',job_description:body,requirements:document.getElementById('jd-req').value.trim()||null,nice_to_have:document.getElementById('jd-nic').value.trim()||null,benefits:document.getElementById('jd-ben').value.trim()||null,hiring_manager_name:document.getElementById('jd-hmn').value.trim()||null,hiring_manager_title:document.getElementById('jd-hmt').value.trim()||null,ta_lead_name:document.getElementById('jd-tan').value.trim()||null,ta_lead_email:document.getElementById('jd-tae').value.trim()||null};
+}
+async function createAndSubmitJD(){
+  const apid=document.getElementById('jd-apid').value.trim();
+  if(!apid){document.getElementById('jd-msg').style.color='#f87171';document.getElementById('jd-msg').textContent='Approver ID required to submit.';return;}
+  const body=_buildJDBody();if(!body)return;
+  body.approver_name=document.getElementById('jd-apn').value.trim();body.approver_title=document.getElementById('jd-apt').value;body.approver_id=apid;
+  body.created_by='hiring_manager';body.created_by_id=document.getElementById('uid').value||'hm-001';
+  try{const r=await fetch(`${BAPI()}/recruiter/jd/create`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json();if(!r.ok)throw new Error(JSON.stringify(d.detail||d));
+    const jid=d.jd_id;const orgId=document.getElementById('rec-org-id').value.trim()||'org-default';
+    await fetch(`${BAPI()}/recruiter/jd/${jid}/submit-approval`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({submitted_by:body.created_by_id,org_id:orgId})});
+    document.getElementById('jd-msg').style.color='#4ade80';document.getElementById('jd-msg').textContent='✅ Submitted for approval — JD: '+jid;
+  }catch(e){document.getElementById('jd-msg').style.color='#f87171';document.getElementById('jd-msg').textContent='Error: '+e.message;}
+}
+
+/* ─── HM: MY JDs ──────────────────────────────────────────────────── */
+async function loadHMJDs(){
+  const uid=document.getElementById('uid').value||'hm-001';
+  const el=document.getElementById('hm-jd-list');
+  el.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Loading…</div></div>';
+  try{const r=await fetch(`${BAPI()}/recruiter/jds?created_by_id=${encodeURIComponent(uid)}`);const d=await r.json();const jds=d.jds||[];
+    if(!jds.length){el.innerHTML='<div class="lcard"><div class="ltxt">No JDs yet.</div></div>';return;}
+    el.innerHTML=jds.map(j=>{
+      const isRej=j.status==='rejected';
+      const cls=j.status==='published'?'st-pub':j.status==='approved'?'st-approved':j.status==='pending_approval'?'st-pending':isRej?'st-rejected':'st-draft';
+      const fb=isRej&&j.approval?.feedback?`<div style="background:#1f0a0a;border:1px solid #3a1010;border-radius:5px;padding:8px 10px;margin:8px 0;font-size:11px;color:#f87171"><strong>Rejected by ${esc(j.approval.approver_name||'Approver')}:</strong><br>${esc(j.approval.feedback)}</div><button class="btn btn-p btn-sm" onclick="reviseJD('${j.jd_id}')">✏️ Revise & Resubmit</button>`:'';
+      const audit=(j.audit_trail||[]).map(a=>`<div style="display:flex;align-items:center;gap:6px;font-size:10px;color:#444;padding:2px 0"><span style="width:6px;height:6px;border-radius:50%;background:#333;flex-shrink:0"></span>${esc(a.action)} by ${esc(a.by||'?')} · ${a.at?new Date(a.at).toLocaleDateString():''}</div>`).join('');
+      return`<div class="appr-card"><div style="display:flex;align-items:flex-start;gap:8px"><div style="flex:1"><div style="font-weight:600;font-size:14px;color:#ddd">${esc(j.job_title)}</div><div style="font-size:11px;color:#555;margin:1px 0 6px">${esc(j.company_name)} · ${esc(j.location||'Remote')}</div></div><span class="jd-st ${cls}">${j.status}</span></div>${fb}${audit?`<div style="margin-top:8px;border-top:1px solid #1a1a1a;padding-top:6px">${audit}</div>`:''}</div>`;
+    }).join('');
+  }catch(e){el.innerHTML=`<div class="lcard"><div class="ltxt">Error: ${esc(e.message)}</div></div>`;}
+}
+async function reviseJD(jdId){
+  try{const r=await fetch(`${BAPI()}/recruiter/jds`);const d=await r.json();
+    const jd=(d.jds||[]).find(j=>j.jd_id===jdId);if(!jd){alert('JD not found.');return;}
+    const f=(id,v)=>{const e=document.getElementById(id);if(e&&v!=null)e.value=v;};
+    f('jd-co',jd.company_name);f('jd-ti',jd.job_title);f('jd-dep',jd.department);f('jd-loc',jd.location);
+    f('jd-body',jd.job_description);f('jd-req',jd.requirements);f('jd-nic',jd.nice_to_have);f('jd-ben',jd.benefits);
+    f('jd-hmn',jd.hiring_team?.hiring_manager_name);f('jd-hmt',jd.hiring_team?.hiring_manager_title);
+    f('jd-smn',jd.salary_range?.min);f('jd-smx',jd.salary_range?.max);
+    f('jd-apn',jd.approval?.approver_name);f('jd-apid',jd.approval?.approver_id);
+    document.getElementById('hm-sb-write')?.click();
+    document.getElementById('jd-msg').style.color='#f87171';document.getElementById('jd-msg').textContent='Revising rejected JD — update and resubmit for approval.';
+  }catch(e){alert('Error: '+e.message);}
+}
+
+/* ─── APPROVER: QUEUE ─────────────────────────────────────────────── */
+async function loadApprovalQueue(){
+  const el=document.getElementById('appr-queue-list');
+  el.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Loading…</div></div>';
+  try{const r=await fetch(`${BAPI()}/recruiter/jds?role=approver`);const d=await r.json();const jds=d.jds||[];
+    if(!jds.length){el.innerHTML='<div class="lcard"><div class="ltxt">No pending approvals.</div></div>';return;}
+    el.innerHTML=jds.map(j=>`<div class="appr-card" id="acard-${j.jd_id}">
+      <div style="display:flex;align-items:flex-start;gap:8px">
+        <div style="flex:1"><div style="font-weight:600;font-size:15px;color:#ddd">${esc(j.job_title)}</div>
+          <div style="font-size:11px;color:#555">${esc(j.company_name)} · ${esc(j.department||'—')} · ${esc(j.location||'Remote')}</div>
+          <div style="font-size:10px;color:#333;margin-top:2px">Submitted ${j.approval?.submitted_at?new Date(j.approval.submitted_at).toLocaleDateString():''}</div>
+        </div><span class="jd-st st-pending">pending</span>
+      </div>
+      <div style="background:#0d0d12;border-radius:5px;padding:8px 10px;margin:10px 0;font-size:12px;color:#666;max-height:120px;overflow-y:auto">${esc((j.job_description||'').substring(0,400))}${(j.job_description||'').length>400?'…':''}</div>
+      <div style="margin-bottom:8px"><label style="font-size:11px;color:#555;display:block;margin-bottom:3px">Notes (optional)</label><textarea id="anotes-${j.jd_id}" placeholder="Add notes…" style="min-height:45px;width:100%"></textarea></div>
+      <div style="display:flex;gap:8px;margin-bottom:8px">
+        <button class="btn btn-approve" onclick="approveJD('${j.jd_id}')">✅ Approve</button>
+        <button class="btn btn-reject" onclick="document.getElementById('rej-form-${j.jd_id}').style.display=document.getElementById('rej-form-${j.jd_id}').style.display==='none'?'block':'none'">❌ Reject</button>
+      </div>
+      <div id="rej-form-${j.jd_id}" style="display:none;background:#1a0a0a;border:1px solid #3a1010;border-radius:6px;padding:10px">
+        <div style="font-size:12px;color:#f87171;font-weight:600;margin-bottom:6px">Rejection Feedback</div>
+        <select id="rej-reason-${j.jd_id}" style="width:100%;margin-bottom:8px"><option value="unclear_requirements">Unclear requirements</option><option value="wrong_level">Wrong seniority level</option><option value="budget_mismatch">Budget mismatch</option><option value="needs_revision">Needs revision</option><option value="not_approved">Not approved at this time</option></select>
+        <textarea id="rej-fb-${j.jd_id}" placeholder="Specific feedback for the HM to revise…" style="min-height:60px;width:100%;margin-bottom:8px"></textarea>
+        <button class="btn btn-reject" onclick="rejectJD('${j.jd_id}')">Confirm Rejection →</button>
+      </div>
+    </div>`).join('');
+  }catch(e){el.innerHTML=`<div class="lcard"><div class="ltxt">Error: ${esc(e.message)}</div></div>`;}
+}
+async function approveJD(jdId){
+  const notes=document.getElementById('anotes-'+jdId)?.value.trim()||'';
+  const approverId=document.getElementById('hier-apid').value.trim()||'approver-001';
+  const approverName=document.getElementById('hier-apn').value.trim()||'Approver';
+  try{const r=await fetch(`${BAPI()}/recruiter/jd/${jdId}/approve`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approver_id:approverId,approver_name:approverName,notes})});
+    const d=await r.json();if(!r.ok)throw new Error(JSON.stringify(d.detail||d));
+    document.getElementById('acard-'+jdId).innerHTML=`<div style="display:flex;align-items:center;gap:8px;padding:8px 0"><span style="font-size:18px">✅</span><div><div style="font-weight:600;color:#4ade80">Approved</div><div style="font-size:11px;color:#555">Recruiter can now publish this JD.</div></div></div>`;
+  }catch(e){alert('Error: '+e.message);}
+}
+async function rejectJD(jdId){
+  const reason=document.getElementById('rej-reason-'+jdId).value;
+  const feedback=document.getElementById('rej-fb-'+jdId).value.trim();
+  if(!feedback){alert('Please provide feedback for the Hiring Manager.');return;}
+  const approverId=document.getElementById('hier-apid').value.trim()||'approver-001';
+  const approverName=document.getElementById('hier-apn').value.trim()||'Approver';
+  try{const r=await fetch(`${BAPI()}/recruiter/jd/${jdId}/reject`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approver_id:approverId,approver_name:approverName,reason,feedback})});
+    const d=await r.json();if(!r.ok)throw new Error(JSON.stringify(d.detail||d));
+    document.getElementById('acard-'+jdId).innerHTML=`<div style="display:flex;align-items:center;gap:8px;padding:8px 0"><span style="font-size:18px">❌</span><div><div style="font-weight:600;color:#f87171">Rejected</div><div style="font-size:11px;color:#555">Feedback sent to Hiring Manager for revision.</div></div></div>`;
+  }catch(e){alert('Error: '+e.message);}
+}
+
+/* ─── APPROVER: HISTORY ───────────────────────────────────────────── */
+async function loadApprovalHistory(){
+  const el=document.getElementById('appr-history-list');
+  el.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Loading…</div></div>';
+  try{const r=await fetch(`${BAPI()}/recruiter/jds`);const d=await r.json();
+    const jds=(d.jds||[]).filter(j=>['approved','rejected','published'].includes(j.status));
+    if(!jds.length){el.innerHTML='<div class="lcard"><div class="ltxt">No history yet.</div></div>';return;}
+    el.innerHTML=jds.map(j=>{const cls=j.status==='rejected'?'st-rejected':'st-approved';
+      return`<div class="appr-card"><div style="display:flex;align-items:center;gap:8px"><div style="flex:1"><div style="font-weight:600;color:#ddd">${esc(j.job_title)}</div><div style="font-size:11px;color:#555">${esc(j.company_name)}</div></div><span class="jd-st ${cls}">${j.status}</span></div>${j.approval?.notes?`<div style="font-size:11px;color:#555;margin-top:6px">Notes: ${esc(j.approval.notes)}</div>`:''} ${j.approval?.feedback?`<div style="font-size:11px;color:#f87171;margin-top:4px">Feedback: ${esc(j.approval.feedback)}</div>`:''}<div style="font-size:10px;color:#333;margin-top:4px">${j.approval?.decided_at?new Date(j.approval.decided_at).toLocaleDateString():''}</div></div>`;
+    }).join('');
+  }catch(e){el.innerHTML=`<div class="lcard"><div class="ltxt">Error: ${esc(e.message)}</div></div>`;}
+}
+
+/* ─── RECRUITER: APPROVED JDs ─────────────────────────────────────── */
+async function loadApprovedJDs(){
+  const el=document.getElementById('approved-jd-list');
+  el.innerHTML='<div class="lcard"><div class="spinner"></div><div class="ltxt">Loading…</div></div>';
+  try{const r=await fetch(`${BAPI()}/recruiter/jds?status=approved`);const d=await r.json();const jds=d.jds||[];
+    if(!jds.length){el.innerHTML='<div class="lcard"><div class="ltxt">No approved JDs ready to publish yet.</div></div>';return;}
+    el.innerHTML=jds.map(j=>`<div class="appr-card" id="rcard-${j.jd_id}">
+      <div style="display:flex;align-items:flex-start;gap:8px">
+        <div style="flex:1"><div style="font-weight:600;font-size:14px;color:#ddd">${esc(j.job_title)}</div>
+          <div style="font-size:11px;color:#555">${esc(j.company_name)} · ${esc(j.location||'Remote')} · ${esc(j.employment_type||'Full-time')}</div>
+          ${j.salary_range?.min?`<div style="font-size:11px;color:#444">₹${j.salary_range.min}L – ₹${j.salary_range.max}L</div>`:''}
+        </div><span class="jd-st st-approved">approved</span>
+      </div>
+      <div style="font-size:12px;color:#555;margin:8px 0;max-height:80px;overflow:hidden">${esc((j.job_description||'').substring(0,200))}…</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-p" onclick="publishApprovedJD('${j.jd_id}',this)">🚀 Publish</button>
+      </div>
+    </div>`).join('');
+  }catch(e){el.innerHTML=`<div class="lcard"><div class="ltxt">Error: ${esc(e.message)}</div></div>`;}
+}
+async function publishApprovedJD(jdId,btn){
+  try{const r=await fetch(`${BAPI()}/recruiter/jd/${jdId}/publish`,{method:'PUT'});
+    const d=await r.json();if(!r.ok)throw new Error(JSON.stringify(d.detail||d));
+    document.getElementById('rcard-'+jdId).querySelector('.jd-st').className='jd-st st-pub';
+    document.getElementById('rcard-'+jdId).querySelector('.jd-st').textContent='published';
+    btn.textContent='✅ Published';btn.disabled=true;
+  }catch(e){alert('Error: '+e.message);}
+}
+
+/* ─── HEALTH ──────────────────────────────────────────────────────── */
+async function chk(){
+  try{const r=await fetch(`${BAPI()}/health`,{signal:AbortSignal.timeout(3000)});
+    const ok=r.ok;document.getElementById('sdot').className='sdot'+(ok?' on':'');document.getElementById('stxt').textContent=ok?'online':'offline';document.getElementById('stxt').style.color=ok?'#4ade80':'#f87171';
+  }catch{document.getElementById('sdot').className='sdot';document.getElementById('stxt').textContent='offline';document.getElementById('stxt').style.color='#f87171';}
+}
+chk();setInterval(chk,15000);
+</script>
+</body>
+</html>

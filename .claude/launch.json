@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "Brain UI",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["serve", "ui", "-p", "3456", "--no-clipboard"],
+      "port": 3456
+    }
+  ]
+}
