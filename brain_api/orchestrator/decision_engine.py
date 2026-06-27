@@ -25,6 +25,8 @@ REQUEST_REGISTRY: dict[str, dict] = {
     "alternate_path":       {"agents": ["alternate_path_agent"],                "strategy": "deep",    "sla": "considered"},
     "rejection_analysis":   {"agents": ["rejection_analysis_agent"],            "strategy": "deep",    "sla": "considered"},
     "achievement_verify":   {"agents": ["achievement_verifier"],                "strategy": "shallow", "sla": "interactive"},
+    # Job discovery intelligence
+    "job_discover":         {"agents": ["job_query_generator"],                "strategy": "shallow", "sla": "real_time"},
 }
 
 

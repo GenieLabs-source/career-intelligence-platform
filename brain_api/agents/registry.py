@@ -14,6 +14,7 @@ from .interview_prep import InterviewPrepAgent
 from .rejection_analysis import RejectionAnalysisAgent
 from .alternate_path import AlternatePathAgent
 from .job_match_11d import JobMatch11DAgent
+from .job_query_generator import JobQueryGeneratorAgent
 
 AGENT_REGISTRY = {
     "planner":                PlannerAgent,
@@ -32,4 +33,5 @@ AGENT_REGISTRY = {
     "rejection_analysis_agent": RejectionAnalysisAgent,
     "alternate_path_agent":   AlternatePathAgent,
     "job_match_11d":          JobMatch11DAgent,
+    "job_query_generator":    JobQueryGeneratorAgent,
 }

@@ -18,6 +18,7 @@ class RawSearchResult(BaseModel):
     date_posted: Optional[str] = None
     location: Optional[str] = None
     source: str = "general"
+    company: Optional[str] = None   # pre-parsed company; skips title splitting in parser
 
 
 class ParsedJob(BaseModel):

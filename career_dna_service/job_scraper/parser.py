@@ -17,8 +17,12 @@ def parse_result(raw: RawSearchResult) -> ParsedJob | None:
     title = raw.title.strip()
     description = raw.description
 
-    # ── Company / Role extraction (mirrors n8n JSON Parser logic) ──────────
-    company, role = _split_title(title)
+    # ── Company / Role extraction ──────────────────────────────────────────
+    if raw.company:
+        company = raw.company
+        role = title
+    else:
+        company, role = _split_title(title)
 
     # ── Location ───────────────────────────────────────────────────────────
     location = raw.location or ""

@@ -418,7 +418,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       </div>
 
       <div class="flex flex-col gap-3 mt-6">
-        <button class="btn-primary w-full" style="justify-content:center;padding:14px;font-size:15px;" onclick="obSubmitResume()">
+        <button id="ob2-submit-btn" class="btn-primary w-full" style="justify-content:center;padding:14px;font-size:15px;" onclick="obSubmitResume()">
           <span class="material-symbols-outlined" style="font-size:18px;">rocket_launch</span> Analyze & Enter Job Genie
         </button>
         <button class="btn-ghost w-full" style="justify-content:center;padding:12px;" onclick="skipResume()">Skip for now</button>
@@ -1244,8 +1244,86 @@ let _resumeFile = null;
 function handleResumeDrop(e) { e.preventDefault(); document.getElementById('resume-drop').classList.remove('drag'); const f = e.dataTransfer.files[0]; if(f) setResumeFile(f); }
 function handleResumeSelect(e) { const f = e.target.files[0]; if(f) setResumeFile(f); }
 function setResumeFile(f) { _resumeFile = f; document.getElementById('resume-preview').style.display = 'flex'; document.getElementById('resume-fname').textContent = f.name; document.getElementById('resume-fsize').textContent = (f.size/1024).toFixed(1)+' KB'; }
-function obSubmitResume() { _prefs.resume = _resumeFile ? _resumeFile.name : null; localStorage.setItem('jg_prefs',JSON.stringify(_prefs)); enterApp(); }
-function skipResume() { enterApp(); }
+async function obSubmitResume() {
+  _prefs.resume = _resumeFile ? _resumeFile.name : null;
+  localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+
+  if (_resumeFile && _user) {
+    const btn = document.getElementById('ob2-submit-btn');
+    if(btn) { btn.disabled = true; btn.textContent = 'Analysing resume…'; }
+
+    try {
+      // Step 1: Upload and ingest the resume
+      const fd = new FormData();
+      fd.append('person_id', _personId());
+      fd.append('file', _resumeFile);
+      const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, { method: 'POST', body: fd });
+
+      if (res.ok) {
+        _prefs.resumeIngested = true;
+        if(btn) btn.textContent = 'Building your profile…';
+
+        // Step 2: Fetch the extracted career DNA profile (title, skills, experience)
+        try {
+          const profileRes = await fetch(`${DAPI}/career-dna/profile/${_personId()}`);
+          if (profileRes.ok) {
+            const profile = await profileRes.json();
+            // Extract current title from most recent role
+            const roles = profile.roles || profile.work_history || [];
+            const currentRole = roles.find(r => r.is_current) || roles[0];
+            if (currentRole) {
+              _prefs.currentTitle = currentRole.title_canonical || currentRole.title_raw || '';
+            }
+            // Extract skills
+            const skills = (profile.skills || []).map(s => s.name || s.skill_canonical || s.skill_raw || '').filter(Boolean);
+            _prefs.skills = skills.slice(0, 20);
+            // Experience years from role count / dates
+            if (roles.length > 0) {
+              _prefs.experienceYears = `${Math.max(1, roles.length * 2)} years`;
+            }
+            // Resume summary for AI query generation
+            if (currentRole) {
+              _prefs.resumeSummary = `${currentRole.title_canonical || ''} with skills in ${skills.slice(0,5).join(', ')}`;
+            }
+          }
+        } catch(e) {
+          console.warn('Profile fetch error (non-fatal):', e.message);
+        }
+
+        localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+      } else {
+        const err = await res.json().catch(() => ({}));
+        console.warn('Resume upload failed:', err);
+      }
+    } catch(e) {
+      console.warn('Resume upload error (non-fatal):', e.message);
+    }
+  }
+
+  // Trigger AI-powered job discovery: Brain generates queries → Google Jobs → AI scores
+  _triggerPersonScrape();
+  enterApp();
+}
+function skipResume() { _triggerPersonScrape(); enterApp(); }
+
+function _triggerPersonScrape() {
+  const prefs = JSON.parse(localStorage.getItem('jg_prefs') || '{}');
+  fetch(`${DAPI}/jobs/scrape-for-person`, {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      person_id:       _personId(),
+      job_functions:   prefs.jobFunctions || prefs.jf || [],
+      locations:       prefs.locations    || prefs.loc || [],
+      job_types:       prefs.jobTypes     || prefs.jtype || [],
+      current_title:   prefs.currentTitle || '',
+      target_title:    prefs.targetTitle  || (prefs.jobFunctions || prefs.jf || [])[0] || '',
+      skills:          prefs.skills       || [],
+      experience_years: prefs.experienceYears || '',
+      resume_summary:  prefs.resumeSummary || '',
+    }),
+  }).catch(() => {});
+}
 
 function enterApp() {
   showPage('page-app');
@@ -1720,38 +1798,205 @@ function subNavTo(section, subId) {
 }
 
 // ─── JOBS ──────────────────────────────────────────────────────────────────────
-const MOCK_JOBS = [
-  {id:1,title:'Senior Software Engineer',company:'Google',loc:'Bangalore · Hybrid',sal:'₹40–65 LPA',match:96,tags:['Python','React','Distributed Systems'],posted:'2d ago',type:'full'},
-  {id:2,title:'Product Manager — Growth',company:'Swiggy',loc:'Bangalore · On-site',sal:'₹30–50 LPA',match:89,tags:['Product Strategy','SQL','A/B Testing'],posted:'1d ago',type:'full'},
-  {id:3,title:'Data Scientist',company:'PhonePe',loc:'Bangalore · Remote',sal:'₹25–40 LPA',match:84,tags:['Python','ML','SQL','Statistics'],posted:'3d ago',type:'full'},
-  {id:4,title:'Frontend Engineer (React)',company:'Zepto',loc:'Mumbai · Hybrid',sal:'₹18–30 LPA',match:91,tags:['React','TypeScript','CSS'],posted:'5h ago',type:'full'},
-  {id:5,title:'Marketing Manager',company:'Meesho',loc:'Bangalore · On-site',sal:'₹15–25 LPA',match:76,tags:['Growth Marketing','D2C','Analytics'],posted:'1d ago',type:'full'},
-  {id:6,title:'Finance Analyst (FP&A)',company:'Razorpay',loc:'Bangalore · Hybrid',sal:'₹12–20 LPA',match:82,tags:['Excel','Financial Modeling','SQL'],posted:'4d ago',type:'full'},
-  {id:7,title:'iOS Engineer',company:'Dunzo',loc:'Remote',sal:'₹20–35 LPA',match:87,tags:['Swift','SwiftUI','REST APIs'],posted:'2d ago',type:'remote'},
-  {id:8,title:'Backend Engineer (Node.js)',company:'Cred',loc:'Bangalore · Hybrid',sal:'₹22–38 LPA',match:93,tags:['Node.js','PostgreSQL','Redis'],posted:'6h ago',type:'tech'},
-];
-
+let _discoveredJobs = [];
 let _jobFilter = 'all';
+let _scrapeInProgress = false;
+
 function filterJobs(cat, el) {
   document.querySelectorAll('#job-filter-chips .chip').forEach(c => c.classList.remove('active'));
   if(el) el.classList.add('active');
   _jobFilter = cat;
-  renderJobs();
+  renderJobs(_discoveredJobs);
 }
-function loadJobs() { setTimeout(renderJobs, 400); }
-function triggerScrape() {
+
+let _jobPollTimer = null;
+let _jobPollCount = 0;
+
+async function loadJobs() {
   const list = document.getElementById('jobs-list');
-  if(list) list.innerHTML = '<div class="loading-row"><div class="spinner"></div>Scraping new jobs...</div>';
-  setTimeout(renderJobs, 1200);
+  if(!list) return;
+
+  // Clear any previous poll
+  if(_jobPollTimer) { clearInterval(_jobPollTimer); _jobPollTimer = null; }
+  _jobPollCount = 0;
+
+  // Try fetching existing jobs first
+  const existing = await _fetchDiscoveredJobs();
+  if(existing.length > 0) {
+    _discoveredJobs = existing;
+    renderJobs(_discoveredJobs);
+    // Still refresh in background if scrape was just triggered
+    _pollForNewJobs(false);
+    return;
+  }
+
+  // Nothing in DB yet — show animated finding state and poll
+  _showFindingState(list);
+  _pollForNewJobs(true);
 }
-function renderJobs() {
+
+function _showFindingState(list) {
+  const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
+  const roles = (prefs.jobFunctions || prefs.jf || []).slice(0,3).join(', ') || 'your role';
+  const locs = (prefs.locations || prefs.loc || []).slice(0,2).join(' & ') || 'preferred locations';
+  list.innerHTML = `
+    <div style="text-align:center;padding:56px 24px;">
+      <div style="width:64px;height:64px;margin:0 auto 20px;background:linear-gradient(135deg,#0058be,#131b2e);border-radius:20px;display:flex;align-items:center;justify-content:center;">
+        <span class="material-symbols-outlined" style="font-size:32px;color:#fff;">travel_explore</span>
+      </div>
+      <h3 style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;margin-bottom:8px;">Finding your jobs…</h3>
+      <p style="font-size:14px;color:#45464d;max-width:360px;margin:0 auto 24px;">
+        Searching Naukri, Wellfound, and other job boards for <strong>${roles}</strong> roles in <strong>${locs}</strong>.
+      </p>
+      <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:8px;">
+        <div class="spinner"></div>
+        <span id="jobs-finding-status" style="font-size:13px;color:#76777d;">Scanning job boards…</span>
+      </div>
+      <p style="font-size:12px;color:#c6c6cd;margin-top:16px;">First search takes 30–60 seconds</p>
+    </div>`;
+}
+
+const _FINDING_MESSAGES = [
+  'Scanning job boards…',
+  'Searching Naukri for matching roles…',
+  'Checking Wellfound and Instahyre…',
+  'Filtering jobs by your preferences…',
+  'Scoring matches against your profile…',
+  'Almost there…',
+];
+
+function _pollForNewJobs(showMessages) {
+  let msgIdx = 0;
+  _jobPollTimer = setInterval(async () => {
+    _jobPollCount++;
+
+    if(showMessages) {
+      const statusEl = document.getElementById('jobs-finding-status');
+      if(statusEl) { statusEl.textContent = _FINDING_MESSAGES[Math.min(msgIdx, _FINDING_MESSAGES.length-1)]; msgIdx++; }
+    }
+
+    const jobs = await _fetchDiscoveredJobs();
+    if(jobs.length > 0) {
+      clearInterval(_jobPollTimer);
+      _jobPollTimer = null;
+      _discoveredJobs = jobs;
+      renderJobs(_discoveredJobs);
+    } else if(_jobPollCount >= 18) {
+      // After 90 seconds give up polling — show manual trigger
+      clearInterval(_jobPollTimer);
+      _jobPollTimer = null;
+      const list = document.getElementById('jobs-list');
+      if(list && _discoveredJobs.length === 0) {
+        list.innerHTML = `
+          <div class="card" style="text-align:center;padding:40px 24px;">
+            <span class="material-symbols-outlined" style="font-size:40px;color:#c6c6cd;">search_off</span>
+            <p style="margin-top:12px;font-size:15px;font-weight:600;">Search is taking longer than expected</p>
+            <p style="font-size:13px;color:#76777d;margin-bottom:20px;">The job scraper may need a SERPAPI_KEY in your .env for reliable results. Try again or add more job functions.</p>
+            <button class="btn-primary" onclick="triggerScrape()">
+              <span class="material-symbols-outlined" style="font-size:15px;">refresh</span> Try Again
+            </button>
+          </div>`;
+      }
+    }
+  }, 5000);
+}
+
+async function _fetchDiscoveredJobs() {
+  try {
+    const res = await fetch(`${DAPI}/jobs/discovered?limit=50&min_score=0`);
+    if(!res.ok) return [];
+    const data = await res.json();
+    return (data.jobs || []).map(normaliseJob);
+  } catch { return []; }
+}
+
+function normaliseJob(j) {
+  // Map job_scraper ScoredJob fields to UI shape
+  return {
+    id: j.id || j.url,
+    title: j.title || 'Unknown Role',
+    company: j.company || 'Unknown Company',
+    loc: j.location || 'Location not listed',
+    sal: j.salary || '',
+    match: j.match_score || 0,
+    quality: j.match_quality || 'Low',
+    tags: j.required_skills ? j.required_skills.slice(0,5) : (j.match_reasons ? j.match_reasons.split(' | ').slice(0,4) : []),
+    posted: j.scraped_at ? timeSince(j.scraped_at) : '',
+    url: j.url || '',
+    description: j.description || '',
+    type: j.job_type || 'full',
+    red_flags: j.red_flags || '',
+    match_reasons: j.match_reasons || '',
+  };
+}
+
+function timeSince(isoStr) {
+  try {
+    const diff = Date.now() - new Date(isoStr).getTime();
+    const h = Math.floor(diff/3600000);
+    if(h < 24) return `${h}h ago`;
+    return `${Math.floor(h/24)}d ago`;
+  } catch { return ''; }
+}
+
+async function triggerScrape() {
+  if(_scrapeInProgress) return;
+  _scrapeInProgress = true;
+  const list = document.getElementById('jobs-list');
+  if(list) list.innerHTML = '<div class="loading-row"><div class="spinner"></div>Scraping jobs from LinkedIn, Naukri, and other sources… This takes 30-60 seconds.</div>';
+
+  const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
+  const careerDna = {
+    role_keywords: prefs.jobFunctions || [],
+    preferred_locations: prefs.locations || [],
+  };
+
+  try {
+    const res = await fetch(`${DAPI}/jobs/scrape`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({career_dna: careerDna}),
+    });
+    if(!res.ok) throw new Error(`HTTP ${res.status}`);
+    // Scrape runs in background — poll for results
+    let attempts = 0;
+    const poll = setInterval(async () => {
+      attempts++;
+      try {
+        const r2 = await fetch(`${DAPI}/jobs/discovered?limit=50&min_score=0`);
+        const data = await r2.json();
+        if((data.jobs||[]).length > 0 || attempts > 12) {
+          clearInterval(poll);
+          _scrapeInProgress = false;
+          _discoveredJobs = (data.jobs||[]).map(normaliseJob);
+          if(_discoveredJobs.length > 0) renderJobs(_discoveredJobs);
+          else if(list) list.innerHTML = '<div class="card"><p>Scrape completed but no jobs matched your profile yet. Try adding more job functions in your preferences.</p></div>';
+        }
+      } catch { if(attempts>12){ clearInterval(poll); _scrapeInProgress=false; } }
+    }, 5000);
+  } catch(e) {
+    _scrapeInProgress = false;
+    if(list) list.innerHTML = `<div class="card"><p style="color:#c00;">Scrape failed: ${e.message}</p></div>`;
+  }
+}
+
+function renderJobs(jobs) {
   const list = document.getElementById('jobs-list');
   if(!list) return;
   const q = (document.getElementById('job-search')?.value||'').toLowerCase();
-  let jobs = MOCK_JOBS;
-  if(_jobFilter !== 'all') jobs = jobs.filter(j => j.type === _jobFilter || j.tags.some(t=>t.toLowerCase().includes(_jobFilter)));
-  if(q) jobs = jobs.filter(j => j.title.toLowerCase().includes(q) || j.company.toLowerCase().includes(q) || j.tags.some(t=>t.toLowerCase().includes(q)));
-  list.innerHTML = jobs.map(j => `
+  let filtered = jobs || _discoveredJobs;
+  if(_jobFilter !== 'all') filtered = filtered.filter(j => j.type === _jobFilter || j.tags.some(t=>t.toLowerCase().includes(_jobFilter)));
+  if(q) filtered = filtered.filter(j => j.title.toLowerCase().includes(q) || j.company.toLowerCase().includes(q) || j.tags.some(t=>t.toLowerCase().includes(q)));
+
+  if(!filtered.length) {
+    list.innerHTML = '<div class="card"><p style="color:#45464d;">No jobs found matching your criteria.</p></div>';
+    return;
+  }
+
+  list.innerHTML = filtered.map(j => {
+    const tierColor = j.match >= 85 ? '#15803d' : j.match >= 70 ? '#1d4ed8' : j.match >= 55 ? '#92400e' : '#6b7280';
+    const tierBg = j.match >= 85 ? '#dcfce7' : j.match >= 70 ? '#dbeafe' : j.match >= 55 ? '#fef3c7' : '#f3f4f6';
+    return `
     <div class="card mb-4" style="cursor:default;">
       <div class="flex gap-4">
         <div class="match-badge">
@@ -1763,24 +2008,49 @@ function renderJobs() {
           <div class="flex items-start justify-between gap-4">
             <div>
               <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;margin-bottom:2px;">${j.title}</h3>
-              <div style="font-size:14px;color:#45464d;margin-bottom:4px;">${j.company} · ${j.loc}</div>
+              <div style="font-size:14px;color:#45464d;margin-bottom:4px;">${j.company}${j.loc ? ' · '+j.loc : ''}</div>
               <div class="flex items-center gap-3 flex-wrap">
-                <span style="font-size:13px;font-weight:600;color:#15803d;">${j.sal}</span>
-                <span style="color:#c6c6cd;">·</span>
-                <span style="font-size:12px;color:#76777d;">${j.posted}</span>
+                ${j.sal ? `<span style="font-size:13px;font-weight:600;color:#15803d;">${j.sal}</span><span style="color:#c6c6cd;">·</span>` : ''}
+                ${j.posted ? `<span style="font-size:12px;color:#76777d;">${j.posted}</span>` : ''}
+                <span class="badge" style="background:${tierBg};color:${tierColor};font-size:10px;">${j.quality || 'Scored'}</span>
               </div>
             </div>
             <div class="flex gap-2 flex-shrink-0">
-              <button class="btn-sm"><span class="material-symbols-outlined" style="font-size:14px;">bookmark</span></button>
-              <button class="btn-primary" style="padding:8px 16px;font-size:13px;">Apply Now</button>
+              <button class="btn-sm" onclick="deepMatchJob(${JSON.stringify(j).replace(/"/g,'&quot;')})" title="Deep AI Match">
+                <span class="material-symbols-outlined" style="font-size:14px;">psychology</span>
+              </button>
+              ${j.url ? `<a href="${j.url}" target="_blank" rel="noopener" class="btn-primary" style="padding:8px 16px;font-size:13px;text-decoration:none;">Apply Now</a>` : '<button class="btn-primary" style="padding:8px 16px;font-size:13px;">Apply Now</button>'}
             </div>
           </div>
-          <div class="flex flex-wrap gap-2 mt-3">
-            ${j.tags.map(t=>`<span class="badge badge-gray">${t}</span>`).join('')}
-          </div>
+          ${j.tags.length ? `<div class="flex flex-wrap gap-2 mt-3">${j.tags.map(t=>`<span class="badge badge-gray">${t}</span>`).join('')}</div>` : ''}
+          ${j.match_reasons && j.match_reasons !== 'None' ? `<div style="font-size:12px;color:#45464d;margin-top:8px;"><span style="color:#15803d;">✓</span> ${j.match_reasons.split(' | ').slice(0,3).join(' · ')}</div>` : ''}
         </div>
       </div>
-    </div>`).join('') || '<div class="card"><p style="color:#45464d;">No jobs found matching your criteria.</p></div>';
+    </div>`;
+  }).join('');
+}
+
+async function deepMatchJob(job) {
+  const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
+  const toastEl = document.createElement('div');
+  toastEl.className = 'toast';
+  toastEl.textContent = `Running 11-dimension AI match for ${job.title}…`;
+  document.body.appendChild(toastEl);
+  setTimeout(()=>toastEl.remove(), 4000);
+  try {
+    const result = await brainInvoke('job_match', {
+      job_title: job.title,
+      company: job.company,
+      job_description: job.description,
+      career_dna_summary: `Job functions: ${(prefs.jobFunctions||[]).join(', ')}. Locations: ${(prefs.locations||[]).join(', ')}.`,
+    });
+    if(result?.result?.overall_score !== undefined) {
+      const r = result.result;
+      alert(`AI Match Score: ${r.overall_score}/100 (${r.tier})\n\nTop reasons to apply:\n${(r.top_3_reasons_to_apply||[]).join('\n')}\n\nRisks:\n${(r.top_3_risks||[]).join('\n')}`);
+    }
+  } catch(e) {
+    alert('Deep match failed: ' + e.message);
+  }
 }
 
 // ─── TRACKER ──────────────────────────────────────────────────────────────────

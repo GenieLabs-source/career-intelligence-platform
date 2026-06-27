@@ -159,7 +159,19 @@ async def get_jobs(
 
     async with (await get_pool()).acquire() as conn:
         rows = await conn.fetch(
-            f"SELECT * FROM discovered_jobs WHERE {where} ORDER BY match_score DESC, discovered_at DESC LIMIT ${idx} OFFSET ${idx+1}",
+            f"""SELECT * FROM discovered_jobs WHERE {where}
+                ORDER BY
+                  -- Recency first: parse "X hours ago" / "X days ago" into a sort key
+                  CASE
+                    WHEN date_posted ILIKE '%hour%' THEN 1
+                    WHEN date_posted ILIKE '%day%' AND date_posted NOT ILIKE '%days ago' THEN 2
+                    WHEN date_posted ILIKE '%days%' THEN 3
+                    WHEN date_posted ILIKE '%week%' THEN 4
+                    ELSE 5
+                  END ASC,
+                  match_score DESC,
+                  discovered_at DESC
+                LIMIT ${idx} OFFSET ${idx+1}""",
             *args,
         )
     return [dict(r) for r in rows]
