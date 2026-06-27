@@ -65,6 +65,7 @@ services:
       POSTGRES_DSN: postgresql+asyncpg://${POSTGRES_USER:-brain}:${POSTGRES_PASSWORD:-brainsecret}@postgres:5432/${POSTGRES_DB:-brain}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
+      SERPAPI_KEY: ${SERPAPI_KEY}
       REDIS_URL: redis://redis:6379/0
       POSTGRES_USER: ${POSTGRES_USER:-brain}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-brainsecret}

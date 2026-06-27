@@ -1365,11 +1365,7 @@ function enterRecApp() {
   document.getElementById('rec-name-disp').textContent = _user ? _user.name : 'Recruiter';
   document.getElementById('rec-company-disp').textContent = co;
   rNavTo('portal');
-  renderRecDashboard();
-  renderJDs();
-  renderCandidates();
-  renderRecPipeline();
-  renderApprovalQueue();
+  loadRecruiterData();   // fetches live JDs from Brain API, then renders all sections
 }
 function rNavTo(section) {
   document.querySelectorAll('[id^="rnav-"]').forEach(n => {
@@ -1385,78 +1381,218 @@ function rNavTo(section) {
   document.getElementById('rec-section-title').textContent = titles[section] || '';
 }
 
-// ─── RECRUITER DATA ────────────────────────────────────────────────────────────
-const REC_JDS = [
-  {id:1,title:'Senior Software Engineer',dept:'Engineering',loc:'Bangalore',sal:'₹25–40 LPA',status:'pub',candidates:48},
-  {id:2,title:'Product Manager',dept:'Product',loc:'Remote',sal:'₹30–50 LPA',status:'approved',candidates:32},
-  {id:3,title:'Data Scientist',dept:'Data',loc:'Hyderabad',sal:'₹18–28 LPA',status:'pending',candidates:0},
-  {id:4,title:'UX Designer',dept:'Design',loc:'Mumbai',sal:'₹12–20 LPA',status:'draft',candidates:0},
-  {id:5,title:'Marketing Lead',dept:'Marketing',loc:'Delhi NCR',sal:'₹15–25 LPA',status:'rejected',candidates:0},
-];
-const REC_CANDS = [
-  {id:1,name:'Arun Kumar',role:'Senior SWE',match:94,stage:'Interview',status:'active'},
-  {id:2,name:'Sneha Patel',role:'Product Manager',match:89,stage:'Offer',status:'active'},
-  {id:3,name:'Rahul Das',role:'Data Scientist',match:86,stage:'Screening',status:'active'},
-  {id:4,name:'Pooja Singh',role:'UX Designer',match:91,stage:'Applied',status:'active'},
-  {id:5,name:'Vikram Nair',role:'Senior SWE',match:78,stage:'Interview',status:'active'},
-];
-const statusClass = {draft:'st-draft',pending:'st-pending',approved:'st-approved',pub:'st-pub',rejected:'st-rejected'};
-const statusLabel = {draft:'Draft',pending:'Pending Review',approved:'Approved',pub:'Published',rejected:'Rejected'};
+// ─── RECRUITER DATA (live API) ─────────────────────────────────────────────────
+const statusClass = {draft:'st-draft',pending_approval:'st-pending',approved:'st-approved',published:'st-pub',rejected:'st-rejected'};
+const statusLabel = {draft:'Draft',pending_approval:'Pending Review',approved:'Approved',published:'Published',rejected:'Rejected'};
+let _recJDs = [];       // loaded from Brain API
+let _recCands = [];     // loaded from Career DNA shortlist
+let _activeJDId = null; // JD currently selected for shortlisting
+
+function _recId() { return _user?.email?.replace(/[@.]/g,'_') || 'recruiter'; }
+function _companyId() { const p = JSON.parse(localStorage.getItem('jg_prefs')||'{}'); return (p.company||'company').toLowerCase().replace(/\s+/g,'_'); }
+
+async function loadRecruiterData() {
+  // Load JDs from Brain API
+  try {
+    const res = await fetch(`${BAPI}/recruiter/jds`);
+    if (res.ok) {
+      const data = await res.json();
+      _recJDs = (data.jds || data || []).map(j => ({
+        id: j.jd_id || j.id,
+        title: j.job_title || j.title || 'Untitled',
+        dept: j.department || 'General',
+        loc: j.location || 'TBD',
+        sal: j.salary_min && j.salary_max ? `₹${j.salary_min}–${j.salary_max} LPA` : (j.sal || 'Competitive'),
+        status: j.status || 'draft',
+        candidates: j.candidate_count || 0,
+        raw: j,
+      }));
+    }
+  } catch(e) { console.warn('Could not load JDs:', e.message); }
+
+  renderRecDashboard();
+  renderJDs();
+  renderApprovalQueue();
+}
+
+async function loadShortlist(jdId) {
+  _activeJDId = jdId;
+  try {
+    const res = await fetch(`${DAPI}/jd/${jdId}/shortlist`);
+    if (res.ok) {
+      const data = await res.json();
+      _recCands = (data.candidates || []).map(c => ({
+        id: c.person_id,
+        name: c.person_id.replace(/_/g,' '),
+        role: c.job_title || 'Candidate',
+        match: c.match_score || 0,
+        stage: c.stage || 'Applied',
+        status: 'active',
+      }));
+    }
+  } catch(e) { _recCands = []; }
+  renderCandidates();
+  renderRecPipeline();
+}
 
 function renderRecDashboard() {
-  document.getElementById('rec-recent-jobs').innerHTML = REC_JDS.slice(0,4).map(j => `
-    <div class="flex items-center justify-between py-3" style="border-bottom:1px solid #f3f4f6;">
-      <div><div style="font-weight:600;font-size:14px;">${j.title}</div><div style="font-size:12px;color:#45464d;">${j.dept} · ${j.loc}</div></div>
-      <div class="flex items-center gap-3"><span class="rec-status ${statusClass[j.status]||'st-draft'}">${statusLabel[j.status]||j.status}</span><span style="font-size:12px;color:#45464d;">${j.candidates} candidates</span></div>
-    </div>`).join('');
-  document.getElementById('rec-top-cands').innerHTML = REC_CANDS.slice(0,4).map(c => `
-    <div class="flex items-center gap-3 py-3" style="border-bottom:1px solid #f3f4f6;">
-      <div class="w-9 h-9 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-family:'Geist',sans-serif;font-size:13px;font-weight:700;color:#0058be;flex-shrink:0;">${c.name.split(' ').map(n=>n[0]).join('')}</div>
-      <div class="flex-1"><div style="font-weight:600;font-size:14px;">${c.name}</div><div style="font-size:12px;color:#45464d;">${c.role} · ${c.stage}</div></div>
-      <span class="badge badge-blue">${c.match}%</span>
-    </div>`).join('');
+  const jdEl = document.getElementById('rec-recent-jobs');
+  const candEl = document.getElementById('rec-top-cands');
+  if (!jdEl) return;
+
+  document.getElementById('r-stat-jobs').textContent = _recJDs.length;
+  document.getElementById('r-stat-cands').textContent = _recCands.length || '—';
+
+  if (_recJDs.length === 0) {
+    jdEl.innerHTML = '<div style="text-align:center;padding:24px;color:#76777d;font-size:13px;">No job descriptions yet. <span style="color:#0058be;cursor:pointer;" onclick="openCreateJD()">Create your first JD →</span></div>';
+  } else {
+    jdEl.innerHTML = _recJDs.slice(0,4).map(j => `
+      <div class="flex items-center justify-between py-3" style="border-bottom:1px solid #f3f4f6;">
+        <div><div style="font-weight:600;font-size:14px;">${j.title}</div><div style="font-size:12px;color:#45464d;">${j.dept} · ${j.loc}</div></div>
+        <div class="flex items-center gap-3"><span class="rec-status ${statusClass[j.status]||'st-draft'}">${statusLabel[j.status]||j.status}</span>
+        <span style="font-size:12px;color:#0058be;cursor:pointer;" onclick="loadShortlist('${j.id}');rNavTo('candidates')">View candidates →</span></div>
+      </div>`).join('');
+  }
+
+  if (candEl) {
+    candEl.innerHTML = _recCands.length === 0
+      ? '<div style="text-align:center;padding:24px;color:#76777d;font-size:13px;">Select a JD and click "Find Candidates" to let Brain shortlist talent.</div>'
+      : _recCands.slice(0,4).map(c => `
+        <div class="flex items-center gap-3 py-3" style="border-bottom:1px solid #f3f4f6;">
+          <div class="w-9 h-9 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-family:'Geist',sans-serif;font-size:13px;font-weight:700;color:#0058be;flex-shrink:0;">${c.name.split(' ').map(n=>n[0]).join('').toUpperCase()}</div>
+          <div class="flex-1"><div style="font-weight:600;font-size:14px;">${c.name}</div><div style="font-size:12px;color:#45464d;">${c.role} · ${c.stage}</div></div>
+          <span class="badge badge-blue">${c.match}%</span>
+        </div>`).join('');
+  }
 }
 
 function renderJDs() {
-  document.getElementById('jds-list').innerHTML = REC_JDS.map(j => `
+  const el = document.getElementById('jds-list');
+  if (!el) return;
+  if (_recJDs.length === 0) {
+    el.innerHTML = `<div class="card" style="text-align:center;padding:48px 24px;">
+      <span class="material-symbols-outlined" style="font-size:40px;color:#c6c6cd;">work_off</span>
+      <p style="margin-top:12px;font-size:15px;font-weight:600;">No job descriptions yet</p>
+      <p style="font-size:13px;color:#76777d;margin-bottom:20px;">Create your first JD and Brain will rewrite it for clarity and candidate attraction.</p>
+      <button class="btn-primary" onclick="openCreateJD()"><span class="material-symbols-outlined" style="font-size:15px;">add</span> Create JD</button>
+    </div>`;
+    return;
+  }
+  el.innerHTML = _recJDs.map(j => `
     <div class="card mb-3">
       <div class="flex items-center justify-between">
         <div>
           <div style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">${j.title}</div>
           <div style="font-size:13px;color:#45464d;margin-top:2px;">${j.dept} · ${j.loc} · ${j.sal}</div>
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3 flex-wrap">
           <span class="rec-status ${statusClass[j.status]||'st-draft'}">${statusLabel[j.status]||j.status}</span>
-          <span style="font-size:13px;color:#45464d;">${j.candidates} candidates</span>
-          <button class="btn-sm"><span class="material-symbols-outlined" style="font-size:14px;">edit</span> Edit</button>
-          ${j.status==='draft'?`<button class="btn-sm" style="background:#dcfce7;color:#15803d;border-color:#86efac;" onclick="publishJD(${j.id})"><span class="material-symbols-outlined" style="font-size:14px;">send</span> Submit</button>`:''}
+          <button class="btn-sm" onclick="brainShortlist('${j.id}','${j.title.replace(/'/g,'')}')">
+            <span class="material-symbols-outlined" style="font-size:14px;">psychology</span> Find Candidates
+          </button>
+          <button class="btn-sm" onclick="brainRewriteJD('${j.id}')">
+            <span class="material-symbols-outlined" style="font-size:14px;">auto_fix_high</span> AI Rewrite
+          </button>
+          ${j.status==='draft' ? `<button class="btn-sm" style="background:#dcfce7;color:#15803d;border-color:#86efac;" onclick="submitJDApproval('${j.id}')">
+            <span class="material-symbols-outlined" style="font-size:14px;">send</span> Submit
+          </button>` : ''}
         </div>
       </div>
     </div>`).join('');
 }
 
+async function brainShortlist(jdId, jdTitle) {
+  const btn = event.target.closest('button');
+  if (btn) { btn.disabled = true; btn.textContent = 'Finding…'; }
+  try {
+    // Brain analyses the JD and suggests match criteria
+    await fetch(`${BAPI}/recruiter/jd/${jdId}/analyse`, { method:'POST' });
+    // Then load whoever's been added to shortlist
+    await loadShortlist(jdId);
+    rNavTo('candidates');
+  } catch(e) {
+    alert('Could not run shortlisting: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:14px;">psychology</span> Find Candidates'; }
+  }
+}
+
+async function brainRewriteJD(jdId) {
+  const jd = _recJDs.find(j => j.id === jdId);
+  if (!jd || !jd.raw?.job_description) { alert('No JD content to rewrite.'); return; }
+  const btn = event.target.closest('button');
+  if (btn) { btn.disabled = true; btn.textContent = 'Rewriting…'; }
+  try {
+    const res = await fetch(`${BAPI}/recruiter/jd/ai-rewrite`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ jd_id: jdId, job_description: jd.raw.job_description, job_title: jd.title }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      alert(`Brain rewrote the JD:\n\n${(data.rewritten_jd || data.result || '').slice(0,400)}…`);
+    }
+  } catch(e) { alert('AI rewrite failed: ' + e.message); }
+  finally { if (btn) { btn.disabled=false; btn.innerHTML='<span class="material-symbols-outlined" style="font-size:14px;">auto_fix_high</span> AI Rewrite'; } }
+}
+
+async function submitJDApproval(jdId) {
+  try {
+    const res = await fetch(`${BAPI}/recruiter/jd/${jdId}/submit-approval`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ submitted_by: _recId() }),
+    });
+    if (res.ok) { await loadRecruiterData(); }
+  } catch(e) { alert('Submit failed: ' + e.message); }
+}
+
 function renderCandidates() {
-  document.getElementById('cands-table').innerHTML = `
+  const el = document.getElementById('cands-table');
+  if (!el) return;
+  if (_recCands.length === 0) {
+    el.innerHTML = `<div class="card" style="text-align:center;padding:40px;">
+      <span class="material-symbols-outlined" style="font-size:40px;color:#c6c6cd;">group_off</span>
+      <p style="margin-top:12px;font-size:14px;font-weight:600;">No candidates shortlisted yet</p>
+      <p style="font-size:13px;color:#76777d;">Go to Job Descriptions and click "Find Candidates" on a JD to let Brain shortlist talent from the Career DNA graph.</p>
+    </div>`;
+    return;
+  }
+  el.innerHTML = `
     <div class="card">
       <table style="width:100%;border-collapse:collapse;">
         <thead><tr style="text-align:left;border-bottom:2px solid #e4e2e4;">
           <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Candidate</th>
           <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Role</th>
-          <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Match</th>
+          <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">AI Match</th>
           <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Stage</th>
           <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Actions</th>
         </tr></thead>
-        <tbody>${REC_CANDS.map(c=>`
+        <tbody>${_recCands.map(c=>`
           <tr style="border-bottom:1px solid #f3f4f6;">
-            <td style="padding:12px;"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-size:12px;font-weight:700;color:#0058be;">${c.name.split(' ').map(n=>n[0]).join('')}</div><div style="font-weight:600;font-size:14px;">${c.name}</div></div></td>
+            <td style="padding:12px;"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-size:12px;font-weight:700;color:#0058be;">${c.name.split(' ').map(n=>n[0]).join('').toUpperCase()}</div><div style="font-weight:600;font-size:14px;">${c.name}</div></div></td>
             <td style="padding:12px;font-size:13px;color:#45464d;">${c.role}</td>
             <td style="padding:12px;"><span class="badge badge-blue">${c.match}%</span></td>
             <td style="padding:12px;"><span class="badge badge-gray">${c.stage}</span></td>
-            <td style="padding:12px;"><div class="flex gap-2"><button class="btn-sm">View</button><button class="btn-sm">Schedule</button></div></td>
+            <td style="padding:12px;"><div class="flex gap-2">
+              <button class="btn-sm" onclick="moveStage('${c.id}','Screening')">Screen</button>
+              <button class="btn-sm" onclick="moveStage('${c.id}','Interview')">Interview</button>
+            </div></td>
           </tr>`).join('')}
         </tbody>
       </table>
     </div>`;
+}
+
+async function moveStage(personId, newStage) {
+  if (!_activeJDId) return;
+  try {
+    await fetch(`${DAPI}/jd/${_activeJDId}/shortlist/stage`, {
+      method:'PUT', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ person_id: personId, stage: newStage }),
+    });
+    const c = _recCands.find(x=>x.id===personId);
+    if (c) { c.stage = newStage; renderCandidates(); renderRecPipeline(); }
+  } catch(e) {}
 }
 
 function renderRecPipeline() {
@@ -1464,23 +1600,26 @@ function renderRecPipeline() {
   const colors = ['#dbeafe','#fef3c7','#dcfce7','#e8eaf6'];
   const textColors = ['#1d4ed8','#92400e','#15803d','#3730a3'];
   document.getElementById('rec-pipeline-board').innerHTML = stages.map((s,i) => {
-    const cards = REC_CANDS.filter(c=>c.stage===s);
+    const cards = _recCands.filter(c=>c.stage===s);
     return `<div style="background:#f6f3f5;border-radius:12px;padding:16px;">
       <div class="flex items-center justify-between mb-3">
         <span style="font-family:'Geist',sans-serif;font-size:13px;font-weight:700;color:${textColors[i]};">${s}</span>
         <span class="badge" style="background:${colors[i]};color:${textColors[i]};">${cards.length}</span>
       </div>
-      ${cards.map(c=>`<div class="card-sm mb-2"><div style="font-weight:600;font-size:13px;">${c.name}</div><div style="font-size:12px;color:#45464d;">${c.role}</div><span class="badge badge-blue mt-2">${c.match}% match</span></div>`).join('')}
+      ${cards.length ? cards.map(c=>`<div class="card-sm mb-2"><div style="font-weight:600;font-size:13px;">${c.name}</div><div style="font-size:12px;color:#45464d;">${c.role}</div><span class="badge badge-blue mt-2">${c.match}% match</span></div>`).join('') : `<div style="font-size:12px;color:#c6c6cd;text-align:center;padding:12px 0;">No candidates</div>`}
     </div>`;
   }).join('');
 }
 
 function renderApprovalQueue() {
-  const pending = REC_JDS.filter(j=>j.status==='pending');
-  document.getElementById('approval-badge').textContent = pending.length;
-  document.getElementById('approval-badge').style.display = pending.length ? 'inline-flex' : 'none';
-  document.getElementById('r-stat-pending').textContent = pending.length;
-  document.getElementById('approval-queue').innerHTML = pending.length === 0
+  const pending = _recJDs.filter(j => j.status === 'pending_approval');
+  const badge = document.getElementById('approval-badge');
+  const stat = document.getElementById('r-stat-pending');
+  if (badge) { badge.textContent = pending.length; badge.style.display = pending.length ? 'inline-flex' : 'none'; }
+  if (stat) stat.textContent = pending.length;
+  const el = document.getElementById('approval-queue');
+  if (!el) return;
+  el.innerHTML = pending.length === 0
     ? '<div class="card"><p style="color:#45464d;font-size:14px;">No pending approvals.</p></div>'
     : pending.map(j=>`
       <div class="card mb-4">
@@ -1489,25 +1628,55 @@ function renderApprovalQueue() {
           <span class="rec-status st-pending">Pending Review</span>
         </div>
         <div class="flex gap-3">
-          <button class="btn-approve" onclick="approveJD(${j.id})"><span class="material-symbols-outlined" style="font-size:16px;">check_circle</span> Approve</button>
-          <button class="btn-reject" onclick="rejectJD(${j.id})"><span class="material-symbols-outlined" style="font-size:16px;">cancel</span> Reject</button>
-          <button class="btn-ghost"><span class="material-symbols-outlined" style="font-size:16px;">edit</span> Request Edits</button>
+          <button class="btn-approve" onclick="approveJD('${j.id}')"><span class="material-symbols-outlined" style="font-size:16px;">check_circle</span> Approve</button>
+          <button class="btn-reject" onclick="rejectJD('${j.id}')"><span class="material-symbols-outlined" style="font-size:16px;">cancel</span> Reject</button>
         </div>
       </div>`).join('');
 }
 
-function approveJD(id) { const j = REC_JDS.find(x=>x.id===id); if(j){j.status='approved';} renderApprovalQueue(); renderJDs(); }
-function rejectJD(id) { const j = REC_JDS.find(x=>x.id===id); if(j){j.status='rejected';} renderApprovalQueue(); renderJDs(); }
-function publishJD(id) { const j = REC_JDS.find(x=>x.id===id); if(j){j.status='pending';} renderJDs(); renderApprovalQueue(); alert('Submitted for approval!'); }
+async function approveJD(id) {
+  await fetch(`${BAPI}/recruiter/jd/${id}/approve`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+  await loadRecruiterData();
+}
+async function rejectJD(id) {
+  const reason = prompt('Reason for rejection (optional):') || '';
+  await fetch(`${BAPI}/recruiter/jd/${id}/reject`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({notes:reason}) });
+  await loadRecruiterData();
+}
+
 function openCreateJD() { document.getElementById('jd-modal-overlay').style.display='block'; }
 function closeJDModal(e) { if(!e||e.target===document.getElementById('jd-modal-overlay')) document.getElementById('jd-modal-overlay').style.display='none'; }
-function submitJD(status) {
+
+async function submitJD(status) {
   const title = document.getElementById('jd-title').value.trim();
   const desc = document.getElementById('jd-desc').value.trim();
-  if(!title || !desc) { document.getElementById('jd-err').textContent='Title and description are required.'; document.getElementById('jd-err').style.display='block'; return; }
-  REC_JDS.push({id:REC_JDS.length+1,title,dept:document.getElementById('jd-dept').value||'General',loc:document.getElementById('jd-loc').value||'TBD',sal:document.getElementById('jd-sal').value||'Competitive',status,candidates:0});
-  document.getElementById('jd-modal-overlay').style.display='none';
-  renderJDs(); renderApprovalQueue(); renderRecDashboard();
+  if (!title || !desc) { document.getElementById('jd-err').textContent='Title and description are required.'; document.getElementById('jd-err').style.display='block'; return; }
+  const btn = event.target;
+  btn.disabled = true; btn.textContent = 'Creating…';
+  try {
+    const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
+    const res = await fetch(`${BAPI}/recruiter/jd/create`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        created_by: 'recruiter',
+        recruiter_id: _recId(),
+        company_name: prefs.company || 'My Company',
+        job_title: title,
+        department: document.getElementById('jd-dept').value || 'General',
+        location: document.getElementById('jd-loc').value || 'TBD',
+        job_description: desc,
+        requirements: '',
+        status: status === 'submit' ? 'pending_approval' : 'draft',
+      }),
+    });
+    if (res.ok) {
+      document.getElementById('jd-modal-overlay').style.display='none';
+      document.getElementById('jd-title').value='';
+      document.getElementById('jd-desc').value='';
+      await loadRecruiterData();
+    }
+  } catch(e) { alert('Failed to create JD: ' + e.message); }
+  finally { btn.disabled=false; btn.textContent = status==='submit'?'Submit for Approval':'Save Draft'; }
 }
 </script>
 <script>
@@ -1620,27 +1789,62 @@ function showCoachSection(id) {
   document.getElementById('coach-section-title').textContent = titles[id] || id;
 }
 
-const MOCK_SESSIONS = [
-  {name:'Arun Kumar',date:'2026-07-02',time:'10:00 AM',type:'Career Strategy',status:'Upcoming',price:1999},
-  {name:'Priya Shah',date:'2026-07-01',time:'2:00 PM',type:'Resume Review',status:'Completed',price:1999},
-  {name:'Rohit Verma',date:'2026-06-28',time:'4:30 PM',type:'Interview Prep',status:'Completed',price:1499},
-  {name:'Sneha Das',date:'2026-06-25',time:'11:00 AM',type:'LinkedIn Optimization',status:'Completed',price:2499},
-  {name:'Kiran Patel',date:'2026-06-30',time:'3:00 PM',type:'Career Pivot',status:'Cancelled',price:1999},
-];
+// Sessions are stored in localStorage per coach (persists across page loads)
+// In a full backend this would be a real bookings API
+function _getCoachSessions() {
+  return JSON.parse(localStorage.getItem('jg_coach_sessions') || '[]');
+}
+function _saveCoachSessions(sessions) {
+  localStorage.setItem('jg_coach_sessions', JSON.stringify(sessions));
+}
 
 function renderCoachDashboard() {
-  document.getElementById('coach-recent-sessions').innerHTML = MOCK_SESSIONS.slice(0,4).map(s => `
+  const sessions = _getCoachSessions();
+  const cp = JSON.parse(localStorage.getItem('jg_coach_profile') || '{}');
+
+  // Stats
+  const upcoming = sessions.filter(s=>s.status==='Upcoming').length;
+  const completed = sessions.filter(s=>s.status==='Completed').length;
+  const earned = sessions.filter(s=>s.status==='Completed').reduce((t,s)=>t+(s.price||0),0);
+  const statEls = {
+    'coach-stat-upcoming': upcoming,
+    'coach-stat-completed': completed,
+    'coach-stat-earned': earned ? '₹'+earned.toLocaleString('en-IN') : '₹0',
+    'coach-stat-rating': cp.rating || '—',
+  };
+  Object.entries(statEls).forEach(([id,v])=>{ const el=document.getElementById(id); if(el) el.textContent=v; });
+
+  const recentEl = document.getElementById('coach-recent-sessions');
+  if (!recentEl) return;
+  if (sessions.length === 0) {
+    recentEl.innerHTML = '<div style="text-align:center;padding:24px;color:#76777d;font-size:13px;">No sessions yet. Candidates will book directly from the coaches directory.</div>';
+    return;
+  }
+  recentEl.innerHTML = sessions.slice(0,4).map(s => `
     <div class="flex items-center gap-3 py-3" style="border-bottom:1px solid #f3f4f6;">
       <div class="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0" style="background:#d8e2ff;font-size:12px;font-weight:700;font-family:'Geist',sans-serif;color:#0058be;">${s.name.split(' ').map(n=>n[0]).join('')}</div>
       <div class="flex-1">
         <div style="font-weight:600;font-size:14px;">${s.name}</div>
-        <div style="font-size:12px;color:#45464d;">${s.type} · ${s.date} ${s.time}</div>
+        <div style="font-size:12px;color:#45464d;">${s.type} · ${s.date} ${s.time||''}</div>
       </div>
-      <span class="badge ${s.status==='Upcoming'?'badge-blue':s.status==='Completed'?'badge-green':'badge-red'}">${s.status}</span>
+      <div class="flex items-center gap-2">
+        <span class="badge ${s.status==='Upcoming'?'badge-blue':s.status==='Completed'?'badge-green':'badge-red'}">${s.status}</span>
+        ${s.status==='Upcoming' ? `<button class="btn-sm" style="font-size:11px;" onclick="brainSessionPrep('${s.candidateId||''}','${s.name}','${s.type}')">
+          <span class="material-symbols-outlined" style="font-size:12px;">psychology</span> AI Prep
+        </button>` : ''}
+      </div>
     </div>`).join('');
 }
+
 function renderCoachSessions() {
-  document.getElementById('sessions-table').innerHTML = `
+  const sessions = _getCoachSessions();
+  const el = document.getElementById('sessions-table');
+  if (!el) return;
+  if (sessions.length === 0) {
+    el.innerHTML = '<div style="text-align:center;padding:40px;color:#76777d;font-size:14px;">No sessions booked yet.</div>';
+    return;
+  }
+  el.innerHTML = `
     <table style="width:100%;border-collapse:collapse;">
       <thead><tr style="text-align:left;border-bottom:2px solid #e4e2e4;">
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Client</th>
@@ -1649,22 +1853,36 @@ function renderCoachSessions() {
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Type</th>
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Status</th>
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Earnings</th>
+        <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Actions</th>
       </tr></thead>
-      <tbody>${MOCK_SESSIONS.map(s=>`
+      <tbody>${sessions.map(s=>`
         <tr style="border-bottom:1px solid #f3f4f6;">
           <td style="padding:12px;"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-size:11px;font-weight:700;color:#0058be;">${s.name.split(' ').map(n=>n[0]).join('')}</div><span style="font-weight:600;font-size:14px;">${s.name}</span></div></td>
           <td style="padding:12px;font-size:13px;color:#45464d;">${s.date}</td>
-          <td style="padding:12px;font-size:13px;color:#45464d;">${s.time}</td>
+          <td style="padding:12px;font-size:13px;color:#45464d;">${s.time||'—'}</td>
           <td style="padding:12px;font-size:13px;">${s.type}</td>
           <td style="padding:12px;"><span class="badge ${s.status==='Upcoming'?'badge-blue':s.status==='Completed'?'badge-green':'badge-red'}">${s.status}</span></td>
-          <td style="padding:12px;font-size:13px;font-weight:600;color:${s.status==='Completed'?'#15803d':'#45464d'};">${s.status==='Completed'?'₹'+s.price.toLocaleString('en-IN'):'—'}</td>
+          <td style="padding:12px;font-size:13px;font-weight:600;color:${s.status==='Completed'?'#15803d':'#45464d'};">${s.status==='Completed'?'₹'+(s.price||0).toLocaleString('en-IN'):'—'}</td>
+          <td style="padding:12px;">
+            ${s.status==='Upcoming'?`<button class="btn-sm" onclick="brainSessionPrep('${s.candidateId||''}','${s.name}','${s.type}')">
+              <span class="material-symbols-outlined" style="font-size:12px;">psychology</span> AI Prep
+            </button>`:''}
+          </td>
         </tr>`).join('')}
       </tbody>
     </table>`;
 }
+
 function renderEarningsTable() {
-  const txns = MOCK_SESSIONS.filter(s=>s.status==='Completed').map(s=>({...s,date:s.date}));
-  document.getElementById('earnings-table').innerHTML = `
+  const sessions = _getCoachSessions();
+  const txns = sessions.filter(s=>s.status==='Completed');
+  const el = document.getElementById('earnings-table');
+  if (!el) return;
+  if (txns.length === 0) {
+    el.innerHTML = '<div style="text-align:center;padding:40px;color:#76777d;font-size:14px;">No completed sessions yet.</div>';
+    return;
+  }
+  el.innerHTML = `
     <table style="width:100%;border-collapse:collapse;">
       <thead><tr style="text-align:left;border-bottom:2px solid #e4e2e4;">
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Client</th>
@@ -1678,11 +1896,79 @@ function renderEarningsTable() {
           <td style="padding:12px;font-weight:600;font-size:14px;">${t.name}</td>
           <td style="padding:12px;font-size:13px;color:#45464d;">${t.type}</td>
           <td style="padding:12px;font-size:13px;color:#45464d;">${t.date}</td>
-          <td style="padding:12px;font-size:13px;font-weight:700;color:#15803d;">₹${t.price.toLocaleString('en-IN')}</td>
+          <td style="padding:12px;font-size:13px;font-weight:700;color:#15803d;">₹${(t.price||0).toLocaleString('en-IN')}</td>
           <td style="padding:12px;"><span class="badge badge-green">Paid</span></td>
         </tr>`).join('')}
       </tbody>
     </table>`;
+}
+
+// ── Brain session prep: Mentor + Research agents brief the coach ──────────────
+async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
+  const modal = document.getElementById('modal-overlay');
+  const content = document.getElementById('modal-content');
+  if (!modal || !content) return;
+  content.innerHTML = `
+    <div style="padding:32px;text-align:center;">
+      <span class="material-symbols-outlined" style="font-size:40px;color:#0058be;animation:spin 1s linear infinite;">psychology</span>
+      <p style="margin-top:16px;font-size:15px;font-weight:600;">Brain is preparing your session brief…</p>
+      <p style="font-size:13px;color:#76777d;margin-top:8px;">Mentor + Research agents are analysing ${candidateName}'s profile</p>
+    </div>`;
+  modal.style.display = 'block';
+
+  try {
+    const cp = JSON.parse(localStorage.getItem('jg_coach_profile') || '{}');
+    const res = await fetch(`${BAPI}/brain/invoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: candidateId || 'candidate_unknown',
+        surface: 'web_app',
+        brain: 'candidate',
+        request_type: 'mentor_session',
+        payload: {
+          candidate_name: candidateName,
+          session_topic: sessionTopic,
+          coach_name: cp.name || 'Coach',
+          coach_specialties: cp.specialties || '',
+          coach_help_areas: cp.help || [],
+        },
+      }),
+    });
+
+    let brief = '';
+    if (res.ok) {
+      const data = await res.json();
+      const r = data.result || {};
+      brief = r.session_brief || r.summary || r.advice || JSON.stringify(r, null, 2);
+    } else {
+      brief = `Unable to fetch AI brief (status ${res.status}). Review candidate profile manually before the session.`;
+    }
+
+    content.innerHTML = `
+      <div style="padding:24px;">
+        <div class="flex items-center gap-3 mb-4">
+          <span class="material-symbols-outlined" style="font-size:28px;color:#0058be;">psychology</span>
+          <div>
+            <div style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;">Session Brief — ${candidateName}</div>
+            <div style="font-size:13px;color:#76777d;">${sessionTopic} · AI-generated by Brain Mentor Agent</div>
+          </div>
+        </div>
+        <div style="background:#f6f3f5;border-radius:10px;padding:16px;font-size:14px;line-height:1.7;white-space:pre-wrap;max-height:400px;overflow-y:auto;">${brief}</div>
+        <div class="flex justify-end mt-4">
+          <button class="btn-primary" onclick="closeModal()">Got it</button>
+        </div>
+      </div>`;
+  } catch(e) {
+    content.innerHTML = `<div style="padding:24px;"><p style="color:#dc2626;">Error: ${e.message}</p><button class="btn-ghost mt-3" onclick="closeModal()">Close</button></div>`;
+  }
+}
+
+// When a candidate books a session, store it so the coach sees it
+function _recordBookingForCoach(coachId, candidateName, sessionType, date, time, price) {
+  const sessions = _getCoachSessions();
+  sessions.unshift({ id:`sess_${Date.now()}`, name:candidateName, type:sessionType, date, time, price, status:'Upcoming', candidateId: _user?.email?.replace(/[@.]/g,'_')||'' });
+  _saveCoachSessions(sessions);
 }
 function renderAvailability() {
   const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
@@ -2053,30 +2339,98 @@ async function deepMatchJob(job) {
   }
 }
 
-// ─── TRACKER ──────────────────────────────────────────────────────────────────
+// ─── TRACKER (wired to outcome_pipeline) ──────────────────────────────────────
 const TRACKER_COLS = ['Applied','Screening','Interview','Offer'];
-const TRACKER_CARDS = [
-  {name:'Google',role:'Senior SWE',stage:'Interview',date:'Jun 20'},
-  {name:'Swiggy',role:'PM Growth',stage:'Applied',date:'Jun 25'},
-  {name:'PhonePe',role:'Data Scientist',stage:'Screening',date:'Jun 22'},
-  {name:'Zepto',role:'Frontend Eng',stage:'Applied',date:'Jun 26'},
-  {name:'Razorpay',role:'Finance Analyst',stage:'Offer',date:'Jun 15'},
-];
+
+// Map outcome_pipeline status strings → Kanban column
+const _STAGE_MAP = {
+  applied:'Applied', viewed:'Applied',
+  shortlisted:'Screening', screening:'Screening',
+  interview_scheduled:'Interview', interview_completed:'Interview',
+  technical_round:'Interview', hr_round:'Interview',
+  offer_received:'Offer', offer_accepted:'Offer',
+};
+let _trackerCards = [];   // populated from API
+
+async function loadTracker() {
+  const pid = _user?.email?.replace(/[@.]/g,'_') || 'default_user';
+  try {
+    const res = await fetch(`${DAPI}/career-dna/applications/${pid}`);
+    if (res.ok) {
+      const data = await res.json();
+      _trackerCards = (data.applications || []).map(a => ({
+        id: a.application_id,
+        name: a.company || 'Unknown',
+        role: a.job_title || '—',
+        stage: _STAGE_MAP[a.current_status] || 'Applied',
+        date: a.applied_date ? new Date(a.applied_date).toLocaleDateString('en-IN',{month:'short',day:'numeric'}) : '',
+        status: a.current_status,
+        link: a.job_url || '',
+      }));
+    }
+  } catch(e) { console.warn('Tracker load failed:', e.message); }
+  renderTracker();
+}
+
 function renderTracker() {
   const board = document.getElementById('tracker-board');
   if(!board) return;
   const colors = [{bg:'#dbeafe',tc:'#1d4ed8'},{bg:'#fef3c7',tc:'#92400e'},{bg:'#dcfce7',tc:'#15803d'},{bg:'#e8eaf6',tc:'#3730a3'}];
   board.innerHTML = TRACKER_COLS.map((col,i)=>{
-    const cards = TRACKER_CARDS.filter(c=>c.stage===col);
+    const cards = _trackerCards.filter(c=>c.stage===col);
     return `<div style="background:#f6f3f5;border-radius:12px;padding:16px;">
       <div class="flex items-center justify-between mb-3">
         <span style="font-family:'Geist',sans-serif;font-size:13px;font-weight:700;color:${colors[i].tc};">${col}</span>
         <span class="badge" style="background:${colors[i].bg};color:${colors[i].tc};">${cards.length}</span>
       </div>
-      ${cards.map(c=>`<div class="card-sm mb-2"><div style="font-weight:700;font-size:14px;">${c.name}</div><div style="font-size:12px;color:#45464d;">${c.role}</div><div style="font-size:11px;color:#76777d;margin-top:4px;">${c.date}</div></div>`).join('')}
-      <button class="btn-ghost w-full mt-2" style="font-size:12px;justify-content:center;">+ Add</button>
+      ${cards.length ? cards.map(c=>`
+        <div class="card-sm mb-2">
+          <div style="font-weight:700;font-size:14px;">${c.name}</div>
+          <div style="font-size:12px;color:#45464d;">${c.role}</div>
+          ${c.date ? `<div style="font-size:11px;color:#76777d;margin-top:4px;">${c.date}</div>` : ''}
+          <div class="flex gap-1 mt-2 flex-wrap">
+            ${col!=='Offer'?`<button class="btn-sm" style="font-size:10px;padding:3px 7px;" onclick="advanceStage('${c.id}','${c.name}','${c.role}','${col}')">→ Next</button>`:''}
+            ${col==='Applied'?`<button class="btn-sm" style="font-size:10px;padding:3px 7px;" onclick="markStage('${c.id}','${c.name}','${c.role}','ghosted')">Ghosted</button>`:''}
+          </div>
+        </div>`).join('') : `<div style="font-size:12px;color:#c6c6cd;text-align:center;padding:12px 0;">No applications</div>`}
+      <button class="btn-ghost w-full mt-2" style="font-size:12px;justify-content:center;" onclick="openAddApplication('${col}')">+ Add</button>
     </div>`;
   }).join('');
+}
+
+const _NEXT_STAGE = { Applied:'shortlisted', Screening:'interview_scheduled', Interview:'offer_received' };
+async function advanceStage(appId, company, role, currentCol) {
+  const nextStatus = _NEXT_STAGE[currentCol];
+  if (!nextStatus) return;
+  await _recordOutcome(appId, company, role, nextStatus);
+  const card = _trackerCards.find(c=>c.id===appId);
+  if (card) { card.status = nextStatus; card.stage = _STAGE_MAP[nextStatus] || card.stage; }
+  renderTracker();
+}
+async function markStage(appId, company, role, status) {
+  await _recordOutcome(appId, company, role, status);
+  const card = _trackerCards.find(c=>c.id===appId);
+  if (card) { card.status = status; card.stage = _STAGE_MAP[status] || card.stage; }
+  renderTracker();
+}
+async function _recordOutcome(appId, company, role, outcomeType, metadata={}) {
+  const pid = _user?.email?.replace(/[@.]/g,'_') || 'default_user';
+  try {
+    await fetch(`${DAPI}/career-dna/outcomes`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ person_id: pid, application_id: appId, outcome_type: outcomeType, company, job_title: role, metadata }),
+    });
+  } catch(e) { console.warn('Outcome record failed:', e.message); }
+}
+
+function openAddApplication(defaultStage) {
+  const company = prompt('Company name:');
+  if (!company) return;
+  const role = prompt('Job title / role:') || '';
+  const appId = `app_${Date.now()}`;
+  _trackerCards.push({ id:appId, name:company, role, stage: defaultStage, date: new Date().toLocaleDateString('en-IN',{month:'short',day:'numeric'}), status:'applied' });
+  _recordOutcome(appId, company, role, 'applied');
+  renderTracker();
 }
 
 // ─── BROWSE COACHES ────────────────────────────────────────────────────────────
@@ -2329,6 +2683,14 @@ function confirmPayment() {
   const c = COACHES.find(x=>x.id===_selectedCoachId);
   btn.textContent = 'Processing...'; btn.disabled=true; btn.style.opacity='0.7';
   setTimeout(()=>{
+    // Record booking so the coach sees it in their dashboard
+    if (c && _selectedSlot) {
+      const slotParts = _selectedSlot.split(' ');
+      const slotDate = slotParts.slice(0,3).join(' ');
+      const slotTime = slotParts.slice(3).join(' ');
+      _recordBookingForCoach(c.id, _user?.name || 'Candidate', c.tags?.[0] || 'Career Session', slotDate, slotTime, c.price || 0);
+    }
+    const bookingId = `JG-${Math.floor(Math.random()*90000+10000)}`;
     document.getElementById('modal-content').innerHTML = `
       <div class="text-center py-6">
         <div style="font-size:64px;margin-bottom:12px;">🎉</div>
@@ -2336,7 +2698,7 @@ function confirmPayment() {
         <p style="color:#45464d;font-size:14px;line-height:1.7;margin-bottom:20px;">Your session with <strong>${c?c.name:'the coach'}</strong> has been booked for <strong>${_selectedSlot}</strong>. A confirmation will be sent to your email.</p>
         <div class="p-4 rounded-xl mb-6" style="background:#dcfce7;border:1px solid #86efac;">
           <div style="font-size:13px;color:#15803d;font-weight:600;">✓ Payment of ${c?fmtPrice(c.price):''} received</div>
-          <div style="font-size:12px;color:#45464d;margin-top:4px;">Booking ID: JG-${Math.floor(Math.random()*90000+10000)}</div>
+          <div style="font-size:12px;color:#45464d;margin-top:4px;">Booking ID: ${bookingId}</div>
         </div>
         <div class="flex gap-3 justify-center">
           <button class="btn-outline" onclick="closeModal()">Browse More Coaches</button>
@@ -2458,9 +2820,8 @@ function saveProfile() {
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   chk();
-  // Initialize discover section
   renderCoaches();
-  renderTracker();
+  loadTracker();   // loads live applications from outcome_pipeline
   // Set up job search enter key
   const js = document.getElementById('job-search');
   if(js) js.addEventListener('input', () => renderJobs());
