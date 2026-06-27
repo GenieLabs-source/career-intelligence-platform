@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"/>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
 <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 tailwind.config={darkMode:"class",theme:{extend:{colors:{"background":"#fcf8fa","surface":"#fcf8fa","surface-container-lowest":"#ffffff","surface-container-low":"#f6f3f5","surface-container":"#f0edef","surface-container-high":"#eae7e9","surface-container-highest":"#e4e2e4","on-surface":"#1b1b1d","on-surface-variant":"#45464d","primary":"#000000","on-primary":"#ffffff","primary-container":"#131b2e","on-primary-container":"#7c839b","secondary":"#0058be","on-secondary":"#ffffff","secondary-container":"#2170e4","on-secondary-container":"#fefcff","secondary-fixed":"#d8e2ff","secondary-fixed-dim":"#adc6ff","outline":"#76777d","outline-variant":"#c6c6cd","error":"#ba1a1a","success":"#1a6e3a"},borderRadius:{"DEFAULT":"0.25rem","lg":"0.8rem","xl":"1.2rem","2xl":"1.5rem","full":"9999px"},spacing:{"xs":"4px","sm":"8px","md":"16px","lg":"24px","xl":"32px","2xl":"48px","3xl":"64px","gutter":"24px"},fontFamily:{sans:["Inter","sans-serif"],display:["Geist","sans-serif"]},fontSize:{"display-lg":["48px",{lineHeight:"56px",letterSpacing:"-0.02em",fontWeight:"700"}],"headline-lg":["32px",{lineHeight:"40px",letterSpacing:"-0.01em",fontWeight:"600"}],"headline-md":["24px",{lineHeight:"32px",fontWeight:"600"}],"headline-sm":["20px",{lineHeight:"28px",fontWeight:"600"}],"body-lg":["18px",{lineHeight:"28px",fontWeight:"400"}],"body-md":["16px",{lineHeight:"24px",fontWeight:"400"}],"body-sm":["14px",{lineHeight:"20px",fontWeight:"400"}],"label-md":["14px",{lineHeight:"20px",fontWeight:"500"}],"label-sm":["12px",{lineHeight:"16px",letterSpacing:"0.02em",fontWeight:"600"}]}}}}
 </script>
@@ -270,7 +271,25 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div id="auth-subtitle" class="text-on-surface-variant text-sm mb-8">Free to get started. No credit card required.</div>
 
       <!-- Google -->
-      <button class="btn-google mb-2" onclick="authWithGoogle()">
+      <!-- Google Sign-In renders here when GSI script loads -->
+      <div id="g_id_onload"
+        data-client_id="YOUR_GOOGLE_CLIENT_ID"
+        data-context="signin"
+        data-ux_mode="popup"
+        data-callback="handleGoogleCredential"
+        data-auto_prompt="false">
+      </div>
+      <div class="g_id_signin btn-google mb-2"
+        data-type="standard"
+        data-shape="rectangular"
+        data-theme="outline"
+        data-text="continue_with"
+        data-size="large"
+        data-logo_alignment="left"
+        data-width="340">
+      </div>
+      <!-- Fallback button shown when GSI hasn't loaded or no client ID configured -->
+      <button id="google-fallback-btn" class="btn-google mb-2" onclick="authWithGoogleFallback()" style="display:none;">
         <svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 6.29C4.672 4.163 6.656 3.58 9 3.58z"/></svg>
         Continue with Google
       </button>
@@ -341,7 +360,10 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div id="jf-chips" class="flex flex-wrap mb-3">
         <!-- rendered by JS -->
       </div>
-      <input id="jf-custom" type="text" class="ob-input" placeholder="Or type your job function e.g. 'Data Science'"/>
+      <div class="flex gap-2">
+        <input id="jf-custom" type="text" class="ob-input flex-1" placeholder="Or type your own e.g. 'Data Science'" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomJF();}"/>
+        <button onclick="addCustomJF()" class="btn-outline flex-shrink-0" style="padding:10px 16px;white-space:nowrap;">+ Add</button>
+      </div>
     </div>
 
     <!-- Job Type -->
@@ -893,16 +915,40 @@ function showAuth(mode){
   get('auth-form-signin').style.display = isSignup ? 'none' : '';
 }
 
-// ── Google Auth (simulated — wire to real OAuth in production) ─────────────────
-function authWithGoogle(){
-  // In production: redirect to Google OAuth flow
-  // For now, create a demo user and proceed
-  const name = 'Demo User';
-  const email = 'demo@jobgenie.ai';
-  _setUser(name, email);
-  showPage('page-ob1');
-  initOb1();
+// ── Google Auth via Google Identity Services ────────────────────────────────────
+// Called by GSI library after user picks a Google account
+function handleGoogleCredential(response) {
+  try {
+    // Decode JWT payload (no signature verification needed client-side)
+    const payload = JSON.parse(atob(response.credential.split('.')[1]));
+    const name  = payload.name  || payload.given_name || 'User';
+    const email = payload.email || 'user@gmail.com';
+    _setUser(name, email);
+    const savedPrefs = localStorage.getItem('jg_prefs');
+    if (savedPrefs) { _prefs = JSON.parse(savedPrefs); enterApp(); }
+    else { showPage('page-ob1'); initOb1(); }
+  } catch(e) {
+    alert('Google sign-in failed: ' + e.message);
+  }
 }
+
+// Fallback when GSI hasn't loaded (no client ID configured yet)
+function authWithGoogleFallback(){
+  const name  = prompt('Enter your name (Google sign-in not configured):') || 'Demo User';
+  const email = prompt('Enter your email:') || 'demo@jobgenie.ai';
+  if (!email) return;
+  _setUser(name, email);
+  const savedPrefs = localStorage.getItem('jg_prefs');
+  if (savedPrefs) { _prefs = JSON.parse(savedPrefs); enterApp(); }
+  else { showPage('page-ob1'); initOb1(); }
+}
+
+// Show fallback button if GSI didn't render its button within 2s
+setTimeout(() => {
+  const gsiBtn = document.querySelector('.g_id_signin iframe');
+  const fallback = document.getElementById('google-fallback-btn');
+  if (!gsiBtn && fallback) fallback.style.display = '';
+}, 2000);
 
 // ── Email Auth ─────────────────────────────────────────────────────────────────
 function authWithEmail(){
@@ -970,8 +1016,25 @@ function toggleJF(label, btn){
   btn.classList.toggle('sel');
   if(_selectedJFs.has(label)) _selectedJFs.delete(label);
   else _selectedJFs.add(label);
-  // Sync custom input if no chips selected
-  if(_selectedJFs.size===0 && get('jf-custom').value==='') {}
+}
+
+function addCustomJF(){
+  const input = get('jf-custom');
+  const val = input?.value?.trim();
+  if(!val) return;
+  // Check not already a built-in chip
+  const existing = document.querySelector(`#jf-chips .jf-chip[data-custom="${CSS.escape(val)}"]`);
+  if(existing){ input.value=''; return; }
+  // Add new chip to the grid
+  const btn = document.createElement('button');
+  btn.className = 'jf-chip sel';
+  btn.dataset.custom = val;
+  btn.textContent = val;
+  btn.onclick = () => toggleJF(val, btn);
+  get('jf-chips').appendChild(btn);
+  _selectedJFs.add(val);
+  input.value = '';
+  input.focus();
 }
 
 function toggleJType(id, card){
@@ -989,9 +1052,9 @@ function toggleLocation(loc, btn){
 function goOb2(){
   const err = get('ob1-err');
   err.style.display='none';
-  // Collect custom job function
-  const customJF = get('jf-custom')?.value?.trim();
-  if(customJF) _selectedJFs.add(customJF);
+  // Auto-add anything still typed in the custom JF input
+  const pendingJF = get('jf-custom')?.value?.trim();
+  if(pendingJF) { _selectedJFs.add(pendingJF); get('jf-custom').value=''; }
   // Collect custom location
   const customLoc = get('loc-custom')?.value?.trim();
   if(customLoc) _selectedLocs.add(customLoc);
@@ -1033,21 +1096,34 @@ async function obSubmitResume(){
   if(!_obFile){ alert('Please select a resume file first'); return; }
   const btn = get('ob2-btn');
   const err = get('ob2-err');
+  const msg = get('ob2-msg');
   err.style.display='none';
   btn.disabled=true;
-  btn.innerHTML='<div class="spinner"></div> Building your Career DNA…';
+  btn.innerHTML='<div class="spinner" style="width:18px;height:18px;display:inline-block;margin-right:8px;"></div> Building your Career DNA…';
+  if(msg) msg.textContent = 'Uploading…';
   try{
     const fd = new FormData();
     fd.append('file', _obFile);
-    fd.append('person_id', _user?.email?.replace('@','_').replace('.','_')||'default_user');
+    fd.append('person_id', _personId());
     const r = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, {method:'POST', body:fd});
-    if(!r.ok){ const t=await r.text(); throw new Error(t); }
+    if(!r.ok){
+      const t = await r.text();
+      let detail = t;
+      try{ detail = JSON.parse(t)?.detail || t; }catch(e){}
+      throw new Error(typeof detail==='string' ? detail : JSON.stringify(detail));
+    }
+    if(msg) msg.textContent = '✓ Uploaded successfully';
     _savePrefsAndEnter();
   } catch(e){
-    err.textContent='Upload failed: '+e.message+'. You can skip for now and upload later.';
+    let friendly = e.message;
+    if(e.message.includes('Failed to fetch') || e.message.includes('NetworkError')){
+      friendly = 'Cannot reach the Career DNA service. Make sure Docker is running (docker compose up).';
+    }
+    err.textContent = friendly;
     err.style.display='';
     btn.disabled=false;
-    btn.innerHTML='Try again <span class="material-symbols-outlined ml-1" style="font-size:18px">auto_awesome</span>';
+    btn.innerHTML='Try again <span class="material-symbols-outlined" style="font-size:18px;vertical-align:middle;margin-left:4px">refresh</span>';
+    if(msg) msg.textContent = 'Upload failed';
   }
 }
 

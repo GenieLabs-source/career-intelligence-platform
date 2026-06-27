@@ -5,6 +5,7 @@ import os
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from .graph.neo4j_client import get_driver
@@ -35,6 +36,12 @@ from .job_scraper.scheduler import start_scheduler, stop_scheduler
 from .job_scraper.storage import init_tables as init_job_tables
 
 app = FastAPI(title="Career DNA Service", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(jobs_router)
 
 # Lazy import to avoid import-time Redis connection failure
