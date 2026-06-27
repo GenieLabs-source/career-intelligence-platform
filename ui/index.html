@@ -1316,40 +1316,47 @@ async function obSubmitResume() {
   _prefs.resume = _resumeFile ? _resumeFile.name : null;
   localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
 
+  const btn = document.getElementById('ob2-submit-btn');
+
   if (_resumeFile && _user) {
-    const btn = document.getElementById('ob2-submit-btn');
     if(btn) { btn.disabled = true; btn.textContent = 'Analysing resume…'; }
 
     try {
-      // Step 1: Upload and ingest the resume
+      // Step 1: Upload and ingest the resume — 20s timeout
+      const ctrl = new AbortController();
+      const uploadTimer = setTimeout(() => ctrl.abort(), 20000);
+
       const fd = new FormData();
       fd.append('person_id', _personId());
       fd.append('file', _resumeFile);
-      const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, { method: 'POST', body: fd });
+      const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, {
+        method: 'POST', body: fd, signal: ctrl.signal
+      });
+      clearTimeout(uploadTimer);
 
       if (res.ok) {
         _prefs.resumeIngested = true;
         if(btn) btn.textContent = 'Building your profile…';
 
-        // Step 2: Fetch the extracted career DNA profile (title, skills, experience)
+        // Step 2: Fetch the extracted career DNA profile — 10s timeout
         try {
-          const profileRes = await fetch(`${DAPI}/career-dna/profile/${_personId()}`);
+          const profCtrl = new AbortController();
+          const profTimer = setTimeout(() => profCtrl.abort(), 10000);
+          const profileRes = await fetch(`${DAPI}/career-dna/profile/${_personId()}`, { signal: profCtrl.signal });
+          clearTimeout(profTimer);
+
           if (profileRes.ok) {
             const profile = await profileRes.json();
-            // Extract current title from most recent role
             const roles = profile.roles || profile.work_history || [];
             const currentRole = roles.find(r => r.is_current) || roles[0];
             if (currentRole) {
               _prefs.currentTitle = currentRole.title_canonical || currentRole.title_raw || '';
             }
-            // Extract skills
             const skills = (profile.skills || []).map(s => s.name || s.skill_canonical || s.skill_raw || '').filter(Boolean);
             _prefs.skills = skills.slice(0, 20);
-            // Experience years from role count / dates
             if (roles.length > 0) {
               _prefs.experienceYears = `${Math.max(1, roles.length * 2)} years`;
             }
-            // Resume summary for AI query generation
             if (currentRole) {
               _prefs.resumeSummary = `${currentRole.title_canonical || ''} with skills in ${skills.slice(0,5).join(', ')}`;
             }
@@ -1360,15 +1367,16 @@ async function obSubmitResume() {
 
         localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
       } else {
-        const err = await res.json().catch(() => ({}));
-        console.warn('Resume upload failed:', err);
+        console.warn('Resume upload failed:', res.status);
       }
     } catch(e) {
+      // AbortError (timeout) or network error — not fatal, always move forward
       console.warn('Resume upload error (non-fatal):', e.message);
     }
   }
 
-  // Trigger AI-powered job discovery: Brain generates queries → Google Jobs → AI scores
+  // Always re-enable button and proceed — never leave user stuck
+  if(btn) { btn.disabled = false; btn.textContent = 'Continue'; }
   _triggerPersonScrape();
   enterApp();
 }
