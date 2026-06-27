@@ -1104,260 +1104,250 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 </div>
 
 <script>
-const BAPI='http://localhost:8000';
-const DAPI='http://localhost:8001';
-const NAV_TABS={
-  discover:[{id:'recommended',label:'Recommended Jobs'},{id:'applied',label:'Applied Jobs'},{id:'workspaces',label:'Workspaces'}],
-  profile:[{id:'main',label:'Professional Profile'},{id:'resume',label:'Resume Optimizer'},{id:'analytics',label:'Career Analytics'}],
-  coach:[{id:'chat',label:'Chat with Brain'},{id:'learning',label:'Learning Path'},{id:'interview',label:'Interview Prep'},{id:'roadmap',label:'Career Roadmap'}],
-  referrals:[{id:'listings',label:'My Listings'},{id:'candidates',label:'Find Candidates'},{id:'rewards',label:'Rewards'}],
-  settings:[],
-  recruiter:[],
+// ── Constants ────────────────────────────────────────────────────────────────
+const BAPI = 'http://localhost:8000';
+const DAPI = 'http://localhost:8001';
+const PERSON_ID = 'default_user'; // single-user local mode
+
+// ── Nav config ───────────────────────────────────────────────────────────────
+const NAV_TABS = {
+  discover:  [{id:'recommended',label:'Recommended Jobs'},{id:'applied',label:'Applied Jobs'},{id:'workspaces',label:'Workspaces'}],
+  profile:   [{id:'main',label:'Professional Profile'},{id:'resume',label:'Resume Optimizer'},{id:'analytics',label:'Career Analytics'}],
+  coach:     [{id:'chat',label:'Chat with Brain'},{id:'learning',label:'Learning Path'},{id:'interview',label:'Interview Prep'},{id:'roadmap',label:'Career Roadmap'}],
+  referrals: [{id:'listings',label:'My Listings'},{id:'candidates',label:'Find Candidates'},{id:'rewards',label:'Rewards'}],
+  settings:  [],
+  recruiter: [],
 };
-const REC_TABS={
-  hm:[{id:'hierarchy',label:'Org Hierarchy'},{id:'hm-discovery',label:'Discovery'},{id:'hm-write',label:'Write JD'},{id:'hm-jds',label:'My JDs'}],
-  approver:[{id:'appr-queue',label:'Approval Queue'},{id:'appr-history',label:'History'},{id:'approved',label:'Approved JDs'}],
+const REC_TABS = {
+  hm:       [{id:'hierarchy',label:'Org Hierarchy'},{id:'hm-discovery',label:'Discovery'},{id:'hm-write',label:'Write JD'},{id:'hm-jds',label:'My JDs'}],
+  approver: [{id:'appr-queue',label:'Approval Queue'},{id:'appr-history',label:'History'},{id:'approved',label:'Approved JDs'}],
   recruiter:[{id:'create-jd',label:'Create JD'},{id:'companies',label:'Companies'},{id:'brain-tools',label:'Brain Tools'}],
 };
-let _currentSection='discover';
-let _currentRole='hm';
-let _currentSubId={};
 
+let _currentSection = 'discover';
+let _currentRole    = 'hm';
+let _currentSubId   = {};
+let _loadedJobs     = [];
+let _dimCache       = {};
+let _jdStore        = [];
+let _discSessId     = null;
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
+function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function clrEmpty(el){ if(el) el.innerHTML=''; }
+function addLoad(el, label='Loading…'){ if(el) el.innerHTML=`<div class="flex items-center gap-sm p-md text-on-surface-variant text-body-sm"><div class="spinner"></div>${label}</div>`; }
+function addErr(el, msg){ if(el) el.innerHTML=`<div class="errc p-md">${esc(msg)}</div>`; }
+function addRCard(el, text){ if(el) el.innerHTML+=`<div class="rjson p-md whitespace-pre-wrap">${esc(text)}</div>`; }
+function isBusy(el){ return el && el.querySelector('.spinner'); }
+
+// Brain API invoke helper
+async function brainInvoke(requestType, payload={}, brain='candidate'){
+  const r = await fetch(`${BAPI}/brain/invoke`, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({
+      user_id: PERSON_ID,
+      surface: 'web_app',
+      brain,
+      request_type: requestType,
+      payload,
+      session_id: 'ui-'+Date.now(),
+    })
+  });
+  if(!r.ok){ const t=await r.text(); throw new Error(t); }
+  return r.json();
+}
+
+async function sendBrain(requestType, payload, outEl, label='Thinking…', brain='candidate'){
+  if(isBusy(outEl)) return;
+  addLoad(outEl, label);
+  try{
+    const d = await brainInvoke(requestType, payload, brain);
+    clrEmpty(outEl);
+    const text = d.result?.response || d.result?.text || d.result?.content || JSON.stringify(d.result||d, null, 2);
+    addRCard(outEl, text);
+  } catch(e){ addErr(outEl, e.message); }
+}
+
+// ── Navigation ────────────────────────────────────────────────────────────────
 function navTo(section){
   document.querySelectorAll('.nav-item').forEach(el=>el.classList.remove('active'));
-  const ni=document.querySelector(`.nav-item[data-section="${section}"]`);
-  if(ni)ni.classList.add('active');
+  const ni = document.querySelector(`.nav-item[data-section="${section}"]`);
+  if(ni) ni.classList.add('active');
   document.querySelectorAll('[id^="section-"]').forEach(el=>el.style.display='none');
-  const sec=document.getElementById('section-'+section);
-  if(sec)sec.style.display='';
-  const recSidebarC=document.getElementById('sidebar-candidate');
-  const recSidebarR=document.getElementById('sidebar-recruiter');
+  const sec = document.getElementById('section-'+section);
+  if(sec) sec.style.display='';
+  const sc = document.getElementById('sidebar-candidate');
+  const sr = document.getElementById('sidebar-recruiter');
   if(section==='recruiter'){
-    if(recSidebarC)recSidebarC.style.display='none';
-    if(recSidebarR)recSidebarR.style.display='';
+    if(sc) sc.style.display='none';
+    if(sr) sr.style.display='';
     renderRecSubNav(_currentRole);
-    const firstTab=REC_TABS[_currentRole]?.[0];
-    if(firstTab)swRec(firstTab.id,null);
+    const first = REC_TABS[_currentRole]?.[0];
+    if(first) swRec(first.id, null);
   } else {
-    if(recSidebarC)recSidebarC.style.display='';
-    if(recSidebarR)recSidebarR.style.display='none';
+    if(sc) sc.style.display='';
+    if(sr) sr.style.display='none';
     renderSubNav(section);
-    const tabs=NAV_TABS[section]||[];
-    if(tabs.length){const prev=_currentSubId[section];subNavTo(section,prev||tabs[0].id,true);}
+    const tabs = NAV_TABS[section]||[];
+    if(tabs.length){ const prev=_currentSubId[section]; subNavTo(section, prev||tabs[0].id, true); }
   }
-  _currentSection=section;
+  _currentSection = section;
 }
 
-function subNavTo(section,subId,skipLoad){
-  _currentSubId[section]=subId;
+function subNavTo(section, subId, skipLoad){
+  _currentSubId[section] = subId;
   document.querySelectorAll('#sub-nav-tabs .sub-tab').forEach(el=>{
-    el.classList.toggle('active',el.dataset.sub===subId);
+    el.classList.toggle('active', el.dataset.sub===subId);
   });
-  const allSubs=document.querySelectorAll(`[data-parent="${section}"]`);
-  allSubs.forEach(el=>el.style.display='none');
-  const target=document.getElementById(`sub-${section}-${subId}`);
-  if(target)target.style.display='';
-  if(!skipLoad)_loadSub(section,subId);
+  document.querySelectorAll(`[data-parent="${section}"]`).forEach(el=>el.style.display='none');
+  const target = document.getElementById(`sub-${section}-${subId}`);
+  if(target) target.style.display='';
+  if(!skipLoad) _loadSub(section, subId);
 }
 
-function _loadSub(section,subId){
-  if(section==='discover'&&subId==='recommended')loadJobs();
-  if(section==='discover'&&subId==='workspaces')loadWorkspaceTypes();
-  if(section==='profile'&&subId==='main')loadProfile();
-  if(section==='profile'&&subId==='resume')runResumeOptimizer();
-  if(section==='profile'&&subId==='analytics')loadCareerIntel();
-  if(section==='referrals'&&subId==='candidates')findCandidates();
+function _loadSub(section, subId){
+  if(section==='discover'  && subId==='recommended') loadJobs();
+  if(section==='discover'  && subId==='workspaces')  loadWorkspaceTypes();
+  if(section==='profile'   && subId==='main')        loadProfile();
+  if(section==='profile'   && subId==='analytics')   loadCareerIntel();
+  if(section==='referrals' && subId==='candidates')  findCandidates();
 }
 
 function renderSubNav(section){
-  const tabs=NAV_TABS[section]||[];
-  const container=document.getElementById('sub-nav-tabs');
-  if(!container)return;
-  if(!tabs.length){container.innerHTML='';return;}
-  container.innerHTML=tabs.map(t=>`<button class="sub-tab${(_currentSubId[section]||tabs[0].id)===t.id?' active':''}" data-sub="${t.id}" onclick="subNavTo('${section}','${t.id}')">${t.label}</button>`).join('');
+  const tabs = NAV_TABS[section]||[];
+  const c = document.getElementById('sub-nav-tabs');
+  if(!c) return;
+  if(!tabs.length){ c.innerHTML=''; return; }
+  const active = _currentSubId[section]||tabs[0].id;
+  c.innerHTML = tabs.map(t=>`<button class="sub-tab${active===t.id?' active':''}" data-sub="${t.id}" onclick="subNavTo('${section}','${t.id}')">${t.label}</button>`).join('');
 }
 
 function renderRecSubNav(role){
-  const tabs=REC_TABS[role]||[];
-  const container=document.getElementById('sub-nav-tabs');
-  if(!container)return;
-  container.innerHTML=tabs.map((t,i)=>`<button class="sub-tab${i===0?' active':''}" data-sub="${t.id}" onclick="swRec('${t.id}',this)">${t.label}</button>`).join('');
+  const tabs = REC_TABS[role]||[];
+  const c = document.getElementById('sub-nav-tabs');
+  if(!c) return;
+  c.innerHTML = tabs.map((t,i)=>`<button class="sub-tab${i===0?' active':''}" data-sub="${t.id}" onclick="swRec('${t.id}',this)">${t.label}</button>`).join('');
 }
 
-function swRec(id,btn){
+function swRec(id, btn){
   document.querySelectorAll('[id^="rec-"]').forEach(el=>el.style.display='none');
-  const panel=document.getElementById('rec-'+id);
-  if(panel)panel.style.display='';
+  const p = document.getElementById('rec-'+id);
+  if(p) p.style.display='';
   document.querySelectorAll('#sub-nav-tabs .sub-tab').forEach(el=>el.classList.remove('active'));
-  if(btn)btn.classList.add('active');
-  else{
-    const b=document.querySelector(`#sub-nav-tabs .sub-tab[data-sub="${id}"]`);
-    if(b)b.classList.add('active');
-  }
-  if(id==='hm-jds')loadHMJDs();
-  if(id==='appr-queue')loadApprovalQueue();
+  const b = btn || document.querySelector(`#sub-nav-tabs .sub-tab[data-sub="${id}"]`);
+  if(b) b.classList.add('active');
+  if(id==='hm-jds')      loadHMJDs();
+  if(id==='appr-queue')  loadApprovalQueue();
   if(id==='appr-history')loadApprovalHistory();
-  if(id==='approved')loadApprovedJDs();
-  if(id==='companies')loadCompanyList();
-  if(id==='create-jd'){populateJDSelects();}
+  if(id==='approved')    loadApprovedJDs();
+  if(id==='companies')   loadCompanyList();
+  if(id==='create-jd')   populateJDSelects();
 }
 
-function switchRole(role,btn){
-  _currentRole=role;
+function switchRole(role, btn){
+  _currentRole = role;
   document.querySelectorAll('.role-pill').forEach(el=>el.classList.remove('active'));
-  if(btn)btn.classList.add('active');
+  if(btn) btn.classList.add('active');
   ['sb-hm','sb-approver','sb-recruiter'].forEach(id=>{
-    const el=document.getElementById(id);
-    if(el)el.style.display='none';
+    const el=document.getElementById(id); if(el) el.style.display='none';
   });
-  const sb=document.getElementById('sb-'+role);
-  if(sb)sb.style.display='';
+  const sb = document.getElementById('sb-'+role);
+  if(sb) sb.style.display='';
   renderRecSubNav(role);
-  const firstTab=REC_TABS[role]?.[0];
-  if(firstTab)swRec(firstTab.id,null);
+  const first = REC_TABS[role]?.[0];
+  if(first) swRec(first.id, null);
 }
 
-function ctype(t){return t==='gig'?'Gig/Contract':t==='fulltime'?'Full-Time':t==='parttime'?'Part-Time':'Workspace';}
-function isBusy(el){return el&&el.querySelector('.spinner');}
-let _loadedJobs=[],_dimCache={},_jdStore=[],_bandRows=0;
-const WS_ICONS={remote:'home',hybrid:'sync_alt',onsite:'domain'};
-
-async function sendBrain(payload,outEl,label){
-  if(isBusy(outEl))return;
-  addLoad(outEl,label);
-  try{
-    const r=await fetch(`${BAPI}/brain`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-    const d=await r.json();
-    clrEmpty(outEl);
-    addRCard(outEl,d.response||d.message||JSON.stringify(d));
-  }catch(e){addErr(outEl,e.message);}
-}
-
-function buildPL(mode,extra={}){
-  return{session_id:'ui-'+Date.now(),mode,...extra};
-}
-
-function st(el,html){if(el)el.innerHTML=html;}
-function hk(fn,...args){return()=>fn(...args);}
-
+// ── Profile ───────────────────────────────────────────────────────────────────
 async function loadProfile(){
-  const out=document.getElementById('profile-out');
-  if(!out)return;
-  addLoad(out,'Loading profile…');
+  const out = document.getElementById('profile-out');
+  if(!out) return;
+  addLoad(out, 'Loading profile…');
   try{
-    const r=await fetch(`${DAPI}/profile`);
-    const d=await r.json();
+    const r = await fetch(`${DAPI}/career-dna/profile/${PERSON_ID}`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
     clrEmpty(out);
-    renderProfile(out,d);
-  }catch(e){addErr(out,'Could not load profile: '+e.message);}
+    renderProfile(out, d);
+  } catch(e){ addErr(out, 'Profile not loaded yet — upload a resume first. ('+e.message+')'); }
 }
 
-function renderProfile(el,d){
-  const p=d.profile||d;
+function renderProfile(el, d){
+  const roles = (d.roles||[]).map(r=>`<div class="card mb-xs"><div class="text-body-sm font-semibold">${esc(r.title||r.role_title)}</div><div class="text-body-xs text-on-surface-variant">${esc(r.company||'')} ${r.start_year?'· '+r.start_year:''}</div></div>`).join('');
+  const skills = (d.skills||[]).map(s=>`<span class="chip">${esc(s.name||s)}</span>`).join('');
   el.innerHTML=`
-  <div class="card mb-md">
-    <div class="flex items-center gap-md mb-md">
-      <div class="w-16 h-16 rounded-full bg-secondary-fixed flex items-center justify-center text-2xl font-bold text-secondary">${(p.name||'U').charAt(0)}</div>
-      <div><div class="text-title-lg font-display font-semibold">${p.name||'—'}</div><div class="text-body-md text-on-surface-variant">${p.headline||p.title||''}</div></div>
-    </div>
-    <div class="grid grid-cols-2 gap-sm text-body-sm">
-      <div><span class="text-on-surface-variant">Location</span><div>${p.location||'—'}</div></div>
-      <div><span class="text-on-surface-variant">Experience</span><div>${p.years_experience||'—'} yrs</div></div>
-      <div><span class="text-on-surface-variant">Email</span><div>${p.email||'—'}</div></div>
-      <div><span class="text-on-surface-variant">Phone</span><div>${p.phone||'—'}</div></div>
-    </div>
+  <div class="grid grid-cols-2 gap-md mb-md">
+    <div class="card"><div class="text-title-sm font-semibold mb-sm">Roles</div>${roles||'<span class="text-on-surface-variant text-body-sm">No roles yet</span>'}</div>
+    <div class="card"><div class="text-title-sm font-semibold mb-sm">Skills</div><div class="flex flex-wrap gap-xs">${skills||'<span class="text-on-surface-variant text-body-sm">No skills yet</span>'}</div></div>
   </div>
-  <div class="card">
-    <div class="text-title-sm font-semibold mb-sm">Skills</div>
-    <div class="flex flex-wrap gap-xs">${(p.skills||[]).map(s=>`<span class="chip">${esc(s)}</span>`).join('')||'<span class="text-on-surface-variant text-body-sm">No skills listed</span>'}</div>
-  </div>`;
-}
-
-async function loadArchetype(){
-  const out=document.getElementById('archetype-out');
-  if(!out||isBusy(out))return;
-  await sendBrain(buildPL('archetype'),out,'Analyzing archetype…');
-}
-
-async function loadNarrative(){
-  const out=document.getElementById('narrative-out');
-  if(!out||isBusy(out))return;
-  await sendBrain(buildPL('narrative'),out,'Crafting narrative…');
+  <div class="card"><div class="text-title-sm font-semibold mb-sm">Goals</div><div class="flex flex-wrap gap-xs">${(d.goals||[]).map(g=>`<span class="chip">${esc(g.description||g)}</span>`).join('')||'—'}</div></div>`;
 }
 
 async function uploadResume(file){
-  const fd=new FormData();
-  fd.append('file',file);
-  const out=document.getElementById('upload-status');
-  if(out)out.innerHTML='<div class="spinner"></div> Uploading…';
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('person_id', PERSON_ID);
+  const out = document.getElementById('upload-status');
+  if(out) out.innerHTML='<div class="spinner"></div> Uploading…';
   try{
-    const r=await fetch(`${DAPI}/resume/upload`,{method:'POST',body:fd});
-    const d=await r.json();
-    if(out)out.innerHTML=`<span class="text-success">✓ ${d.message||'Uploaded'}</span>`;
+    const r = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, {method:'POST', body:fd});
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    if(out) out.innerHTML=`<span class="text-success">✓ ${d.message||'Uploaded successfully'}</span>`;
     loadProfile();
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
+  } catch(e){ if(out) out.innerHTML=`<span class="errc">${e.message}</span>`; }
 }
 
 function handleDrop(ev){
   ev.preventDefault();
-  const file=ev.dataTransfer?.files?.[0];
-  if(file)uploadResume(file);
+  const file = ev.dataTransfer?.files?.[0];
+  if(file) uploadResume(file);
 }
 
-async function loadTracker(){
-  const out=document.getElementById('tracker-out');
-  if(!out)return;
-  addLoad(out,'Loading tracker…');
-  try{
-    const r=await fetch(`${DAPI}/tracker`);
-    const d=await r.json();
-    clrEmpty(out);
-    renderTracker(out,d.applications||d||[]);
-  }catch(e){addErr(out,e.message);}
-}
-
-function renderTracker(el,apps){
-  if(!apps.length){el.innerHTML='<div class="text-on-surface-variant text-body-sm p-md">No applications tracked yet.</div>';return;}
-  el.innerHTML=`<table class="w-full text-body-sm"><thead><tr class="border-b border-outline-variant text-on-surface-variant"><th class="text-left p-sm">Company</th><th class="text-left p-sm">Role</th><th class="text-left p-sm">Stage</th><th class="text-left p-sm">Date</th></tr></thead><tbody>${apps.map(a=>`<tr class="border-b border-outline-variant hover:bg-surface-container"><td class="p-sm font-medium">${esc(a.company)}</td><td class="p-sm">${esc(a.role)}</td><td class="p-sm"><span class="badge">${esc(a.stage||'Applied')}</span></td><td class="p-sm text-on-surface-variant">${a.date||''}</td></tr>`).join('')}</tbody></table>`;
-}
-
+// ── Job Discovery ──────────────────────────────────────────────────────────────
 async function loadJobStats(){
   try{
-    const r=await fetch(`${DAPI}/jobs/stats`);
-    const d=await r.json();
-    const el=document.getElementById('job-stats');
-    if(el)el.textContent=`${d.total||0} jobs matched`;
-  }catch(e){}
+    const r = await fetch(`${DAPI}/career-dna/tracker/${PERSON_ID}`);
+    if(!r.ok) return;
+    const d = await r.json();
+    const el = document.getElementById('job-stats');
+    if(el) el.textContent=`${d.total_applications||0} applications tracked`;
+  } catch(e){}
 }
 
 async function loadJobs(){
-  const out=document.getElementById('jobs-out');
-  if(!out||isBusy(out))return;
+  const out = document.getElementById('jobs-out');
+  if(!out||isBusy(out)) return;
   addLoad(out,'Loading jobs…');
   try{
-    const r=await fetch(`${DAPI}/jobs`);
-    const d=await r.json();
-    _loadedJobs=d.jobs||d||[];
+    // Match-batch needs career DNA — invoke brain for job recommendations
+    const d = await brainInvoke('job_match', {person_id: PERSON_ID});
+    const jobs = d.result?.jobs || d.result?.matches || [];
+    _loadedJobs = jobs;
     clrEmpty(out);
-    renderJobs(out,_loadedJobs);
-  }catch(e){addErr(out,e.message);}
+    if(!jobs.length){
+      out.innerHTML='<div class="card p-lg text-center text-on-surface-variant"><span class="material-symbols-outlined text-4xl mb-sm block">work_off</span>No jobs matched yet. Upload your resume and add job URLs below.</div>';
+      return;
+    }
+    renderJobs(out, jobs);
+  } catch(e){ addErr(out, 'Could not load jobs: '+e.message); }
 }
 
-function renderJobs(el,jobs){
-  if(!jobs.length){el.innerHTML='<div class="text-on-surface-variant text-body-sm p-md">No jobs found. Try scraping more.</div>';return;}
-  el.innerHTML=jobs.map((j,i)=>`
+function renderJobs(el, jobs){
+  el.innerHTML = jobs.map((j,i)=>`
   <div class="card mb-sm cursor-pointer hover:shadow-md transition-shadow" onclick="togDims(${i},this)">
     <div class="flex items-start gap-md">
-      <div class="w-10 h-10 rounded-lg bg-secondary-fixed flex items-center justify-center font-bold text-secondary flex-shrink-0">${(j.company||'?').charAt(0)}</div>
+      <div class="w-10 h-10 rounded-lg bg-secondary-fixed flex items-center justify-center font-bold text-secondary flex-shrink-0">${(j.company||'?').charAt(0).toUpperCase()}</div>
       <div class="flex-1 min-w-0">
         <div class="flex items-center justify-between gap-sm">
-          <div class="text-title-sm font-semibold truncate">${esc(j.title||'—')}</div>
-          <div class="match-badge flex-shrink-0"><span class="text-2xl font-bold">${j.match_score||'—'}</span><span class="text-xs">%</span></div>
+          <div class="text-title-sm font-semibold truncate">${esc(j.title||j.job_title||'—')}</div>
+          ${j.match_score!=null?`<div class="match-badge flex-shrink-0"><span class="text-2xl font-bold">${Math.round(j.match_score)}</span><span class="text-xs">%</span></div>`:''}
         </div>
         <div class="text-body-sm text-on-surface-variant">${esc(j.company||'')}</div>
         <div class="flex flex-wrap gap-xs mt-xs">
-          <span class="chip">${esc(j.location||'Remote')}</span>
-          <span class="chip">${esc(j.type||'Full-Time')}</span>
+          ${j.location?`<span class="chip">${esc(j.location)}</span>`:''}
+          ${j.type||j.employment_type?`<span class="chip">${esc(j.type||j.employment_type)}</span>`:''}
           ${j.salary?`<span class="chip">${esc(j.salary)}</span>`:''}
         </div>
       </div>
@@ -1366,591 +1356,758 @@ function renderJobs(el,jobs){
   </div>`).join('');
 }
 
-function togDims(idx,card){
-  const panel=card.querySelector('.dim-panel');
-  if(!panel)return;
-  if(panel.style.display!=='none'){panel.style.display='none';return;}
+function togDims(idx, card){
+  const panel = card.querySelector('.dim-panel');
+  if(!panel) return;
+  if(panel.style.display!=='none'){ panel.style.display='none'; return; }
   panel.style.display='';
-  if(_dimCache[idx]){panel.innerHTML=_dimCache[idx];return;}
-  buildDimPanel(idx,panel);
+  if(_dimCache[idx]){ panel.innerHTML=_dimCache[idx]; return; }
+  buildDimPanel(idx, panel);
 }
 
-async function buildDimPanel(idx,panel){
-  const job=_loadedJobs[idx];
-  if(!job){panel.innerHTML='<span class="errc">Job not found</span>';return;}
+async function buildDimPanel(idx, panel){
+  const job = _loadedJobs[idx];
+  if(!job){ panel.innerHTML='<span class="errc">Job not found</span>'; return; }
   panel.innerHTML='<div class="spinner"></div>';
   try{
-    const r=await fetch(`${DAPI}/jobs/${job.id||idx}/dims`);
-    const d=await r.json();
-    const dims=d.dimensions||[];
-    const html=dims.map(dm=>`<div class="flex items-center gap-sm mb-xs text-body-sm"><div class="w-24 text-on-surface-variant truncate">${esc(dm.name)}</div><div class="dim-bar flex-1"><div class="dim-fill" style="width:${dm.score||0}%"></div></div><div class="w-8 text-right">${dm.score||0}</div></div>`).join('');
-    _dimCache[idx]=html||'<span class="text-on-surface-variant text-body-sm">No dimension data</span>';
-    panel.innerHTML=_dimCache[idx];
-  }catch(e){panel.innerHTML=`<span class="errc">${e.message}</span>`;}
-}
-
-async function runMatchAll(){
-  const out=document.getElementById('jobs-out');
-  if(isBusy(out))return;
-  addLoad(out,'Running match analysis…');
-  try{
-    await fetch(`${DAPI}/jobs/match-all`,{method:'POST'});
-    loadJobs();
-  }catch(e){addErr(out,e.message);}
+    const d = await brainInvoke('job_dimension_score', {job_id: job.id||idx, job_title: job.title, company: job.company, person_id: PERSON_ID});
+    const dims = d.result?.dimensions || [];
+    const html = dims.map(dm=>`
+      <div class="flex items-center gap-sm mb-xs text-body-sm">
+        <div class="w-28 text-on-surface-variant truncate">${esc(dm.name||dm.label)}</div>
+        <div class="dim-bar flex-1"><div class="dim-fill" style="width:${dm.score||0}%"></div></div>
+        <div class="w-8 text-right font-medium">${Math.round(dm.score||0)}</div>
+      </div>`).join('');
+    _dimCache[idx] = html || '<span class="text-on-surface-variant text-body-sm">No dimension data available</span>';
+    panel.innerHTML = _dimCache[idx];
+  } catch(e){ panel.innerHTML=`<span class="errc">${e.message}</span>`; }
 }
 
 async function triggerScrape(){
-  const url=document.getElementById('scrape-url')?.value?.trim();
-  if(!url)return;
-  const out=document.getElementById('scrape-status');
-  if(out)out.innerHTML='<div class="spinner"></div>';
+  const urlEl = document.getElementById('scrape-url');
+  const url   = urlEl?.value?.trim();
+  if(!url){ alert('Paste a job URL first'); return; }
+  const out = document.getElementById('scrape-status');
+  if(out) out.innerHTML='<div class="spinner"></div> Scraping…';
   try{
-    const r=await fetch(`${DAPI}/scrape`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
-    const d=await r.json();
-    if(out)out.innerHTML=`<span class="text-success">✓ ${d.message||'Scraped'}</span>`;
-    loadJobs();
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
+    const r = await fetch(`${DAPI}/career-dna/ingest/job-url`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({url, person_id: PERSON_ID})
+    });
+    const d = await r.json();
+    if(out) out.innerHTML=`<span class="text-success">✓ ${d.message||'Job added'}</span>`;
+    if(urlEl) urlEl.value='';
+    setTimeout(loadJobs, 1000);
+  } catch(e){
+    // fallback — brain invoke for scrape
+    try{
+      await brainInvoke('job_scrape', {url, person_id: PERSON_ID});
+      if(out) out.innerHTML='<span class="text-success">✓ Job queued for processing</span>';
+      setTimeout(loadJobs, 2000);
+    } catch(e2){ if(out) out.innerHTML=`<span class="errc">${e2.message}</span>`; }
+  }
 }
 
-async function loadCareerIntel(){
-  const out=document.getElementById('career-intel-out');
-  if(!out||isBusy(out))return;
-  addLoad(out,'Loading career intelligence…');
-  try{
-    const[r1,r2]=await Promise.all([fetch(`${DAPI}/career-intel`),fetch(`${DAPI}/timeline`)]);
-    const[d1,d2]=await Promise.all([r1.json(),r2.json()]);
-    clrEmpty(out);
-    renderCareerIntel(out,d1);
-    const tl=document.getElementById('timeline-out');
-    if(tl)renderTimeline(tl,d2.events||[]);
-  }catch(e){addErr(out,e.message);}
-}
-
-function renderCareerIntel(el,d){
-  el.innerHTML=`
-  <div class="grid grid-cols-3 gap-sm mb-md">
-    <div class="card text-center"><div class="text-display-sm font-bold text-secondary">${d.market_demand||'—'}</div><div class="text-body-sm text-on-surface-variant">Market Demand</div></div>
-    <div class="card text-center"><div class="text-display-sm font-bold text-secondary">${d.salary_range||'—'}</div><div class="text-body-sm text-on-surface-variant">Salary Range</div></div>
-    <div class="card text-center"><div class="text-display-sm font-bold text-secondary">${d.growth_rate||'—'}</div><div class="text-body-sm text-on-surface-variant">Growth Rate</div></div>
-  </div>
-  ${d.culture?renderCultureMarket(d.culture):''}`;
-}
-
-function renderCultureMarket(culture){
-  return`<div class="card"><div class="text-title-sm font-semibold mb-sm">Culture Fit Indicators</div><div class="flex flex-wrap gap-xs">${Object.entries(culture).map(([k,v])=>`<div class="chip">${esc(k)}: <strong>${v}</strong></div>`).join('')}</div></div>`;
-}
-
-function renderTimeline(el,events){
-  el.innerHTML=events.map(e=>`<div class="flex gap-sm mb-sm"><div class="sdot"></div><div><div class="text-body-sm font-medium">${esc(e.title)}</div><div class="text-body-xs text-on-surface-variant">${e.date||''}</div></div></div>`).join('');
-}
-
-async function loadPeerBenchmark(){
-  const out=document.getElementById('peer-bench-out');
-  if(!out||isBusy(out))return;
-  await sendBrain(buildPL('peer_benchmark'),out,'Benchmarking…');
-}
-
-function renderPeerBenchmark(el,d){}
-
-function openIFModal(jobId){
-  const m=document.getElementById('ifModal');
-  const b=document.getElementById('ifModalBody');
-  if(!m||!b)return;
-  m.style.display='flex';
-  b.innerHTML='<div class="spinner"></div>';
-  fetch(`${DAPI}/jobs/${jobId}/interview-focus`).then(r=>r.json()).then(d=>{
-    b.innerHTML=`<ul class="space-y-sm">${(d.focus_areas||[]).map(f=>`<li class="flex gap-sm"><span class="material-symbols-outlined text-secondary text-base">check_circle</span><span class="text-body-sm">${esc(f)}</span></li>`).join('')}</ul>`;
-  }).catch(e=>{b.innerHTML=`<span class="errc">${e.message}</span>`;});
-}
-
-function closeIFModal(){const m=document.getElementById('ifModal');if(m)m.style.display='none';}
-
-function openSRModal(jobId){
-  const m=document.getElementById('srModal');
-  const b=document.getElementById('srModalBody');
-  if(!m||!b)return;
-  m.style.display='flex';
-  b.innerHTML='<div class="spinner"></div>';
-  fetch(`${DAPI}/jobs/${jobId}/similar`).then(r=>r.json()).then(d=>{
-    const jobs=d.jobs||[];
-    b.innerHTML=jobs.map(j=>`<div class="card mb-sm"><div class="font-medium text-body-sm">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.company)}</div></div>`).join('')||'No similar roles found.';
-  }).catch(e=>{b.innerHTML=`<span class="errc">${e.message}</span>`;});
-}
-
-function closeSRModal(){const m=document.getElementById('srModal');if(m)m.style.display='none';}
-
-async function runResumeOptimizer(){
-  const out=document.getElementById('ro-out');
-  if(!out||isBusy(out))return;
-  await sendBrain(buildPL('resume_optimize'),out,'Optimizing resume…');
-}
-
-function renderResumeOpt(el,d){}
-async function loadRoPeerBenchmark(){}
-
+// ── Workspaces ─────────────────────────────────────────────────────────────────
 async function loadWorkspaceTypes(){
-  const out=document.getElementById('ws-out');
-  if(!out)return;
-  const types=[
-    {id:'remote',label:'Remote',icon:'home',desc:'Work from anywhere, full flexibility'},
-    {id:'hybrid',label:'Hybrid',icon:'sync_alt',desc:'Split between home and office'},
-    {id:'onsite',label:'On-site',icon:'domain',desc:'In-office, local opportunities'},
-  ];
-  out.innerHTML=types.map(t=>`
-  <div class="ws-card cursor-pointer" onclick="startWorkspace('${t.id}',this)">
-    <span class="material-symbols-outlined text-3xl text-secondary mb-sm">${t.icon}</span>
-    <div class="text-title-sm font-semibold">${t.label}</div>
-    <div class="text-body-sm text-on-surface-variant">${t.desc}</div>
+  const out = document.getElementById('ws-out');
+  if(!out) return;
+  try{
+    const r = await fetch(`${BAPI}/brain/workspaces/types`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const types = d.workspace_types || d.types || [];
+    if(!types.length) throw new Error('empty');
+    renderWorkspaceTypes(out, types);
+  } catch(e){
+    // Fallback to static types
+    renderWorkspaceTypes(out, [
+      {id:'remote', label:'Remote', icon:'home', description:'Work from anywhere, full flexibility'},
+      {id:'hybrid', label:'Hybrid', icon:'sync_alt', description:'Split between home and office'},
+      {id:'onsite', label:'On-site', icon:'domain', description:'In-office, local opportunities'},
+    ]);
+  }
+}
+
+function renderWorkspaceTypes(out, types){
+  const icons = {remote:'home', hybrid:'sync_alt', onsite:'domain'};
+  out.innerHTML = types.map(t=>`
+  <div class="ws-card cursor-pointer" onclick="startWorkspace('${esc(t.id)}',this)">
+    <span class="material-symbols-outlined text-3xl text-secondary mb-sm">${icons[t.id]||'work'}</span>
+    <div class="text-title-sm font-semibold">${esc(t.label||t.name||t.id)}</div>
+    <div class="text-body-sm text-on-surface-variant">${esc(t.description||'')}</div>
   </div>`).join('');
 }
 
-async function startWorkspace(type,card){
+async function startWorkspace(type, card){
   document.querySelectorAll('.ws-card').forEach(c=>c.classList.remove('active'));
   card?.classList.add('active');
-  const out=document.getElementById('ws-detail');
-  if(out){out.innerHTML='<div class="spinner"></div>';out.style.display='';}
+  const detail = document.getElementById('ws-detail');
+  if(detail){ detail.style.display=''; addLoad(detail,'Creating workspace…'); }
   try{
-    const r=await fetch(`${DAPI}/workspaces/${type}`);
-    const d=await r.json();
-    renderWorkspace(out,d,type);
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
+    const r = await fetch(`${BAPI}/brain/workspace/create`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({person_id: PERSON_ID, workspace_type: type, preferences:{}})
+    });
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    if(detail) detail.innerHTML=`<div class="card"><div class="text-title-sm font-semibold mb-sm">${esc(type.charAt(0).toUpperCase()+type.slice(1))} Workspace</div><div class="text-body-sm text-on-surface-variant whitespace-pre-wrap">${esc(JSON.stringify(d, null, 2))}</div></div>`;
+  } catch(e){ if(detail) addErr(detail, e.message); }
 }
 
-function renderWorkspace(el,d,type){
-  if(!el)return;
-  const jobs=d.jobs||[];
-  el.innerHTML=`<div class="text-title-sm font-semibold mb-sm">${ctype(type)} Opportunities (${jobs.length})</div>`+
-    jobs.map(j=>`<div class="card mb-sm flex items-center gap-sm"><span class="material-symbols-outlined text-secondary">${WS_ICONS[type]||'work'}</span><div><div class="text-body-sm font-medium">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.company)}</div></div><div class="ml-auto text-body-sm font-semibold text-secondary">${j.match_score||'—'}%</div></div>`).join('');
+// ── Application Tracker ────────────────────────────────────────────────────────
+async function loadTracker(){
+  const out = document.getElementById('tracker-out');
+  if(!out) return;
+  addLoad(out,'Loading tracker…');
+  try{
+    const r = await fetch(`${DAPI}/career-dna/tracker/${PERSON_ID}`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    clrEmpty(out);
+    renderTracker(out, d.applications||[]);
+  } catch(e){ addErr(out, e.message); }
 }
 
-function advWs(){}
-function backToWs(){const el=document.getElementById('ws-detail');if(el)el.style.display='none';}
+function renderTracker(el, apps){
+  if(!apps.length){ el.innerHTML='<div class="text-on-surface-variant text-body-sm p-md">No applications tracked yet.</div>'; return; }
+  el.innerHTML=`<table class="w-full text-body-sm"><thead><tr class="border-b border-outline-variant text-on-surface-variant"><th class="text-left p-sm">Company</th><th class="text-left p-sm">Role</th><th class="text-left p-sm">Stage</th><th class="text-left p-sm">Date</th></tr></thead><tbody>${apps.map(a=>`<tr class="border-b border-outline-variant"><td class="p-sm font-medium">${esc(a.company)}</td><td class="p-sm">${esc(a.role||a.job_title||'')}</td><td class="p-sm"><span class="badge">${esc(a.stage||a.status||'Applied')}</span></td><td class="p-sm text-on-surface-variant">${a.date||a.applied_at||''}</td></tr>`).join('')}</tbody></table>`;
+}
 
+// ── Career Analytics ───────────────────────────────────────────────────────────
+async function loadCareerIntel(){
+  const out = document.getElementById('career-intel-out');
+  if(!out||isBusy(out)) return;
+  addLoad(out,'Fetching career intelligence…');
+  try{
+    const r = await fetch(`${BAPI}/candidate/career-intelligence`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({person_id: PERSON_ID, current_role:'Professional', location:'India'})
+    });
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    clrEmpty(out);
+    const results = d.results || {};
+    out.innerHTML=`
+    <div class="grid grid-cols-3 gap-sm mb-md">
+      <div class="card text-center"><div class="text-display-sm font-bold text-secondary">${results.market_demand?.demand_level||'—'}</div><div class="text-body-sm text-on-surface-variant">Market Demand</div></div>
+      <div class="card text-center"><div class="text-display-sm font-bold text-secondary">${results.market_demand?.salary_range||'—'}</div><div class="text-body-sm text-on-surface-variant">Salary Range</div></div>
+      <div class="card text-center"><div class="text-display-sm font-bold text-secondary">${results.market_demand?.growth_rate||'—'}</div><div class="text-body-sm text-on-surface-variant">Growth Rate</div></div>
+    </div>
+    <div class="card"><div class="text-title-sm font-semibold mb-sm">Intelligence Summary</div><div class="text-body-sm whitespace-pre-wrap">${esc(JSON.stringify(results, null, 2))}</div></div>`;
+  } catch(e){ addErr(out, e.message); }
+}
+
+// ── Resume Optimizer ───────────────────────────────────────────────────────────
+async function runResumeOptimizer(){
+  const out = document.getElementById('ro-out');
+  if(!out||isBusy(out)) return;
+  addLoad(out,'Fetching resume data…');
+  try{
+    // Get narrative first
+    const nr = await fetch(`${DAPI}/career-dna/narrative/${PERSON_ID}`);
+    const nd = nr.ok ? await nr.json() : {};
+    await sendBrain('ats_score', {
+      person_id: PERSON_ID,
+      career_dna_summary: nd.narrative||'',
+      resume_text: nd.narrative||'Resume not uploaded yet',
+      job_title: 'Target Role',
+    }, out, 'Analyzing resume…');
+  } catch(e){ addErr(out, e.message); }
+}
+
+// ── Career Coach ───────────────────────────────────────────────────────────────
+let _coachSessionId = 'coach-'+Date.now();
+
+async function sendCoachMessage(){
+  const input = document.getElementById('coach-input');
+  const out   = document.getElementById('coach-out');
+  const msg   = input?.value?.trim();
+  if(!msg||!out) return;
+  const mode  = document.querySelector('.brain-mode-btn.active')?.dataset?.mode||'career_advice';
+  // Render user bubble
+  const ub = document.createElement('div');
+  ub.className='chat-bubble user mb-sm';
+  ub.textContent=msg;
+  out.appendChild(ub);
+  input.value='';
+  // Thinking bubble
+  const tb = document.createElement('div');
+  tb.className='chat-bubble assistant mb-sm text-on-surface-variant';
+  tb.textContent='Thinking…';
+  out.appendChild(tb);
+  out.scrollTop=out.scrollHeight;
+  try{
+    const d = await brainInvoke(mode, {message: msg, person_id: PERSON_ID}, 'candidate');
+    tb.classList.remove('text-on-surface-variant');
+    tb.textContent = d.result?.response || d.result?.text || d.result?.content || JSON.stringify(d.result||d);
+  } catch(e){ tb.classList.add('text-error'); tb.textContent='Error: '+e.message; }
+  out.scrollTop=out.scrollHeight;
+}
+
+function setBrainMode(mode, btn){
+  document.querySelectorAll('.brain-mode-btn').forEach(b=>b.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+}
+
+async function startInterviewPrep(){
+  const role    = document.getElementById('prep-role')?.value?.trim();
+  const company = document.getElementById('prep-company')?.value?.trim();
+  const out     = document.getElementById('prep-out');
+  if(!role||!out){ alert('Enter a target role first'); return; }
+  await sendBrain('interview_prep', {role, company: company||'', person_id: PERSON_ID}, out, 'Preparing interview plan…');
+}
+
+// ── Referrals ──────────────────────────────────────────────────────────────────
 async function findCandidates(){
-  const role=document.getElementById('ref-role')?.value?.trim();
-  const out=document.getElementById('candidates-out');
-  if(!out)return;
+  const role = document.getElementById('ref-role')?.value?.trim();
+  const out  = document.getElementById('candidates-out');
+  if(!out) return;
   addLoad(out,'Finding candidates…');
   try{
-    const url=`${DAPI}/referrals/candidates${role?'?role='+encodeURIComponent(role):''}`;
-    const r=await fetch(url);
-    const d=await r.json();
+    const r = await fetch(`${DAPI}/referrals/find-candidates`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({role: role||'', referrer_id: PERSON_ID, skills:[], location:''})
+    });
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
     clrEmpty(out);
-    renderCandidates(out,d.candidates||[]);
-  }catch(e){addErr(out,e.message);}
+    const candidates = d.candidates||[];
+    if(!candidates.length){ out.innerHTML='<div class="text-on-surface-variant text-body-sm p-md">No candidates found for this role.</div>'; return; }
+    out.innerHTML = candidates.map(c=>`
+    <div class="card mb-sm flex items-center gap-md">
+      <div class="w-10 h-10 rounded-full bg-secondary-fixed flex items-center justify-center font-bold text-secondary">${(c.name||'?').charAt(0).toUpperCase()}</div>
+      <div class="flex-1">
+        <div class="text-body-sm font-medium">${esc(c.name||c.person_id)}</div>
+        <div class="text-body-xs text-on-surface-variant">${esc(c.headline||c.current_role||'')}</div>
+        <div class="flex flex-wrap gap-xs mt-xs">${(c.skills||[]).slice(0,4).map(s=>`<span class="chip text-xs">${esc(s)}</span>`).join('')}</div>
+      </div>
+      <button class="btn-sm" onclick="referCandidate('${esc(c.person_id||c.id)}',this)">Refer</button>
+    </div>`).join('');
+  } catch(e){ addErr(out, e.message); }
 }
 
-function renderCandidates(el,candidates){
-  if(!candidates.length){el.innerHTML='<div class="text-on-surface-variant text-body-sm p-md">No candidates found.</div>';return;}
-  el.innerHTML=candidates.map(c=>`<div class="card mb-sm flex items-center gap-md"><div class="w-10 h-10 rounded-full bg-secondary-fixed flex items-center justify-center font-bold text-secondary">${(c.name||'?').charAt(0)}</div><div class="flex-1"><div class="text-body-sm font-medium">${esc(c.name)}</div><div class="text-body-xs text-on-surface-variant">${esc(c.headline||c.title||'')}</div></div><button class="btn-sm" onclick="this.textContent='Referred ✓';this.disabled=true">Refer</button></div>`).join('');
-}
-
-async function createJD(){
-  const title=document.getElementById('jd-title')?.value?.trim();
-  const dept=document.getElementById('jd-dept')?.value?.trim();
-  const desc=document.getElementById('jd-desc')?.value?.trim();
-  if(!title){alert('Job title is required');return;}
-  const out=document.getElementById('jd-create-status');
-  if(out)out.innerHTML='<div class="spinner"></div>';
+async function referCandidate(candidateId, btn){
+  if(btn){ btn.disabled=true; btn.textContent='…'; }
   try{
-    const r=await fetch(`${DAPI}/jds`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,department:dept,description:desc})});
-    const d=await r.json();
-    if(out)out.innerHTML=`<span class="text-success">✓ JD created (ID: ${d.id||'—'})</span>`;
-    clearJD();loadHMJDs();
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
+    await fetch(`${DAPI}/referrals/record`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({referrer_id: PERSON_ID, candidate_id: candidateId, jd_id:''})
+    });
+    if(btn) btn.textContent='Referred ✓';
+  } catch(e){ if(btn){ btn.disabled=false; btn.textContent='Refer'; } alert(e.message); }
 }
 
-function clearJD(){
-  ['jd-title','jd-dept','jd-desc'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
-}
-
-async function loadJDs(){
-  const out=document.getElementById('jd-list');
-  if(!out)return;
+// ── Settings ───────────────────────────────────────────────────────────────────
+async function loadCfgs(){
+  const out = document.getElementById('cfgs-out');
+  if(!out) return;
   try{
-    const r=await fetch(`${DAPI}/jds`);
-    const d=await r.json();
-    _jdStore=d.jds||d||[];
-    syncJDSelects();
-  }catch(e){}
+    const r = await fetch(`${BAPI}/health`);
+    const d = await r.json();
+    out.innerHTML=`<div class="card p-md text-body-sm"><span class="font-medium">Brain API:</span> <span class="text-success">${d.status}</span></div>`;
+    const r2 = await fetch(`${DAPI}/health`);
+    const d2 = await r2.json();
+    out.innerHTML+=`<div class="card p-md text-body-sm mt-sm"><span class="font-medium">Career DNA:</span> <span class="text-success">${d2.status}</span></div>`;
+  } catch(e){ out.innerHTML=`<span class="errc">${e.message}</span>`; }
 }
 
-async function pubJD(id){
+// ── Modals ─────────────────────────────────────────────────────────────────────
+function openIFModal(jobIdx){
+  const m=document.getElementById('ifModal'); const b=document.getElementById('ifModalBody');
+  if(!m||!b) return;
+  m.style.display='flex';
+  const job=_loadedJobs[jobIdx];
+  if(!job){ b.innerHTML='<span class="errc">Job not found</span>'; return; }
+  b.innerHTML='<div class="spinner"></div>';
+  brainInvoke('interview_focus', {job_title: job.title, company: job.company, person_id: PERSON_ID})
+    .then(d=>{ b.innerHTML=`<div class="whitespace-pre-wrap text-body-sm">${esc(d.result?.focus||d.result?.content||JSON.stringify(d.result))}</div>`; })
+    .catch(e=>{ b.innerHTML=`<span class="errc">${e.message}</span>`; });
+}
+function closeIFModal(){ const m=document.getElementById('ifModal'); if(m) m.style.display='none'; }
+
+function openSRModal(jobIdx){
+  const m=document.getElementById('srModal'); const b=document.getElementById('srModalBody');
+  if(!m||!b) return;
+  m.style.display='flex';
+  const job=_loadedJobs[jobIdx];
+  if(!job){ b.innerHTML='<span class="errc">Job not found</span>'; return; }
+  b.innerHTML='<div class="spinner"></div>';
+  brainInvoke('similar_roles', {job_title: job.title, company: job.company, person_id: PERSON_ID})
+    .then(d=>{
+      const roles=d.result?.roles||d.result?.similar_roles||[];
+      b.innerHTML=roles.map(r=>`<div class="card mb-sm"><div class="font-medium text-body-sm">${esc(r.title||r)}</div><div class="text-body-xs text-on-surface-variant">${esc(r.company||'')}</div></div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No similar roles found.</div>';
+    })
+    .catch(e=>{ b.innerHTML=`<span class="errc">${e.message}</span>`; });
+}
+function closeSRModal(){ const m=document.getElementById('srModal'); if(m) m.style.display='none'; }
+
+// ── Recruiter: Hierarchy ───────────────────────────────────────────────────────
+async function saveHierarchy(){
+  const orgId = document.getElementById('org-id-input')?.value?.trim()||'default_org';
+  const ceo   = document.getElementById('hier-ceo')?.value?.trim();
+  const vp    = document.getElementById('hier-vp')?.value?.trim();
+  const mgr   = document.getElementById('hier-mgr')?.value?.trim();
+  const out   = document.getElementById('hier-status');
+  if(out) out.innerHTML='<div class="spinner"></div>';
   try{
-    await fetch(`${DAPI}/jds/${id}/publish`,{method:'POST'});
-    loadJDs();
-  }catch(e){alert(e.message);}
+    const r = await fetch(`${BAPI}/recruiter/settings/hierarchy`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({org_id: orgId, ceo, vp, manager: mgr, created_by: PERSON_ID})
+    });
+    const d = await r.json();
+    if(out) out.innerHTML=`<span class="text-success">✓ ${d.message||'Saved'}</span>`;
+  } catch(e){ if(out) out.innerHTML=`<span class="errc">${e.message}</span>`; }
 }
 
-function syncJDSelects(){
-  populateJDSelects();
+// ── Recruiter: Discovery (HM) ──────────────────────────────────────────────────
+async function startDiscovery(){
+  const orgId = document.getElementById('org-id-input')?.value?.trim()||'default_org';
+  const out   = document.getElementById('disc-out');
+  if(out) out.innerHTML='';
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/discovery/start`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({org_id: orgId, created_by: PERSON_ID})
+    });
+    const d = await r.json();
+    _discSessId = d.session_id||d.id;
+    if(out) _appendDiscMsg(out, d.opening_message||d.message||'Discovery session started. Tell me about the role you need to hire for.');
+  } catch(e){ if(out) addErr(out, e.message); }
 }
 
-function populateJDSelects(){
-  ['eval-jd-sel','shortlist-jd-sel','iq-jd-sel','offer-jd-sel'].forEach(id=>{
-    const el=document.getElementById(id);
-    if(!el)return;
-    el.innerHTML='<option value="">Select JD…</option>'+_jdStore.map(j=>`<option value="${j.id}">${esc(j.title)}</option>`).join('');
-  });
+async function sendDiscovery(){
+  const input = document.getElementById('disc-input');
+  const msg   = input?.value?.trim();
+  const out   = document.getElementById('disc-out');
+  if(!msg||!out) return;
+  // show user bubble
+  const ub = document.createElement('div'); ub.className='chat-bubble user mb-sm'; ub.textContent=msg;
+  out.appendChild(ub); input.value=''; out.scrollTop=out.scrollHeight;
+  if(!_discSessId){ await startDiscovery(); }
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/discovery/${_discSessId}/message`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({message: msg, sender: 'hm'})
+    });
+    const d = await r.json();
+    _appendDiscMsg(out, d.response||d.message||JSON.stringify(d));
+    if(d.jd_ready){ const b=document.createElement('button'); b.className='btn-sm mt-sm'; b.textContent='View Draft JD →'; b.onclick=()=>swRec('hm-write',null); out.appendChild(b); }
+  } catch(e){ _appendDiscMsg(out, 'Error: '+e.message); }
+}
+
+function _appendDiscMsg(el, text){
+  const div=document.createElement('div'); div.className='chat-bubble assistant mb-sm'; div.textContent=text;
+  el.appendChild(div); el.scrollTop=el.scrollHeight;
+}
+
+// ── Recruiter: Write JD / AI Polish ───────────────────────────────────────────
+async function aiPolishJD(){
+  const raw = document.getElementById('jd-raw')?.value?.trim();
+  const out = document.getElementById('polish-out');
+  if(!raw||!out){ alert('Paste a rough JD first'); return; }
+  addLoad(out,'Polishing with AI…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/ai-rewrite`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({raw_description: raw, org_id:'default_org', created_by: PERSON_ID})
+    });
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    clrEmpty(out);
+    const jd = d.structured_jd||d.jd||d;
+    // Pre-fill the form
+    if(document.getElementById('hm-jd-title')) document.getElementById('hm-jd-title').value=jd.title||jd.job_title||'';
+    if(document.getElementById('hm-jd-dept'))  document.getElementById('hm-jd-dept').value=jd.department||'';
+    if(document.getElementById('hm-jd-desc'))  document.getElementById('hm-jd-desc').value=jd.description||jd.responsibilities||'';
+    if(document.getElementById('hm-jd-req'))   document.getElementById('hm-jd-req').value=jd.requirements||jd.qualifications||'';
+    out.innerHTML=`<span class="text-success">✓ JD polished and filled in the form above</span>`;
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function createAndSubmitJD(){
+  const title = document.getElementById('hm-jd-title')?.value?.trim();
+  const dept  = document.getElementById('hm-jd-dept')?.value?.trim();
+  const desc  = document.getElementById('hm-jd-desc')?.value?.trim();
+  const req   = document.getElementById('hm-jd-req')?.value?.trim();
+  if(!title){ alert('Title is required'); return; }
+  const out = document.getElementById('hm-jd-status');
+  if(out) out.innerHTML='<div class="spinner"></div>';
+  try{
+    // Create JD
+    const rc = await fetch(`${BAPI}/recruiter/jd/create`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({title, department:dept, description:desc, requirements:req, org_id:'default_org', created_by: PERSON_ID})
+    });
+    const dc = await rc.json();
+    const jdId = dc.jd_id||dc.id;
+    // Submit for approval
+    await fetch(`${BAPI}/recruiter/jd/${jdId}/submit-approval`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({submitted_by: PERSON_ID})});
+    if(out) out.innerHTML=`<span class="text-success">✓ JD submitted for approval (ID: ${jdId})</span>`;
+  } catch(e){ if(out) out.innerHTML=`<span class="errc">${e.message}</span>`; }
+}
+
+// ── Recruiter: My JDs (HM) ─────────────────────────────────────────────────────
+async function loadHMJDs(){
+  const out = document.getElementById('hm-jds-out');
+  if(!out) return;
+  addLoad(out,'Loading your JDs…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jds?created_by=${PERSON_ID}`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const jds = d.jds||d||[];
+    clrEmpty(out);
+    if(!jds.length){ out.innerHTML='<div class="text-on-surface-variant text-body-sm">No JDs created yet.</div>'; return; }
+    out.innerHTML = jds.map(j=>`
+    <div class="card mb-sm">
+      <div class="flex items-center justify-between">
+        <div><div class="text-body-sm font-semibold">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.department||'')}</div></div>
+        <span class="badge ${j.status==='approved'?'text-success':j.status==='rejected'?'text-error':''}">${esc(j.status||'draft')}</span>
+      </div>
+      ${j.status==='rejected'?`<div class="text-body-xs text-error mt-xs">${esc(j.rejection_reason||'')}</div><button class="btn-sm mt-sm" onclick="reviseJD('${j.jd_id||j.id}')">Revise</button>`:''}
+    </div>`).join('');
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function reviseJD(jdId){
+  swRec('hm-write', null);
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/${jdId}`);
+    const d = await r.json();
+    if(document.getElementById('hm-jd-title')) document.getElementById('hm-jd-title').value=d.title||'';
+    if(document.getElementById('hm-jd-dept'))  document.getElementById('hm-jd-dept').value=d.department||'';
+    if(document.getElementById('hm-jd-desc'))  document.getElementById('hm-jd-desc').value=d.description||'';
+    if(document.getElementById('hm-jd-req'))   document.getElementById('hm-jd-req').value=d.requirements||'';
+  } catch(e){ alert(e.message); }
+}
+
+// ── Recruiter: Approval Queue ──────────────────────────────────────────────────
+async function loadApprovalQueue(){
+  const out = document.getElementById('appr-queue-out');
+  if(!out) return;
+  addLoad(out,'Loading approval queue…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jds?status=pending_approval`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const jds = d.jds||d||[];
+    clrEmpty(out);
+    if(!jds.length){ out.innerHTML='<div class="text-on-surface-variant text-body-sm">Queue is empty.</div>'; return; }
+    out.innerHTML = jds.map(j=>`
+    <div class="card mb-sm">
+      <div class="flex items-start justify-between gap-sm">
+        <div class="flex-1">
+          <div class="text-body-sm font-semibold">${esc(j.title)}</div>
+          <div class="text-body-xs text-on-surface-variant">${esc(j.department||'')} · by ${esc(j.created_by||'—')}</div>
+          <div class="text-body-xs mt-xs line-clamp-2">${esc(j.description||'')}</div>
+        </div>
+        <div class="flex gap-xs flex-shrink-0">
+          <button class="btn-approve" onclick="approveJD('${j.jd_id||j.id}',this)">Approve</button>
+          <button class="btn-reject"  onclick="rejectJD('${j.jd_id||j.id}',this)">Reject</button>
+        </div>
+      </div>
+    </div>`).join('');
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function approveJD(jdId, btn){
+  if(btn){ btn.disabled=true; btn.textContent='…'; }
+  try{
+    await fetch(`${BAPI}/recruiter/jd/${jdId}/approve`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({approved_by: PERSON_ID, comments:''})});
+    loadApprovalQueue(); loadApprovalHistory();
+  } catch(e){ if(btn){ btn.disabled=false; btn.textContent='Approve'; } alert(e.message); }
+}
+
+async function rejectJD(jdId, btn){
+  const reason = prompt('Rejection reason (optional):');
+  if(btn){ btn.disabled=true; btn.textContent='…'; }
+  try{
+    await fetch(`${BAPI}/recruiter/jd/${jdId}/reject`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({rejected_by: PERSON_ID, reason: reason||''})});
+    loadApprovalQueue(); loadApprovalHistory();
+  } catch(e){ if(btn){ btn.disabled=false; btn.textContent='Reject'; } alert(e.message); }
+}
+
+async function loadApprovalHistory(){
+  const out = document.getElementById('appr-history-out');
+  if(!out) return;
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jds?status=reviewed`);
+    const d = await r.json();
+    const jds = d.jds||d||[];
+    out.innerHTML = jds.map(j=>`
+    <div class="card mb-sm flex items-center justify-between">
+      <div><div class="text-body-sm font-medium">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.department||'')}</div></div>
+      <span class="badge ${j.status==='approved'?'text-success':'text-error'}">${esc(j.status)}</span>
+    </div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No history yet.</div>';
+  } catch(e){}
+}
+
+async function loadApprovedJDs(){
+  const out = document.getElementById('approved-jds-out');
+  if(!out) return;
+  addLoad(out,'Loading approved JDs…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jds?status=approved`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const jds = d.jds||d||[];
+    clrEmpty(out);
+    if(!jds.length){ out.innerHTML='<div class="text-on-surface-variant text-body-sm">No approved JDs yet.</div>'; return; }
+    out.innerHTML = jds.map(j=>`
+    <div class="card mb-sm flex items-center justify-between">
+      <div><div class="text-body-sm font-semibold">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.department||'')}</div></div>
+      <button class="btn-sm" onclick="publishJD('${j.jd_id||j.id}',this)">Publish</button>
+    </div>`).join('');
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function publishJD(jdId, btn){
+  if(btn){ btn.disabled=true; btn.textContent='Publishing…'; }
+  try{
+    await fetch(`${BAPI}/recruiter/jd/${jdId}/publish`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({published_by: PERSON_ID})});
+    if(btn) btn.textContent='Published ✓';
+  } catch(e){ if(btn){ btn.disabled=false; btn.textContent='Publish'; } alert(e.message); }
+}
+
+// ── Recruiter: Companies ───────────────────────────────────────────────────────
+async function loadCompanyList(){
+  const out = document.getElementById('company-list');
+  if(!out) return;
+  try{
+    const r = await fetch(`${DAPI}/companies`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const companies = d.companies||d||[];
+    out.innerHTML = companies.map(c=>`
+    <div class="card mb-sm flex items-center gap-sm">
+      <div class="text-body-sm font-medium flex-1">${esc(c.name)}</div>
+      <span class="text-body-xs text-on-surface-variant">${esc(c.domain||c.industry||'')}</span>
+    </div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No companies yet.</div>';
+  } catch(e){ if(out) out.innerHTML=`<span class="errc">${e.message}</span>`; }
+}
+
+async function createCompany(){
+  const name   = document.getElementById('co-name')?.value?.trim();
+  const domain = document.getElementById('co-domain')?.value?.trim();
+  if(!name){ alert('Company name required'); return; }
+  const out = document.getElementById('co-status');
+  if(out) out.innerHTML='<div class="spinner"></div>';
+  try{
+    const r = await fetch(`${DAPI}/company`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name, domain, industry:''})
+    });
+    const d = await r.json();
+    if(out) out.innerHTML=`<span class="text-success">✓ Created (ID: ${d.company_id||d.id||'—'})</span>`;
+    loadCompanyList();
+  } catch(e){ if(out) out.innerHTML=`<span class="errc">${e.message}</span>`; }
+}
+
+// ── Recruiter: Brain Tools ─────────────────────────────────────────────────────
+async function runJDAnalysis(){
+  const jdText = document.getElementById('bt-jd-text')?.value?.trim();
+  const out    = document.getElementById('bt-analysis-out');
+  if(!jdText||!out){ alert('Paste a JD first'); return; }
+  const jdId = 'temp-'+Date.now();
+  addLoad(out,'Analyzing JD…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/${jdId}/analyse`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({jd_text: jdText, analyst_id: PERSON_ID})
+    });
+    const d = await r.json();
+    clrEmpty(out);
+    addRCard(out, JSON.stringify(d, null, 2));
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function loadShortlist(){
+  const jdId = document.getElementById('shortlist-jd-sel')?.value;
+  const out  = document.getElementById('shortlist-out');
+  if(!jdId||!out){ if(out) out.innerHTML='<div class="text-on-surface-variant text-body-sm">Select a JD to view shortlist.</div>'; return; }
+  addLoad(out,'Loading shortlist…');
+  try{
+    const r = await fetch(`${DAPI}/jd/${jdId}/shortlist`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    clrEmpty(out);
+    const entries = d.shortlist||d.candidates||[];
+    out.innerHTML = entries.map(e=>`
+    <div class="card mb-sm flex items-center gap-md">
+      <div class="w-8 h-8 rounded-full bg-secondary-fixed flex items-center justify-center text-sm font-bold text-secondary">${(e.person_id||'?').charAt(0).toUpperCase()}</div>
+      <div class="flex-1 text-body-sm">${esc(e.person_id||e.candidate_id)}</div>
+      <select class="input-field text-body-xs w-32" onchange="updateStage('${jdId}','${e.person_id}',this.value)">
+        <option>applied</option><option>screening</option><option>interview</option><option>offer</option><option>hired</option><option>rejected</option>
+      </select>
+    </div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No candidates shortlisted.</div>';
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function updateStage(jdId, personId, stage){
+  try{
+    await fetch(`${DAPI}/jd/${jdId}/shortlist/stage`, {
+      method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({person_id: personId, stage})
+    });
+  } catch(e){}
+}
+
+async function evalCandidate(){
+  const jdId   = document.getElementById('eval-jd-sel')?.value;
+  const cid    = document.getElementById('eval-candidate-id')?.value?.trim();
+  const out    = document.getElementById('eval-out');
+  if(!jdId||!cid||!out){ alert('Select JD and enter candidate ID'); return; }
+  addLoad(out,'Evaluating candidate…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/${jdId}/candidate/${cid}/evaluate`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({evaluator_id: PERSON_ID})
+    });
+    const d = await r.json();
+    clrEmpty(out); addRCard(out, JSON.stringify(d.evaluation||d, null, 2));
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function addToShortlist(){
+  const jdId = document.getElementById('eval-jd-sel')?.value;
+  const cid  = document.getElementById('eval-candidate-id')?.value?.trim();
+  const out  = document.getElementById('shortlist-status');
+  if(!jdId||!cid){ alert('Select JD and enter candidate ID'); return; }
+  if(out) out.innerHTML='<div class="spinner"></div>';
+  try{
+    await fetch(`${DAPI}/jd/${jdId}/shortlist`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({person_id: cid, added_by: PERSON_ID})
+    });
+    if(out) out.innerHTML='<span class="text-success">✓ Added to shortlist</span>';
+    loadShortlist();
+  } catch(e){ if(out) out.innerHTML=`<span class="errc">${e.message}</span>`; }
+}
+
+async function runShortlistRationale(){
+  const jdId = document.getElementById('shortlist-jd-sel')?.value;
+  const out  = document.getElementById('rationale-out');
+  if(!jdId||!out){ alert('Select a JD first'); return; }
+  addLoad(out,'Generating rationale…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/${jdId}/shortlist-rationale`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({analyst_id: PERSON_ID})
+    });
+    const d = await r.json();
+    clrEmpty(out); addRCard(out, d.rationale||JSON.stringify(d, null, 2));
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function runInterviewQs(){
+  const jdId = document.getElementById('iq-jd-sel')?.value;
+  const cid  = document.getElementById('iq-candidate-id')?.value?.trim();
+  const out  = document.getElementById('iq-out');
+  if(!jdId||!out){ alert('Select a JD first'); return; }
+  addLoad(out,'Generating interview questions…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/${jdId}/interview-questions`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({person_id: cid||null, interviewer_id: PERSON_ID})
+    });
+    const d = await r.json();
+    clrEmpty(out);
+    const qs = d.questions||d.interview_questions||[];
+    if(Array.isArray(qs)&&qs.length){
+      out.innerHTML=`<ul class="space-y-sm">${qs.map((q,i)=>`<li class="card text-body-sm"><span class="font-semibold text-secondary">${i+1}.</span> ${esc(typeof q==='string'?q:q.question||JSON.stringify(q))}</li>`).join('')}</ul>`;
+    } else { addRCard(out, JSON.stringify(d, null, 2)); }
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function runOfferStrategy(){
+  const jdId = document.getElementById('offer-jd-sel')?.value;
+  const cid  = document.getElementById('offer-candidate-id')?.value?.trim();
+  const out  = document.getElementById('offer-out');
+  if(!jdId||!cid||!out){ alert('Select JD and enter candidate ID'); return; }
+  addLoad(out,'Building offer strategy…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jd/${jdId}/offer-strategy`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({person_id: cid, recruiter_id: PERSON_ID, negotiation_context:{}})
+    });
+    const d = await r.json();
+    clrEmpty(out); addRCard(out, JSON.stringify(d.strategy||d, null, 2));
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function runPipelineInsight(){
+  const companyId = 'default_company';
+  const out = document.getElementById('pipeline-out');
+  if(!out||isBusy(out)) return;
+  addLoad(out,'Analyzing pipeline…');
+  try{
+    const r = await fetch(`${BAPI}/recruiter/company/${companyId}/pipeline-insight`);
+    const d = await r.json();
+    clrEmpty(out); addRCard(out, JSON.stringify(d, null, 2));
+  } catch(e){ addErr(out, e.message); }
+}
+
+async function populateJDSelects(){
+  try{
+    const r = await fetch(`${BAPI}/recruiter/jds`);
+    if(!r.ok) return;
+    const d = await r.json();
+    _jdStore = d.jds||d||[];
+    ['eval-jd-sel','shortlist-jd-sel','iq-jd-sel','offer-jd-sel'].forEach(id=>{
+      const el=document.getElementById(id);
+      if(!el) return;
+      el.innerHTML='<option value="">Select JD…</option>'+_jdStore.map(j=>`<option value="${esc(j.jd_id||j.id)}">${esc(j.title)}</option>`).join('');
+    });
+  } catch(e){}
 }
 
 function addBandRow(){
-  _bandRows++;
   const tbody=document.getElementById('band-body');
-  if(!tbody)return;
+  if(!tbody) return;
   const tr=document.createElement('tr');
   tr.innerHTML=`<td class="p-xs"><input class="input-field w-full" placeholder="Level e.g. L4"></td><td class="p-xs"><input class="input-field w-full" placeholder="Min salary"></td><td class="p-xs"><input class="input-field w-full" placeholder="Max salary"></td><td class="p-xs"><input class="input-field w-full" placeholder="Equity %"></td><td class="p-xs"><button class="btn-ghost text-error" onclick="this.closest('tr').remove()"><span class="material-symbols-outlined text-sm">delete</span></button></td>`;
   tbody.appendChild(tr);
 }
 
-async function createCompany(){
-  const name=document.getElementById('co-name')?.value?.trim();
-  const domain=document.getElementById('co-domain')?.value?.trim();
-  if(!name){alert('Company name required');return;}
-  const out=document.getElementById('co-status');
-  if(out)out.innerHTML='<div class="spinner"></div>';
-  try{
-    const r=await fetch(`${DAPI}/companies`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,domain})});
-    const d=await r.json();
-    if(out)out.innerHTML=`<span class="text-success">✓ ${d.message||'Created'}</span>`;
-    loadCompanyList();
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
-}
-
-async function loadCompanyList(){
-  const out=document.getElementById('company-list');
-  if(!out)return;
-  try{
-    const r=await fetch(`${DAPI}/companies`);
-    const d=await r.json();
-    const companies=d.companies||d||[];
-    out.innerHTML=companies.map(c=>`<div class="card mb-sm flex items-center gap-sm"><div class="text-body-sm font-medium flex-1">${esc(c.name)}</div><span class="text-body-xs text-on-surface-variant">${esc(c.domain||'')}</span></div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No companies yet.</div>';
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
-}
-
-async function runJDAnalysis(){
-  const jdText=document.getElementById('bt-jd-text')?.value?.trim();
-  const out=document.getElementById('bt-analysis-out');
-  if(!jdText||!out)return;
-  await sendBrain(buildPL('jd_analysis',{jd_text:jdText}),out,'Analyzing JD…');
-}
-
-async function addToShortlist(){
-  const jdId=document.getElementById('eval-jd-sel')?.value;
-  const cid=document.getElementById('eval-candidate-id')?.value?.trim();
-  if(!jdId||!cid){alert('Select JD and enter candidate ID');return;}
-  const out=document.getElementById('shortlist-status');
-  if(out)out.innerHTML='<div class="spinner"></div>';
-  try{
-    const r=await fetch(`${DAPI}/shortlist`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jd_id:jdId,candidate_id:cid})});
-    const d=await r.json();
-    if(out)out.innerHTML=`<span class="text-success">✓ ${d.message||'Added'}</span>`;
-    loadShortlist();
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
-}
-
-async function loadShortlist(){
-  const jdId=document.getElementById('shortlist-jd-sel')?.value;
-  const out=document.getElementById('shortlist-out');
-  if(!jdId||!out)return;
-  addLoad(out,'Loading shortlist…');
-  try{
-    const r=await fetch(`${DAPI}/shortlist?jd_id=${jdId}`);
-    const d=await r.json();
-    clrEmpty(out);
-    const candidates=d.candidates||[];
-    out.innerHTML=candidates.map(c=>`<div class="card mb-sm flex items-center gap-md"><div class="w-8 h-8 rounded-full bg-secondary-fixed flex items-center justify-center text-sm font-bold text-secondary">${(c.name||'?').charAt(0)}</div><div class="flex-1 text-body-sm">${esc(c.name)}</div><select class="input-field text-body-xs w-32" onchange="updateStage('${c.id}',this.value)"><option>Applied</option><option>Screening</option><option>Interview</option><option>Offer</option><option>Hired</option><option>Rejected</option></select></div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No candidates shortlisted.</div>';
-  }catch(e){addErr(out,e.message);}
-}
-
-async function updateStage(candidateId,stage){
-  try{await fetch(`${DAPI}/shortlist/${candidateId}/stage`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({stage})});}catch(e){}
-}
-
-async function evalCandidate(){
-  const jdId=document.getElementById('eval-jd-sel')?.value;
-  const cid=document.getElementById('eval-candidate-id')?.value?.trim();
-  const out=document.getElementById('eval-out');
-  if(!jdId||!cid||!out)return;
-  await sendBrain(buildPL('candidate_eval',{jd_id:jdId,candidate_id:cid}),out,'Evaluating candidate…');
-}
-
-async function runShortlistRationale(){
-  const jdId=document.getElementById('shortlist-jd-sel')?.value;
-  const out=document.getElementById('rationale-out');
-  if(!jdId||!out)return;
-  await sendBrain(buildPL('shortlist_rationale',{jd_id:jdId}),out,'Generating rationale…');
-}
-
-async function runInterviewQs(){
-  const jdId=document.getElementById('iq-jd-sel')?.value;
-  const candidateId=document.getElementById('iq-candidate-id')?.value?.trim();
-  const out=document.getElementById('iq-out');
-  if(!jdId||!out)return;
-  await sendBrain(buildPL('interview_questions',{jd_id:jdId,candidate_id:candidateId}),out,'Generating questions…');
-}
-
-async function runOfferStrategy(){
-  const jdId=document.getElementById('offer-jd-sel')?.value;
-  const candidateId=document.getElementById('offer-candidate-id')?.value?.trim();
-  const out=document.getElementById('offer-out');
-  if(!jdId||!out)return;
-  await sendBrain(buildPL('offer_strategy',{jd_id:jdId,candidate_id:candidateId}),out,'Building offer strategy…');
-}
-
-async function runPipelineInsight(){
-  const out=document.getElementById('pipeline-out');
-  if(!out||isBusy(out))return;
-  await sendBrain(buildPL('pipeline_insight'),out,'Analyzing pipeline…');
-}
-
-async function loadCfgs(){
-  const out=document.getElementById('cfgs-out');
-  if(!out)return;
-  try{
-    const r=await fetch(`${BAPI}/configs`);
-    const d=await r.json();
-    out.innerHTML=(d.configs||[]).map(c=>`<div class="card mb-sm text-body-sm"><span class="font-medium">${esc(c.key)}</span>: ${esc(c.value)}</div>`).join('')||'<div class="text-on-surface-variant">No configs.</div>';
-  }catch(e){out.innerHTML=`<span class="errc">${e.message}</span>`;}
-}
-
-async function addCfg(){
-  const key=document.getElementById('cfg-key')?.value?.trim();
-  const val=document.getElementById('cfg-val')?.value?.trim();
-  if(!key)return;
-  try{
-    await fetch(`${BAPI}/configs`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,value:val})});
-    loadCfgs();
-  }catch(e){alert(e.message);}
-}
-
-function clrEmpty(el){if(el)el.innerHTML='';}
-function addLoad(el,label='Loading…'){if(el)el.innerHTML=`<div class="flex items-center gap-sm p-md text-on-surface-variant text-body-sm"><div class="spinner"></div>${label}</div>`;}
-function addErr(el,msg){if(el)el.innerHTML=`<div class="errc p-md">${esc(msg)}</div>`;}
-function addRCard(el,text){if(el)el.innerHTML+=`<div class="rjson p-md">${esc(text)}</div>`;}
-function trgl(btn,show){if(btn)btn.textContent=show?'▲':'▼';}
-function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-
-async function saveHierarchy(){
-  const ceo=document.getElementById('hier-ceo')?.value?.trim();
-  const vp=document.getElementById('hier-vp')?.value?.trim();
-  const mgr=document.getElementById('hier-mgr')?.value?.trim();
-  const out=document.getElementById('hier-status');
-  if(out)out.innerHTML='<div class="spinner"></div>';
-  try{
-    const r=await fetch(`${DAPI}/hierarchy`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ceo,vp,manager:mgr})});
-    const d=await r.json();
-    if(out)out.innerHTML=`<span class="text-success">✓ ${d.message||'Saved'}</span>`;
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
-}
-
-let _discWs=null;
-function startDiscovery(){
-  const out=document.getElementById('disc-out');
-  if(!out)return;
-  out.innerHTML='';
-  if(_discWs){_discWs.close();}
-  try{
-    _discWs=new WebSocket(`ws://localhost:8000/ws/discovery`);
-    _discWs.onmessage=ev=>{_appendDiscMsg(out,ev.data);};
-    _discWs.onerror=()=>{addErr(out,'WebSocket error');};
-  }catch(e){addErr(out,e.message);}
-}
-
-async function sendDiscovery(){
-  const msg=document.getElementById('disc-input')?.value?.trim();
-  if(!msg)return;
-  if(_discWs&&_discWs.readyState===1){
-    _discWs.send(JSON.stringify({message:msg}));
-    document.getElementById('disc-input').value='';
-  } else {
-    const out=document.getElementById('disc-out');
-    await sendBrain(buildPL('discovery',{message:msg}),out,'Discovering…');
-  }
-}
-
-function _appendDiscMsg(el,data){
-  const div=document.createElement('div');
-  div.className='chat-bubble assistant mb-sm';
-  div.textContent=data;
-  el.appendChild(div);
-  el.scrollTop=el.scrollHeight;
-}
-
-function openDiscoveryJD(id){swRec('hm-write',null);}
-
-async function aiPolishJD(){
-  const raw=document.getElementById('jd-raw')?.value?.trim();
-  const out=document.getElementById('polish-out');
-  if(!raw||!out)return;
-  await sendBrain(buildPL('jd_polish',{raw_jd:raw}),out,'Polishing JD…');
-}
-
-function _buildJDBody(){
-  return{
-    title:document.getElementById('hm-jd-title')?.value?.trim(),
-    department:document.getElementById('hm-jd-dept')?.value?.trim(),
-    description:document.getElementById('hm-jd-desc')?.value?.trim(),
-    requirements:document.getElementById('hm-jd-req')?.value?.trim(),
-  };
-}
-
-async function createAndSubmitJD(){
-  const body=_buildJDBody();
-  if(!body.title){alert('Title required');return;}
-  const out=document.getElementById('hm-jd-status');
-  if(out)out.innerHTML='<div class="spinner"></div>';
-  try{
-    const r=await fetch(`${DAPI}/jds/submit`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const d=await r.json();
-    if(out)out.innerHTML=`<span class="text-success">✓ Submitted for approval (ID: ${d.id||'—'})</span>`;
-  }catch(e){if(out)out.innerHTML=`<span class="errc">${e.message}</span>`;}
-}
-
-async function loadHMJDs(){
-  const out=document.getElementById('hm-jds-out');
-  if(!out)return;
-  addLoad(out,'Loading your JDs…');
-  try{
-    const r=await fetch(`${DAPI}/jds?role=hm`);
-    const d=await r.json();
-    const jds=d.jds||d||[];
-    clrEmpty(out);
-    out.innerHTML=jds.map(j=>`<div class="card mb-sm"><div class="flex items-center justify-between"><div><div class="text-body-sm font-semibold">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.department||'')}</div></div><span class="badge ${j.status==='approved'?'text-success':j.status==='rejected'?'text-error':''}">${esc(j.status||'draft')}</span></div>${j.status==='rejected'?`<button class="btn-sm mt-sm" onclick="reviseJD('${j.id}')">Revise</button>`:''}</div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No JDs yet.</div>';
-  }catch(e){addErr(out,e.message);}
-}
-
-async function reviseJD(id){
-  swRec('hm-write',null);
-  try{
-    const r=await fetch(`${DAPI}/jds/${id}`);
-    const d=await r.json();
-    if(document.getElementById('hm-jd-title'))document.getElementById('hm-jd-title').value=d.title||'';
-    if(document.getElementById('hm-jd-dept'))document.getElementById('hm-jd-dept').value=d.department||'';
-    if(document.getElementById('hm-jd-desc'))document.getElementById('hm-jd-desc').value=d.description||'';
-    if(document.getElementById('hm-jd-req'))document.getElementById('hm-jd-req').value=d.requirements||'';
-  }catch(e){}
-}
-
-async function loadApprovalQueue(){
-  const out=document.getElementById('appr-queue-out');
-  if(!out)return;
-  addLoad(out,'Loading queue…');
-  try{
-    const r=await fetch(`${DAPI}/jds?status=pending`);
-    const d=await r.json();
-    const jds=d.jds||d||[];
-    clrEmpty(out);
-    out.innerHTML=jds.map(j=>`<div class="card mb-sm"><div class="flex items-start justify-between gap-sm"><div><div class="text-body-sm font-semibold">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.department||'')} · by ${esc(j.created_by||'—')}</div><div class="text-body-xs mt-xs line-clamp-2">${esc(j.description||'')}</div></div><div class="flex gap-xs flex-shrink-0"><button class="btn-approve" onclick="approveJD('${j.id}',this)">Approve</button><button class="btn-reject" onclick="rejectJD('${j.id}',this)">Reject</button></div></div></div>`).join('')||'<div class="text-on-surface-variant text-body-sm">Queue empty.</div>';
-  }catch(e){addErr(out,e.message);}
-}
-
-async function approveJD(id,btn){
-  if(btn){btn.disabled=true;btn.textContent='…';}
-  try{
-    await fetch(`${DAPI}/jds/${id}/approve`,{method:'POST'});
-    loadApprovalQueue();loadApprovalHistory();
-  }catch(e){alert(e.message);}
-}
-
-async function rejectJD(id,btn){
-  const reason=prompt('Rejection reason (optional):');
-  if(btn){btn.disabled=true;btn.textContent='…';}
-  try{
-    await fetch(`${DAPI}/jds/${id}/reject`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason:reason||''})});
-    loadApprovalQueue();loadApprovalHistory();
-  }catch(e){alert(e.message);}
-}
-
-async function loadApprovalHistory(){
-  const out=document.getElementById('appr-history-out');
-  if(!out)return;
-  try{
-    const r=await fetch(`${DAPI}/jds?status=reviewed`);
-    const d=await r.json();
-    const jds=d.jds||d||[];
-    out.innerHTML=jds.map(j=>`<div class="card mb-sm flex items-center justify-between"><div><div class="text-body-sm font-medium">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.department||'')}</div></div><span class="badge ${j.status==='approved'?'text-success':'text-error'}">${esc(j.status)}</span></div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No history.</div>';
-  }catch(e){}
-}
-
-async function loadApprovedJDs(){
-  const out=document.getElementById('approved-jds-out');
-  if(!out)return;
-  addLoad(out,'Loading approved JDs…');
-  try{
-    const r=await fetch(`${DAPI}/jds?status=approved`);
-    const d=await r.json();
-    const jds=d.jds||d||[];
-    clrEmpty(out);
-    out.innerHTML=jds.map(j=>`<div class="card mb-sm flex items-center justify-between"><div><div class="text-body-sm font-semibold">${esc(j.title)}</div><div class="text-body-xs text-on-surface-variant">${esc(j.department||'')}</div></div><button class="btn-sm" onclick="publishApprovedJD('${j.id}',this)">Publish</button></div>`).join('')||'<div class="text-on-surface-variant text-body-sm">No approved JDs.</div>';
-  }catch(e){addErr(out,e.message);}
-}
-
-async function publishApprovedJD(id,btn){
-  if(btn){btn.disabled=true;btn.textContent='Publishing…';}
-  try{
-    await fetch(`${DAPI}/jds/${id}/publish`,{method:'POST'});
-    if(btn)btn.textContent='Published ✓';
-  }catch(e){if(btn)btn.textContent='Error';alert(e.message);}
-}
-
-// Coach section
-let _coachWs=null;
-async function sendCoachMessage(){
-  const input=document.getElementById('coach-input');
-  const out=document.getElementById('coach-out');
-  const msg=input?.value?.trim();
-  if(!msg||!out)return;
-  const mode=document.querySelector('.brain-mode-btn.active')?.dataset?.mode||'career';
-  const userDiv=document.createElement('div');
-  userDiv.className='chat-bubble user mb-sm';
-  userDiv.textContent=msg;
-  out.appendChild(userDiv);
-  input.value='';
-  out.scrollTop=out.scrollHeight;
-  const thinkDiv=document.createElement('div');
-  thinkDiv.className='chat-bubble assistant mb-sm text-on-surface-variant';
-  thinkDiv.textContent='Thinking…';
-  out.appendChild(thinkDiv);
-  try{
-    const r=await fetch(`${BAPI}/brain`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(buildPL(mode,{message:msg}))});
-    const d=await r.json();
-    thinkDiv.classList.remove('text-on-surface-variant');
-    thinkDiv.textContent=d.response||d.message||JSON.stringify(d);
-  }catch(e){thinkDiv.classList.add('text-error');thinkDiv.textContent='Error: '+e.message;}
-  out.scrollTop=out.scrollHeight;
-}
-
-function setBrainMode(mode,btn){
-  document.querySelectorAll('.brain-mode-btn').forEach(b=>b.classList.remove('active'));
-  if(btn)btn.classList.add('active');
-}
-
-async function startInterviewPrep(){
-  const role=document.getElementById('prep-role')?.value?.trim();
-  const company=document.getElementById('prep-company')?.value?.trim();
-  const out=document.getElementById('prep-out');
-  if(!role||!out)return;
-  await sendBrain(buildPL('interview_prep',{role,company}),out,'Preparing interview plan…');
-}
-
+// ── Health check ───────────────────────────────────────────────────────────────
 function chk(){
   fetch(`${BAPI}/health`).then(r=>{
     const dot=document.getElementById('health-dot');
-    if(dot){dot.style.background=r.ok?'#1a6e3a':'#ba1a1a';}
+    if(dot) dot.style.background=r.ok?'#1a6e3a':'#ba1a1a';
   }).catch(()=>{
     const dot=document.getElementById('health-dot');
-    if(dot)dot.style.background='#ba1a1a';
+    if(dot) dot.style.background='#ba1a1a';
   });
 }
 
-document.addEventListener('DOMContentLoaded',()=>{
+// ── Boot ───────────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', ()=>{
   renderSubNav('discover');
   subNavTo('discover','recommended',true);
   loadJobStats();
   loadJobs();
   loadWorkspaceTypes();
   chk();
-  setInterval(chk,15000);
+  setInterval(chk, 15000);
+  loadCfgs();
 });
 </script></body></html>

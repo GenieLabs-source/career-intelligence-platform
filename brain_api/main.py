@@ -647,7 +647,7 @@ async def discovery_get(session_id: str):
     return session
 
 
-@app.post("/recruiter/jd/ai-rewrite">
+@app.post("/recruiter/jd/ai-rewrite")
 async def ai_rewrite_jd(req: JDRewriteRequest):
     """
     Mode A: HM dumps rough description/notes.
