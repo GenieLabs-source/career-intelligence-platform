@@ -1309,74 +1309,55 @@ function goOb2() { _prefs = {jf:[..._selJF],jtype:[..._selJType],loc:[..._selLoc
 
 // ─── RESUME UPLOAD ─────────────────────────────────────────────────────────────
 let _resumeFile = null;
+let _resumeUploadPromise = null;   // background upload starts the moment file is selected
+
 function handleResumeDrop(e) { e.preventDefault(); document.getElementById('resume-drop').classList.remove('drag'); const f = e.dataTransfer.files[0]; if(f) setResumeFile(f); }
 function handleResumeSelect(e) { const f = e.target.files[0]; if(f) setResumeFile(f); }
-function setResumeFile(f) { _resumeFile = f; document.getElementById('resume-preview').style.display = 'flex'; document.getElementById('resume-fname').textContent = f.name; document.getElementById('resume-fsize').textContent = (f.size/1024).toFixed(1)+' KB'; }
-async function obSubmitResume() {
+function setResumeFile(f) {
+  _resumeFile = f;
+  document.getElementById('resume-preview').style.display = 'flex';
+  document.getElementById('resume-fname').textContent = f.name;
+  document.getElementById('resume-fsize').textContent = (f.size/1024).toFixed(1)+' KB';
+  // Start upload immediately in background — don't block the Continue button
+  _resumeUploadPromise = _uploadResumeBackground(f);
+}
+
+async function _uploadResumeBackground(file) {
+  if (!_user) return;
+  try {
+    const fd = new FormData();
+    fd.append('person_id', _personId());
+    fd.append('file', file);
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 30000);
+    const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, { method:'POST', body:fd, signal:ctrl.signal });
+    if (res.ok) {
+      _prefs.resumeIngested = true;
+      // Fetch career DNA profile to extract title/skills
+      try {
+        const pr = await fetch(`${DAPI}/career-dna/profile/${_personId()}`);
+        if (pr.ok) {
+          const profile = await pr.json();
+          const roles = profile.roles || profile.work_history || [];
+          const currentRole = roles.find(r => r.is_current) || roles[0];
+          if (currentRole) _prefs.currentTitle = currentRole.title_canonical || currentRole.title_raw || '';
+          const skills = (profile.skills || []).map(s => s.name || s.skill_canonical || s.skill_raw || '').filter(Boolean);
+          if (skills.length) _prefs.skills = skills.slice(0, 20);
+          if (roles.length) _prefs.experienceYears = `${Math.max(1, roles.length * 2)} years`;
+          if (currentRole) _prefs.resumeSummary = `${_prefs.currentTitle} with skills in ${skills.slice(0,5).join(', ')}`;
+        }
+      } catch(e) {}
+      localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+    }
+  } catch(e) {
+    console.warn('Background resume upload (non-fatal):', e.message);
+  }
+}
+function obSubmitResume() {
+  // Upload already running in background since file was selected.
+  // Continue button always proceeds immediately — never blocks the user.
   _prefs.resume = _resumeFile ? _resumeFile.name : null;
   localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
-
-  const btn = document.getElementById('ob2-submit-btn');
-
-  if (_resumeFile && _user) {
-    if(btn) { btn.disabled = true; btn.textContent = 'Analysing resume…'; }
-
-    try {
-      // Step 1: Upload and ingest the resume — 20s timeout
-      const ctrl = new AbortController();
-      const uploadTimer = setTimeout(() => ctrl.abort(), 20000);
-
-      const fd = new FormData();
-      fd.append('person_id', _personId());
-      fd.append('file', _resumeFile);
-      const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, {
-        method: 'POST', body: fd, signal: ctrl.signal
-      });
-      clearTimeout(uploadTimer);
-
-      if (res.ok) {
-        _prefs.resumeIngested = true;
-        if(btn) btn.textContent = 'Building your profile…';
-
-        // Step 2: Fetch the extracted career DNA profile — 10s timeout
-        try {
-          const profCtrl = new AbortController();
-          const profTimer = setTimeout(() => profCtrl.abort(), 10000);
-          const profileRes = await fetch(`${DAPI}/career-dna/profile/${_personId()}`, { signal: profCtrl.signal });
-          clearTimeout(profTimer);
-
-          if (profileRes.ok) {
-            const profile = await profileRes.json();
-            const roles = profile.roles || profile.work_history || [];
-            const currentRole = roles.find(r => r.is_current) || roles[0];
-            if (currentRole) {
-              _prefs.currentTitle = currentRole.title_canonical || currentRole.title_raw || '';
-            }
-            const skills = (profile.skills || []).map(s => s.name || s.skill_canonical || s.skill_raw || '').filter(Boolean);
-            _prefs.skills = skills.slice(0, 20);
-            if (roles.length > 0) {
-              _prefs.experienceYears = `${Math.max(1, roles.length * 2)} years`;
-            }
-            if (currentRole) {
-              _prefs.resumeSummary = `${currentRole.title_canonical || ''} with skills in ${skills.slice(0,5).join(', ')}`;
-            }
-          }
-        } catch(e) {
-          console.warn('Profile fetch error (non-fatal):', e.message);
-        }
-
-        localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
-      } else {
-        console.warn('Resume upload failed:', res.status);
-      }
-    } catch(e) {
-      // AbortError (timeout) or network error — not fatal, always move forward
-      console.warn('Resume upload error (non-fatal):', e.message);
-    }
-  }
-
-  // Always re-enable button and proceed — never leave user stuck
-  if(btn) { btn.disabled = false; btn.textContent = 'Continue'; }
   _triggerPersonScrape();
   enterApp();
 }
