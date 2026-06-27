@@ -1145,19 +1145,78 @@ function showPage(id) {
   if(p) p.classList.add('active');
 }
 
+// ─── HASH ROUTING ─────────────────────────────────────────────────────────────
+// /           → landing page
+// /#jobseeker → job seeker login
+// /#recruiter → recruiter login
+// /#coach     → career coach login
+let _pendingRole = null;   // role pre-selected by URL hash
+
 function chk() {
+  // Detect role from URL hash first
+  const hash = window.location.hash.replace('#','').toLowerCase();
+  const hashRole = {jobseeker:'seeker', recruiter:'recruiter', coach:'coach'}[hash] || null;
+  if (hashRole) _pendingRole = hashRole;
+
   try {
     const u = localStorage.getItem('jg_user');
     if(u) {
       _user = JSON.parse(u);
       const pr = localStorage.getItem('jg_prefs');
       if(pr) _prefs = JSON.parse(pr);
-      if(_user.role === 'seeker') { enterApp(); return; }
-      if(_user.role === 'recruiter') { enterRecApp(); return; }
-      if(_user.role === 'coach') { enterCoachApp(); return; }
+      // If hash requests a different role, switch (lets role-specific URLs always work)
+      if (hashRole && _user.role !== hashRole) {
+        _user.role = null;
+        localStorage.setItem('jg_user', JSON.stringify(_user));
+      } else {
+        if(_user.role === 'seeker') { enterApp(); return; }
+        if(_user.role === 'recruiter') { enterRecApp(); return; }
+        if(_user.role === 'coach') { enterCoachApp(); return; }
+      }
     }
   } catch(e){}
-  showPage('page-landing');
+
+  // Go directly to role-specific login if hash set, else landing
+  if (_pendingRole) {
+    _showRoleLogin(_pendingRole);
+  } else {
+    showPage('page-landing');
+  }
+}
+
+function _showRoleLogin(role) {
+  const cfg = {
+    seeker:    { title:'Job Seeker Login',    sub:'Find your next role with AI-powered matching',     color:'#0058be', icon:'person_search' },
+    recruiter: { title:'Recruiter Login',     sub:'Hire smarter with Brain-powered shortlisting',    color:'#15803d', icon:'groups' },
+    coach:     { title:'Career Coach Login',  sub:'Help candidates land their dream jobs faster',    color:'#92400e', icon:'school' },
+  }[role];
+  if (!cfg) return showPage('page-landing');
+
+  _pendingRole = role;
+  document.getElementById('auth-title').textContent = cfg.title;
+  document.getElementById('auth-sub').textContent = cfg.sub;
+  document.getElementById('auth-name-wrap').style.display = 'none';
+  document.getElementById('auth-pass-hint').style.display = 'none';
+  document.getElementById('auth-switch-txt').textContent = "Don't have an account?";
+  document.getElementById('auth-switch-btn').textContent = 'Sign up';
+  document.getElementById('auth-err').style.display = 'none';
+
+  // Colour the auth card to the role brand
+  const card = document.querySelector('#page-auth .auth-card') || document.querySelector('#page-auth .card');
+  if (card) {
+    const header = card.querySelector('.auth-role-bar') || (() => {
+      const bar = document.createElement('div');
+      bar.className = 'auth-role-bar';
+      bar.style.cssText = `background:${cfg.color};color:#fff;padding:10px 24px;border-radius:12px 12px 0 0;display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;margin:-24px -24px 20px;`;
+      bar.innerHTML = `<span class="material-symbols-outlined" style="font-size:18px;">${cfg.icon}</span>${cfg.title}`;
+      card.insertBefore(bar, card.firstChild);
+      return bar;
+    })();
+    header.style.background = cfg.color;
+    header.innerHTML = `<span class="material-symbols-outlined" style="font-size:18px;">${cfg.icon}</span>${cfg.title}`;
+  }
+  _authModeState = 'signin';
+  showPage('page-auth');
 }
 
 function signOut() {
@@ -1183,6 +1242,15 @@ function showAuth(mode) {
 }
 function toggleAuthMode() { showAuth(_authModeState === 'signin' ? 'signup' : 'signin'); }
 
+function _afterAuth() {
+  // If user arrived via a role-specific URL, skip role-selection screen
+  if (_pendingRole) {
+    selectRole(_pendingRole);
+    _pendingRole = null;
+  } else {
+    showPage('page-role');
+  }
+}
 function authWithEmail() {
   const email = document.getElementById('auth-email').value.trim();
   const pass = document.getElementById('auth-pass').value;
@@ -1191,20 +1259,20 @@ function authWithEmail() {
   const name = _authModeState === 'signup' ? (document.getElementById('auth-name').value.trim() || email.split('@')[0]) : (email.split('@')[0]);
   _user = { name, email, role: null };
   localStorage.setItem('jg_user', JSON.stringify(_user));
-  showPage('page-role');
+  _afterAuth();
 }
 function authWithGoogleFallback() {
   const email = 'user@gmail.com';
   _user = { name: 'Demo User', email, role: null };
   localStorage.setItem('jg_user', JSON.stringify(_user));
-  showPage('page-role');
+  _afterAuth();
 }
 function handleGoogleCredential(response) {
   try {
     const payload = JSON.parse(atob(response.credential.split('.')[1]));
     _user = { name: payload.name || 'User', email: payload.email, role: null };
     localStorage.setItem('jg_user', JSON.stringify(_user));
-    showPage('page-role');
+    _afterAuth();
   } catch(e) { authWithGoogleFallback(); }
 }
 
