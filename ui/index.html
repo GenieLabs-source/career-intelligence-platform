@@ -2017,7 +2017,9 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
         </div>
       </div>`;
   } catch(e) {
-    content.innerHTML = `<div style="padding:24px;"><p style="color:#dc2626;">Error: ${e.message}</p><button class="btn-ghost mt-3" onclick="closeModal()">Close</button></div>`;
+    content.innerHTML = '<div style="padding:24px;"><p style="color:#dc2626;" id="_err_msg"></p><button class="btn-ghost mt-3" onclick="closeModal()">Close</button></div>';
+    const _em = document.getElementById('_err_msg');
+    if (_em) _em.textContent = 'Error: ' + e.message;
   }
 }
 
@@ -2254,7 +2256,7 @@ async function _fetchDiscoveredJobs() {
 }
 
 function normaliseJob(j) {
-  // Map job_scraper ScoredJob fields to UI shape
+  const isAI = (j.source || '').startsWith('ai:') || j.source === 'ai';
   return {
     id: j.id || j.url,
     title: j.title || 'Unknown Role',
@@ -2264,12 +2266,13 @@ function normaliseJob(j) {
     match: j.match_score || 0,
     quality: j.match_quality || 'Low',
     tags: j.required_skills ? j.required_skills.slice(0,5) : (j.match_reasons ? j.match_reasons.split(' | ').slice(0,4) : []),
-    posted: j.scraped_at ? timeSince(j.scraped_at) : '',
-    url: j.url || '',
+    posted: j.date_posted || (j.scraped_at ? timeSince(j.scraped_at) : ''),
+    url: isAI ? '' : (j.url || ''),   // no apply link for AI-generated listings
     description: j.description || '',
     type: j.job_type || 'full',
     red_flags: j.red_flags || '',
     match_reasons: j.match_reasons || '',
+    isAI,
   };
 }
 
@@ -2319,7 +2322,7 @@ async function triggerScrape() {
     }, 5000);
   } catch(e) {
     _scrapeInProgress = false;
-    if(list) list.innerHTML = `<div class="card"><p style="color:#c00;">Scrape failed: ${e.message}</p></div>`;
+    if(list) { list.innerHTML = '<div class="card"><p style="color:#c00;" id="_scrape_err"></p></div>'; const se=document.getElementById('_scrape_err'); if(se) se.textContent='Scrape failed: '+e.message; }
   }
 }
 
@@ -2356,6 +2359,7 @@ function renderJobs(jobs) {
                 ${j.sal ? `<span style="font-size:13px;font-weight:600;color:#15803d;">${j.sal}</span><span style="color:#c6c6cd;">·</span>` : ''}
                 ${j.posted ? `<span style="font-size:12px;color:#76777d;">${j.posted}</span>` : ''}
                 <span class="badge" style="background:${tierBg};color:${tierColor};font-size:10px;">${j.quality || 'Scored'}</span>
+                ${j.isAI ? `<span class="badge" style="background:#fef3c7;color:#92400e;font-size:10px;">⚠ AI Sample — not a real listing</span>` : ''}
               </div>
             </div>
             <div class="flex gap-2 flex-shrink-0">
@@ -2410,7 +2414,7 @@ const _STAGE_MAP = {
 let _trackerCards = [];   // populated from API
 
 async function loadTracker() {
-  const pid = _user?.email?.replace(/[@.]/g,'_') || 'default_user';
+  const pid = _user?.email?.replace(/[@.]/g,'_') || null;
   try {
     const res = await fetch(`${DAPI}/career-dna/applications/${pid}`);
     if (res.ok) {
@@ -2471,7 +2475,7 @@ async function markStage(appId, company, role, status) {
   renderTracker();
 }
 async function _recordOutcome(appId, company, role, outcomeType, metadata={}) {
-  const pid = _user?.email?.replace(/[@.]/g,'_') || 'default_user';
+  const pid = _user?.email?.replace(/[@.]/g,'_') || null;
   try {
     await fetch(`${DAPI}/career-dna/outcomes`, {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -2620,7 +2624,7 @@ function openCalendarModal() {
   const c = COACHES.find(x=>x.id===_selectedCoachId);
   if(!c) return;
   _bookingStep = 2;
-  const today = new Date(2026, 5, 27); // June 27 2026
+  const today = new Date();
   const days = [];
   for(let i=1;i<=7;i++){const d=new Date(today);d.setDate(today.getDate()+i);days.push(d);}
   const slots = [['10:00 AM',true],['11:30 AM',false],['2:00 PM',true],['3:30 PM',true],['5:00 PM',false],['4:30 PM',true]];
@@ -2678,7 +2682,7 @@ function openPaymentModal() {
   const c = COACHES.find(x=>x.id===_selectedCoachId);
   if(!c) return;
   _bookingStep = 3;
-  const days = [];const today=new Date(2026,5,27);for(let i=1;i<=7;i++){const d=new Date(today);d.setDate(today.getDate()+i);days.push(d);}
+  const days = [];const today=new Date();for(let i=1;i<=7;i++){const d=new Date(today);d.setDate(today.getDate()+i);days.push(d);}
   const selDate = days[_selectedDay];
   const dateStr = selDate ? selDate.toLocaleDateString('en-IN',{weekday:'long',month:'long',day:'numeric'}) : 'TBD';
   document.getElementById('modal-content').innerHTML = `
@@ -2786,21 +2790,38 @@ const BRAIN_RESPONSES = [
   "Network authentically before you need a job. Comment thoughtfully on posts, share insights, and reach out to people whose work you admire with specific questions.",
 ];
 let _brainIdx = 0;
+// ─── SAFE DOM HELPERS (prevents XSS in all chat bubbles) ──────────────────────
+function _bubble(chat, cls, content, isHTML = false) {
+  const div = document.createElement('div');
+  div.className = cls;
+  if (isHTML) div.innerHTML = content;   // only for trusted static strings
+  else div.textContent = content;         // for user input and LLM output
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+function _loadingBubble(chat) {
+  const div = document.createElement('div');
+  div.className = 'loading-row';
+  div.innerHTML = '<div class="spinner"></div><span style="font-size:13px;color:#45464d;">AI is thinking...</span>';
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
 function sendBrain() {
   const input = document.getElementById('brain-input');
   const val = input.value.trim();
   if(!val) return;
   const chat = document.getElementById('brain-chat');
-  chat.innerHTML += `<div class="bubble-user">${val}</div>`;
+  _bubble(chat, 'bubble-user', val);           // textContent — safe from XSS
   input.value = '';
-  chat.innerHTML += `<div class="loading-row"><div class="spinner"></div><span style="font-size:13px;color:#45464d;">AI is thinking...</span></div>`;
-  chat.scrollTop = chat.scrollHeight;
+  const loader = _loadingBubble(chat);
   setTimeout(()=>{
-    const rows = chat.querySelectorAll('.loading-row');
-    rows.forEach(r=>r.remove());
+    loader.remove();
     const resp = BRAIN_RESPONSES[_brainIdx % BRAIN_RESPONSES.length];
     _brainIdx++;
-    chat.innerHTML += `<div class="bubble-brain">${resp}</div>`;
+    _bubble(chat, 'bubble-brain', resp);       // textContent — safe even if LLM output
     chat.scrollTop = chat.scrollHeight;
   }, 1200);
 }
@@ -2829,16 +2850,27 @@ function sendIPAnswer() {
   if(!val) return;
   const chat = document.getElementById('ip-chat');
   const qs = IP_QUESTIONS[_ipRole] || IP_QUESTIONS['Software Engineer'];
-  chat.innerHTML += `<div class="bubble-user">${val}</div>`;
+  _bubble(chat, 'bubble-user', val);           // textContent — user input, never innerHTML
   input.value = '';
   _ipQIdx++;
   const fb = ['Good answer! Consider adding more specific metrics next time.','Solid structure using STAR. Try to make the impact more quantifiable.','Great technical depth. Try to also mention trade-offs you considered.'];
   const feedback = fb[_ipQIdx % fb.length];
   setTimeout(()=>{
     if(_ipQIdx < qs.length) {
-      chat.innerHTML += `<div class="bubble-brain"><strong>Feedback:</strong> ${feedback}<br/><br/><strong>Q${_ipQIdx+1}: ${qs[_ipQIdx]}</strong></div>`;
+      // Feedback + next question — static trusted content, safe to use HTML for formatting
+      _bubble(chat, 'bubble-brain',
+        `<strong>Feedback:</strong> ${feedback}<br/><br/><strong>Q${_ipQIdx+1}: ${qs[_ipQIdx]}</strong>`,
+        true);
     } else {
-      chat.innerHTML += `<div class="bubble-brain"><strong>Practice Complete! 🎉</strong><br/><br/>${feedback}<br/><br/>Overall you did well. Key areas to improve: specificity with metrics, structured storytelling, and confidence in delivery. Ready to try again?<br/><br/><button class="btn-primary" style="margin-top:8px;" onclick="startInterviewPrep()">Practice Again</button></div>`;
+      const div = _bubble(chat, 'bubble-brain',
+        `<strong>Practice Complete! 🎉</strong><br/><br/>${feedback}<br/><br/>Overall you did well. Key areas to improve: specificity with metrics, structured storytelling, and confidence in delivery. Ready to try again?`,
+        true);
+      const btn = document.createElement('button');
+      btn.className = 'btn-primary';
+      btn.style.marginTop = '8px';
+      btn.textContent = 'Practice Again';
+      btn.onclick = startInterviewPrep;
+      div.appendChild(btn);
       document.getElementById('ip-input-row').style.display = 'none';
     }
     chat.scrollTop = chat.scrollHeight;
