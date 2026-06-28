@@ -41,34 +41,67 @@ body{background:#fcf8fa;font-family:'Inter',sans-serif;color:#1b1b1d;}
 .match-badge .lbl{font-family:'Geist',sans-serif;font-size:10px;font-weight:600;letter-spacing:.05em;margin-top:4px;}
 .match-badge .bar{height:3px;background:#374151;border-radius:2px;margin-top:8px;overflow:hidden;}
 .match-badge .bar-fill{height:100%;border-radius:2px;background:#22c55e;}
-/* ── Job cards ─────────────────────────────────────────────────────────── */
-.job-card{background:#fff;border:1px solid #e8e8ed;border-radius:14px;overflow:hidden;cursor:pointer;transition:box-shadow .18s,border-color .18s;margin-bottom:12px;}
-.job-card:hover{box-shadow:0 8px 32px rgba(0,88,190,.13);border-color:#b3c9f5;}
-.job-card-main{display:flex;gap:16px;align-items:flex-start;padding:20px 20px 16px;}
-.job-card-logo{width:48px;height:48px;border-radius:10px;background:#f3f4f6;border:1px solid #e8e8ed;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
-.job-card-body{flex:1;min-width:0;}
-.job-card-title{font-family:'Geist',sans-serif;font-size:16px;font-weight:700;color:#131b2e;margin:0 0 4px;line-height:1.3;}
-.job-card-meta{font-size:13px;color:#45464d;display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:8px;}
-.job-company{font-weight:600;color:#22232a;}
-.job-sep{color:#c6c6cd;margin:0 2px;}
-.job-sal{font-weight:600;color:#15803d;}
-.job-card-tags{display:flex;flex-wrap:wrap;gap:6px;}
-.job-tag{font-size:11px;font-weight:700;letter-spacing:.04em;background:#f3f4f6;color:#45464d;padding:3px 9px;border-radius:20px;}
-.job-tag-warn{background:#fef3c7;color:#92400e;}
-.job-card-score{flex-shrink:0;text-align:center;background:#f8faff;border:1px solid #e0eaff;border-radius:12px;padding:14px 18px;min-width:120px;}
-.job-score-pct{font-family:'Geist',sans-serif;font-size:26px;font-weight:800;line-height:1;}
-.job-score-label{font-size:11px;font-weight:700;letter-spacing:.03em;margin-top:2px;margin-bottom:8px;}
-.job-score-bar-wrap{height:4px;background:#e8e8ed;border-radius:2px;overflow:hidden;}
-.job-score-bar{height:100%;border-radius:2px;}
-/* hover alignment panel */
-.job-hover-panel{display:none;padding:16px 20px 18px;border-top:1px solid #eef0f6;background:#fafbff;animation:fadeSlideDown .18s ease;}
-.job-card:hover .job-hover-panel{display:block;}
-@keyframes fadeSlideDown{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
-.job-align-row{display:flex;align-items:center;gap:10px;margin-bottom:7px;}
-.job-align-label{font-size:12px;color:#45464d;min-width:150px;flex-shrink:0;}
-.job-align-bar-wrap{flex:1;height:5px;background:#e8e8ed;border-radius:3px;overflow:hidden;}
-.job-align-bar{height:100%;border-radius:3px;transition:width .3s;}
-.job-align-pct{font-size:12px;font-weight:700;min-width:34px;text-align:right;}
+/* ── Job cards (Starity design) ─────────────────────────────────────────── */
+.jc-card{display:flex;background:#fff;border:1px solid #e4e2e4;border-radius:12px;overflow:hidden;cursor:pointer;margin-bottom:12px;box-shadow:0 2px 8px rgba(15,23,42,.05);transition:box-shadow .2s,border-color .2s;}
+.jc-card:hover{box-shadow:0 8px 24px rgba(15,23,42,.10);border-color:#c7d7f5;}
+.jc-content{flex:1;padding:20px 20px 16px;min-width:0;}
+.jc-header{display:flex;gap:12px;align-items:flex-start;margin-bottom:10px;}
+.jc-logo{width:44px;height:44px;border-radius:8px;background:#f1f5f9;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden;}
+.jc-logo img{width:100%;height:100%;object-fit:contain;}
+.jc-info{flex:1;min-width:0;}
+.jc-title{font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:#0f172a;margin:0 0 3px;line-height:1.3;}
+.jc-meta{font-family:'Inter',sans-serif;font-size:13px;color:#64748b;display:flex;flex-wrap:wrap;gap:4px;align-items:center;}
+.jc-company{font-weight:600;color:#334155;}
+.jc-dot{color:#cbd5e1;margin:0 2px;}
+.jc-sal{font-weight:600;color:#0f766e;}
+.jc-tags{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;}
+.jc-tag{font-family:'Geist',sans-serif;font-size:11px;font-weight:600;letter-spacing:.04em;background:#f1f5f9;color:#475569;padding:3px 8px;border-radius:20px;white-space:nowrap;}
+.jc-tag-visa{background:#dbeafe;color:#1d4ed8;}
+.jc-tag-warn{background:#fef3c7;color:#92400e;}
+.jc-actions{display:flex;align-items:center;gap:8px;}
+.jc-btn-primary{font-family:'Geist',sans-serif;font-size:13px;font-weight:600;background:#3b82f6;color:#fff;border:none;border-radius:8px;padding:8px 16px;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .15s;}
+.jc-btn-primary:hover{background:#2563eb;}
+.jc-btn-secondary{font-family:'Geist',sans-serif;font-size:13px;font-weight:500;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:8px;padding:7px 14px;cursor:pointer;white-space:nowrap;transition:border-color .15s;}
+.jc-btn-secondary:hover{border-color:#94a3b8;}
+.jc-icon-btn{width:34px;height:34px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;color:#64748b;flex-shrink:0;transition:border-color .15s;}
+.jc-icon-btn:hover{border-color:#94a3b8;color:#0f172a;}
+/* Why This Fits panel */
+.jc-why{display:none;margin-top:16px;padding-top:16px;border-top:1px solid #f1f5f9;}
+.jc-card:hover .jc-why{display:block;animation:jcFade .18s ease;}
+@keyframes jcFade{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+.jc-why-title{font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:#0f172a;margin:0 0 2px;}
+.jc-why-sub{font-family:'Inter',sans-serif;font-size:12px;color:#94a3b8;margin:0 0 14px;}
+.jc-align-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;}
+.jc-align-box{background:#f8faff;border:1px solid #e0eaff;border-radius:8px;padding:12px;}
+.jc-align-box.green{background:#f0fdf9;border-color:#6ee7b7;}
+.jc-align-label{font-family:'Geist',sans-serif;font-size:10px;font-weight:700;letter-spacing:.06em;margin-bottom:5px;}
+.jc-align-label.blue{color:#2563eb;}
+.jc-align-label.green{color:#059669;}
+.jc-align-label.gold{color:#d97706;}
+.jc-align-text{font-family:'Inter',sans-serif;font-size:12px;color:#334155;line-height:1.5;}
+.jc-salary-box{background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:10px 12px;margin-bottom:10px;}
+.jc-coach-box{display:flex;gap:10px;align-items:flex-start;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 12px;}
+.jc-coach-label{font-family:'Geist',sans-serif;font-size:11px;font-weight:700;color:#2563eb;margin-bottom:2px;}
+.jc-coach-text{font-family:'Inter',sans-serif;font-size:12px;color:#3b82f6;line-height:1.4;}
+/* Match badge (right panel) */
+.jc-match{flex-shrink:0;width:148px;background:#0f172a;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 16px;position:relative;}
+.jc-match-compact{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%;}
+.jc-card:hover .jc-match-compact{display:none;}
+.jc-match-expanded{display:none;flex-direction:column;align-items:center;gap:6px;width:100%;}
+.jc-card:hover .jc-match-expanded{display:flex;}
+.jc-mpct{font-family:'Geist',sans-serif;font-size:32px;font-weight:800;color:#fff;line-height:1;}
+.jc-mtier{font-family:'Geist',sans-serif;font-size:10px;font-weight:700;letter-spacing:.06em;color:rgba(255,255,255,.6);margin-top:2px;}
+.jc-mbar-wrap{width:100%;height:3px;background:rgba(255,255,255,.15);border-radius:2px;overflow:hidden;margin-top:8px;}
+.jc-mbar{height:100%;border-radius:2px;}
+.jc-ring-wrap{position:relative;width:88px;height:88px;margin-bottom:4px;}
+.jc-ring-pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:'Geist',sans-serif;font-size:20px;font-weight:800;color:#fff;}
+.jc-ring-tier{font-family:'Geist',sans-serif;font-size:10px;font-weight:700;letter-spacing:.05em;text-align:center;}
+.jc-checks{margin-top:8px;width:100%;}
+.jc-check{display:flex;align-items:center;gap:5px;font-family:'Inter',sans-serif;font-size:11px;color:rgba(255,255,255,.75);margin-bottom:4px;}
+.jc-check-icon{width:14px;height:14px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:9px;color:#fff;}
+/* No-score CTA panel */
+.jc-analyse-cta{display:flex;flex-direction:column;gap:8px;}
+.jc-analyse-btn{background:#3b82f6;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-family:'Geist',sans-serif;font-size:12px;font-weight:700;cursor:pointer;width:100%;}
 /* filter chips */
 .chip{display:inline-flex;align-items:center;gap:4px;padding:6px 14px;border-radius:9999px;border:1px solid #c6c6cd;background:#fff;font-size:13px;font-family:'Geist',sans-serif;font-weight:500;color:#45464d;cursor:pointer;white-space:nowrap;transition:all .15s;}
 .chip:hover{background:#eae7e9;border-color:#76777d;}
@@ -660,19 +693,26 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <!-- DISCOVER -->
       <div id="section-discover" class="section-panel active">
         <div id="sub-panel-jobs" class="sub-panel active">
-          <!-- Filter bar -->
-          <div class="flex items-center gap-3 mb-6 flex-wrap">
-            <input type="text" id="job-search" placeholder="Search jobs, companies, skills..." style="padding:10px 14px;border:1px solid #c6c6cd;border-radius:8px;font-size:14px;width:280px;"/>
-            <div class="flex gap-2 flex-wrap" id="job-filter-chips">
-              <span class="chip active" onclick="filterJobs('all',this)">All</span>
-              <span class="chip" onclick="filterJobs('tech',this)">Tech</span>
-              <span class="chip" onclick="filterJobs('finance',this)">Finance</span>
-              <span class="chip" onclick="filterJobs('product',this)">Product</span>
-              <span class="chip" onclick="filterJobs('marketing',this)">Marketing</span>
-              <span class="chip" onclick="filterJobs('remote',this)">Remote</span>
-            </div>
-            <button class="btn-ghost ml-auto" onclick="triggerScrape()">
-              <span class="material-symbols-outlined" style="font-size:16px;">bolt</span> Scrape new
+          <!-- Page title + subtitle -->
+          <div style="margin-bottom:20px;">
+            <h2 style="font-family:'Geist',sans-serif;font-size:24px;font-weight:700;color:#0f172a;margin:0 0 4px;">Discover Jobs</h2>
+            <p style="font-family:'Inter',sans-serif;font-size:14px;color:#64748b;margin:0;">AI-curated opportunities matching your Career DNA.</p>
+          </div>
+          <!-- Search bar -->
+          <div style="position:relative;margin-bottom:14px;">
+            <span class="material-symbols-outlined" style="position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:18px;color:#94a3b8;">search</span>
+            <input type="text" id="job-search" placeholder="Search roles, companies, skills, technologies." oninput="renderJobs()" style="width:100%;padding:11px 14px 11px 42px;border:1px solid #e2e8f0;border-radius:10px;font-family:'Inter',sans-serif;font-size:14px;color:#0f172a;background:#fff;box-sizing:border-box;outline:none;"/>
+          </div>
+          <!-- Filter chips -->
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px;align-items:center;">
+            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Location <span style="font-size:12px;">▾</span></button>
+            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Industry <span style="font-size:12px;">▾</span></button>
+            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Experience <span style="font-size:12px;">▾</span></button>
+            <button class="jc-filter-chip jc-filter-active" onclick="filterJobs('remote',this)" data-filter="remote" style="background:#dbeafe;border:1px solid #3b82f6;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#1d4ed8;cursor:pointer;display:flex;align-items:center;gap:4px;">Remote <span style="font-size:12px;">▾</span></button>
+            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Salary <span style="font-size:12px;">▾</span></button>
+            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Skills <span style="font-size:11px;font-weight:700;color:#3b82f6;">+</span></button>
+            <button style="margin-left:auto;background:#fff;border:1px solid #3b82f6;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:600;color:#3b82f6;cursor:pointer;display:flex;align-items:center;gap:6px;" onclick="triggerScrape()">
+              <span class="material-symbols-outlined" style="font-size:14px;">tune</span> Advanced Filters
             </button>
           </div>
           <div id="jobs-list">
@@ -2372,90 +2412,142 @@ function renderJobs(jobs) {
   if(q) filtered = filtered.filter(j =>
     j.title.toLowerCase().includes(q) ||
     j.company.toLowerCase().includes(q) ||
-    j.loc.toLowerCase().includes(q)
+    (j.loc||'').toLowerCase().includes(q) ||
+    (j.via||'').toLowerCase().includes(q)
   );
 
   if(!filtered.length) {
-    list.innerHTML = '<div class="card"><p style="color:#45464d;">No jobs found matching your criteria.</p></div>';
+    list.innerHTML = `<div style="text-align:center;padding:48px 24px;color:#64748b;font-family:'Inter',sans-serif;">No jobs found matching your search.</div>`;
     return;
   }
 
   list.innerHTML = filtered.map((j, idx) => {
-    const matchColor = j.match >= 85 ? '#15803d' : j.match >= 70 ? '#1d4ed8' : j.match >= 55 ? '#b45309' : '#6b7280';
-    const matchBg    = j.match >= 85 ? '#dcfce7' : j.match >= 70 ? '#dbeafe' : j.match >= 55 ? '#fef3c7' : '#f3f4f6';
-    const matchLabel = j.match >= 85 ? 'Excellent Match' : j.match >= 70 ? 'Strong Match' : j.match >= 55 ? 'Good Match' : 'Partial Match';
-    const jStr = JSON.stringify(j).replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    // Tier colours
+    const tierColor = j.match >= 85 ? '#10b981' : j.match >= 70 ? '#3b82f6' : j.match >= 55 ? '#f59e0b' : '#94a3b8';
+    const matchLabel = j.match >= 85 ? 'EXCELLENT MATCH' : j.match >= 70 ? 'STRONG MATCH' : j.match >= 55 ? 'GOOD MATCH' : 'PARTIAL MATCH';
 
-    // Hover alignment panel — scores available → show bars; otherwise → CTA to analyse
-    const hasScores = j.career_dna_score > 0 || j.industry_score > 0 || j.salary_score > 0;
-    const alignRows = [
-      ['Career DNA Alignment',      j.career_dna_score, '#0058be'],
-      ['Industry Experience',       j.industry_score,   '#7c3aed'],
-      ['Salary Alignment',          j.salary_score,     '#15803d'],
-      ['Growth Potential',          j.growth_score,     '#d97706'],
-    ].filter(([,v]) => v > 0);
-
-    const hoverPanel = `
-      <div class="job-hover-panel">
-        ${hasScores ? `
-          <div style="font-size:11px;font-weight:700;color:#76777d;letter-spacing:.06em;margin-bottom:10px;">WHY THIS FITS YOU</div>
-          ${alignRows.map(([lbl,val,clr]) => `
-          <div class="job-align-row">
-            <span class="job-align-label">${lbl}</span>
-            <div class="job-align-bar-wrap"><div class="job-align-bar" style="width:${val}%;background:${clr};"></div></div>
-            <span class="job-align-pct" style="color:${clr};">${val}%</span>
-          </div>`).join('')}
-          ${j.match_reasons && j.match_reasons !== 'None' ? `
-            <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e8e8ed;font-size:12px;color:#45464d;line-height:1.5;">
-              <span style="color:#15803d;font-weight:600;">✓</span> ${j.match_reasons}
-            </div>` : ''}
-        ` : `
-          <div style="display:flex;align-items:center;gap:14px;">
-            <div style="flex:1;">
-              <div style="font-size:13px;font-weight:700;color:#131b2e;margin-bottom:3px;">Career DNA analysis not run yet</div>
-              <div style="font-size:12px;color:#76777d;">Run a deep AI match to see Career DNA, Industry Experience, and Salary alignment scores for this role.</div>
-            </div>
-            <button onclick="event.stopPropagation();_runJobMatch(${idx})" style="flex-shrink:0;background:#0058be;color:#fff;border:none;border-radius:9px;padding:9px 16px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">
-              Analyse Now
-            </button>
-          </div>
-        `}
-      </div>`;
-
-    // Company logo: use thumbnail if available, else letter avatar
+    // Company logo
     const logoHtml = j.thumbnail
-      ? `<img src="${j.thumbnail}" alt="${j.company}" style="width:100%;height:100%;object-fit:contain;border-radius:8px;" onerror="this.parentElement.innerHTML='<span class=\\'material-symbols-outlined\\' style=\\'font-size:22px;color:#8b8e9e;\\'>business</span>'">`
-      : `<span class="material-symbols-outlined" style="font-size:22px;color:#8b8e9e;">business</span>`;
+      ? `<img src="${j.thumbnail}" alt="" style="width:44px;height:44px;object-fit:contain;border-radius:7px;" onerror="this.outerHTML='<span class=\\'material-symbols-outlined\\' style=\\'font-size:22px;color:#94a3b8;\\'>business</span>'">`
+      : `<span class="material-symbols-outlined" style="font-size:22px;color:#94a3b8;">business</span>`;
 
-    return `
-    <div class="job-card" onclick="openJobDetail(${idx})" data-job-idx="${idx}">
-      <div class="job-card-main">
-        <div class="job-card-logo">${logoHtml}</div>
-        <div class="job-card-body">
-          <h3 class="job-card-title">${j.title}</h3>
-          <div class="job-card-meta">
-            <span class="job-company">${j.company}</span>
-            ${j.loc ? `<span class="job-sep">·</span><span>${j.loc}</span>` : ''}
-          </div>
-          <div class="job-card-meta" style="margin-bottom:8px;">
-            ${j.sal ? `<span class="job-sal" style="font-size:14px;">💰 ${j.sal}</span><span class="job-sep">·</span>` : ''}
-            ${j.via ? `<span style="font-size:12px;color:#45464d;">via ${j.via}</span>` : ''}
-          </div>
-          <div class="job-card-tags">
-            ${j.type ? `<span class="job-tag">${j.type.toUpperCase()}</span>` : ''}
-            ${j.posted ? `<span class="job-tag">POSTED ${j.posted.toUpperCase()}</span>` : ''}
-            ${j.isAI ? `<span class="job-tag job-tag-warn">⚠ AI SAMPLE</span>` : ''}
-          </div>
+    // Circular SVG ring for expanded hover state
+    const r = 38, circ = (2 * Math.PI * r).toFixed(1);
+    const offset = (2 * Math.PI * r * (1 - j.match / 100)).toFixed(1);
+    const ringHtml = `<div class="jc-ring-wrap">
+      <svg width="88" height="88" viewBox="0 0 88 88">
+        <circle cx="44" cy="44" r="${r}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="7"/>
+        <circle cx="44" cy="44" r="${r}" fill="none" stroke="${tierColor}" stroke-width="7"
+          stroke-dasharray="${circ}" stroke-dashoffset="${offset}"
+          stroke-linecap="round" transform="rotate(-90 44 44)"/>
+      </svg>
+      <div class="jc-ring-pct">${j.match}%</div>
+    </div>`;
+
+    // Checkmarks for expanded state (from scores or generic positives)
+    const checks = [];
+    if(j.career_dna_score >= 70) checks.push(['#10b981', 'Career DNA Aligned']);
+    if(j.industry_score >= 70)   checks.push(['#3b82f6', 'Industry Fit Confirmed']);
+    if(j.salary_score >= 70)     checks.push(['#10b981', 'Salary Aligned']);
+    if(j.growth_score >= 70)     checks.push(['#f59e0b', 'Strong Growth Potential']);
+    const checksHtml = checks.length ? `<div class="jc-checks">${checks.map(([c,t])=>`
+      <div class="jc-check">
+        <div class="jc-check-icon" style="background:${c};">✓</div>
+        <span>${t}</span>
+      </div>`).join('')}</div>` : '';
+
+    // WHY THIS FITS panel content
+    const hasScores = j.career_dna_score > 0 || j.industry_score > 0 || j.salary_score > 0;
+    const coachText = (j.top_reasons||'').split('\n').filter(Boolean)[0] || j.match_reasons || '';
+    const whyHtml = hasScores ? `
+      <div class="jc-why-title">Why This Opportunity Fits You</div>
+      <div class="jc-why-sub">Based on your profile and career goals</div>
+      <div class="jc-align-grid">
+        <div class="jc-align-box">
+          <div class="jc-align-label blue">CAREER DNA ALIGNMENT</div>
+          <div class="jc-align-text">${j.career_dna_score}% — Your career trajectory strongly aligns with professionals who have succeeded in similar roles.</div>
         </div>
-        <div class="job-card-score" style="background:${matchBg};border-color:${matchColor}22;">
-          <div class="job-score-pct" style="color:${matchColor};">${j.match}%</div>
-          <div class="job-score-label" style="color:${matchColor};">${matchLabel}</div>
-          <div class="job-score-bar-wrap">
-            <div class="job-score-bar" style="width:${j.match}%;background:${matchColor};"></div>
-          </div>
+        <div class="jc-align-box green">
+          <div class="jc-align-label green">INDUSTRY EXPERIENCE ALIGNMENT</div>
+          <div class="jc-align-text">${j.industry_score}% — Your background closely aligns with this company's requirements.</div>
         </div>
       </div>
-      ${hoverPanel}
+      <div class="jc-salary-box">
+        <div class="jc-align-label gold" style="font-family:'Geist',sans-serif;font-size:10px;font-weight:700;letter-spacing:.06em;margin-bottom:4px;color:#d97706;">SALARY ALIGNMENT</div>
+        <div style="font-family:'Inter',sans-serif;font-size:12px;color:#166534;">
+          ${j.salary_score >= 70 ? 'Strong' : j.salary_score >= 50 ? 'Moderate' : 'Below range'}
+          ${j.sal ? ` — Company range: ${j.sal}` : ''}
+          ${j.salary_score > 0 ? ` | Match score: ${j.salary_score}%` : ''}
+        </div>
+      </div>
+      ${coachText ? `<div class="jc-coach-box">
+        <span class="material-symbols-outlined" style="font-size:18px;color:#3b82f6;flex-shrink:0;">psychology</span>
+        <div><div class="jc-coach-label">Career Coach Insight</div>
+        <div class="jc-coach-text">${coachText}</div></div>
+      </div>` : ''}
+    ` : `
+      <div class="jc-analyse-cta">
+        <div style="font-family:'Geist',sans-serif;font-size:13px;font-weight:700;color:#0f172a;margin-bottom:2px;">Career DNA analysis not run yet</div>
+        <div style="font-family:'Inter',sans-serif;font-size:12px;color:#64748b;margin-bottom:8px;">Run a deep AI match to see Career DNA Alignment, Industry Experience Alignment and Salary Alignment scores for this role.</div>
+        <button class="jc-analyse-btn" onclick="event.stopPropagation();_runJobMatch(${idx})">
+          <span class="material-symbols-outlined" style="font-size:13px;vertical-align:-2px;">psychology</span> Analyse Career DNA Match
+        </button>
+      </div>
+    `;
+
+    // Apply link vs button
+    const applyBtn = j.url
+      ? `<a href="${j.url}" target="_blank" rel="noopener" class="jc-btn-primary" onclick="event.stopPropagation()">Quick Apply</a>`
+      : `<button class="jc-btn-primary" onclick="event.stopPropagation();" style="opacity:.5;cursor:default;">Quick Apply</button>`;
+
+    return `
+    <div class="jc-card" onclick="openJobDetail(${idx})" data-job-idx="${idx}">
+      <div class="jc-content">
+        <div class="jc-header">
+          <div class="jc-logo">${logoHtml}</div>
+          <div class="jc-info">
+            <div class="jc-title">${j.title}</div>
+            <div class="jc-meta">
+              <span class="jc-company">${j.company}</span>
+              ${j.loc ? `<span class="jc-dot">·</span><span class="material-symbols-outlined" style="font-size:13px;vertical-align:-2px;color:#94a3b8;">location_on</span><span>${j.loc}</span>` : ''}
+              ${j.sal ? `<span class="jc-dot">·</span><span class="material-symbols-outlined" style="font-size:13px;vertical-align:-2px;color:#0f766e;">payments</span><span class="jc-sal">${j.sal}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="jc-tags">
+          ${j.type ? `<span class="jc-tag">${j.type.toUpperCase()}</span>` : ''}
+          ${j.posted ? `<span class="jc-tag">POSTED ${j.posted.toUpperCase()}</span>` : ''}
+          ${j.via ? `<span class="jc-tag">VIA ${j.via.toUpperCase()}</span>` : ''}
+          ${j.isAI ? `<span class="jc-tag jc-tag-warn">⚠ AI SAMPLE</span>` : ''}
+        </div>
+        <div class="jc-actions">
+          ${applyBtn}
+          <button class="jc-btn-secondary" onclick="event.stopPropagation();">Request Referral</button>
+          <button class="jc-btn-secondary" onclick="event.stopPropagation();deepMatchJob((_discoveredJobs.slice().sort((a,b)=>b.match-a.match))[${idx}])">
+            <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">psychology</span> Ask Coach
+          </button>
+          <div style="flex:1;"></div>
+          <button class="jc-icon-btn" onclick="event.stopPropagation();" title="Save job">
+            <span class="material-symbols-outlined" style="font-size:18px;">bookmark_border</span>
+          </button>
+          <button class="jc-icon-btn" onclick="event.stopPropagation();" title="More">
+            <span class="material-symbols-outlined" style="font-size:18px;">more_vert</span>
+          </button>
+        </div>
+        <div class="jc-why">${whyHtml}</div>
+      </div>
+      <div class="jc-match">
+        <div class="jc-match-compact">
+          <div class="jc-mpct">${j.match}%</div>
+          <div class="jc-mtier">${matchLabel}</div>
+          <div class="jc-mbar-wrap"><div class="jc-mbar" style="width:${j.match}%;background:${tierColor};"></div></div>
+        </div>
+        <div class="jc-match-expanded">
+          ${ringHtml}
+          <div class="jc-ring-tier" style="color:${tierColor};">${matchLabel}</div>
+          ${checksHtml}
+        </div>
+      </div>
     </div>`;
   }).join('');
 }
@@ -2573,13 +2665,13 @@ async function _runJobMatch(idx) {
   if (!j) return;
 
   // Find the card and update hover panel to show spinner
-  const card = document.querySelector(`.job-card[data-job-idx="${idx}"]`);
-  const panel = card?.querySelector('.job-hover-panel');
+  const card = document.querySelector(`.jc-card[data-job-idx="${idx}"]`);
+  const panel = card?.querySelector('.jc-why');
   if (panel) {
     panel.innerHTML = `
       <div style="display:flex;align-items:center;gap:12px;padding:4px 0;">
         <div class="spinner"></div>
-        <span style="font-size:13px;color:#45464d;">Running Career DNA analysis…</span>
+        <span style="font-family:'Inter',sans-serif;font-size:13px;color:#64748b;">Running Career DNA analysis…</span>
       </div>`;
   }
 
@@ -2627,7 +2719,7 @@ async function _runJobMatch(idx) {
     renderJobs(_discoveredJobs);
   } catch(e) {
     if (panel) {
-      panel.innerHTML = `<div style="font-size:12px;color:#c00;padding:4px 0;">Analysis failed: ${e.message}. Check Anthropic API credits.</div>`;
+      panel.innerHTML = `<div style="font-family:'Inter',sans-serif;font-size:12px;color:#dc2626;padding:4px 0;">Analysis failed: ${e.message}. Check Anthropic API credits.</div>`;
     }
   }
 }
