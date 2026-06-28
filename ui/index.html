@@ -1107,6 +1107,10 @@ const BAPI = 'http://localhost:8000';
 const DAPI = 'http://localhost:8001';
 
 // ─── STATE ────────────────────────────────────────────────────────────────────
+function _personId() {
+  return _user?.email?.replace(/[@.]/g, '_') || null;
+}
+
 let _user = null;
 let _prefs = {};
 let _coachProfile = {};
