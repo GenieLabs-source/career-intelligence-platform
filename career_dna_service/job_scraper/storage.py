@@ -82,6 +82,8 @@ async def init_tables() -> None:
             ("salary_score",    "INT DEFAULT 0"),
             ("growth_score",    "INT DEFAULT 0"),
             ("top_reasons",     "TEXT"),
+            ("via",             "TEXT"),
+            ("thumbnail",       "TEXT"),
         ]:
             try:
                 await conn.execute(f"ALTER TABLE discovered_jobs ADD COLUMN IF NOT EXISTS {col} {definition}")
@@ -131,8 +133,9 @@ async def upsert_job(job_data: dict) -> bool:
                 salary, date_posted, experience_years, job_type, required_skills, source,
                 match_score, match_quality, match_reasons, red_flags,
                 career_dna_score, industry_score, salary_score, growth_score, top_reasons,
+                via, thumbnail,
                 contact_email, recruiter_name, recruiter_title
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
             ON CONFLICT (job_key) DO UPDATE SET
                 match_score      = EXCLUDED.match_score,
                 match_quality    = EXCLUDED.match_quality,
@@ -141,8 +144,11 @@ async def upsert_job(job_data: dict) -> bool:
                 career_dna_score = EXCLUDED.career_dna_score,
                 industry_score   = EXCLUDED.industry_score,
                 salary_score     = EXCLUDED.salary_score,
+                salary           = CASE WHEN EXCLUDED.salary != '' THEN EXCLUDED.salary ELSE discovered_jobs.salary END,
                 growth_score     = EXCLUDED.growth_score,
-                top_reasons      = EXCLUDED.top_reasons
+                top_reasons      = EXCLUDED.top_reasons,
+                via              = EXCLUDED.via,
+                thumbnail        = EXCLUDED.thumbnail
         """,
             job_data.get("job_key", ""),
             job_data.get("title", ""),
@@ -166,6 +172,8 @@ async def upsert_job(job_data: dict) -> bool:
             job_data.get("salary_score", 0),
             job_data.get("growth_score", 0),
             job_data.get("top_reasons", ""),
+            job_data.get("via", ""),
+            job_data.get("thumbnail", ""),
             job_data.get("contact_email"),
             job_data.get("recruiter_name"),
             job_data.get("recruiter_title"),

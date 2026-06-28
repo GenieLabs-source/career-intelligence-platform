@@ -2295,6 +2295,8 @@ function normaliseJob(j) {
     company: j.company || 'Unknown Company',
     loc: j.location || '',
     sal: j.salary || '',
+    via: j.via || '',
+    thumbnail: j.thumbnail || '',
     match: j.match_score || 0,
     quality: j.match_quality || 'Low',
     posted: j.date_posted || (j.discovered_at ? timeSince(j.discovered_at) : ''),
@@ -2384,49 +2386,60 @@ function renderJobs(jobs) {
     const matchLabel = j.match >= 85 ? 'Excellent Match' : j.match >= 70 ? 'Strong Match' : j.match >= 55 ? 'Good Match' : 'Partial Match';
     const jStr = JSON.stringify(j).replace(/'/g, "\\'").replace(/"/g, '&quot;');
 
-    // Hover alignment panel (only if subscores exist)
+    // Hover alignment panel — scores available → show bars; otherwise → CTA to analyse
     const hasScores = j.career_dna_score > 0 || j.industry_score > 0 || j.salary_score > 0;
-    const hoverPanel = hasScores ? `
+    const alignRows = [
+      ['Career DNA Alignment',      j.career_dna_score, '#0058be'],
+      ['Industry Experience',       j.industry_score,   '#7c3aed'],
+      ['Salary Alignment',          j.salary_score,     '#15803d'],
+      ['Growth Potential',          j.growth_score,     '#d97706'],
+    ].filter(([,v]) => v > 0);
+
+    const hoverPanel = `
       <div class="job-hover-panel">
-        <div style="font-size:11px;font-weight:700;color:#76777d;letter-spacing:.06em;margin-bottom:10px;">WHY THIS FITS YOU</div>
-        <div class="job-align-row">
-          <span class="job-align-label">Career DNA Alignment</span>
-          <div class="job-align-bar-wrap"><div class="job-align-bar" style="width:${j.career_dna_score}%;background:#0058be;"></div></div>
-          <span class="job-align-pct" style="color:#0058be;">${j.career_dna_score}%</span>
-        </div>
-        <div class="job-align-row">
-          <span class="job-align-label">Industry Experience</span>
-          <div class="job-align-bar-wrap"><div class="job-align-bar" style="width:${j.industry_score}%;background:#7c3aed;"></div></div>
-          <span class="job-align-pct" style="color:#7c3aed;">${j.industry_score}%</span>
-        </div>
-        <div class="job-align-row">
-          <span class="job-align-label">Salary Alignment</span>
-          <div class="job-align-bar-wrap"><div class="job-align-bar" style="width:${j.salary_score}%;background:#15803d;"></div></div>
-          <span class="job-align-pct" style="color:#15803d;">${j.salary_score}%</span>
-        </div>
-        ${j.growth_score > 0 ? `<div class="job-align-row">
-          <span class="job-align-label">Growth Potential</span>
-          <div class="job-align-bar-wrap"><div class="job-align-bar" style="width:${j.growth_score}%;background:#d97706;"></div></div>
-          <span class="job-align-pct" style="color:#d97706;">${j.growth_score}%</span>
-        </div>` : ''}
-        ${j.match_reasons && j.match_reasons !== 'None' ? `
-          <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e8e8ed;font-size:12px;color:#45464d;line-height:1.5;">
-            <span style="color:#15803d;font-weight:600;">✓</span> ${j.match_reasons}
-          </div>` : ''}
-      </div>` : '';
+        ${hasScores ? `
+          <div style="font-size:11px;font-weight:700;color:#76777d;letter-spacing:.06em;margin-bottom:10px;">WHY THIS FITS YOU</div>
+          ${alignRows.map(([lbl,val,clr]) => `
+          <div class="job-align-row">
+            <span class="job-align-label">${lbl}</span>
+            <div class="job-align-bar-wrap"><div class="job-align-bar" style="width:${val}%;background:${clr};"></div></div>
+            <span class="job-align-pct" style="color:${clr};">${val}%</span>
+          </div>`).join('')}
+          ${j.match_reasons && j.match_reasons !== 'None' ? `
+            <div style="margin-top:10px;padding-top:10px;border-top:1px solid #e8e8ed;font-size:12px;color:#45464d;line-height:1.5;">
+              <span style="color:#15803d;font-weight:600;">✓</span> ${j.match_reasons}
+            </div>` : ''}
+        ` : `
+          <div style="display:flex;align-items:center;gap:14px;">
+            <div style="flex:1;">
+              <div style="font-size:13px;font-weight:700;color:#131b2e;margin-bottom:3px;">Career DNA analysis not run yet</div>
+              <div style="font-size:12px;color:#76777d;">Run a deep AI match to see Career DNA, Industry Experience, and Salary alignment scores for this role.</div>
+            </div>
+            <button onclick="event.stopPropagation();_runJobMatch(${idx})" style="flex-shrink:0;background:#0058be;color:#fff;border:none;border-radius:9px;padding:9px 16px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">
+              Analyse Now
+            </button>
+          </div>
+        `}
+      </div>`;
+
+    // Company logo: use thumbnail if available, else letter avatar
+    const logoHtml = j.thumbnail
+      ? `<img src="${j.thumbnail}" alt="${j.company}" style="width:100%;height:100%;object-fit:contain;border-radius:8px;" onerror="this.parentElement.innerHTML='<span class=\\'material-symbols-outlined\\' style=\\'font-size:22px;color:#8b8e9e;\\'>business</span>'">`
+      : `<span class="material-symbols-outlined" style="font-size:22px;color:#8b8e9e;">business</span>`;
 
     return `
     <div class="job-card" onclick="openJobDetail(${idx})" data-job-idx="${idx}">
       <div class="job-card-main">
-        <div class="job-card-logo">
-          <span class="material-symbols-outlined" style="font-size:22px;color:#8b8e9e;">business</span>
-        </div>
+        <div class="job-card-logo">${logoHtml}</div>
         <div class="job-card-body">
           <h3 class="job-card-title">${j.title}</h3>
           <div class="job-card-meta">
             <span class="job-company">${j.company}</span>
             ${j.loc ? `<span class="job-sep">·</span><span>${j.loc}</span>` : ''}
-            ${j.sal ? `<span class="job-sep">·</span><span class="job-sal">${j.sal}</span>` : ''}
+          </div>
+          <div class="job-card-meta" style="margin-bottom:8px;">
+            ${j.sal ? `<span class="job-sal" style="font-size:14px;">💰 ${j.sal}</span><span class="job-sep">·</span>` : ''}
+            ${j.via ? `<span style="font-size:12px;color:#45464d;">via ${j.via}</span>` : ''}
           </div>
           <div class="job-card-tags">
             ${j.type ? `<span class="job-tag">${j.type.toUpperCase()}</span>` : ''}
@@ -2552,6 +2565,71 @@ function openJobDetail(idx) {
   overlay.__job = j;
   document.body.appendChild(overlay);
   overlay.addEventListener('click', e => { if(e.target === overlay) overlay.remove(); });
+}
+
+async function _runJobMatch(idx) {
+  const sorted = (_discoveredJobs.slice()).sort((a,b) => b.match - a.match);
+  const j = sorted[idx];
+  if (!j) return;
+
+  // Find the card and update hover panel to show spinner
+  const card = document.querySelector(`.job-card[data-job-idx="${idx}"]`);
+  const panel = card?.querySelector('.job-hover-panel');
+  if (panel) {
+    panel.innerHTML = `
+      <div style="display:flex;align-items:center;gap:12px;padding:4px 0;">
+        <div class="spinner"></div>
+        <span style="font-size:13px;color:#45464d;">Running Career DNA analysis…</span>
+      </div>`;
+  }
+
+  const prefs = JSON.parse(localStorage.getItem('jg_prefs') || '{}');
+  const skills = (prefs.skills || []).join(', ') || 'Not specified';
+  const fns    = (prefs.jobFunctions || []).join(', ') || 'Not specified';
+
+  try {
+    const res = await fetch(`${BAPI}/brain/invoke`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        user_id: _personId() || 'guest',
+        surface: 'web_app',
+        brain: 'candidate',
+        request_type: 'job_match',
+        payload: {
+          job_title: j.title,
+          company: j.company,
+          job_description: j.description,
+          career_dna_summary: `Job functions: ${fns}. Skills: ${skills}. Location preference: ${(prefs.locations||[]).join(', ')}.`,
+        },
+      }),
+    });
+    if (!res.ok) throw new Error(`Brain returned ${res.status}`);
+    const data = await res.json();
+    const match = data.result || {};
+    const dims  = match.dimensions || {};
+
+    const avg = (...keys) => {
+      const vals = keys.map(k => dims[k]?.score || 0).filter(v => v > 0);
+      return vals.length ? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length) : 0;
+    };
+
+    // Update the job in _discoveredJobs
+    j.match             = match.overall_score || j.match;
+    j.quality           = match.tier || j.quality;
+    j.match_reasons     = (match.top_3_reasons_to_apply || []).slice(0,2).join(' · ');
+    j.career_dna_score  = avg('skill_alignment','experience_relevance','career_narrative_fit');
+    j.industry_score    = avg('behavioral_fit','motivational_alignment','cultural_fit');
+    j.salary_score      = avg('financial_alignment');
+    j.growth_score      = avg('growth_trajectory');
+
+    // Re-render to show updated scores
+    renderJobs(_discoveredJobs);
+  } catch(e) {
+    if (panel) {
+      panel.innerHTML = `<div style="font-size:12px;color:#c00;padding:4px 0;">Analysis failed: ${e.message}. Check Anthropic API credits.</div>`;
+    }
+  }
 }
 
 async function deepMatchJob(job) {

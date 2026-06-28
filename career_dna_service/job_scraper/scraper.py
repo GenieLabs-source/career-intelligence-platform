@@ -102,10 +102,11 @@ async def _google_jobs_search(
                 date_posted=posted_at,
                 location=item.get("location", ""),
                 source=source,
+                salary=salary or "",
+                via=item.get("via", ""),
+                thumbnail=item.get("thumbnail", ""),
+                job_type=schedule or "",
             ))
-            # Store salary and schedule on description if not in desc
-            if salary and salary not in description:
-                results[-1].description = f"Salary: {salary}. {results[-1].description}"
 
         return results
     except Exception:

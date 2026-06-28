@@ -19,6 +19,10 @@ class RawSearchResult(BaseModel):
     location: Optional[str] = None
     source: str = "general"
     company: Optional[str] = None   # pre-parsed company; skips title splitting in parser
+    salary: Optional[str] = None
+    via: Optional[str] = None       # platform: LinkedIn, Indeed, Naukri, etc.
+    thumbnail: Optional[str] = None # company logo URL from SerpAPI
+    job_type: Optional[str] = None  # Full-time, Part-time, Contract
 
 
 class ParsedJob(BaseModel):

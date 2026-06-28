@@ -224,6 +224,10 @@ async def run_pipeline(
         job_data = job.model_dump()
         job_data["date_posted"] = raw.date_posted or ""
         job_data["source"]      = raw.source
+        job_data["salary"]      = raw.salary or job_data.get("salary", "")
+        job_data["via"]         = raw.via or ""
+        job_data["thumbnail"]   = raw.thumbnail or ""
+        job_data["job_type"]    = raw.job_type or job_data.get("job_type", "")
         job_data = await _brain_score_job(job_data, career_dna)
         if contact:
             job_data["contact_email"]   = contact.contact_email
