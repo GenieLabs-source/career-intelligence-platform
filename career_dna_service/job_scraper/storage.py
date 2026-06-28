@@ -54,11 +54,18 @@ async def init_tables() -> None:
                 salary          TEXT,
                 date_posted     TEXT,
                 experience_years TEXT,
+                job_type        TEXT,
+                required_skills TEXT,
                 source          VARCHAR(50),
                 match_score     INT DEFAULT 0,
                 match_quality   VARCHAR(20),
                 match_reasons   TEXT,
                 red_flags       TEXT,
+                career_dna_score INT DEFAULT 0,
+                industry_score   INT DEFAULT 0,
+                salary_score     INT DEFAULT 0,
+                growth_score     INT DEFAULT 0,
+                top_reasons      TEXT,
                 contact_email   TEXT,
                 recruiter_name  TEXT,
                 recruiter_title TEXT,
@@ -66,6 +73,20 @@ async def init_tables() -> None:
                 UNIQUE(job_key)
             )
         """)
+        # Migrate existing tables — add new columns if not present
+        for col, definition in [
+            ("job_type",        "TEXT"),
+            ("required_skills", "TEXT"),
+            ("career_dna_score","INT DEFAULT 0"),
+            ("industry_score",  "INT DEFAULT 0"),
+            ("salary_score",    "INT DEFAULT 0"),
+            ("growth_score",    "INT DEFAULT 0"),
+            ("top_reasons",     "TEXT"),
+        ]:
+            try:
+                await conn.execute(f"ALTER TABLE discovered_jobs ADD COLUMN IF NOT EXISTS {col} {definition}")
+            except Exception:
+                pass
         # Insert default search configs if table is empty
         count = await conn.fetchval("SELECT COUNT(*) FROM job_search_configs")
         if count == 0:
@@ -107,11 +128,21 @@ async def upsert_job(job_data: dict) -> bool:
         await conn.execute("""
             INSERT INTO discovered_jobs (
                 job_key, title, company, role, url, description, location,
-                salary, date_posted, experience_years, source,
+                salary, date_posted, experience_years, job_type, required_skills, source,
                 match_score, match_quality, match_reasons, red_flags,
+                career_dna_score, industry_score, salary_score, growth_score, top_reasons,
                 contact_email, recruiter_name, recruiter_title
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-            ON CONFLICT (job_key) DO NOTHING
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+            ON CONFLICT (job_key) DO UPDATE SET
+                match_score      = EXCLUDED.match_score,
+                match_quality    = EXCLUDED.match_quality,
+                match_reasons    = EXCLUDED.match_reasons,
+                red_flags        = EXCLUDED.red_flags,
+                career_dna_score = EXCLUDED.career_dna_score,
+                industry_score   = EXCLUDED.industry_score,
+                salary_score     = EXCLUDED.salary_score,
+                growth_score     = EXCLUDED.growth_score,
+                top_reasons      = EXCLUDED.top_reasons
         """,
             job_data.get("job_key", ""),
             job_data.get("title", ""),
@@ -123,11 +154,18 @@ async def upsert_job(job_data: dict) -> bool:
             job_data.get("salary", ""),
             job_data.get("date_posted", ""),
             job_data.get("experience_years", ""),
+            job_data.get("job_type", ""),
+            job_data.get("required_skills", ""),
             job_data.get("source", ""),
             job_data.get("match_score", 0),
             job_data.get("match_quality", "Low"),
             job_data.get("match_reasons", ""),
             job_data.get("red_flags", "None"),
+            job_data.get("career_dna_score", 0),
+            job_data.get("industry_score", 0),
+            job_data.get("salary_score", 0),
+            job_data.get("growth_score", 0),
+            job_data.get("top_reasons", ""),
             job_data.get("contact_email"),
             job_data.get("recruiter_name"),
             job_data.get("recruiter_title"),
@@ -160,17 +198,7 @@ async def get_jobs(
     async with (await get_pool()).acquire() as conn:
         rows = await conn.fetch(
             f"""SELECT * FROM discovered_jobs WHERE {where}
-                ORDER BY
-                  -- Recency first: parse "X hours ago" / "X days ago" into a sort key
-                  CASE
-                    WHEN date_posted ILIKE '%hour%' THEN 1
-                    WHEN date_posted ILIKE '%day%' AND date_posted NOT ILIKE '%days ago' THEN 2
-                    WHEN date_posted ILIKE '%days%' THEN 3
-                    WHEN date_posted ILIKE '%week%' THEN 4
-                    ELSE 5
-                  END ASC,
-                  match_score DESC,
-                  discovered_at DESC
+                ORDER BY match_score DESC, discovered_at DESC
                 LIMIT ${idx} OFFSET ${idx+1}""",
             *args,
         )

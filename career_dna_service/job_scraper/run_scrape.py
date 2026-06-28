@@ -37,7 +37,7 @@ async def _brain_generate_queries(career_dna: dict) -> list[str]:
     Returns a list of query strings.
     """
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 f"{BAPI_URL}/brain/invoke",
                 json={
@@ -117,11 +117,28 @@ async def _brain_score_job(job_data: dict, career_dna: dict) -> dict:
                 quality = "High" if tier in ("Excellent", "Strong") else ("Medium" if tier == "Good" else "Low")
                 reasons = " · ".join(match.get("top_3_reasons_to_apply", [])[:2])
                 risks   = ", ".join(match.get("top_3_risks", [])[:1])
+                top_reasons = "\n".join(match.get("top_3_reasons_to_apply", [])[:3])
 
-                job_data["match_score"]   = score
-                job_data["match_quality"] = quality
-                job_data["match_reasons"] = reasons
-                job_data["red_flags"]     = risks or "None"
+                # Extract dimension subscores for the UI alignment panel
+                dims = match.get("dimensions", {})
+                def _avg(*keys):
+                    scores = [dims[k]["score"] for k in keys if k in dims and isinstance(dims[k], dict)]
+                    return round(sum(scores) / len(scores)) if scores else 0
+
+                career_dna_score = _avg("skill_alignment", "experience_relevance", "career_narrative_fit")
+                industry_score   = _avg("behavioral_fit", "motivational_alignment", "cultural_fit")
+                salary_score     = _avg("financial_alignment")
+                growth_score     = _avg("growth_trajectory")
+
+                job_data["match_score"]      = score
+                job_data["match_quality"]    = quality
+                job_data["match_reasons"]    = reasons
+                job_data["red_flags"]        = risks or "None"
+                job_data["top_reasons"]      = top_reasons
+                job_data["career_dna_score"] = career_dna_score
+                job_data["industry_score"]   = industry_score
+                job_data["salary_score"]     = salary_score
+                job_data["growth_score"]     = growth_score
                 return job_data
 
         except Exception as exc:
