@@ -1,196 +1,148 @@
-# Brain — Architecture Reference
+# Job Genie — Architecture
 
 ## Overview
 
-The Brain is a pluggable cognitive backend for Job Genie. Any surface (website, Chrome Extension, WhatsApp, Recruiter SaaS) connects via a single HTTP endpoint and receives structured results with confidence scores and explainability.
+Job Genie is a career intelligence platform built for **all job seekers**, not a specific role or industry. It combines a single-page web app (SPA), two backend services, and a three-layer memory system.
+
+---
+
+## System Components
 
 ```
-Surface (website / extension / whatsapp)
+Browser (ui/index.html)
     │
-    │  POST /brain/invoke
-    ▼
-┌──────────────────────────────────────────┐
-│  Brain API  :8000                        │
-│  ├── Decision Engine                     │
-│  ├── Agent Coordinator                   │
-│  │   ├── Planner  (Haiku — triage) ✅    │
-│  │   ├── Mentor   (Opus — frontier) ✅   │
-│  │   ├── Research (Sonnet) ⬜ stub       │
-│  │   ├── Execution         ⬜ stub       │
-│  │   ├── Critic            ⬜ stub       │
-│  │   ├── Simulation        ⬜ stub       │
-│  │   ├── Behavioral Intel  ⬜ stub       │
-│  │   ├── Prediction        ⬜ stub       │
-│  │   └── Career Forecasting ⬜ stub      │
-│  ├── Auditor / Checker                   │
-│  └── Synthesis + Explainability Engine   │
-└──────────────────────────────────────────┘
-    │                         │
-    │ HTTP :8001               │ asyncpg
-    ▼                         ▼
-Career DNA Service        Memory Layer (PostgreSQL)
-├── Neo4j graph           ├── episodic_memory (TimescaleDB)
-├── Trajectory queries    ├── semantic_memory (JSONB)
-├── Skill gap queries     ├── behavioral_memory (consent-gated)
-└── Resume ingestion      ├── event_log (immutable, 7yr)
-                          └── consent_records
+    ├── Career DNA Service  :8001  (Python / FastAPI)
+    │       ├── Resume ingestion → Neo4j graph + semantic memory
+    │       ├── Job discovery → SerpAPI → 5-factor scoring → Postgres
+    │       ├── Job interaction tracking → episodic memory
+    │       └── Application tracker, proofs of work
+    │
+    └── Brain API           :8000  (Python / FastAPI)
+            ├── Agent orchestrator (job_query_generator, mentor, planner, etc.)
+            ├── Episodic memory write on every Brain invoke
+            └── Recruiter-facing: job_match_11d, recruiter_brain
 ```
 
 ---
 
-## Single Public Interface
+## Memory System (`memory/`)
 
-```http
-POST /brain/invoke
-Content-Type: application/json
+Three layers, all backed by Postgres:
 
-{
-  "user_id": "uuid",
-  "surface": "web_app",
-  "brain": "candidate",
-  "request_type": "career_map",
-  "payload": { "target_role": "VP of Marketing" },
-  "max_latency_ms": 12000,
-  "confidence_required": 0.7
-}
-```
+### Semantic Memory (`memory/semantic.py`)
+Structured facts about a person's career intent. Written by:
+- Resume pipeline → current title, skills, experience years
+- Onboarding endpoint → target role, salary expectation, locations, job types
 
-Full response fields:
+Read by:
+- Job pipeline → `semantic.get_career_dna(person_id)` merges resume + onboarding data
+- Query builder → uses target_role, skills, locations to build search strings
 
-| Field | Type | Description |
-|---|---|---|
-| `result` | object | The answer |
-| `confidence` | float | 0.0–1.0; min across all agents, adjusted by Auditor |
-| `explanation` | object | Why — generated alongside, never retrofitted |
-| `audit` | object | verdict + checks + annotations + confidence_adjustment |
-| `agents_invoked` | list | Which agents ran |
-| `tokens_used` | object | input / output / total |
-| `cost_usd` | float | Actual inference cost |
-| `latency_ms` | int | Wall-clock time |
-| `warnings` | list | Audit annotations, stub warnings |
+Fact types: `career_intent` | `skills` | `preference` | `salary` | `constraint`
+
+### Episodic Memory (`memory/episodic.py`)
+Append-only event log. Written by:
+- Resume pipeline → `resume_uploaded`
+- Onboarding endpoint → `onboarding_completed`
+- UI interaction endpoint → `job_saved` | `job_applied` | `job_dismissed` | `job_viewed`
+- Brain API → `brain_invoke` on every agent call
+
+### Behavioral Memory (`memory/behavioral.py`)
+Inferred psychological traits, consent-gated. Written by:
+- Career coach interactions (risk tolerance, work style, motivators)
+- Requires `behavioral_profile` consent — auto-granted on resume upload
 
 ---
 
-## Request Types (Phase 1 — from `REQUEST_REGISTRY`)
-
-| request_type | Agents | Strategy | SLA |
-|---|---|---|---|
-| `career_map` | planner, career_forecasting | deep | considered (p50≈4s) |
-| `mentor_session` | mentor | deep | deep (p50≈20s) |
-| `job_match` | research, critic | shallow | real_time (p50≈200ms) |
-| `skill_gap` | research | shallow | interactive (p50≈1.5s) |
-| `offer_evaluation` | planner, prediction | deep | considered |
-| `resume_tailor` | research, execution | shallow | interactive |
-| `behavioral_profile` | behavioral_intelligence | shallow | interactive |
-| `retention_predict` | prediction | shallow | interactive |
-
-Unknown `request_type` → Haiku fallback classifier → hard fallback to `["planner"]` shallow.
-
----
-
-## Execution Strategies
-
-**Shallow** — sequential. Each agent sees prior outputs.
-```
-Agent 1 → Agent 2 → result
-```
-
-**Deep** — planner first, parallel workers via `asyncio.gather()`, critic last.
-```
-Planner → [Worker A ‖ Worker B] → Critic → result
-```
-
-Final confidence = `min()` across all agent outputs.
-
----
-
-## Model Tiers
-
-| Tier | Model | Max cost/call | Used for |
-|---|---|---|---|
-| Triage | claude-haiku-4-5-20251001 | $0.0001 | Planner, intent classification, hallucination checks |
-| Reasoning | claude-sonnet-4-6 | $0.003 | All stub agents, Synthesis Engine |
-| Frontier | claude-opus-4-8 | $0.03 | Mentor Agent only |
-
----
-
-## Confidence Thresholds
-
-Set by `ConfidenceController`. Threshold = `max(minimum, confidence_required)`.
-
-| request_type | Minimum threshold |
-|---|---|
-| `offer_evaluation`, `retention_predict`, `mentor_session` | 0.80 (HIGH_STAKES) |
-| All others | 0.65 |
-
-`should_block()` triggers if `audit_risk > 0.8` OR `confidence < threshold - 0.2`.
-
----
-
-## Auditor Verdict Logic
-
-Budget target: ≤400ms p50, ≤1200ms p95, ≤15% of ensemble cost.
+## Job Discovery Pipeline (`career_dna_service/job_scraper/`)
 
 ```
-risk > 0.8  OR  no reasoning_trace   →  block    (HTTP 422)
-risk > 0.5  OR  any check failed     →  annotate  (_warnings added to result)
-confidence_adjustment < -0.1         →  downgrade
-else                                 →  pass
+1. /jobs/scrape-for-person called (after onboarding + resume upload)
+        │
+2. Write onboarding facts → semantic memory
+        │
+3. Read semantic memory → merge resume data + onboarding → full career_dna
+        │
+4. _build_search_queries(career_dna)
+        e.g. "Senior Product Manager Bangalore"
+             "Senior Product Manager React Bangalore"
+             "Product Manager remote"
+        Uses: target_role + experience prefix (Senior/Junior) + top skills + locations
+        │
+5. SerpAPI Google Jobs (up to 8 queries × 8 results ≈ 64 jobs)
+        Returns: title, company, location, salary, via (LinkedIn/Naukri), thumbnail
+        │
+6. _score_job_for_seeker(job_data, career_dna)  — local, instant, no API cost
+        Title match       30%
+        Skills match      30%
+        Experience match  20%
+        Location match    10%
+        Salary match      10%
+        │
+7. Store in Postgres (discovered_jobs), ordered match_score DESC
+        │
+8. UI fetches /jobs → renderJobs() → Starity card layout
 ```
 
-**Phase 1 checks:**
-1. `confidence` — low confidence + no citations → risk 0.7, adjustment −0.1
-2. `reasoning_trace` — absent → risk 0.5, severity critical
-3. `hallucination` — Haiku checks for unsupported factual claims, risk > 0.6 → adjustment −0.2
+---
 
-**Phase 5 additions:** bias (Fairlearn+BERT), ethical (OPA), contradiction.
+## Job Scoring — Seeker vs Recruiter
+
+| Audience | Scorer | Location |
+|----------|--------|----------|
+| **Job Seeker** | 5-factor local (`_score_job_for_seeker`, `scorer.py`) | `run_scrape.py` |
+| **Recruiter** | 11-dimension Brain AI (`job_match_11d`) | `brain_api/agents/job_match_11d.py` |
+
+The 11D report (skill_alignment, behavioral_fit, cultural_fit, etc.) is shown to **recruiters evaluating candidates only** — never to job seekers browsing jobs.
 
 ---
 
-## Explanation Modes
+## UI Architecture (`ui/index.html`)
 
-Determined by `SynthesisEngine._pick_mode()` — generated alongside the result, never retrofitted.
+Single HTML file (~3500 lines). Vanilla JS + CSS — no framework.
 
-| Condition | Mode |
-|---|---|
-| `surface == "extension"` | `inline` |
-| `surface == "recruiter_saas"` | `audit` |
-| `request_type in ("offer_evaluation", "mentor_session")` | `drilldown` |
-| All other `web_app` requests | `inline` |
+Key functions:
+| Function | Purpose |
+|----------|---------|
+| `showPage(id)` | SPA routing |
+| `renderJobs()` | Starity-design job cards with dark navy match badge |
+| `_triggerPersonScrape()` | Calls scrape-for-person after onboarding |
+| `_runJobMatch(idx)` | Per-card Brain analysis → alignment panel |
+| `_recordJobInteraction(idx, action)` | Logs save/apply/dismiss to episodic memory |
+| `openJobDetail(idx)` | Full job modal with alignment breakdown |
+| `goOb2()` | Saves target role + salary expectation from onboarding |
 
----
-
-## Career DNA Graph (Neo4j 5.18)
-
-**Constraints:** Person.id, Skill.canonical_id, Employer.canonical_id, Role.id, CareerStage.id
-
-**Vector indexes:** Person.embedding, Role.title_embedding, Skill.embedding — 1536-dim cosine (OpenAI text-embedding-3-large). Active from Phase 4.
-
-**Privacy tiers:**
-
-| Node | Access |
-|---|---|
-| Person, Role, Skill, Employer, CareerStage | Any agent |
-| BehavioralProfile, SalaryExpectation, PersonalConstraint | Explicit edge traversal + consent required |
-| DemographicSignal | Auditor-only, never in agent context |
-
-Soft delete only — PII overwritten, `deleted_at` set, structure retained for aggregates.
-
-**Trajectory query layers:**
-- Layer 1: exact title + seniority match (active)
-- Layer 2: vector cosine similarity ≥0.85 (Phase 4)
-- Layer 3: structural CareerStage fallback (active as fallback)
+Data flow:
+```
+Onboarding (target role, locations, salary) → localStorage (jg_prefs)
+    → _triggerPersonScrape() → /jobs/scrape-for-person
+    → semantic memory + pipeline → discovered_jobs
+    → loadJobs() → renderJobs()
+```
 
 ---
 
-## Memory Layer (PostgreSQL + TimescaleDB)
+## Database Tables (Postgres)
 
-| Store | Table | Pattern | Notes |
-|---|---|---|---|
-| Episodic | `episodic_memory` | Append-only hypertable | Conversation turns, system events |
-| Semantic | `semantic_memory` | Upsert, higher-confidence wins | Goals, preferences, constraints |
-| Behavioral | `behavioral_memory` | Consent gate on every read/write | Consent checked in `behavioral.py:_require_consent()` |
-| Event log | `event_log` | Immutable hypertable, 7-year retention | Every graph write logged |
-| Consent | `consent_records` | grant / revoke per category | `behavioral_analysis` required for behavioral reads |
+| Table | Purpose |
+|-------|---------|
+| `discovered_jobs` | All scraped + scored jobs |
+| `episodic_memory` | Append-only career event log |
+| `semantic_memory` | Structured career facts per person |
+| `behavioral_memory` | Inferred psychological traits (consent-gated) |
+| `consent_records` | Consent per person per purpose |
+| `event_log` | Immutable audit trail (7-year retention) |
+| `job_search_configs` | Search query templates |
 
-**Note:** Memory layer is implemented (`memory/`) but not yet wired into `POST /brain/invoke` — episodic writes not happening on invoke. Phase 3 task.
+---
+
+## Infrastructure (`docker-compose.yml`)
+
+| Service | Port | Notes |
+|---------|------|-------|
+| `brain_api` | 8000 | Agent orchestrator |
+| `career_dna_service` | 8001 | Resume, jobs, memory APIs |
+| `postgres` | internal | Not exposed externally |
+| `redis` | internal | Auth-required |
+| `neo4j` | internal | Career trajectory graph |
+| `ui` | 3456 | Static SPA server |

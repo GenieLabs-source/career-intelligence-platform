@@ -2523,7 +2523,7 @@ function renderJobs(jobs) {
 
     // Apply link vs button
     const applyBtn = j.url
-      ? `<a href="${j.url}" target="_blank" rel="noopener" class="jc-btn-primary" onclick="event.stopPropagation()">Quick Apply</a>`
+      ? `<a href="${j.url}" target="_blank" rel="noopener" class="jc-btn-primary" onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')">Quick Apply</a>`
       : `<button class="jc-btn-primary" onclick="event.stopPropagation();" style="opacity:.5;cursor:default;">Quick Apply</button>`;
 
     return `
@@ -2553,7 +2553,7 @@ function renderJobs(jobs) {
             <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">psychology</span> Ask Coach
           </button>
           <div style="flex:1;"></div>
-          <button class="jc-icon-btn" onclick="event.stopPropagation();" title="Save job">
+          <button class="jc-icon-btn" onclick="event.stopPropagation();_recordJobInteraction(${idx},'saved')" title="Save job">
             <span class="material-symbols-outlined" style="font-size:18px;">bookmark_border</span>
           </button>
           <button class="jc-icon-btn" onclick="event.stopPropagation();" title="More">
@@ -2683,6 +2683,25 @@ function openJobDetail(idx) {
   overlay.__job = j;
   document.body.appendChild(overlay);
   overlay.addEventListener('click', e => { if(e.target === overlay) overlay.remove(); });
+}
+
+function _recordJobInteraction(idx, action) {
+  const pid = _personId();
+  if (!pid) return;
+  const sorted = (_discoveredJobs.slice()).sort((a,b) => b.match - a.match);
+  const j = sorted[idx];
+  if (!j) return;
+  fetch(`${DAPI}/jobs/interaction`, {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      person_id: pid,
+      job_id:    j.id || idx,
+      job_title: j.title,
+      company:   j.company,
+      action,
+    }),
+  }).catch(() => {});  // fire-and-forget, never block the user
 }
 
 async function _runJobMatch(idx) {

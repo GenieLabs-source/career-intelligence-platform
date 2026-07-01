@@ -297,6 +297,60 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
         )
         stats["edges_created"] += 1
 
+    # ── Write to semantic memory so scoring/query builder always has latest data ──
+    try:
+        from memory import semantic, episodic, behavioral
+
+        # Current title and experience
+        work_history = extraction.get("work_history", [])
+        current_role = next((r for r in work_history if r.get("is_current")), work_history[0] if work_history else {})
+        current_title = current_role.get("title_canonical") or current_role.get("title_raw", "")
+
+        # Experience years from date span
+        exp_years = 0
+        for r in work_history:
+            try:
+                start = int(str(r.get("start_date", "0"))[:4])
+                end_raw = str(r.get("end_date", "2026"))
+                end = 2026 if "present" in end_raw.lower() else int(end_raw[:4])
+                exp_years += max(0, end - start)
+            except Exception:
+                pass
+
+        # Skills list
+        skill_names = [s.get("skill_raw", "") for s in raw_skills if s.get("skill_raw")]
+
+        semantic_facts = [
+            {"fact_type": "career_intent", "fact_key": "current_title",    "fact_value": current_title,    "confidence": 0.95},
+            {"fact_type": "career_intent", "fact_key": "experience_years",  "fact_value": str(exp_years),   "confidence": 0.9},
+            {"fact_type": "career_intent", "fact_key": "resume_ingested",   "fact_value": True,             "confidence": 1.0},
+        ]
+        for skill in skill_names[:30]:
+            if skill:
+                semantic_facts.append({"fact_type": "skills", "fact_key": skill.lower(), "fact_value": skill, "confidence": 0.85})
+
+        await semantic.upsert_many(person_id, semantic_facts, source="resume_pipeline")
+
+        # Grant behavioral consent — uploading resume implies consent
+        await behavioral.grant_consent(person_id, source="resume_upload")
+
+        # Log the event
+        await episodic.write_event(
+            person_id=person_id,
+            turn_type="resume_uploaded",
+            content={
+                "current_title": current_title,
+                "experience_years": exp_years,
+                "skills_count": len(skill_names),
+                "work_history_entries": len(work_history),
+            },
+            source="resume_pipeline",
+        )
+    except Exception as mem_exc:
+        # Memory write is best-effort — never block resume ingestion
+        import logging
+        logging.getLogger("resume_pipeline").warning("Memory write failed (non-fatal): %s", mem_exc)
+
     return {
         "status": "ok",
         "person_id": person_id,

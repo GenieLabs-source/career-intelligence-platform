@@ -44,5 +44,4 @@ Thumbs.db
 *.log
 logs/
 
-# Memory (local session data)
-memory/
+# (memory/ is source code — tracked in git)
