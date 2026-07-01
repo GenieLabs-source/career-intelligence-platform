@@ -100,27 +100,30 @@ class PersonScrapeRequest(BaseModel):
     skills: Optional[list[str]] = None
     experience_years: Optional[str] = None
     resume_summary: Optional[str] = None
+    salary_expectation: Optional[str] = None
 
 
 @router.post("/scrape-for-person")
 async def scrape_for_person(req: PersonScrapeRequest, background_tasks: BackgroundTasks):
     """
-    Trigger an AI-powered job discovery run for a specific person.
-    Brain generates the search queries; Google Jobs fetches results; Brain scores them.
+    Trigger job discovery for a specific person.
+    Builds targeted search queries; Google Jobs fetches results; 5-factor local scoring.
     Called immediately after resume upload from the UI.
     """
     career_dna = {
-        "person_id":         req.person_id,
-        "role_keywords":     req.job_functions or [],
-        "jobFunctions":      req.job_functions or [],
+        "person_id":           req.person_id,
+        "role_keywords":       req.job_functions or [],
+        "job_functions":       req.job_functions or [],
         "preferred_locations": req.locations or [],
-        "locations":         req.locations or [],
-        "current_title":     req.current_title or "",
-        "target_title":      req.target_title or (req.job_functions[0] if req.job_functions else ""),
-        "core_skills":       req.skills or [],
-        "skills":            req.skills or [],
-        "experience_years":  req.experience_years or "",
-        "resume_summary":    req.resume_summary or "",
+        "locations":           req.locations or [],
+        "job_types":           req.job_types or [],
+        "current_title":       req.current_title or "",
+        "target_title":        req.target_title or (req.job_functions[0] if req.job_functions else ""),
+        "core_skills":         req.skills or [],
+        "skills":              req.skills or [],
+        "experience_years":    req.experience_years or "",
+        "resume_summary":      req.resume_summary or "",
+        "salary_expectation":  req.salary_expectation or "",
     }
 
     async def _run():

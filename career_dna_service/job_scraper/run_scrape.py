@@ -70,82 +70,197 @@ async def _brain_generate_queries(career_dna: dict) -> list[str]:
         return []
 
 
-_SCORE_SEMAPHORE: asyncio.Semaphore | None = None
-
-def _get_semaphore() -> asyncio.Semaphore:
-    global _SCORE_SEMAPHORE
-    if _SCORE_SEMAPHORE is None:
-        _SCORE_SEMAPHORE = asyncio.Semaphore(4)  # 4 parallel Brain calls at a time
-    return _SCORE_SEMAPHORE
-
-
-async def _brain_score_job(job_data: dict, career_dna: dict) -> dict:
+def _build_search_queries(career_dna: dict) -> list[str]:
     """
-    Call Brain job_match to get AI match score for one job.
-    Capped at 4 concurrent calls to avoid overwhelming the Brain API.
+    Build specific, targeted Google Jobs search queries from career DNA.
+    Produces queries like: "Senior Product Manager Bangalore full-time"
     """
-    async with _get_semaphore():
-        try:
-            skills = career_dna.get("core_skills") or career_dna.get("skills", [])
-            career_summary = (
-                f"Current title: {career_dna.get('current_title', 'N/A')}. "
-                f"Experience: {career_dna.get('experience_years', '?')} years. "
-                f"Skills: {', '.join(skills[:8]) if skills else 'N/A'}."
-            )
+    target   = career_dna.get("target_title", "").strip()
+    current  = career_dna.get("current_title", "").strip()
+    exp      = career_dna.get("experience_years", "")
+    skills   = career_dna.get("core_skills") or career_dna.get("skills", [])
+    locs     = career_dna.get("preferred_locations") or career_dna.get("locations", [])
+    job_fns  = career_dna.get("role_keywords") or career_dna.get("job_functions", [])
+    jtype    = career_dna.get("job_types", [])
 
-            async with httpx.AsyncClient(timeout=60) as client:
-                resp = await client.post(
-                    f"{BAPI_URL}/brain/invoke",
-                    json={
-                        "user_id": career_dna.get("person_id", "system"),
-                        "surface": "web_app",
-                        "brain": "candidate",
-                        "request_type": "job_match",
-                        "payload": {
-                            "job_title":          job_data.get("title", ""),
-                            "company":            job_data.get("company", ""),
-                            "job_description":    job_data.get("description", ""),
-                            "career_dna_summary": career_summary,
-                        },
-                    },
-                )
-                resp.raise_for_status()
-                match = resp.json().get("result", {})
+    # Experience prefix: "Senior", "Lead", "Junior" etc.
+    exp_prefix = ""
+    try:
+        yrs = int(str(exp).split()[0])
+        if yrs >= 8:   exp_prefix = "Senior"
+        elif yrs >= 5: exp_prefix = "Senior"
+        elif yrs >= 3: exp_prefix = "Mid-level"
+        elif yrs >= 1: exp_prefix = "Junior"
+    except Exception:
+        pass
 
-                score   = match.get("overall_score", 0)
-                tier    = match.get("tier", "Weak")
-                quality = "High" if tier in ("Excellent", "Strong") else ("Medium" if tier == "Good" else "Low")
-                reasons = " · ".join(match.get("top_3_reasons_to_apply", [])[:2])
-                risks   = ", ".join(match.get("top_3_risks", [])[:1])
-                top_reasons = "\n".join(match.get("top_3_reasons_to_apply", [])[:3])
+    # Primary role — target_title beats current_title beats job_functions
+    primary_role = target or current or (job_fns[0] if job_fns else "")
+    if not primary_role:
+        return []
 
-                # Extract dimension subscores for the UI alignment panel
-                dims = match.get("dimensions", {})
-                def _avg(*keys):
-                    scores = [dims[k]["score"] for k in keys if k in dims and isinstance(dims[k], dict)]
-                    return round(sum(scores) / len(scores)) if scores else 0
+    # Add experience prefix if not already in the title
+    role_with_exp = primary_role
+    senior_words = {"senior", "lead", "principal", "staff", "junior", "mid", "head"}
+    if exp_prefix and not any(w in primary_role.lower() for w in senior_words):
+        role_with_exp = f"{exp_prefix} {primary_role}"
 
-                career_dna_score = _avg("skill_alignment", "experience_relevance", "career_narrative_fit")
-                industry_score   = _avg("behavioral_fit", "motivational_alignment", "cultural_fit")
-                salary_score     = _avg("financial_alignment")
-                growth_score     = _avg("growth_trajectory")
+    # Top 3 skills for query enrichment
+    top_skills = [s for s in skills[:3] if len(s) > 2]
 
-                job_data["match_score"]      = score
-                job_data["match_quality"]    = quality
-                job_data["match_reasons"]    = reasons
-                job_data["red_flags"]        = risks or "None"
-                job_data["top_reasons"]      = top_reasons
-                job_data["career_dna_score"] = career_dna_score
-                job_data["industry_score"]   = industry_score
-                job_data["salary_score"]     = salary_score
-                job_data["growth_score"]     = growth_score
-                return job_data
+    # Remote flag
+    is_remote = any("remote" in str(j).lower() for j in jtype)
 
-        except Exception as exc:
-            logger.debug("AI scoring failed for '%s': %s", job_data.get("title"), exc)
-            job_data.setdefault("match_score", 50)
-            job_data.setdefault("match_quality", "Medium")
-            return job_data
+    queries = []
+    for loc in (locs[:2] if locs else ["India"]):
+        loc_str = loc.strip()
+        # Query 1: role + location (most direct)
+        queries.append(f"{role_with_exp} {loc_str}")
+        # Query 2: role + top skill + location
+        if top_skills:
+            queries.append(f"{role_with_exp} {top_skills[0]} {loc_str}")
+        # Query 3: remote variant if applicable
+        if is_remote:
+            queries.append(f"{primary_role} remote")
+
+    # Add one query per extra job function (broader coverage)
+    for fn in job_fns[1:3]:
+        loc = locs[0] if locs else "India"
+        queries.append(f"{fn} {loc}")
+
+    # Deduplicate while preserving order
+    seen, unique = set(), []
+    for q in queries:
+        if q not in seen:
+            seen.add(q)
+            unique.append(q)
+
+    logger.info("Built %d search queries: %s", len(unique), unique)
+    return unique
+
+
+def _score_job_for_seeker(job_data: dict, career_dna: dict) -> dict:
+    """
+    5-factor job seeker alignment score (no API call needed).
+
+    Factors (weighted):
+      Title match       30% — target role keywords in job title
+      Skills match      30% — candidate skills found in job description
+      Experience match  20% — required years vs candidate years
+      Location match    10% — job location in preferred locations (or remote)
+      Salary match      10% — rough salary range overlap (if both available)
+    """
+    import re
+
+    target_role  = (career_dna.get("target_title") or "").lower()
+    skills       = [s.lower() for s in (career_dna.get("core_skills") or career_dna.get("skills", []))]
+    exp_years    = career_dna.get("experience_years", "")
+    pref_locs    = [l.lower() for l in (career_dna.get("preferred_locations") or career_dna.get("locations", []))]
+    salary_exp   = (career_dna.get("salary_expectation") or "").lower()
+    job_types    = [str(j).lower() for j in career_dna.get("job_types", [])]
+    is_remote_ok = any("remote" in j for j in job_types)
+
+    job_title    = (job_data.get("title") or "").lower()
+    job_desc     = (job_data.get("description") or "").lower()
+    job_loc      = (job_data.get("location") or "").lower()
+    job_sal      = (job_data.get("salary") or "").lower()
+    job_type_raw = (job_data.get("job_type") or "").lower()
+
+    reasons = []
+
+    # ── 1. Title match (30%) ────────────────────────────────────────────────
+    title_score = 0
+    if target_role:
+        role_words = [w for w in target_role.split() if len(w) > 2
+                      and w not in {"and", "the", "for", "with", "in", "at"}]
+        matched_words = sum(1 for w in role_words if w in job_title)
+        if role_words:
+            title_score = round((matched_words / len(role_words)) * 100)
+        # Bonus: exact phrase match
+        if target_role in job_title:
+            title_score = min(100, title_score + 20)
+    else:
+        title_score = 60  # no target set — neutral
+    if title_score >= 70:
+        reasons.append(f"Role title aligns with your target ({job_data.get('title', '')})")
+
+    # ── 2. Skills match (30%) ───────────────────────────────────────────────
+    skill_score = 0
+    if skills:
+        matched_skills = [s for s in skills if s in job_desc or s in job_title]
+        skill_score = round((len(matched_skills) / min(len(skills), 10)) * 100)
+        if matched_skills:
+            reasons.append(f"Matches your skills: {', '.join(matched_skills[:3])}")
+    else:
+        skill_score = 50  # no skills on profile — neutral
+
+    # ── 3. Experience match (20%) ───────────────────────────────────────────
+    exp_score = 70  # default neutral
+    try:
+        candidate_yrs = int(str(exp_years).split()[0]) if exp_years else 0
+        # Parse required years from description: "3+ years", "2-5 years", "minimum 4 years"
+        req_match = re.search(r'(\d+)\s*[\+\-–]?\s*(?:\d+\s*)?years?', job_desc)
+        if req_match and candidate_yrs > 0:
+            req_min = int(req_match.group(1))
+            if candidate_yrs >= req_min:
+                exp_score = 90 if candidate_yrs <= req_min + 4 else 75
+                reasons.append(f"Your {candidate_yrs}yr experience meets the {req_min}yr requirement")
+            else:
+                gap = req_min - candidate_yrs
+                exp_score = max(20, 70 - gap * 15)
+    except Exception:
+        pass
+
+    # ── 4. Location match (10%) ─────────────────────────────────────────────
+    loc_score = 50  # default
+    if "remote" in job_loc or "remote" in job_type_raw:
+        loc_score = 90 if is_remote_ok else 75
+        reasons.append("Remote position")
+    elif pref_locs:
+        if any(pl in job_loc or job_loc in pl for pl in pref_locs):
+            loc_score = 95
+            reasons.append(f"Located in your preferred area ({job_data.get('location','')})")
+        else:
+            loc_score = 30
+
+    # ── 5. Salary match (10%) ───────────────────────────────────────────────
+    sal_score = 60  # default neutral when no salary data
+    if job_sal and salary_exp:
+        # Extract numbers from both strings (LPA / k)
+        def _extract_nums(s):
+            return [float(x) for x in re.findall(r'\d+(?:\.\d+)?', s)]
+        j_nums = _extract_nums(job_sal)
+        e_nums = _extract_nums(salary_exp)
+        if j_nums and e_nums:
+            j_max = max(j_nums)
+            e_min = min(e_nums)
+            if j_max >= e_min:
+                sal_score = 90
+                reasons.append("Salary range meets your expectation")
+            else:
+                sal_score = 40
+
+    # ── Weighted total ──────────────────────────────────────────────────────
+    overall = round(
+        title_score * 0.30 +
+        skill_score * 0.30 +
+        exp_score   * 0.20 +
+        loc_score   * 0.10 +
+        sal_score   * 0.10
+    )
+
+    quality = "High" if overall >= 80 else ("Medium" if overall >= 60 else "Low")
+
+    job_data["match_score"]      = overall
+    job_data["match_quality"]    = quality
+    job_data["match_reasons"]    = " · ".join(reasons[:3])
+    job_data["top_reasons"]      = "\n".join(reasons[:3])
+    job_data["red_flags"]        = "None"
+    job_data["career_dna_score"] = round((title_score + skill_score) / 2)
+    job_data["industry_score"]   = exp_score
+    job_data["salary_score"]     = sal_score
+    job_data["growth_score"]     = loc_score
+    return job_data
 
 
 async def run_pipeline(
@@ -153,53 +268,54 @@ async def run_pipeline(
     career_dna: Optional[dict] = None,
 ) -> dict:
     """
-    Full AI-powered job discovery pipeline.
-    1. Brain generates queries from career DNA
-    2. Google Jobs (SerpAPI) fetches results, newest first
-    3. Brain scores each job
-    4. Store in Postgres
+    Job discovery pipeline:
+    1. Build specific search queries from career DNA (target role + exp + skills + location)
+    2. Try Brain for AI-enhanced queries; fall back to local builder if unavailable
+    3. Google Jobs (SerpAPI) fetches results, newest first
+    4. Score each job with 5-factor seeker alignment (title/skills/exp/location/salary)
+    5. Store in Postgres ordered by match score
     """
     await init_tables()
 
     career_dna = career_dna or {}
     existing_keys = await get_existing_keys()
 
-    # ── Step 1: Brain generates search queries ─────────────────────────────
+    # ── Step 1: Build search queries ──────────────────────────────────────
+    # Try Brain first (AI-enhanced); fall back to local deterministic builder
     queries = await _brain_generate_queries(career_dna)
 
     if not queries:
-        # No Brain response — build minimal queries from whatever we have
-        roles = career_dna.get("role_keywords") or career_dna.get("jobFunctions") or []
-        locs  = career_dna.get("preferred_locations") or career_dna.get("locations") or ["India"]
-        loc   = locs[0] if locs else "India"
-        queries = [f"{r} {loc}" for r in roles[:4]] if roles else []
-        logger.info("Using fallback queries: %s", queries)
+        queries = _build_search_queries(career_dna)
+        logger.info("Using local query builder: %s", queries)
+
+    if not queries:
+        logger.warning("No queries built — career DNA is empty")
+        return {"searched": 0, "found": 0, "new": 0}
 
     searched = 0
     found    = 0
     new_count = 0
 
-    # ── Step 2: Collect raw results from Google Jobs (or AI fallback) ─────
+    # ── Step 2: Collect raw results from Google Jobs ──────────────────────
     raw_jobs: list[tuple] = []   # (RawSearchResult, ParsedJob)
 
-    if queries:
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            for query in queries[:6]:
-                logger.info("Google Jobs query: %s", query)
-                try:
-                    raw_results = await search_jobs_multi_window(
-                        query, source or "google_jobs", target_count=5, client=client
-                    )
-                    searched += 1
-                    found    += len(raw_results)
-                    for raw in raw_results:
-                        job = parse_result(raw)
-                        if job and job.job_key not in existing_keys:
-                            raw_jobs.append((raw, job))
-                            existing_keys.add(job.job_key)
-                    await asyncio.sleep(0.5)
-                except Exception as exc:
-                    logger.warning("Query failed [%s]: %s", query, exc)
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+        for query in queries[:8]:
+            logger.info("Google Jobs query: %s", query)
+            try:
+                raw_results = await search_jobs_multi_window(
+                    query, source or "google_jobs", target_count=8, client=client
+                )
+                searched += 1
+                found    += len(raw_results)
+                for raw in raw_results:
+                    job = parse_result(raw)
+                    if job and job.job_key not in existing_keys:
+                        raw_jobs.append((raw, job))
+                        existing_keys.add(job.job_key)
+                await asyncio.sleep(0.5)
+            except Exception as exc:
+                logger.warning("Query failed [%s]: %s", query, exc)
 
     # AI fallback when no SERPAPI_KEY or zero results
     if not raw_jobs:
@@ -216,10 +332,10 @@ async def run_pipeline(
         logger.info("Pipeline complete: no jobs found")
         return {"searched": searched, "found": found, "new": 0}
 
-    # ── Step 3: Score ALL jobs in parallel via Brain AI ───────────────────
-    logger.info("Scoring %d jobs with Brain AI (parallel)…", len(raw_jobs))
+    # ── Step 3: Score ALL jobs with 5-factor seeker alignment ────────────
+    logger.info("Scoring %d jobs with 5-factor seeker alignment…", len(raw_jobs))
 
-    async def _prepare_and_score(raw, job):
+    def _prepare_and_score(raw, job):
         contact  = extract_contact(job)
         job_data = job.model_dump()
         job_data["date_posted"] = raw.date_posted or ""
@@ -228,16 +344,17 @@ async def run_pipeline(
         job_data["via"]         = raw.via or ""
         job_data["thumbnail"]   = raw.thumbnail or ""
         job_data["job_type"]    = raw.job_type or job_data.get("job_type", "")
-        job_data = await _brain_score_job(job_data, career_dna)
+        # 5-factor local scoring — no API call needed
+        job_data = _score_job_for_seeker(job_data, career_dna)
         if contact:
             job_data["contact_email"]   = contact.contact_email
             job_data["recruiter_name"]  = contact.recruiter_name
             job_data["recruiter_title"] = contact.recruiter_title
         return job_data
 
-    scored_jobs = await asyncio.gather(*[_prepare_and_score(r, j) for r, j in raw_jobs])
+    scored_jobs = [_prepare_and_score(r, j) for r, j in raw_jobs]
 
-    # ── Step 4: Store results, sorted so highest scores persist first ──────
+    # ── Step 4: Store results, sorted highest score first ─────────────────
     for job_data in sorted(scored_jobs, key=lambda x: x.get("match_score", 0), reverse=True):
         inserted = await upsert_job(job_data)
         if inserted:

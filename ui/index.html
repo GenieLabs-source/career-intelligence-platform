@@ -407,9 +407,16 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <h2 style="font-family:'Geist',sans-serif;font-size:26px;font-weight:700;margin:16px 0 6px;">Tell us about your dream job</h2>
       <p style="color:#45464d;font-size:14px;margin-bottom:28px;">We'll personalize your matches based on these preferences.</p>
 
+      <!-- Target role — primary signal for job search -->
+      <div class="mb-6">
+        <label style="font-size:15px;font-weight:600;color:#1b1b1d;margin-bottom:6px;display:block;">What specific role are you targeting?</label>
+        <p style="font-size:13px;color:#76777d;margin-bottom:10px;">This is the exact job title you want — e.g. "Senior Product Manager", "Full Stack Developer", "Data Scientist".</p>
+        <input type="text" id="target-role-input" class="ob-input" placeholder="e.g. Senior Product Manager" style="font-size:15px;padding:14px 16px;"/>
+      </div>
+
       <!-- Job functions -->
       <div class="mb-6">
-        <label style="font-size:15px;font-weight:600;color:#1b1b1d;margin-bottom:12px;display:block;">What's your job function?</label>
+        <label style="font-size:15px;font-weight:600;color:#1b1b1d;margin-bottom:12px;display:block;">What's your job function? <span style="font-weight:400;color:#76777d;">(select all that apply)</span></label>
         <div id="jf-chips" class="flex flex-wrap">
           <!-- rendered by JS -->
         </div>
@@ -417,6 +424,12 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
           <input type="text" id="jf-custom" class="ob-input" style="max-width:200px;" placeholder="Add custom..."/>
           <button class="btn-outline" style="padding:10px 16px;font-size:13px;" onclick="addCustomJF()">+ Add</button>
         </div>
+      </div>
+
+      <!-- Salary expectation -->
+      <div class="mb-6">
+        <label style="font-size:15px;font-weight:600;color:#1b1b1d;margin-bottom:6px;display:block;">Expected salary <span style="font-weight:400;color:#76777d;">(optional)</span></label>
+        <input type="text" id="salary-expectation-input" class="ob-input" placeholder="e.g. ₹20–30 LPA or $120k" style="font-size:15px;padding:14px 16px;"/>
       </div>
 
       <!-- Job types -->
@@ -1377,7 +1390,19 @@ function addCustomJF() { const v = document.getElementById('jf-custom').value.tr
 function toggleJType(k) { const el = document.getElementById('jt-'+k); if(_selJType.has(k)){_selJType.delete(k);el.classList.remove('sel');}else{_selJType.add(k);el.classList.add('sel');} }
 function toggleLocation(el, l) { el.classList.toggle('sel'); if(_selLoc.has(l)) _selLoc.delete(l); else _selLoc.add(l); }
 function addCustomLoc() { const v = document.getElementById('loc-custom').value.trim(); if(!v) return; _selLoc.add(v); const el = document.getElementById('loc-chips'); const ch = document.createElement('span'); ch.className = 'jf-chip sel'; ch.textContent = v; ch.onclick = function(){this.classList.toggle('sel');if(_selLoc.has(v))_selLoc.delete(v);else _selLoc.add(v);}; el.appendChild(ch); document.getElementById('loc-custom').value=''; }
-function goOb2() { _prefs = {jf:[..._selJF],jtype:[..._selJType],loc:[..._selLoc]}; localStorage.setItem('jg_prefs',JSON.stringify(_prefs)); showPage('page-ob2'); }
+function goOb2() {
+  const targetRole = document.getElementById('target-role-input')?.value.trim() || '';
+  const salaryExp  = document.getElementById('salary-expectation-input')?.value.trim() || '';
+  _prefs = {
+    targetRole,
+    salaryExpectation: salaryExp,
+    jf:    [..._selJF],
+    jtype: [..._selJType],
+    loc:   [..._selLoc],
+  };
+  localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+  showPage('page-ob2');
+}
 
 // ─── RESUME UPLOAD ─────────────────────────────────────────────────────────────
 let _resumeFile = null;
@@ -1442,14 +1467,15 @@ function _triggerPersonScrape() {
     headers: {'Content-Type':'application/json'},
     body: JSON.stringify({
       person_id:       _personId(),
-      job_functions:   prefs.jobFunctions || prefs.jf || [],
-      locations:       prefs.locations    || prefs.loc || [],
-      job_types:       prefs.jobTypes     || prefs.jtype || [],
-      current_title:   prefs.currentTitle || '',
-      target_title:    prefs.targetTitle  || (prefs.jobFunctions || prefs.jf || [])[0] || '',
-      skills:          prefs.skills       || [],
-      experience_years: prefs.experienceYears || '',
-      resume_summary:  prefs.resumeSummary || '',
+      job_functions:       prefs.jobFunctions || prefs.jf || [],
+      locations:           prefs.locations    || prefs.loc || [],
+      job_types:           prefs.jobTypes     || prefs.jtype || [],
+      current_title:       prefs.currentTitle || '',
+      target_title:        prefs.targetRole   || prefs.targetTitle || (prefs.jobFunctions || prefs.jf || [])[0] || '',
+      skills:              prefs.skills       || [],
+      experience_years:    prefs.experienceYears || '',
+      resume_summary:      prefs.resumeSummary || '',
+      salary_expectation:  prefs.salaryExpectation || '',
     }),
   }).catch(() => {});
 }
