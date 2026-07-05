@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from .models import OrchestratorRequest, OrchestratorResponse, Explanation, AuditReport, TokenUsage
+from .job_matching import job_match_error, job_match_response
 from .orchestrator import DecisionEngine, AgentCoordinator, ConfidenceController
 from .auditor import Auditor
 from .synthesis import SynthesisEngine
@@ -42,9 +43,34 @@ auditor              = Auditor()
 synthesis_engine     = SynthesisEngine()
 
 
+def _asyncpg_dsn() -> str:
+    dsn = os.environ.get("POSTGRES_DSN")
+    if dsn:
+        return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+    return (
+        f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
+        f"@{os.environ.get('POSTGRES_HOST', 'postgres')}:{os.environ.get('POSTGRES_PORT', '5432')}"
+        f"/{os.environ['POSTGRES_DB']}"
+    )
+
+
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "brain_api"}
+    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    return {
+        "status": "ok",
+        "service": "brain_api",
+        "llm_provider_configured": bool(api_key and not api_key.startswith(("placeholder", "sk-ant-..."))),
+    }
+
+
+def _career_dna_service_url() -> str:
+    configured = os.getenv("CAREER_DNA_SERVICE_URL")
+    if configured:
+        return configured.rstrip("/")
+    if os.getenv("POSTGRES_HOST") in {"127.0.0.1", "localhost", "::1"}:
+        return "http://127.0.0.1:8001"
+    return "http://career_dna_service:8001"
 
 
 @app.post("/brain/invoke", response_model=OrchestratorResponse)
@@ -178,11 +204,7 @@ def _write_episodic_turn_bg(
 
     async def _write():
         try:
-            dsn = (
-                f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
-                f"@postgres:5432/{os.environ['POSTGRES_DB']}"
-            )
-            conn = await asyncpg.connect(dsn)
+            conn = await asyncpg.connect(_asyncpg_dsn())
             try:
                 await conn.execute(
                     """
@@ -256,9 +278,16 @@ _anthropic_client = _anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY", 
 
 async def _run_recruiter_brain(task: str, payload: dict) -> dict:
     """Invoke Recruiter Brain via direct Claude call (not the candidate orchestrator)."""
-    from .agents.recruiter_brain import build_prompt
-    prompt = build_prompt(task, payload)
+    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if not api_key or api_key.startswith(("placeholder", "sk-ant-...")):
+        return {
+            "error": "llm_provider_not_configured",
+            "message": "Set ANTHROPIC_API_KEY to enable Recruiter Brain.",
+        }
+
     try:
+        from .agents.recruiter_brain import build_prompt
+        prompt = build_prompt(task, payload)
         msg = _anthropic_client.messages.create(
             model="claude-sonnet-4-6",
             max_tokens=4096,
@@ -311,7 +340,7 @@ async def evaluate_candidate(jd_id: str, person_id: str, candidate_dna: _Optiona
     if not dna_text:
         try:
             async with _httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(f"http://career_dna_service:8001/career-dna/narrative/{person_id}")
+                r = await client.get(f"{_career_dna_service_url()}/career-dna/narrative/{person_id}")
                 if r.status_code == 200:
                     dna_text = r.json().get("narrative", "")
         except Exception:
@@ -319,6 +348,140 @@ async def evaluate_candidate(jd_id: str, person_id: str, candidate_dna: _Optiona
     payload = {**jd, "candidate_dna": dna_text, "person_id": person_id}
     result = await _run_recruiter_brain("candidate_eval", payload)
     return {"jd_id": jd_id, "person_id": person_id, "evaluation": result}
+
+
+def _list_from_text_or_json(value) -> list[str]:
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    if not value:
+        return []
+    import re as _re
+    text = str(value)
+    parts = _re.split(r"[,;\n•\\-]+", text)
+    return [p.strip() for p in parts if len(p.strip()) >= 2][:12]
+
+
+def _required_skills_from_jd(jd: dict, analysis: dict | None = None) -> list[str]:
+    analysis = analysis or {}
+    for key in ("required_skills", "must_have_skills", "core_skills"):
+        skills = _list_from_text_or_json(analysis.get(key))
+        if skills:
+            return skills[:12]
+    return _list_from_text_or_json(jd.get("requirements"))[:12]
+
+
+def _candidate_dna_from_graph_candidate(candidate: dict) -> str:
+    skills = candidate.get("top_skills") or []
+    if not skills and candidate.get("skill_matches"):
+        skills = [f"{candidate.get('skill_matches')} graph skill matches"]
+    return (
+        f"Person ID: {candidate.get('person_id')}. "
+        f"Latest role: {candidate.get('latest_role') or 'unknown'} at {candidate.get('latest_company') or 'unknown'}. "
+        f"Skills: {', '.join([str(s) for s in skills if str(s).strip()]) or 'not available'}. "
+        f"Graph confidence: {candidate.get('avg_confidence', 'unknown')}."
+    )
+
+
+@app.post("/recruiter/jd/{jd_id}/shortlist/generate")
+async def generate_shortlist(jd_id: str, body: dict = {}):
+    """Generate a shortlist by retrieving graph candidates and scoring them with Recruiter Brain."""
+    jd = _jd_store.get(jd_id)
+    if not jd:
+        raise HTTPException(404, "JD not found")
+
+    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if not api_key or api_key.startswith(("placeholder", "sk-ant-...")):
+        return {
+            "jd_id": jd_id,
+            "status": "ai_unavailable",
+            "generated": 0,
+            "error": "Set ANTHROPIC_API_KEY to enable AI candidate shortlisting.",
+        }
+
+    import httpx as _httpx
+
+    analysis = jd.get("brain_analysis")
+    if not analysis or analysis.get("error"):
+        analysis = await _run_recruiter_brain("jd_analysis", jd)
+        jd["brain_analysis"] = analysis
+    if analysis.get("error"):
+        return {"jd_id": jd_id, "status": "ai_unavailable", "generated": 0, "error": analysis.get("message") or analysis.get("error")}
+
+    required_skills = _required_skills_from_jd(jd, analysis)
+    if not required_skills:
+        return {"jd_id": jd_id, "status": "needs_jd_skills", "generated": 0, "error": "Brain could not infer required skills from this JD."}
+
+    try:
+        async with _httpx.AsyncClient(timeout=20) as client:
+            referral_resp = await client.post(
+                f"{_career_dna_service_url()}/referrals/find-candidates",
+                json={
+                    "referrer_person_id": body.get("referrer_person_id", jd.get("created_by_id") or "recruiter"),
+                    "job_title": jd.get("job_title", ""),
+                    "company": jd.get("company_name", ""),
+                    "required_skills": required_skills,
+                    "seniority": analysis.get("seniority_band") or "any",
+                    "location": jd.get("location", ""),
+                },
+            )
+            referral_resp.raise_for_status()
+            candidates = referral_resp.json().get("matched_candidates", [])
+    except Exception as exc:
+        return {"jd_id": jd_id, "status": "graph_unavailable", "generated": 0, "error": str(exc)}
+
+    generated: list[dict] = []
+    errors: list[dict] = []
+    for candidate in candidates[: int(body.get("limit", 8) or 8)]:
+        person_id = candidate.get("person_id")
+        if not person_id:
+            continue
+        candidate_dna = body.get("candidate_dna") or _candidate_dna_from_graph_candidate(candidate)
+        evaluation = await _run_recruiter_brain(
+            "candidate_eval",
+            {
+                **jd,
+                "candidate_dna": candidate_dna,
+                "person_id": person_id,
+                "culture_signals": analysis.get("culture_signals", []),
+            },
+        )
+        if evaluation.get("error"):
+            errors.append({"person_id": person_id, "error": evaluation.get("message") or evaluation.get("error")})
+            continue
+
+        score = int(evaluation.get("overall_score") or evaluation.get("match_score") or evaluation.get("score") or 0)
+        if score <= 0:
+            errors.append({"person_id": person_id, "error": "Recruiter Brain did not return a usable match score."})
+            continue
+        tier = evaluation.get("tier") or ("Strong Hire" if score >= 85 else "Hire" if score >= 70 else "Maybe" if score >= 55 else "No Hire")
+        notes = evaluation.get("recommendation") or "; ".join(evaluation.get("top_3_strengths", [])[:2])
+
+        try:
+            async with _httpx.AsyncClient(timeout=20) as client:
+                save_resp = await client.post(
+                    f"{_career_dna_service_url()}/jd/{jd_id}/shortlist",
+                    json={
+                        "person_id": person_id,
+                        "match_score": score,
+                        "tier": tier,
+                        "stage": "sourced",
+                        "notes": notes,
+                    },
+                )
+                save_resp.raise_for_status()
+        except Exception as exc:
+            errors.append({"person_id": person_id, "error": str(exc)})
+            continue
+        generated.append({"person_id": person_id, "match_score": score, "tier": tier, "evaluation": evaluation})
+
+    return {
+        "jd_id": jd_id,
+        "status": "generated" if generated else "no_candidates",
+        "required_skills": required_skills,
+        "generated": len(generated),
+        "candidates": generated,
+        "errors": errors,
+    }
 
 
 @app.post("/recruiter/jd/{jd_id}/interview-questions")
@@ -333,7 +496,7 @@ async def generate_interview_questions(jd_id: str, body: dict = {}):
         import httpx as _httpx
         try:
             async with _httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(f"http://career_dna_service:8001/career-dna/narrative/{person_id}")
+                r = await client.get(f"{_career_dna_service_url()}/career-dna/narrative/{person_id}")
                 if r.status_code == 200:
                     candidate_dna = r.json().get("narrative", "")
         except Exception:
@@ -360,7 +523,7 @@ async def shortlist_rationale(jd_id: str, body: dict = {}):
     if not candidates:
         try:
             async with _httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(f"http://career_dna_service:8001/jd/{jd_id}/shortlist")
+                r = await client.get(f"{_career_dna_service_url()}/jd/{jd_id}/shortlist")
                 if r.status_code == 200:
                     candidates = r.json().get("candidates", [])
         except Exception:
@@ -654,6 +817,13 @@ async def ai_rewrite_jd(req: JDRewriteRequest):
     Brain understands the intent and rewrites into a proper structured JD.
     Returns a fully formed JD ready for HM to review, edit, and submit.
     """
+    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if not api_key or api_key.startswith(("placeholder", "sk-ant-...")):
+        raise HTTPException(
+            status_code=503,
+            detail="Set ANTHROPIC_API_KEY to enable AI JD rewriting.",
+        )
+
     prompt = f"""You are an expert Talent Acquisition specialist and technical writer.
 
 A Hiring Manager has provided rough notes about a role they want to fill.
@@ -1084,19 +1254,9 @@ async def match_jobs_batch(req: JobMatchBatchRequest):
                 session_id=None,
                 budget={"max_latency_ms": 15000},
             )
-            result = agent_output.get("result", {})
-            return {
-                "url": job.get("url", ""),
-                "job_title": job.get("job_title", ""),
-                "company": job.get("company", ""),
-                "overall_score": result.get("overall_score", 0),
-                "tier": result.get("tier", "Weak"),
-                "top_3_reasons": result.get("top_3_reasons_to_apply", []),
-                "top_3_risks": result.get("top_3_risks", []),
-                "dimensions": result.get("dimensions", {}),
-            }
+            return job_match_response(job, agent_output)
         except Exception as exc:
-            return {"url": job.get("url", ""), "error": str(exc), "overall_score": 0, "tier": "Weak"}
+            return job_match_error(job, str(exc))
 
     # Run up to 5 in parallel to stay within rate limits
     chunk = req.jobs[:20]
@@ -1106,8 +1266,13 @@ async def match_jobs_batch(req: JobMatchBatchRequest):
         batch_results = await _asyncio.gather(*[_score_one(j) for j in batch])
         results.extend(batch_results)
 
-    results.sort(key=lambda x: x.get("overall_score", 0), reverse=True)
-    return {"person_id": req.person_id, "scored_jobs": results, "total": len(results)}
+    results.sort(key=lambda x: x.get("overall_score") or -1, reverse=True)
+    return {
+        "person_id": req.person_id,
+        "scored_jobs": results,
+        "total": len(results),
+        "errors": sum(1 for r in results if r.get("error")),
+    }
 
 
 # ── Archetype Detection ───────────────────────────────────────────────────────
@@ -1169,7 +1334,7 @@ async def interview_focus(req: InterviewFocusRequest):
             "job_title": req.job_title,
             "company": req.company,
             "seniority": "senior",
-            "context": req.job_description or f"{req.job_title} at {req.company}",
+            "job_description": req.job_description or f"{req.job_title} at {req.company}",
         },
     )
     classification = await decision_engine.classify(

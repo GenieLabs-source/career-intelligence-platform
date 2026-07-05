@@ -37,6 +37,10 @@ class BaseAgent:
         return {"canonical": [], "adversarial": [], "bias": []}
 
     async def _llm(self, system: str, user: str, max_tokens: int = 1024) -> tuple[str, TokenUsage]:
+        api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        if not api_key or api_key.startswith(("placeholder", "sk-ant-...")):
+            raise RuntimeError("LLM provider is not configured. Set ANTHROPIC_API_KEY to enable this Brain agent.")
+
         start = time.monotonic()
         response = await _client.messages.create(
             model=self.model(),

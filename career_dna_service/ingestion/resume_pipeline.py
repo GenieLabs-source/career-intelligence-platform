@@ -83,6 +83,13 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
     Full resume ingestion pipeline.
     Phase 2: writes work history, education, achievements, skills (with real canonicalization).
     """
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not api_key or api_key.startswith(("placeholder", "sk-ant-...")):
+        return {
+            "status": "error",
+            "reason": "missing_anthropic_api_key",
+            "message": "Set ANTHROPIC_API_KEY to enable resume extraction.",
+        }
 
     # ── Step 1: LLM extraction ──────────────────────────────────────────────
     response = await _client.messages.create(

@@ -10,7 +10,8 @@ Google Jobs (via SerpAPI) is the right choice because:
   - Results sorted newest first (most relevant for job seekers)
 
 When SERPAPI_KEY is not set, falls back to AI-generated job listings using
-Anthropic so the UI is never empty.
+Anthropic. Local development can opt into deterministic demo listings with
+ENABLE_DEMO_JOBS=true so the UI can be tested end to end without external keys.
 """
 
 import asyncio
@@ -31,6 +32,115 @@ DATE_WINDOWS = [
     ("date_posted:week",   "last week"),
     ("date_posted:month",  "last month"),
 ]
+
+DEFAULT_SEARCH_CONFIGS = [
+    {"query": "software engineer remote India", "source": "general"},
+    {"query": "product manager Bangalore", "source": "general"},
+    {"query": "data analyst remote India", "source": "general"},
+]
+
+
+def _demo_jobs_enabled() -> bool:
+    return os.getenv("ENABLE_DEMO_JOBS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _first_list_value(values: object, fallback: str) -> str:
+    if isinstance(values, list):
+        for value in values:
+            if str(value).strip():
+                return str(value).strip()
+    return fallback
+
+
+def _demo_role_from_query(query: str) -> str:
+    lowered = query.lower()
+    if "product" in lowered:
+        return "Product Manager"
+    if "data" in lowered or "analyst" in lowered:
+        return "Data Analyst"
+    if "backend" in lowered:
+        return "Backend Engineer"
+    if "frontend" in lowered:
+        return "Frontend Engineer"
+    if "engineer" in lowered or "software" in lowered:
+        return "Software Engineer"
+    return "Career Growth Specialist"
+
+
+def _demo_location_from_query(query: str) -> str:
+    for location in ("Bangalore", "Pune", "Mumbai", "Delhi", "Hyderabad", "Remote", "India"):
+        if location.lower() in query.lower():
+            return "Remote" if location == "India" else location
+    return "Remote"
+
+
+def _demo_generated_jobs(
+    queries: list[str],
+    career_dna: dict,
+    count: int,
+) -> list[RawSearchResult]:
+    roles = career_dna.get("role_keywords", []) or career_dna.get("jobFunctions", [])
+    locations = career_dna.get("preferred_locations", []) or career_dna.get("locations", [])
+    skills = career_dna.get("core_skills", []) or career_dna.get("skills", [])
+
+    base_role = (
+        career_dna.get("target_title")
+        or career_dna.get("current_title")
+        or _first_list_value(roles, "")
+    )
+    base_location = _first_list_value(locations, "")
+    top_skills = [str(skill) for skill in skills[:5] if str(skill).strip()]
+    skill_text = ", ".join(top_skills[:4]) or "problem solving, ownership, stakeholder communication"
+
+    companies = [
+        "Career Intelligence Demo Labs",
+        "Northstar Talent Systems",
+        "BluePeak Cloud",
+        "SignalWorks Analytics",
+        "Pathfinder Product Studio",
+        "OrbitScale Technologies",
+    ]
+    templates = [
+        ("Senior {role}", "{salary}", "Full-time"),
+        ("{role}, Growth", "{salary}", "Full-time Hybrid"),
+        ("Lead {role}", "{salary}", "Remote"),
+        ("{role} - Platform", "{salary}", "Full-time"),
+        ("Associate {role}", "{salary}", "Hybrid"),
+        ("Staff {role}", "{salary}", "Remote"),
+    ]
+    salaries = ["35-48 LPA", "28-42 LPA", "45-60 LPA", "22-36 LPA", "18-28 LPA", "50-70 LPA"]
+
+    query_pool = queries or [base_role or "software engineer remote India"]
+    results: list[RawSearchResult] = []
+    for idx in range(count):
+        query = query_pool[idx % len(query_pool)]
+        role = base_role or _demo_role_from_query(query)
+        location = base_location or _demo_location_from_query(query)
+        title_template, salary_template, job_type = templates[idx % len(templates)]
+        title = title_template.format(role=role)
+        salary = salary_template.format(salary=salaries[idx % len(salaries)])
+        company = companies[idx % len(companies)]
+        posted = "today" if idx < 3 else f"{idx} days ago"
+        description = (
+            f"{company} is hiring for {title} to build user-facing career products. "
+            f"The role uses {skill_text} and expects {max(2, min(idx + 2, 7))}+ years of relevant experience. "
+            "This deterministic demo listing is generated only when ENABLE_DEMO_JOBS=true."
+        )
+
+        results.append(RawSearchResult(
+            title=title,
+            company=company,
+            url=f"https://example.test/demo-jobs/{idx + 1}",
+            description=description,
+            date_posted=posted,
+            location=location,
+            source="demo",
+            salary=salary,
+            via="Local Demo",
+            job_type=job_type,
+        ))
+
+    return results
 
 
 async def search_jobs(
@@ -150,8 +260,12 @@ async def ai_generate_jobs(
     AI fallback: when no SERPAPI_KEY, use Anthropic to generate realistic job listings
     that match the candidate's profile. These are clearly marked as AI-generated.
     Makes the UI useful immediately while the user sets up a SERPAPI key.
+    Without external keys, deterministic demo listings are returned only when
+    ENABLE_DEMO_JOBS=true.
     """
     if not ANTHROPIC_API_KEY:
+        if _demo_jobs_enabled():
+            return _demo_generated_jobs(queries, career_dna, count)
         return []
 
     import anthropic

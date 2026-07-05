@@ -164,7 +164,7 @@ TASK: Analyse this hiring pipeline and surface insights for the recruiter.
 Company: {payload.get('company_name')}
 Funnel Data: {payload.get('funnel', [])}
 JD Stats: {payload.get('jd_summary', [])}
-Velocity: {payload.get('velocity', {{}})}
+Velocity: {payload.get('velocity', {})}
 
 Return JSON:
 {{

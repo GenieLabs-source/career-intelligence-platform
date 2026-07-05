@@ -22,11 +22,16 @@ from typing import Any
 
 import asyncpg
 
-_DSN = os.environ.get(
+def _normalize_dsn(dsn: str) -> str:
+    return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+_DSN = _normalize_dsn(os.environ.get(
     "POSTGRES_DSN",
     f"postgresql://{os.environ.get('POSTGRES_USER','brain')}:{os.environ.get('POSTGRES_PASSWORD','brainsecret')}"
-    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:5432/{os.environ.get('POSTGRES_DB','brain')}",
-)
+    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:{os.environ.get('POSTGRES_PORT','5432')}"
+    f"/{os.environ.get('POSTGRES_DB','brain')}",
+))
 
 
 async def _conn() -> asyncpg.Connection:

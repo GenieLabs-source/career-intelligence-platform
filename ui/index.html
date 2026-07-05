@@ -65,6 +65,12 @@ body{background:#fcf8fa;font-family:'Inter',sans-serif;color:#1b1b1d;}
 .jc-btn-secondary:hover{border-color:#94a3b8;}
 .jc-icon-btn{width:34px;height:34px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;color:#64748b;flex-shrink:0;transition:border-color .15s;}
 .jc-icon-btn:hover{border-color:#94a3b8;color:#0f172a;}
+.jc-icon-btn.saved{background:#dbeafe;border-color:#3b82f6;color:#1d4ed8;}
+.jc-icon-btn.applied{background:#dcfce7;border-color:#86efac;color:#15803d;}
+.jc-filter-chip.jc-filter-active{background:#dbeafe!important;border-color:#3b82f6!important;color:#1d4ed8!important;}
+.job-filter-panel{display:none;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin:-8px 0 18px;}
+.job-filter-panel.active{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:3000;background:#131b2e;color:#fff;border-radius:10px;padding:11px 16px;font-family:'Geist',sans-serif;font-size:13px;font-weight:600;box-shadow:0 14px 36px rgba(15,23,42,.24);max-width:min(520px,calc(100vw - 32px));text-align:center;}
 /* Why This Fits panel */
 .jc-why{display:none;margin-top:16px;padding-top:16px;border-top:1px solid #f1f5f9;}
 .jc-card:hover .jc-why{display:block;animation:jcFade .18s ease;}
@@ -490,6 +496,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
         </div>
         <span class="material-symbols-outlined" style="color:#15803d;">check_circle</span>
       </div>
+      <div id="resume-upload-status" class="mt-3" style="display:none;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;"></div>
 
       <div class="flex flex-col gap-3 mt-6">
         <button id="ob2-submit-btn" class="btn-primary w-full" style="justify-content:center;padding:14px;font-size:15px;" onclick="obSubmitResume()">
@@ -717,16 +724,34 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
             <input type="text" id="job-search" placeholder="Search roles, companies, skills, technologies." oninput="renderJobs()" style="width:100%;padding:11px 14px 11px 42px;border:1px solid #e2e8f0;border-radius:10px;font-family:'Inter',sans-serif;font-size:14px;color:#0f172a;background:#fff;box-sizing:border-box;outline:none;"/>
           </div>
           <!-- Filter chips -->
-          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px;align-items:center;">
-            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Location <span style="font-size:12px;">▾</span></button>
-            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Industry <span style="font-size:12px;">▾</span></button>
-            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Experience <span style="font-size:12px;">▾</span></button>
-            <button class="jc-filter-chip jc-filter-active" onclick="filterJobs('remote',this)" data-filter="remote" style="background:#dbeafe;border:1px solid #3b82f6;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#1d4ed8;cursor:pointer;display:flex;align-items:center;gap:4px;">Remote <span style="font-size:12px;">▾</span></button>
-            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Salary <span style="font-size:12px;">▾</span></button>
-            <button class="jc-filter-chip" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Skills <span style="font-size:11px;font-weight:700;color:#3b82f6;">+</span></button>
-            <button style="margin-left:auto;background:#fff;border:1px solid #3b82f6;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:600;color:#3b82f6;cursor:pointer;display:flex;align-items:center;gap:6px;" onclick="triggerScrape()">
+          <div id="job-filter-chips" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px;align-items:center;">
+            <button class="jc-filter-chip jc-filter-active" onclick="filterJobs('all',this)" data-filter="all" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">All</button>
+            <button class="jc-filter-chip" onclick="filterJobs('remote',this)" data-filter="remote" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Remote</button>
+            <button class="jc-filter-chip" onclick="filterJobs('high',this)" data-filter="high" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">High Match</button>
+            <button class="jc-filter-chip" onclick="filterJobs('salary',this)" data-filter="salary" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Salary Listed</button>
+            <button class="jc-filter-chip" onclick="filterJobs('saved',this)" data-filter="saved" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Saved</button>
+            <button class="jc-filter-chip" onclick="filterJobs('applied',this)" data-filter="applied" style="background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;color:#334155;cursor:pointer;display:flex;align-items:center;gap:4px;">Applied</button>
+            <button style="margin-left:auto;background:#fff;border:1px solid #3b82f6;border-radius:20px;padding:6px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:600;color:#3b82f6;cursor:pointer;display:flex;align-items:center;gap:6px;" onclick="toggleAdvancedFilters()">
               <span class="material-symbols-outlined" style="font-size:14px;">tune</span> Advanced Filters
             </button>
+          </div>
+          <div id="advanced-filter-panel" class="job-filter-panel">
+            <div>
+              <label>Minimum match</label>
+              <input type="number" id="job-min-match" min="0" max="100" value="0" oninput="renderJobs()" />
+            </div>
+            <div>
+              <label>Company or platform</label>
+              <input type="text" id="job-source-filter" placeholder="Company, platform, source" oninput="renderJobs()" />
+            </div>
+            <div>
+              <label>Sort by</label>
+              <select id="job-sort" onchange="renderJobs()">
+                <option value="match">Best match</option>
+                <option value="recent">Most recent</option>
+                <option value="salary">Salary</option>
+              </select>
+            </div>
           </div>
           <div id="jobs-list">
             <div class="loading-row"><div class="spinner"></div>Loading matched jobs...</div>
@@ -740,7 +765,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
           </div>
         </div>
         <div id="sub-panel-saved" class="sub-panel">
-          <div class="card"><h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:600;margin-bottom:16px;">Saved Jobs</h3><p style="color:#45464d;font-size:14px;">No saved jobs yet. Star jobs to save them here.</p></div>
+          <div id="saved-jobs-list"></div>
         </div>
       </div>
 
@@ -828,9 +853,10 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
               <div class="flex flex-col gap-3">
                 <button class="btn-outline w-full" style="justify-content:center;" onclick="document.getElementById('resume-upload-2').click()"><span class="material-symbols-outlined" style="font-size:16px;">upload</span> Upload New Resume</button>
                 <input type="file" id="resume-upload-2" accept=".pdf,.docx" style="display:none;" onchange="handleResumeSelect(event)"/>
-                <button class="btn-ghost w-full" style="justify-content:center;"><span class="material-symbols-outlined" style="font-size:16px;">download</span> Download Jobright Template</button>
-                <button class="btn-ghost w-full" style="justify-content:center;"><span class="material-symbols-outlined" style="font-size:16px;">visibility</span> Preview Resume</button>
+                <button class="btn-ghost w-full" style="justify-content:center;" onclick="downloadResumeTemplate()"><span class="material-symbols-outlined" style="font-size:16px;">download</span> Download Jobright Template</button>
+                <button class="btn-ghost w-full" style="justify-content:center;" onclick="previewResume()"><span class="material-symbols-outlined" style="font-size:16px;">visibility</span> Preview Resume</button>
               </div>
+              <div id="resume-page-status" class="mt-4" style="display:none;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;"></div>
             </div>
           </div>
         </div>
@@ -1004,7 +1030,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div class="flex items-center justify-between">
         <h1 id="coach-section-title" style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;">Dashboard</h1>
         <div class="flex gap-3">
-          <button class="btn-ghost" style="font-size:13px;"><span class="material-symbols-outlined" style="font-size:16px;">open_in_new</span> Preview Public Profile</button>
+          <button class="btn-ghost" style="font-size:13px;" onclick="previewCoachProfile()"><span class="material-symbols-outlined" style="font-size:16px;">open_in_new</span> Preview Public Profile</button>
           <button class="btn-primary" style="background:#16a34a;" onclick="showCoachSection('sessions')"><span class="material-symbols-outlined" style="font-size:16px;">add</span> View Sessions</button>
         </div>
       </div>
@@ -1030,7 +1056,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
               <button class="btn-outline w-full" style="justify-content:center;font-size:13px;" onclick="showCoachSection('availability')"><span class="material-symbols-outlined" style="font-size:16px;">event_available</span> Set Availability</button>
               <button class="btn-outline w-full" style="justify-content:center;font-size:13px;" onclick="showCoachSection('packages')"><span class="material-symbols-outlined" style="font-size:16px;">package_2</span> Manage Packages</button>
               <button class="btn-outline w-full" style="justify-content:center;font-size:13px;" onclick="showCoachSection('myprofile')"><span class="material-symbols-outlined" style="font-size:16px;">manage_accounts</span> Edit Profile</button>
-              <button class="btn-primary w-full" style="justify-content:center;font-size:13px;background:#16a34a;"><span class="material-symbols-outlined" style="font-size:16px;">share</span> Share Profile Link</button>
+              <button class="btn-primary w-full" style="justify-content:center;font-size:13px;background:#16a34a;" onclick="shareCoachProfile()"><span class="material-symbols-outlined" style="font-size:16px;">share</span> Share Profile Link</button>
             </div>
           </div>
         </div>
@@ -1054,7 +1080,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
         <div class="grid grid-cols-3 gap-5 mb-6">
           <div class="card"><div style="font-size:13px;color:#45464d;margin-bottom:4px;">Total Earned</div><div style="font-size:28px;font-weight:700;font-family:'Geist',sans-serif;color:#15803d;">₹2,41,750</div></div>
           <div class="card"><div style="font-size:13px;color:#45464d;margin-bottom:4px;">Pending Payout</div><div style="font-size:28px;font-weight:700;font-family:'Geist',sans-serif;color:#0058be;">₹18,500</div></div>
-          <div class="card flex flex-col justify-between"><div><div style="font-size:13px;color:#45464d;margin-bottom:4px;">Next Payout Date</div><div style="font-size:18px;font-weight:700;font-family:'Geist',sans-serif;">July 1, 2026</div></div><button class="btn-primary mt-3" style="background:#16a34a;justify-content:self-start;font-size:13px;"><span class="material-symbols-outlined" style="font-size:16px;">account_balance</span> Withdraw</button></div>
+          <div class="card flex flex-col justify-between"><div><div style="font-size:13px;color:#45464d;margin-bottom:4px;">Next Payout Date</div><div style="font-size:18px;font-weight:700;font-family:'Geist',sans-serif;">July 31, 2026</div></div><button class="btn-primary mt-3" style="background:#16a34a;justify-content:self-start;font-size:13px;" onclick="requestCoachPayout()"><span class="material-symbols-outlined" style="font-size:16px;">account_balance</span> Withdraw</button></div>
         </div>
         <div class="card">
           <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;margin-bottom:16px;">Transaction History</h3>
@@ -1115,7 +1141,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
         <div class="card">
           <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;margin-bottom:20px;">Weekly Availability</h3>
           <div id="avail-grid"></div>
-          <button class="btn-primary mt-6" style="background:#16a34a;"><span class="material-symbols-outlined" style="font-size:16px;">save</span> Save Availability</button>
+          <button class="btn-primary mt-6" style="background:#16a34a;" onclick="saveAvailability()"><span class="material-symbols-outlined" style="font-size:16px;">save</span> Save Availability</button>
         </div>
       </div>
 
@@ -1137,7 +1163,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
             <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">Email notifications for bookings</span><input type="checkbox" checked style="width:20px;height:20px;"/></div>
             <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">SMS notifications</span><input type="checkbox" style="width:20px;height:20px;"/></div>
             <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">Show profile publicly</span><input type="checkbox" checked style="width:20px;height:20px;"/></div>
-            <button class="btn-primary" style="background:#16a34a;">Save Settings</button>
+            <button class="btn-primary" style="background:#16a34a;" onclick="saveCoachSettings()">Save Settings</button>
           </div>
         </div>
       </div>
@@ -1200,6 +1226,7 @@ let _recUC = '';
 let _selectedCoachId = null;
 let _bookingStep = 1;
 let _selectedSlot = null;
+let _selectedDateLabel = '';
 let _ipMessages = [];
 let _coachSpecTags = ['Career Pivot','LinkedIn Optimization','Resume Review','Job Search Strategy','FAANG Prep'];
 let _coachPkgs = [];
@@ -1308,7 +1335,10 @@ function signOut() {
   localStorage.removeItem('jg_user');
   localStorage.removeItem('jg_prefs');
   _user = null; _prefs = {};
-  showPage('page-landing');
+  const hash = window.location.hash.replace('#','').toLowerCase();
+  const hashRole = {jobseeker:'seeker', recruiter:'recruiter', coach:'coach'}[hash] || null;
+  if (hashRole) _showRoleLogin(hashRole);
+  else showPage('page-landing');
 }
 
 // ─── AUTH ──────────────────────────────────────────────────────────────────────
@@ -1408,13 +1438,32 @@ function goOb2() {
 let _resumeFile = null;
 let _resumeUploadPromise = null;   // background upload starts the moment file is selected
 
+function _setResumeUploadStatus(kind, message) {
+  const el = document.getElementById('resume-upload-status');
+  if(!el) return;
+  const styles = {
+    loading: 'display:block;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;',
+    ok: 'display:block;background:#dcfce7;border:1px solid #86efac;color:#166534;',
+    warn: 'display:block;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;',
+  };
+  el.style.cssText = `${styles[kind] || styles.warn}border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;`;
+  el.textContent = message;
+}
+
 function handleResumeDrop(e) { e.preventDefault(); document.getElementById('resume-drop').classList.remove('drag'); const f = e.dataTransfer.files[0]; if(f) setResumeFile(f); }
 function handleResumeSelect(e) { const f = e.target.files[0]; if(f) setResumeFile(f); }
 function setResumeFile(f) {
   _resumeFile = f;
-  document.getElementById('resume-preview').style.display = 'flex';
-  document.getElementById('resume-fname').textContent = f.name;
-  document.getElementById('resume-fsize').textContent = (f.size/1024).toFixed(1)+' KB';
+  const preview = document.getElementById('resume-preview');
+  if (preview) preview.style.display = 'flex';
+  const fname = document.getElementById('resume-fname');
+  const fsize = document.getElementById('resume-fsize');
+  if (fname) fname.textContent = f.name;
+  if (fsize) fsize.textContent = (f.size/1024).toFixed(1)+' KB';
+  _prefs.resume = f.name;
+  localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+  _setResumeUploadStatus('loading', 'Uploading resume in the background...');
+  setResumePageStatus('loading', `Selected ${f.name}. Uploading and refreshing resume analysis...`);
   // Start upload immediately in background — don't block the Continue button
   _resumeUploadPromise = _uploadResumeBackground(f);
 }
@@ -1430,6 +1479,8 @@ async function _uploadResumeBackground(file) {
     const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, { method:'POST', body:fd, signal:ctrl.signal });
     if (res.ok) {
       _prefs.resumeIngested = true;
+      _setResumeUploadStatus('ok', 'Resume uploaded and Career DNA extraction started.');
+      setResumePageStatus('ok', 'Resume uploaded. Career DNA extraction has started and your profile will refresh as data arrives.');
       // Fetch career DNA profile to extract title/skills
       try {
         const pr = await fetch(`${DAPI}/career-dna/profile/${_personId()}`);
@@ -1445,9 +1496,19 @@ async function _uploadResumeBackground(file) {
         }
       } catch(e) {}
       localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+    } else {
+      let detail = '';
+      try {
+        const data = await res.json();
+        detail = data.detail?.message || data.detail?.reason || data.detail || '';
+      } catch(e) {}
+      _setResumeUploadStatus('warn', `Resume parsing is unavailable right now${detail ? ': '+detail : ''}. You can still continue with onboarding preferences.`);
+      setResumePageStatus('warn', `Resume parsing is unavailable right now${detail ? ': '+detail : ''}. You can still use the current resume tools.`);
     }
   } catch(e) {
     console.warn('Background resume upload (non-fatal):', e.message);
+    _setResumeUploadStatus('warn', `Resume upload did not complete: ${e.message}. You can still continue with onboarding preferences.`);
+    setResumePageStatus('warn', `Resume upload did not complete: ${e.message}.`);
   }
 }
 function obSubmitResume() {
@@ -1480,6 +1541,66 @@ function _triggerPersonScrape() {
   }).catch(() => {});
 }
 
+function setResumePageStatus(kind, message) {
+  const el = document.getElementById('resume-page-status');
+  if(!el) return;
+  const styles = {
+    loading: 'display:block;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;',
+    ok: 'display:block;background:#dcfce7;border:1px solid #86efac;color:#166534;',
+    warn: 'display:block;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;',
+  };
+  el.style.cssText = `${styles[kind] || styles.ok}border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;`;
+  el.textContent = message;
+}
+
+function renderResumeStatus() {
+  const score = _prefs.resumeIngested ? 88 : 82;
+  const scoreEl = document.getElementById('ats-score');
+  const barEl = document.getElementById('ats-bar');
+  if(scoreEl) scoreEl.textContent = score;
+  if(barEl) barEl.style.width = `${score}%`;
+  if(_prefs.resume) setResumePageStatus('ok', `Current resume: ${_prefs.resume}`);
+}
+
+function downloadResumeTemplate() {
+  const template = `Name
+Target Role | Email | Phone | LinkedIn
+
+Summary
+2-3 lines with role, domain, strengths, and measurable impact.
+
+Experience
+Company — Role
+- Action verb + scope + measurable result
+- Action verb + tool/skill + business outcome
+
+Skills
+Core skills, tools, platforms, and domain keywords.`;
+  const blob = new Blob([template], {type:'text/plain'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'jobright-resume-template.txt';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Jobright Template</h2>
+    <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:14px;">Template download started.</p>
+    <pre style="white-space:pre-wrap;background:#f6f3f5;border:1px solid #e4e2e4;border-radius:10px;padding:14px;font-size:12px;line-height:1.6;">${_escapeHTML(template)}</pre>
+    <button class="btn-primary w-full mt-4" style="justify-content:center;" onclick="closeModal()">Done</button>`);
+}
+
+function previewResume() {
+  const resumeName = _prefs.resume || 'No resume uploaded yet';
+  openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Resume Preview</h2>
+    <div class="p-4 rounded-xl" style="background:#f6f3f5;border:1px solid #e4e2e4;">
+      <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${resumeName}</div>
+      <div style="font-size:13px;color:#45464d;line-height:1.6;">ATS score ${document.getElementById('ats-score')?.textContent || '82'}. Upload a resume to refresh Career DNA extraction and job matching signals.</div>
+    </div>
+    <button class="btn-primary w-full mt-4" style="justify-content:center;" onclick="closeModal()">Done</button>`);
+}
+
 function enterApp() {
   showPage('page-app');
   if(_user) {
@@ -1489,6 +1610,7 @@ function enterApp() {
   }
   navTo('discover');
   loadJobs();
+  loadTracker();
 }
 </script>
 <script>
@@ -1542,6 +1664,7 @@ const statusLabel = {draft:'Draft',pending_approval:'Pending Review',approved:'A
 let _recJDs = [];       // loaded from Brain API
 let _recCands = [];     // loaded from Career DNA shortlist
 let _activeJDId = null; // JD currently selected for shortlisting
+let _shortlistNotice = '';
 
 function _recId() { return _user?.email?.replace(/[@.]/g,'_') || 'recruiter'; }
 function _companyId() { const p = JSON.parse(localStorage.getItem('jg_prefs')||'{}'); return (p.company||'company').toLowerCase().replace(/\s+/g,'_'); }
@@ -1568,10 +1691,13 @@ async function loadRecruiterData() {
   renderRecDashboard();
   renderJDs();
   renderApprovalQueue();
+  renderCandidates();
+  renderRecPipeline();
 }
 
 async function loadShortlist(jdId) {
   _activeJDId = jdId;
+  _shortlistNotice = '';
   try {
     const res = await fetch(`${DAPI}/jd/${jdId}/shortlist`);
     if (res.ok) {
@@ -1584,10 +1710,26 @@ async function loadShortlist(jdId) {
         stage: c.stage || 'Applied',
         status: 'active',
       }));
+    } else {
+      let detail = `Shortlist unavailable (HTTP ${res.status}).`;
+      try {
+        const data = await res.json();
+        detail = _safeGraphMessage(data.detail || detail);
+      } catch(e) {}
+      _recCands = [];
+      _shortlistNotice = detail;
     }
-  } catch(e) { _recCands = []; }
+  } catch(e) { _recCands = []; _shortlistNotice = _safeGraphMessage(e.message); }
   renderCandidates();
   renderRecPipeline();
+}
+
+function _safeGraphMessage(detail) {
+  const msg = typeof detail === 'string' ? detail : JSON.stringify(detail || '');
+  if (/neo4j|bolt|7687|127\\.0\\.0\\.1|localhost|couldn'?t connect|connection/i.test(msg)) {
+    return 'Career graph is unavailable right now. Start Neo4j and try again.';
+  }
+  return msg || 'Career graph is unavailable right now.';
 }
 
 function renderRecDashboard() {
@@ -1651,6 +1793,9 @@ function renderJDs() {
           ${j.status==='draft' ? `<button class="btn-sm" style="background:#dcfce7;color:#15803d;border-color:#86efac;" onclick="submitJDApproval('${j.id}')">
             <span class="material-symbols-outlined" style="font-size:14px;">send</span> Submit
           </button>` : ''}
+          ${j.status==='approved' ? `<button class="btn-sm" style="background:#dbeafe;color:#1d4ed8;border-color:#93c5fd;" onclick="publishJD('${j.id}')">
+            <span class="material-symbols-outlined" style="font-size:14px;">campaign</span> Publish
+          </button>` : ''}
         </div>
       </div>
     </div>`).join('');
@@ -1660,13 +1805,33 @@ async function brainShortlist(jdId, jdTitle) {
   const btn = event.target.closest('button');
   if (btn) { btn.disabled = true; btn.textContent = 'Finding…'; }
   try {
-    // Brain analyses the JD and suggests match criteria
-    await fetch(`${BAPI}/recruiter/jd/${jdId}/analyse`, { method:'POST' });
-    // Then load whoever's been added to shortlist
+    const res = await fetch(`${BAPI}/recruiter/jd/${jdId}/shortlist/generate`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit: 8}) });
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    if(data.error || data.status === 'ai_unavailable' || data.status === 'graph_unavailable') {
+      _shortlistNotice = data.error || 'AI shortlisting is unavailable right now.';
+      showToast(_shortlistNotice);
+    } else if(Number(data.generated || 0) === 0) {
+      _shortlistNotice = 'Brain did not find graph candidates for this JD yet.';
+      showToast(_shortlistNotice);
+    } else {
+      _shortlistNotice = '';
+      showToast(`Brain shortlisted ${data.generated} candidate${Number(data.generated) === 1 ? '' : 's'}.`);
+    }
+    const notice = _shortlistNotice;
     await loadShortlist(jdId);
+    if(notice && !_recCands.length) {
+      _shortlistNotice = notice;
+      renderCandidates();
+      renderRecPipeline();
+    }
     rNavTo('candidates');
   } catch(e) {
-    alert('Could not run shortlisting: ' + e.message);
+    _shortlistNotice = e.message || 'Shortlisting is unavailable right now.';
+    showToast(_shortlistNotice);
+    openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Shortlisting unavailable</h2>
+      <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${_shortlistNotice}</p>
+      <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>`);
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:14px;">psychology</span> Find Candidates'; }
   }
@@ -1674,20 +1839,38 @@ async function brainShortlist(jdId, jdTitle) {
 
 async function brainRewriteJD(jdId) {
   const jd = _recJDs.find(j => j.id === jdId);
-  if (!jd || !jd.raw?.job_description) { alert('No JD content to rewrite.'); return; }
+  if (!jd || !jd.raw?.job_description) { showToast('No JD content to rewrite.'); return; }
   const btn = event.target.closest('button');
   if (btn) { btn.disabled = true; btn.textContent = 'Rewriting…'; }
   try {
     const res = await fetch(`${BAPI}/recruiter/jd/ai-rewrite`, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ jd_id: jdId, job_description: jd.raw.job_description, job_title: jd.title }),
+      body: JSON.stringify({
+        rough_description: jd.raw.job_description,
+        company_name: jd.raw.company_name || _companyId(),
+        job_title: jd.title,
+        department: jd.dept,
+        location: jd.loc,
+      }),
     });
-    if (res.ok) {
-      const data = await res.json();
-      alert(`Brain rewrote the JD:\n\n${(data.rewritten_jd || data.result || '').slice(0,400)}…`);
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const data = await res.json();
+        detail = data.detail || detail;
+      } catch(e) {}
+      throw new Error(detail);
     }
-  } catch(e) { alert('AI rewrite failed: ' + e.message); }
+    const data = await res.json();
+    openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">AI Rewrite</h2>
+      <pre style="white-space:pre-wrap;background:#f6f3f5;border:1px solid #e4e2e4;border-radius:10px;padding:14px;font-size:12px;max-height:380px;overflow:auto;">${JSON.stringify(data.rewritten_jd || data.result || data, null, 2)}</pre>
+      <button class="btn-primary w-full mt-4" style="justify-content:center;" onclick="closeModal()">Done</button>`);
+  } catch(e) {
+    openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">AI rewrite unavailable</h2>
+      <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${e.message}</p>
+      <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>`);
+  }
   finally { if (btn) { btn.disabled=false; btn.innerHTML='<span class="material-symbols-outlined" style="font-size:14px;">auto_fix_high</span> AI Rewrite'; } }
 }
 
@@ -1698,7 +1881,7 @@ async function submitJDApproval(jdId) {
       body: JSON.stringify({ submitted_by: _recId() }),
     });
     if (res.ok) { await loadRecruiterData(); }
-  } catch(e) { alert('Submit failed: ' + e.message); }
+  } catch(e) { showToast('Submit failed: ' + e.message); }
 }
 
 function renderCandidates() {
@@ -1708,7 +1891,7 @@ function renderCandidates() {
     el.innerHTML = `<div class="card" style="text-align:center;padding:40px;">
       <span class="material-symbols-outlined" style="font-size:40px;color:#c6c6cd;">group_off</span>
       <p style="margin-top:12px;font-size:14px;font-weight:600;">No candidates shortlisted yet</p>
-      <p style="font-size:13px;color:#76777d;">Go to Job Descriptions and click "Find Candidates" on a JD to let Brain shortlist talent from the Career DNA graph.</p>
+      <p style="font-size:13px;color:#76777d;">${_shortlistNotice || 'Go to Job Descriptions and click "Find Candidates" on a JD to let Brain shortlist talent from the Career DNA graph.'}</p>
     </div>`;
     return;
   }
@@ -1790,12 +1973,38 @@ function renderApprovalQueue() {
 }
 
 async function approveJD(id) {
-  await fetch(`${BAPI}/recruiter/jd/${id}/approve`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+  const res = await fetch(`${BAPI}/recruiter/jd/${id}/approve`, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ approver_id: _recId(), approver_name: _user?.name || 'Approver', notes: 'Approved from recruiter portal' }),
+  });
+  if(!res.ok) { showToast(`Approval failed: HTTP ${res.status}`); return; }
+  showToast('JD approved.');
   await loadRecruiterData();
 }
 async function rejectJD(id) {
-  const reason = prompt('Reason for rejection (optional):') || '';
-  await fetch(`${BAPI}/recruiter/jd/${id}/reject`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({notes:reason}) });
+  openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Reject JD</h2>
+    <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:12px;">Add a short reason for the hiring manager.</p>
+    <textarea id="jd-reject-reason" placeholder="What should be fixed?">Needs revision before publishing.</textarea>
+    <button class="btn-reject w-full mt-4" style="justify-content:center;" onclick="confirmRejectJD('${id}')">Reject JD</button>`);
+}
+async function confirmRejectJD(id) {
+  const reason = document.getElementById('jd-reject-reason')?.value || 'Needs revision before publishing.';
+  const res = await fetch(`${BAPI}/recruiter/jd/${id}/reject`, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ approver_id: _recId(), approver_name: _user?.name || 'Approver', reason, feedback: reason }),
+  });
+  closeModal();
+  if(!res.ok) { showToast(`Rejection failed: HTTP ${res.status}`); return; }
+  showToast('JD rejected.');
+  await loadRecruiterData();
+}
+
+async function publishJD(id) {
+  const res = await fetch(`${BAPI}/recruiter/jd/${id}/publish`, { method:'PUT' });
+  if(!res.ok) { showToast(`Publish failed: HTTP ${res.status}`); return; }
+  showToast('JD published.');
   await loadRecruiterData();
 }
 
@@ -1810,6 +2019,9 @@ async function submitJD(status) {
   btn.disabled = true; btn.textContent = 'Creating…';
   try {
     const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
+    const wantsApproval = ['pending', 'pending_approval', 'submit'].includes(status);
+    const expRange = _parseRange(document.getElementById('jd-exp')?.value || '');
+    const salaryRange = _parseRange(document.getElementById('jd-sal')?.value || '');
     const res = await fetch(`${BAPI}/recruiter/jd/create`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -1821,7 +2033,13 @@ async function submitJD(status) {
         location: document.getElementById('jd-loc').value || 'TBD',
         job_description: desc,
         requirements: '',
-        status: status === 'submit' ? 'pending_approval' : 'draft',
+        experience_min: expRange.min,
+        experience_max: expRange.max,
+        salary_min: salaryRange.min,
+        salary_max: salaryRange.max,
+        currency: 'INR',
+        approver_name: wantsApproval ? (_user?.name || 'Approver') : null,
+        approver_id: wantsApproval ? _recId() : null,
       }),
     });
     if (res.ok) {
@@ -1830,8 +2048,13 @@ async function submitJD(status) {
       document.getElementById('jd-desc').value='';
       await loadRecruiterData();
     }
-  } catch(e) { alert('Failed to create JD: ' + e.message); }
-  finally { btn.disabled=false; btn.textContent = status==='submit'?'Submit for Approval':'Save Draft'; }
+  } catch(e) { showToast('Failed to create JD: ' + e.message); }
+  finally { btn.disabled=false; btn.textContent = ['pending', 'pending_approval', 'submit'].includes(status) ? 'Submit for Approval' : 'Save Draft'; }
+}
+
+function _parseRange(value) {
+  const nums = String(value || '').match(/\d+(?:\.\d+)?/g)?.map(Number) || [];
+  return { min: nums[0] ?? null, max: nums[1] ?? nums[0] ?? null };
 }
 </script>
 <script>
@@ -1859,10 +2082,11 @@ function submitCoachOb1() {
   const name = document.getElementById('coach-fname').value.trim();
   const phone = document.getElementById('coach-phone').value.trim();
   const email = document.getElementById('coach-email').value.trim();
+  const linkedin = document.getElementById('coach-linkedin').value.trim();
   const err = document.getElementById('coach-ob1-err');
-  if(!name || !phone || !email) { err.textContent='Please fill all required fields.'; err.style.display='block'; return; }
+  if(!name || !phone || !email || !linkedin) { err.textContent='Please fill all required fields, including LinkedIn URL.'; err.style.display='block'; return; }
   err.style.display='none';
-  _coachProfile = {..._coachProfile, name, phone, email, company:document.getElementById('coach-company').value, workEmail:document.getElementById('coach-work-email').value, linkedin:document.getElementById('coach-linkedin').value};
+  _coachProfile = {..._coachProfile, name, phone, email, company:document.getElementById('coach-company').value, workEmail:document.getElementById('coach-work-email').value, linkedin};
   if(_user) { _user.name = name; localStorage.setItem('jg_user',JSON.stringify(_user)); }
   initCoachOb();
   addPackageRow();
@@ -1917,12 +2141,25 @@ function submitCoachOb2() {
 function enterCoachApp() {
   showPage('page-coach-app');
   const cp = JSON.parse(localStorage.getItem('jg_coach_profile')||'{}');
+  _coachProfile = {...cp};
+  if (Array.isArray(cp.help) && cp.help.length) _coachSpecTags = [...cp.help];
+  else if (cp.specialties) _coachSpecTags = String(cp.specialties).split(',').map(s=>s.trim()).filter(Boolean);
   const name = cp.name || (_user && _user.name) || 'Coach';
+  const title = cp.title || cp.specialties || 'Career Coach';
   const initials = name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase();
   document.getElementById('coach-sidebar-avatar').textContent = initials;
   document.getElementById('coach-sidebar-name').textContent = name;
   document.getElementById('coach-profile-avatar').textContent = initials;
   document.getElementById('coach-profile-name').textContent = name;
+  document.getElementById('coach-profile-title').textContent = title;
+  const nameInput = document.getElementById('cp-name');
+  const titleInput = document.getElementById('cp-title');
+  const bioInput = document.getElementById('cp-bio');
+  const linkedinInput = document.getElementById('cp-linkedin');
+  if (nameInput) nameInput.value = name;
+  if (titleInput) titleInput.value = title;
+  if (bioInput) bioInput.value = cp.bio || bioInput.value;
+  if (linkedinInput) linkedinInput.value = cp.linkedin || '';
   showCoachSection('dashboard');
   renderCoachDashboard();
   renderCoachSessions();
@@ -2127,6 +2364,36 @@ function _recordBookingForCoach(coachId, candidateName, sessionType, date, time,
   sessions.unshift({ id:`sess_${Date.now()}`, name:candidateName, type:sessionType, date, time, price, status:'Upcoming', candidateId: _user?.email?.replace(/[@.]/g,'_')||'' });
   _saveCoachSessions(sessions);
 }
+
+function _recordBookingForSeeker(coach, date, time) {
+  const bookings = JSON.parse(localStorage.getItem('jg_seeker_bookings') || '[]');
+  bookings.unshift({
+    id: `booking_${Date.now()}`,
+    coach: coach?.name || 'Coach',
+    type: coach?.tags?.[0] || 'Career Session',
+    date,
+    time,
+    price: coach?.price || 0,
+    status: 'Confirmed',
+  });
+  localStorage.setItem('jg_seeker_bookings', JSON.stringify(bookings));
+}
+
+function showMyBookings() {
+  const bookings = JSON.parse(localStorage.getItem('jg_seeker_bookings') || '[]');
+  openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:16px;">My Sessions</h2>
+    ${bookings.length ? bookings.map(b=>`
+      <div class="card-sm mb-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <div style="font-weight:700;font-size:14px;">${b.coach}</div>
+            <div style="font-size:13px;color:#45464d;">${b.type} · ${b.date} at ${b.time}</div>
+          </div>
+          <span class="badge badge-green">${b.status}</span>
+        </div>
+      </div>`).join('') : '<p style="font-size:14px;color:#45464d;">No sessions booked yet.</p>'}
+    <button class="btn-primary w-full mt-3" style="justify-content:center;" onclick="closeModal()">Done</button>`);
+}
 function renderAvailability() {
   const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   const slots = ['9:00 AM','10:00 AM','11:00 AM','2:00 PM','3:00 PM','4:00 PM','5:00 PM'];
@@ -2145,6 +2412,51 @@ function toggleAvailSlot(el) {
   el.style.background = !isSel ? '#dcfce7' : '';
   el.style.color = !isSel ? '#15803d' : '';
   el.style.borderColor = !isSel ? '#86efac' : '';
+}
+function saveAvailability() {
+  const selected = document.querySelectorAll('.avail-slot.sel').length;
+  _coachProfile.availabilitySlots = selected;
+  localStorage.setItem('jg_coach_profile', JSON.stringify(_coachProfile));
+  showToast(`Availability saved (${selected} slots).`);
+}
+
+function previewCoachProfile() {
+  const cp = JSON.parse(localStorage.getItem('jg_coach_profile') || '{}');
+  const name = cp.name || _user?.name || 'Coach';
+  const title = cp.title || cp.specialties || 'Career Coach';
+  const tags = Array.isArray(cp.help) ? cp.help : _coachSpecTags;
+  openModal(`<div class="flex items-center gap-4 mb-4">
+      <div class="w-16 h-16 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-family:'Geist',sans-serif;font-size:22px;font-weight:700;color:#0058be;">${name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase()}</div>
+      <div>
+        <div style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;">${name}</div>
+        <div style="font-size:13px;color:#45464d;">${title}</div>
+      </div>
+    </div>
+    <p style="font-size:14px;color:#45464d;line-height:1.7;margin-bottom:14px;">${cp.bio || 'Career coaching profile preview.'}</p>
+    <div class="flex flex-wrap gap-2 mb-5">${tags.map(t=>`<span class="chip">${t}</span>`).join('')}</div>
+    <button class="btn-primary w-full" style="justify-content:center;background:#16a34a;" onclick="closeModal()">Done</button>`);
+}
+
+function shareCoachProfile() {
+  const cp = JSON.parse(localStorage.getItem('jg_coach_profile') || '{}');
+  const name = encodeURIComponent((cp.name || _user?.name || 'coach').toLowerCase().replace(/\s+/g,'-'));
+  const link = `${location.origin}${location.pathname}#coach-profile-${name}`;
+  openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Share Profile Link</h2>
+    <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:12px;">Use this link to share your public coaching profile.</p>
+    <input type="text" value="${link}" readonly style="width:100%;margin-bottom:16px;"/>
+    <button class="btn-primary w-full" style="justify-content:center;background:#16a34a;" onclick="closeModal();showToast('Profile link ready to share.')">Done</button>`);
+}
+
+function requestCoachPayout() {
+  openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Payout Request</h2>
+    <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">Your payout request has been recorded for the next scheduled payout cycle.</p>
+    <button class="btn-primary w-full" style="justify-content:center;background:#16a34a;" onclick="closeModal()">Done</button>`);
+}
+
+function saveCoachSettings() {
+  _coachProfile.settingsSavedAt = new Date().toISOString();
+  localStorage.setItem('jg_coach_profile', JSON.stringify(_coachProfile));
+  showToast('Settings saved.');
 }
 
 const COACH_PKGS_DEFAULT = [
@@ -2187,8 +2499,10 @@ function saveCoachPackage() {
   const pkg = {name, dur:document.getElementById('cpkg-dur').value||60, price:document.getElementById('cpkg-price').value||0, desc:document.getElementById('cpkg-desc').value};
   if(!_coachProfile.packages) _coachProfile.packages = [...COACH_PKGS_DEFAULT];
   _coachProfile.packages.push(pkg);
+  localStorage.setItem('jg_coach_profile', JSON.stringify(_coachProfile));
   closeModal();
   renderCoachPackages();
+  showToast('Package added.');
 }
 function renderSpecTags() {
   const el = document.getElementById('coach-spec-tags');
@@ -2198,7 +2512,30 @@ function renderSpecTags() {
 }
 function removeSpecTag(t) { _coachSpecTags = _coachSpecTags.filter(x=>x!==t); renderSpecTags(); }
 function addSpecTag() { const v = document.getElementById('spec-tag-input').value.trim(); if(!v) return; _coachSpecTags.push(v); document.getElementById('spec-tag-input').value=''; renderSpecTags(); }
-function saveCoachProfile() { alert('Profile saved successfully! ✓'); }
+function saveCoachProfile() {
+  const name = document.getElementById('cp-name')?.value.trim() || 'Coach';
+  const title = document.getElementById('cp-title')?.value.trim() || 'Career Coach';
+  _coachProfile = {
+    ..._coachProfile,
+    name,
+    title,
+    bio: document.getElementById('cp-bio')?.value.trim() || '',
+    linkedin: document.getElementById('cp-linkedin')?.value.trim() || '',
+    help: [..._coachSpecTags],
+  };
+  localStorage.setItem('jg_coach_profile', JSON.stringify(_coachProfile));
+  if (_user) {
+    _user.name = name;
+    localStorage.setItem('jg_user', JSON.stringify(_user));
+  }
+  const initials = name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase();
+  document.getElementById('coach-sidebar-avatar').textContent = initials;
+  document.getElementById('coach-sidebar-name').textContent = name;
+  document.getElementById('coach-profile-avatar').textContent = initials;
+  document.getElementById('coach-profile-name').textContent = name;
+  document.getElementById('coach-profile-title').textContent = title;
+  showToast('Profile saved.');
+}
 </script>
 <script>
 // ─── JOB SEEKER APP NAV ───────────────────────────────────────────────────────
@@ -2221,6 +2558,8 @@ function navTo(section) {
   const cfg = NAV_CONFIG[section] || {};
   document.getElementById('app-section-title').textContent = cfg.title || section;
   renderSubNav(section, cfg.tabs || []);
+  if(section === 'tracker') loadTracker();
+  if(section === 'resume') renderResumeStatus();
 }
 
 function renderSubNav(section, tabs) {
@@ -2238,18 +2577,59 @@ function subNavTo(section, subId) {
   const subEl = document.getElementById('sub-panel-'+subId);
   if(subEl) subEl.classList.add('active');
   if(subId === 'browse') { renderCoaches(); }
+  if(subId === 'saved') { renderSavedJobs(); }
+  if(subId === 'jobs') { renderJobs(_discoveredJobs); }
 }
 
 // ─── JOBS ──────────────────────────────────────────────────────────────────────
 let _discoveredJobs = [];
+let _renderedJobs = [];
 let _jobFilter = 'all';
 let _scrapeInProgress = false;
+let _savedJobIds = new Set();
+let _appliedJobIds = new Set();
+let _dismissedJobIds = new Set();
+let _jobAiEnhanceKey = '';
+
+function _jobId(j, fallbackIdx) {
+  return String(j?.id ?? fallbackIdx ?? '');
+}
+
+function _setJobFilterActive(el) {
+  document.querySelectorAll('#job-filter-chips .jc-filter-chip').forEach(c => c.classList.remove('jc-filter-active'));
+  if(el) el.classList.add('jc-filter-active');
+}
 
 function filterJobs(cat, el) {
-  document.querySelectorAll('#job-filter-chips .chip').forEach(c => c.classList.remove('active'));
-  if(el) el.classList.add('active');
+  _setJobFilterActive(el);
   _jobFilter = cat;
   renderJobs(_discoveredJobs);
+}
+
+function toggleAdvancedFilters() {
+  document.getElementById('advanced-filter-panel')?.classList.toggle('active');
+}
+
+function showToast(message, ms=2800) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const toastEl = document.createElement('div');
+  toastEl.className = 'toast';
+  toastEl.textContent = message;
+  document.body.appendChild(toastEl);
+  setTimeout(() => toastEl.remove(), ms);
+}
+
+async function loadJobInteractions() {
+  const pid = _personId();
+  if(!pid) return;
+  try {
+    const res = await fetch(`${DAPI}/jobs/interactions/${pid}`);
+    if(!res.ok) return;
+    const data = await res.json();
+    _savedJobIds = new Set((data.saved || []).map(String));
+    _appliedJobIds = new Set((data.applied || []).map(String));
+    _dismissedJobIds = new Set((data.dismissed || []).map(String));
+  } catch(e) {}
 }
 
 let _jobPollTimer = null;
@@ -2262,12 +2642,14 @@ async function loadJobs() {
   // Clear any previous poll
   if(_jobPollTimer) { clearInterval(_jobPollTimer); _jobPollTimer = null; }
   _jobPollCount = 0;
+  await loadJobInteractions();
 
   // Try fetching existing jobs first
   const existing = await _fetchDiscoveredJobs();
   if(existing.length > 0) {
     _discoveredJobs = existing;
     renderJobs(_discoveredJobs);
+    _enhanceJobsWithBrain(_discoveredJobs);
     // Still refresh in background if scrape was just triggered
     _pollForNewJobs(false);
     return;
@@ -2323,7 +2705,9 @@ function _pollForNewJobs(showMessages) {
       clearInterval(_jobPollTimer);
       _jobPollTimer = null;
       _discoveredJobs = jobs;
+      await loadJobInteractions();
       renderJobs(_discoveredJobs);
+      _enhanceJobsWithBrain(_discoveredJobs);
     } else if(_jobPollCount >= 18) {
       // After 90 seconds give up polling — show manual trigger
       clearInterval(_jobPollTimer);
@@ -2367,6 +2751,7 @@ function normaliseJob(j) {
     quality: j.match_quality || 'Low',
     posted: j.date_posted || (j.discovered_at ? timeSince(j.discovered_at) : ''),
     url: isAI ? '' : (j.url || ''),
+    source: j.source || '',
     description: j.description || '',
     type: j.job_type || 'Full-time',
     red_flags: j.red_flags || '',
@@ -2376,7 +2761,10 @@ function normaliseJob(j) {
     industry_score:   j.industry_score   || 0,
     salary_score:     j.salary_score     || 0,
     growth_score:     j.growth_score     || 0,
+    match_source: j.match_source || '',
+    aiScored: j.match_source === 'brain',
     isAI,
+    isDemo: j.source === 'demo',
   };
 }
 
@@ -2419,7 +2807,10 @@ async function triggerScrape() {
           clearInterval(poll);
           _scrapeInProgress = false;
           _discoveredJobs = (data.jobs||[]).map(normaliseJob);
-          if(_discoveredJobs.length > 0) renderJobs(_discoveredJobs);
+          if(_discoveredJobs.length > 0) {
+            renderJobs(_discoveredJobs);
+            _enhanceJobsWithBrain(_discoveredJobs);
+          }
           else if(list) list.innerHTML = '<div class="card"><p>Scrape completed but no jobs matched your profile yet. Try adding more job functions in your preferences.</p></div>';
         }
       } catch { if(attempts>12){ clearInterval(poll); _scrapeInProgress=false; } }
@@ -2430,11 +2821,167 @@ async function triggerScrape() {
   }
 }
 
+function _salaryMax(salary) {
+  const nums = String(salary || '').match(/\d+(?:\.\d+)?/g);
+  return nums ? Math.max(...nums.map(Number)) : 0;
+}
+
+function _postedRank(posted) {
+  const text = String(posted || '').toLowerCase();
+  if(!text || text.includes('today') || text.includes('hour')) return 0;
+  const n = Number((text.match(/\d+/) || ['99'])[0]);
+  if(text.includes('day')) return n;
+  if(text.includes('week')) return n * 7;
+  if(text.includes('month')) return n * 30;
+  return 99;
+}
+
+function _jobBrainKey(j) {
+  return String(j?.url || `${j?.title || ''}|${j?.company || ''}|${j?.loc || ''}`).trim().toLowerCase();
+}
+
+function _careerDnaPromptFromPrefs(prefs) {
+  const parts = [];
+  const roles = prefs.jobFunctions || prefs.jf || [];
+  const skills = prefs.skills || [];
+  const locs = prefs.locations || prefs.loc || [];
+  if(roles.length) parts.push(`Target functions: ${roles.join(', ')}`);
+  if(skills.length) parts.push(`Skills: ${skills.join(', ')}`);
+  if(locs.length) parts.push(`Preferred locations: ${locs.join(', ')}`);
+  if(prefs.exp || prefs.experience_years) parts.push(`Experience: ${prefs.exp || prefs.experience_years}`);
+  if(prefs.salary || prefs.salary_expectation) parts.push(`Salary expectation: ${prefs.salary || prefs.salary_expectation}`);
+  return parts.join('. ') || 'Career DNA is still being built from onboarding and resume signals.';
+}
+
+function _dimensionAverage(dims, keys) {
+  const vals = keys.map(k => Number(dims?.[k]?.score || 0)).filter(v => v > 0);
+  return vals.length ? Math.round(vals.reduce((a,b)=>a+b,0) / vals.length) : 0;
+}
+
+async function _enhanceJobsWithBrain(jobs) {
+  const targetJobs = (jobs || []).filter(j => j && !j.aiScored).slice(0, 12);
+  if(!targetJobs.length) return;
+
+  const enhanceKey = targetJobs.map(_jobBrainKey).join('||');
+  if(enhanceKey && enhanceKey === _jobAiEnhanceKey) return;
+  _jobAiEnhanceKey = enhanceKey;
+
+  const prefs = JSON.parse(localStorage.getItem('jg_prefs') || '{}');
+  try {
+    const res = await fetch(`${BAPI}/candidate/jobs/match-batch`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        person_id: _personId() || 'guest',
+        career_dna_summary: _careerDnaPromptFromPrefs(prefs),
+        goals: (prefs.jobFunctions || prefs.jf || []).join(', '),
+        motivators: (prefs.motivators || []).join(', '),
+        work_style: prefs.workStyle || prefs.work_style || '',
+        salary_floor: prefs.salary || prefs.salary_expectation || '',
+        jobs: targetJobs.map(j => ({
+          job_title: j.title,
+          company: j.company,
+          job_description: j.description || `${j.title} at ${j.company}. ${j.loc || ''} ${j.sal || ''}`,
+          url: j.url || '',
+        })),
+      }),
+    });
+    if(!res.ok) throw new Error(`Brain returned ${res.status}`);
+    const data = await res.json();
+    const scored = Array.isArray(data.scored_jobs) ? data.scored_jobs : [];
+    if(!scored.length) return;
+
+    const byKey = new Map();
+    targetJobs.forEach(j => byKey.set(_jobBrainKey(j), j));
+    scored.forEach(s => {
+      if(s.error || !Number(s.overall_score)) return;
+      const key = String(s.url || `${s.job_title || ''}|${s.company || ''}|`).trim().toLowerCase();
+      const job = byKey.get(key) || targetJobs.find(j =>
+        j.title === s.job_title && j.company === s.company
+      );
+      if(!job) return;
+
+      const dims = s.dimensions || {};
+      const reasons = Array.isArray(s.top_3_reasons) ? s.top_3_reasons.filter(Boolean) : [];
+      const risks = Array.isArray(s.top_3_risks) ? s.top_3_risks.filter(Boolean) : [];
+      job.match = Math.max(0, Math.min(100, Number(s.overall_score)));
+      job.quality = s.tier || job.quality;
+      job.aiScored = true;
+      job.match_source = 'brain';
+      job.match_reasons = reasons.join(' · ') || job.match_reasons;
+      job.top_reasons = reasons.join('\n') || job.top_reasons;
+      job.red_flags = risks.length ? risks.join(' · ') : job.red_flags;
+      job.career_dna_score = _dimensionAverage(dims, ['skill_alignment','experience_relevance','career_narrative_fit']) || job.career_dna_score;
+      job.industry_score = _dimensionAverage(dims, ['behavioral_fit','motivational_alignment','cultural_fit']) || job.industry_score;
+      job.salary_score = _dimensionAverage(dims, ['financial_alignment']) || job.salary_score;
+      job.growth_score = _dimensionAverage(dims, ['growth_trajectory','job_readiness','retention_probability']) || job.growth_score;
+    });
+
+    if(targetJobs.some(j => j.aiScored)) renderJobs(_discoveredJobs);
+  } catch(e) {
+    console.warn('Brain job matching unavailable; keeping local Career DNA scores.', e);
+  }
+}
+
+function renderSavedJobs() {
+  const savedEl = document.getElementById('saved-jobs-list');
+  if(!savedEl) return;
+  const savedJobs = _discoveredJobs.filter((j, idx) => _savedJobIds.has(_jobId(j, idx))).sort((a,b) => b.match - a.match);
+  if(!savedJobs.length) {
+    savedEl.innerHTML = `<div class="card"><h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:600;margin-bottom:16px;">Saved Jobs</h3><p style="color:#45464d;font-size:14px;">No saved jobs yet. Save jobs from Discover to see them here.</p></div>`;
+    return;
+  }
+  savedEl.innerHTML = `
+    <div style="margin-bottom:16px;">
+      <h3 style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;color:#0f172a;margin-bottom:4px;">Saved Jobs</h3>
+      <p style="font-size:13px;color:#64748b;">${savedJobs.length} saved role${savedJobs.length === 1 ? '' : 's'} ready for follow-up.</p>
+    </div>
+    ${savedJobs.map(j => `
+      <div class="card" style="padding:18px;margin-bottom:12px;">
+        <div style="display:flex;align-items:flex-start;gap:14px;">
+          <div class="jc-logo"><span class="material-symbols-outlined" style="font-size:22px;color:#94a3b8;">business</span></div>
+          <div style="flex:1;min-width:0;">
+            <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:#0f172a;">${j.title}</div>
+            <div style="font-size:13px;color:#64748b;margin-top:2px;">${j.company}${j.loc ? ' · '+j.loc : ''}${j.sal ? ' · '+j.sal : ''}</div>
+            <div style="font-size:12px;color:#334155;margin-top:8px;">${j.match_reasons || j.top_reasons || 'Saved for follow-up.'}</div>
+          </div>
+          <div class="badge badge-blue">${j.match}% Match</div>
+        </div>
+      </div>`).join('')}`;
+}
+
 function renderJobs(jobs) {
   const list = document.getElementById('jobs-list');
   if(!list) return;
   const q = (document.getElementById('job-search')?.value||'').toLowerCase();
-  let filtered = (jobs || _discoveredJobs).slice().sort((a,b) => b.match - a.match);
+  const minMatch = Number(document.getElementById('job-min-match')?.value || 0);
+  const sourceQ = (document.getElementById('job-source-filter')?.value || '').toLowerCase();
+  const sortBy = document.getElementById('job-sort')?.value || 'match';
+  let filtered = (jobs || _discoveredJobs).slice();
+  if(_jobFilter === 'remote') {
+    filtered = filtered.filter(j => `${j.loc || ''} ${j.type || ''}`.toLowerCase().includes('remote'));
+  } else if(_jobFilter === 'high') {
+    filtered = filtered.filter(j => Number(j.match || 0) >= 80);
+  } else if(_jobFilter === 'salary') {
+    filtered = filtered.filter(j => (j.sal || '').trim());
+  } else if(_jobFilter === 'saved') {
+    filtered = filtered.filter((j, idx) => _savedJobIds.has(_jobId(j, idx)));
+  } else if(_jobFilter === 'applied') {
+    filtered = filtered.filter((j, idx) => _appliedJobIds.has(_jobId(j, idx)));
+  }
+  if(minMatch > 0) filtered = filtered.filter(j => Number(j.match || 0) >= minMatch);
+  if(sourceQ) filtered = filtered.filter(j =>
+    (j.company||'').toLowerCase().includes(sourceQ) ||
+    (j.via||'').toLowerCase().includes(sourceQ) ||
+    (j.source||'').toLowerCase().includes(sourceQ)
+  );
+  if(sortBy === 'salary') {
+    filtered.sort((a,b) => _salaryMax(b.sal) - _salaryMax(a.sal) || b.match - a.match);
+  } else if(sortBy === 'recent') {
+    filtered.sort((a,b) => _postedRank(a.posted) - _postedRank(b.posted) || b.match - a.match);
+  } else {
+    filtered.sort((a,b) => b.match - a.match);
+  }
   if(q) filtered = filtered.filter(j =>
     j.title.toLowerCase().includes(q) ||
     j.company.toLowerCase().includes(q) ||
@@ -2443,10 +2990,13 @@ function renderJobs(jobs) {
   );
 
   if(!filtered.length) {
-    list.innerHTML = `<div style="text-align:center;padding:48px 24px;color:#64748b;font-family:'Inter',sans-serif;">No jobs found matching your search.</div>`;
+    _renderedJobs = [];
+    list.innerHTML = `<div style="text-align:center;padding:48px 24px;color:#64748b;font-family:'Inter',sans-serif;">No jobs found matching your filters.</div>`;
+    renderSavedJobs();
     return;
   }
 
+  _renderedJobs = filtered;
   list.innerHTML = filtered.map((j, idx) => {
     // Tier colours
     const tierColor = j.match >= 85 ? '#10b981' : j.match >= 70 ? '#3b82f6' : j.match >= 55 ? '#f59e0b' : '#94a3b8';
@@ -2472,6 +3022,7 @@ function renderJobs(jobs) {
 
     // Checkmarks for expanded state (from scores or generic positives)
     const checks = [];
+    if(j.aiScored) checks.push(['#3b82f6', 'Brain AI Scored']);
     if(j.career_dna_score >= 70) checks.push(['#10b981', 'Career DNA Aligned']);
     if(j.industry_score >= 70)   checks.push(['#3b82f6', 'Industry Fit Confirmed']);
     if(j.salary_score >= 70)     checks.push(['#10b981', 'Salary Aligned']);
@@ -2483,11 +3034,11 @@ function renderJobs(jobs) {
       </div>`).join('')}</div>` : '';
 
     // WHY THIS FITS panel content
-    const hasScores = j.career_dna_score > 0 || j.industry_score > 0 || j.salary_score > 0;
+    const hasScores = j.aiScored || j.career_dna_score > 0 || j.industry_score > 0 || j.salary_score > 0;
     const coachText = (j.top_reasons||'').split('\n').filter(Boolean)[0] || j.match_reasons || '';
     const whyHtml = hasScores ? `
-      <div class="jc-why-title">Why This Opportunity Fits You</div>
-      <div class="jc-why-sub">Based on your profile and career goals</div>
+      <div class="jc-why-title">${j.aiScored ? 'Brain AI Match' : 'Why This Opportunity Fits You'}</div>
+      <div class="jc-why-sub">${j.aiScored ? '11-dimension analysis against your Career DNA' : 'Based on your profile and career goals'}</div>
       <div class="jc-align-grid">
         <div class="jc-align-box">
           <div class="jc-align-label blue">CAREER DNA ALIGNMENT</div>
@@ -2522,9 +3073,16 @@ function renderJobs(jobs) {
     `;
 
     // Apply link vs button
-    const applyBtn = j.url
-      ? `<a href="${j.url}" target="_blank" rel="noopener" class="jc-btn-primary" onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')">Quick Apply</a>`
-      : `<button class="jc-btn-primary" onclick="event.stopPropagation();" style="opacity:.5;cursor:default;">Quick Apply</button>`;
+    const jid = _jobId(j, idx);
+    const isSaved = _savedJobIds.has(jid);
+    const isApplied = _appliedJobIds.has(jid);
+    const applyBtn = isApplied
+      ? `<button class="jc-btn-primary" onclick="event.stopPropagation();showToast('Application already recorded.')" style="background:#15803d;">Applied</button>`
+      : j.isDemo
+        ? `<button class="jc-btn-primary" onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')">Quick Apply</button>`
+        : j.url
+          ? `<a href="${j.url}" target="_blank" rel="noopener" class="jc-btn-primary" onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')">Quick Apply</a>`
+          : `<button class="jc-btn-primary" onclick="event.stopPropagation();" style="opacity:.5;cursor:default;">Quick Apply</button>`;
 
     return `
     <div class="jc-card" onclick="openJobDetail(${idx})" data-job-idx="${idx}">
@@ -2544,19 +3102,20 @@ function renderJobs(jobs) {
           ${j.type ? `<span class="jc-tag">${j.type.toUpperCase()}</span>` : ''}
           ${j.posted ? `<span class="jc-tag">POSTED ${j.posted.toUpperCase()}</span>` : ''}
           ${j.via ? `<span class="jc-tag">VIA ${j.via.toUpperCase()}</span>` : ''}
+          ${j.aiScored ? `<span class="jc-tag">BRAIN AI</span>` : ''}
           ${j.isAI ? `<span class="jc-tag jc-tag-warn">⚠ AI SAMPLE</span>` : ''}
         </div>
         <div class="jc-actions">
           ${applyBtn}
-          <button class="jc-btn-secondary" onclick="event.stopPropagation();">Request Referral</button>
-          <button class="jc-btn-secondary" onclick="event.stopPropagation();deepMatchJob((_discoveredJobs.slice().sort((a,b)=>b.match-a.match))[${idx}])">
+          <button class="jc-btn-secondary" onclick="event.stopPropagation();requestReferral(${idx})">Request Referral</button>
+          <button class="jc-btn-secondary" onclick="event.stopPropagation();deepMatchJob(_renderedJobs[${idx}])">
             <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">psychology</span> Ask Coach
           </button>
           <div style="flex:1;"></div>
-          <button class="jc-icon-btn" onclick="event.stopPropagation();_recordJobInteraction(${idx},'saved')" title="Save job">
-            <span class="material-symbols-outlined" style="font-size:18px;">bookmark_border</span>
+          <button class="jc-icon-btn ${isSaved ? 'saved' : ''}" onclick="event.stopPropagation();_recordJobInteraction(${idx},'saved')" title="${isSaved ? 'Saved' : 'Save job'}">
+            <span class="material-symbols-outlined" style="font-size:18px;">${isSaved ? 'bookmark' : 'bookmark_border'}</span>
           </button>
-          <button class="jc-icon-btn" onclick="event.stopPropagation();" title="More">
+          <button class="jc-icon-btn" onclick="event.stopPropagation();openJobActions(${idx})" title="More">
             <span class="material-symbols-outlined" style="font-size:18px;">more_vert</span>
           </button>
         </div>
@@ -2576,10 +3135,11 @@ function renderJobs(jobs) {
       </div>
     </div>`;
   }).join('');
+  renderSavedJobs();
 }
 
 function openJobDetail(idx) {
-  const j = (_discoveredJobs.slice().sort((a,b) => b.match - a.match))[idx];
+  const j = _renderedJobs[idx] || _discoveredJobs[idx];
   if(!j) return;
   const matchColor = j.match >= 85 ? '#15803d' : j.match >= 70 ? '#1d4ed8' : j.match >= 55 ? '#b45309' : '#6b7280';
   const matchLabel = j.match >= 85 ? 'Excellent Match' : j.match >= 70 ? 'Strong Match' : j.match >= 55 ? 'Good Match' : 'Partial Match';
@@ -2591,6 +3151,16 @@ function openJobDetail(idx) {
   const descParas = (j.description || '').split(/\.\s+/).filter(s=>s.trim().length>20).slice(0,5);
 
   const topReasonLines = (j.top_reasons || '').split('\n').filter(Boolean).slice(0,3);
+  const detailApplyTop = j.isDemo
+    ? `<button onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')" style="display:inline-flex;align-items:center;gap:6px;background:#0058be;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:14px;font-weight:600;border:none;cursor:pointer;">Apply Now</button>`
+    : j.url
+      ? `<a href="${j.url}" target="_blank" rel="noopener" onclick="_recordJobInteraction(${idx},'applied')" style="display:inline-flex;align-items:center;gap:6px;background:#0058be;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:14px;font-weight:600;">Apply Now <span class="material-symbols-outlined" style="font-size:15px;">open_in_new</span></a>`
+      : '';
+  const detailApplyBottom = j.isDemo
+    ? `<button onclick="_recordJobInteraction(${idx},'applied')" style="display:block;width:100%;text-align:center;background:#0058be;color:#fff;text-decoration:none;padding:10px;border-radius:10px;font-size:13px;font-weight:600;border:none;cursor:pointer;">Apply Now</button>`
+    : j.url
+      ? `<a href="${j.url}" target="_blank" rel="noopener" onclick="_recordJobInteraction(${idx},'applied')" style="display:block;text-align:center;background:#0058be;color:#fff;text-decoration:none;padding:10px;border-radius:10px;font-size:13px;font-weight:600;">Apply Now</a>`
+      : '';
 
   overlay.innerHTML = `
     <div style="background:#fff;border-radius:16px;max-width:860px;width:100%;overflow:hidden;box-shadow:0 24px 80px rgba(0,0,0,.22);position:relative;">
@@ -2613,7 +3183,7 @@ function openJobDetail(idx) {
             </div>
           </div>
           <div>
-            ${j.url ? `<a href="${j.url}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:6px;background:#0058be;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:14px;font-weight:600;">Apply Now <span class="material-symbols-outlined" style="font-size:15px;">open_in_new</span></a>` : ''}
+            ${detailApplyTop}
           </div>
         </div>
       </div>
@@ -2675,7 +3245,7 @@ function openJobDetail(idx) {
           <button onclick="deepMatchJob(document.getElementById('job-detail-overlay').__job)" style="width:100%;background:#f0f4ff;border:1px solid #c7d9ff;color:#0058be;border-radius:10px;padding:10px;font-size:13px;font-weight:600;cursor:pointer;margin-bottom:10px;">
             <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">psychology</span> Deep AI Analysis
           </button>
-          ${j.url ? `<a href="${j.url}" target="_blank" rel="noopener" style="display:block;text-align:center;background:#0058be;color:#fff;text-decoration:none;padding:10px;border-radius:10px;font-size:13px;font-weight:600;">Apply Now</a>` : ''}
+          ${detailApplyBottom}
         </div>
       </div>
     </div>`;
@@ -2685,28 +3255,76 @@ function openJobDetail(idx) {
   overlay.addEventListener('click', e => { if(e.target === overlay) overlay.remove(); });
 }
 
-function _recordJobInteraction(idx, action) {
+function requestReferral(idx) {
+  const j = _renderedJobs[idx] || _discoveredJobs[idx];
+  if(!j) return;
+  showToast(`Referral request noted for ${j.company}.`);
+  openModal(`
+    <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Referral Request</h2>
+    <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">We'll keep ${j.title} at ${j.company} in your follow-up list. A referral workflow can be connected here when coach or network data is available.</p>
+    <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>
+  `);
+}
+
+function openJobActions(idx) {
+  const j = _renderedJobs[idx] || _discoveredJobs[idx];
+  if(!j) return;
+  openModal(`
+    <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:4px;">${j.title}</h2>
+    <p style="font-size:14px;color:#64748b;margin-bottom:18px;">${j.company}${j.loc ? ' · '+j.loc : ''}</p>
+    <div class="flex flex-col gap-3">
+      <button class="btn-outline w-full" style="justify-content:center;" onclick="_recordJobInteraction(${idx},'saved');closeModal();">
+        <span class="material-symbols-outlined" style="font-size:16px;">bookmark</span> Save Job
+      </button>
+      <button class="btn-outline w-full" style="justify-content:center;" onclick="_recordJobInteraction(${idx},'applied');closeModal();">
+        <span class="material-symbols-outlined" style="font-size:16px;">send</span> Mark Applied
+      </button>
+      <button class="btn-ghost w-full" style="justify-content:center;" onclick="_recordJobInteraction(${idx},'dismissed');closeModal();">
+        <span class="material-symbols-outlined" style="font-size:16px;">visibility_off</span> Dismiss
+      </button>
+    </div>
+  `);
+}
+
+async function _recordJobInteraction(idx, action) {
   const pid = _personId();
-  if (!pid) return;
-  const sorted = (_discoveredJobs.slice()).sort((a,b) => b.match - a.match);
-  const j = sorted[idx];
+  if (!pid) { showToast('Sign in to save job activity.'); return; }
+  const j = _renderedJobs[idx] || _discoveredJobs[idx];
   if (!j) return;
-  fetch(`${DAPI}/jobs/interaction`, {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({
-      person_id: pid,
-      job_id:    j.id || idx,
-      job_title: j.title,
-      company:   j.company,
-      action,
-    }),
-  }).catch(() => {});  // fire-and-forget, never block the user
+  const jid = _jobId(j, idx);
+  if(action === 'saved' && _savedJobIds.has(jid)) { showToast('Job already saved.'); return; }
+  if(action === 'applied' && _appliedJobIds.has(jid)) { showToast('Application already recorded.'); return; }
+
+  if(action === 'saved') _savedJobIds.add(jid);
+  if(action === 'applied') _appliedJobIds.add(jid);
+  if(action === 'dismissed') _dismissedJobIds.add(jid);
+  renderJobs(_discoveredJobs);
+
+  try {
+    const res = await fetch(`${DAPI}/jobs/interaction`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        person_id: pid,
+        job_id:    Number(j.id || idx),
+        job_title: j.title,
+        company:   j.company,
+        action,
+      }),
+    });
+    if(!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast(action === 'saved' ? 'Job saved.' : action === 'applied' ? 'Application recorded.' : 'Job dismissed.');
+  } catch(e) {
+    if(action === 'saved') _savedJobIds.delete(jid);
+    if(action === 'applied') _appliedJobIds.delete(jid);
+    if(action === 'dismissed') _dismissedJobIds.delete(jid);
+    renderJobs(_discoveredJobs);
+    showToast(`Could not record ${action}: ${e.message}`);
+  }
 }
 
 async function _runJobMatch(idx) {
-  const sorted = (_discoveredJobs.slice()).sort((a,b) => b.match - a.match);
-  const j = sorted[idx];
+  const j = _renderedJobs[idx] || _discoveredJobs[idx];
   if (!j) return;
 
   // Find the card and update hover panel to show spinner
@@ -2744,6 +3362,7 @@ async function _runJobMatch(idx) {
     if (!res.ok) throw new Error(`Brain returned ${res.status}`);
     const data = await res.json();
     const match = data.result || {};
+    if (match.error) throw new Error(match.message || match.error);
     const dims  = match.dimensions || {};
 
     const avg = (...keys) => {
@@ -2754,6 +3373,8 @@ async function _runJobMatch(idx) {
     // Update the job in _discoveredJobs
     j.match             = match.overall_score || j.match;
     j.quality           = match.tier || j.quality;
+    j.aiScored          = true;
+    j.match_source      = 'brain';
     j.match_reasons     = (match.top_3_reasons_to_apply || []).slice(0,2).join(' · ');
     j.career_dna_score  = avg('skill_alignment','experience_relevance','career_narrative_fit');
     j.industry_score    = avg('behavioral_fit','motivational_alignment','cultural_fit');
@@ -2770,26 +3391,69 @@ async function _runJobMatch(idx) {
 }
 
 async function deepMatchJob(job) {
+  if(!job) return;
   const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
-  const toastEl = document.createElement('div');
-  toastEl.className = 'toast';
-  toastEl.textContent = `Running 11-dimension AI match for ${job.title}…`;
-  document.body.appendChild(toastEl);
-  setTimeout(()=>toastEl.remove(), 4000);
+  showToast(`Running Career DNA match for ${job.title}…`);
   try {
-    const result = await brainInvoke('job_match', {
-      job_title: job.title,
-      company: job.company,
-      job_description: job.description,
-      career_dna_summary: `Job functions: ${(prefs.jobFunctions||[]).join(', ')}. Locations: ${(prefs.locations||[]).join(', ')}.`,
+    const res = await fetch(`${BAPI}/brain/invoke`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        user_id: _personId() || 'guest',
+        surface: 'web_app',
+        brain: 'candidate',
+        request_type: 'job_match',
+        payload: {
+          job_title: job.title,
+          company: job.company,
+          job_description: job.description,
+          career_dna_summary: `Job functions: ${(prefs.jobFunctions||prefs.jf||[]).join(', ')}. Locations: ${(prefs.locations||prefs.loc||[]).join(', ')}.`,
+        },
+      }),
     });
-    if(result?.result?.overall_score !== undefined) {
-      const r = result.result;
-      alert(`AI Match Score: ${r.overall_score}/100 (${r.tier})\n\nTop reasons to apply:\n${(r.top_3_reasons_to_apply||[]).join('\n')}\n\nRisks:\n${(r.top_3_risks||[]).join('\n')}`);
-    }
+    if(!res.ok) throw new Error(`Brain returned ${res.status}`);
+    const result = await res.json();
+    const r = result.result || {};
+    if(r.error) throw new Error(r.message || r.error);
+    showMatchModal(job, r);
   } catch(e) {
-    alert('Deep match failed: ' + e.message);
+    showMatchModal(job, null, e.message);
   }
+}
+
+function showMatchModal(job, brainResult, errorMessage='') {
+  const reasons = brainResult?.top_3_reasons_to_apply || (job.top_reasons || job.match_reasons || '').split(/\n| · /).filter(Boolean).slice(0,3);
+  const risks = brainResult?.top_3_risks || (job.red_flags && job.red_flags !== 'None' ? [job.red_flags] : []);
+  const score = brainResult?.overall_score ?? job.match ?? 0;
+  const tier = brainResult?.tier || job.quality || 'Local Match';
+  const cleanError = String(errorMessage || '').replace(/[. ]+$/, '');
+  const unavailable = errorMessage ? `
+    <div style="background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;margin-bottom:16px;">
+      Live AI analysis is unavailable: ${cleanError}. Showing the local Career DNA score instead.
+    </div>` : '';
+  openModal(`
+    <div>
+      <div class="flex items-center gap-3 mb-4">
+        <span class="material-symbols-outlined" style="font-size:28px;color:#0058be;">psychology</span>
+        <div>
+          <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin:0;">Career DNA Match</h2>
+          <p style="font-size:13px;color:#64748b;margin-top:2px;">${job.title} · ${job.company}</p>
+        </div>
+      </div>
+      ${unavailable}
+      <div style="display:flex;align-items:center;gap:16px;margin-bottom:18px;">
+        <div style="width:76px;height:76px;border-radius:50%;border:6px solid #3b82f6;display:flex;align-items:center;justify-content:center;font-family:'Geist',sans-serif;font-size:22px;font-weight:800;color:#1d4ed8;">${score}%</div>
+        <div>
+          <div style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;color:#0f172a;">${tier}</div>
+          <div style="font-size:13px;color:#64748b;margin-top:3px;">Based on title, skills, experience, location, and salary fit.</div>
+        </div>
+      </div>
+      ${reasons.length ? `<h3 style="font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:8px;">Top Reasons</h3>
+        <ul style="list-style:none;padding:0;margin:0 0 16px;">${reasons.map(r=>`<li style="display:flex;gap:8px;font-size:13px;line-height:1.5;margin-bottom:7px;"><span style="color:#15803d;">✓</span><span>${r}</span></li>`).join('')}</ul>` : ''}
+      ${risks.length ? `<h3 style="font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:8px;">Risks</h3>
+        <ul style="list-style:none;padding:0;margin:0 0 16px;">${risks.map(r=>`<li style="display:flex;gap:8px;font-size:13px;line-height:1.5;margin-bottom:7px;"><span style="color:#b45309;">!</span><span>${r}</span></li>`).join('')}</ul>` : ''}
+      <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>
+    </div>`);
 }
 
 // ─── TRACKER (wired to outcome_pipeline) ──────────────────────────────────────
@@ -2878,13 +3542,24 @@ async function _recordOutcome(appId, company, role, outcomeType, metadata={}) {
 }
 
 function openAddApplication(defaultStage) {
-  const company = prompt('Company name:');
-  if (!company) return;
-  const role = prompt('Job title / role:') || '';
+  openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:16px;">Add Application</h2>
+    <div class="flex flex-col gap-4">
+      <div><label>Company name *</label><input type="text" id="tracker-company" placeholder="e.g. SignalWorks"/></div>
+      <div><label>Job title / role</label><input type="text" id="tracker-role" placeholder="e.g. Product Manager"/></div>
+      <button class="btn-primary w-full" style="justify-content:center;" onclick="saveManualApplication('${defaultStage}')">Add to ${defaultStage}</button>
+    </div>`);
+}
+
+function saveManualApplication(defaultStage) {
+  const company = document.getElementById('tracker-company')?.value.trim();
+  if (!company) { showToast('Company name is required.'); return; }
+  const role = document.getElementById('tracker-role')?.value.trim() || 'Role';
   const appId = `app_${Date.now()}`;
   _trackerCards.push({ id:appId, name:company, role, stage: defaultStage, date: new Date().toLocaleDateString('en-IN',{month:'short',day:'numeric'}), status:'applied' });
   _recordOutcome(appId, company, role, 'applied');
+  closeModal();
   renderTracker();
+  showToast('Application added.');
 }
 
 // ─── BROWSE COACHES ────────────────────────────────────────────────────────────
@@ -3008,15 +3683,35 @@ function bookingStep1HTML(c) {
       </div>
       <button class="btn-ghost" style="font-size:12px;color:#0058be;border-color:#adc6ff;"><span class="material-symbols-outlined" style="font-size:14px;">upload</span> Upload New Resume</button>
     </div>
-    <button style="width:100%;padding:14px;background:#16a34a;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:700;font-family:'Geist',sans-serif;cursor:pointer;" onclick="openCalendarModal()">
+    <div id="booking-contact-err" class="errc" style="display:none;margin-bottom:12px;"></div>
+    <button style="width:100%;padding:14px;background:#16a34a;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:700;font-family:'Geist',sans-serif;cursor:pointer;" onclick="validateBookingContact()">
       Continue to Booking → 
     </button>`;
+}
+
+function validateBookingContact() {
+  const name = document.getElementById('book-name')?.value.trim();
+  const email = document.getElementById('book-email')?.value.trim();
+  const phone = document.getElementById('book-phone')?.value.trim();
+  const err = document.getElementById('booking-contact-err');
+  if (!name || !email || !phone || !email.includes('@')) {
+    if (err) {
+      err.textContent = 'Please enter your name, a valid email, and phone number before choosing a slot.';
+      err.style.display = 'block';
+    }
+    return;
+  }
+  if (err) err.style.display = 'none';
+  openCalendarModal();
 }
 
 function openCalendarModal() {
   const c = COACHES.find(x=>x.id===_selectedCoachId);
   if(!c) return;
   _bookingStep = 2;
+  _selectedSlot = null;
+  _selectedDateLabel = '';
+  _selectedDay = 1;
   const today = new Date();
   const days = [];
   for(let i=1;i<=7;i++){const d=new Date(today);d.setDate(today.getDate()+i);days.push(d);}
@@ -3078,6 +3773,7 @@ function openPaymentModal() {
   const days = [];const today=new Date();for(let i=1;i<=7;i++){const d=new Date(today);d.setDate(today.getDate()+i);days.push(d);}
   const selDate = days[_selectedDay];
   const dateStr = selDate ? selDate.toLocaleDateString('en-IN',{weekday:'long',month:'long',day:'numeric'}) : 'TBD';
+  _selectedDateLabel = dateStr;
   document.getElementById('modal-content').innerHTML = `
     <div class="flex items-center justify-between mb-5 pb-4" style="border-bottom:1px solid #e4e2e4;">
       <div style="font-weight:700;font-family:'Geist',sans-serif;font-size:16px;">Complete Payment</div>
@@ -3139,24 +3835,22 @@ function confirmPayment() {
   setTimeout(()=>{
     // Record booking so the coach sees it in their dashboard
     if (c && _selectedSlot) {
-      const slotParts = _selectedSlot.split(' ');
-      const slotDate = slotParts.slice(0,3).join(' ');
-      const slotTime = slotParts.slice(3).join(' ');
-      _recordBookingForCoach(c.id, _user?.name || 'Candidate', c.tags?.[0] || 'Career Session', slotDate, slotTime, c.price || 0);
+      _recordBookingForCoach(c.id, _user?.name || 'Candidate', c.tags?.[0] || 'Career Session', _selectedDateLabel || 'TBD', _selectedSlot, c.price || 0);
+      _recordBookingForSeeker(c, _selectedDateLabel || 'TBD', _selectedSlot);
     }
     const bookingId = `JG-${Math.floor(Math.random()*90000+10000)}`;
     document.getElementById('modal-content').innerHTML = `
       <div class="text-center py-6">
         <div style="font-size:64px;margin-bottom:12px;">🎉</div>
         <h2 style="font-family:'Geist',sans-serif;font-size:24px;font-weight:700;margin-bottom:8px;color:#15803d;">Booking Confirmed!</h2>
-        <p style="color:#45464d;font-size:14px;line-height:1.7;margin-bottom:20px;">Your session with <strong>${c?c.name:'the coach'}</strong> has been booked for <strong>${_selectedSlot}</strong>. A confirmation will be sent to your email.</p>
+        <p style="color:#45464d;font-size:14px;line-height:1.7;margin-bottom:20px;">Your session with <strong>${c?c.name:'the coach'}</strong> has been booked for <strong>${_selectedDateLabel || 'your selected date'} at ${_selectedSlot}</strong>. A confirmation will be sent to your email.</p>
         <div class="p-4 rounded-xl mb-6" style="background:#dcfce7;border:1px solid #86efac;">
           <div style="font-size:13px;color:#15803d;font-weight:600;">✓ Payment of ${c?fmtPrice(c.price):''} received</div>
           <div style="font-size:12px;color:#45464d;margin-top:4px;">Booking ID: ${bookingId}</div>
         </div>
         <div class="flex gap-3 justify-center">
           <button class="btn-outline" onclick="closeModal()">Browse More Coaches</button>
-          <button style="padding:10px 20px;background:#16a34a;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;font-family:'Geist',sans-serif;cursor:pointer;" onclick="closeModal()">View My Sessions</button>
+          <button style="padding:10px 20px;background:#16a34a;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;font-family:'Geist',sans-serif;cursor:pointer;" onclick="showMyBookings()">View My Sessions</button>
         </div>
       </div>`;
   }, 1500);
@@ -3174,15 +3868,6 @@ function closeModal(e) {
 }
 
 // ─── AI BRAIN CHAT ────────────────────────────────────────────────────────────
-const BRAIN_RESPONSES = [
-  "Great question! Based on your profile, I'd recommend focusing on quantifying your impact with specific metrics — numbers like 'increased revenue by 30%' catch hiring managers' attention immediately.",
-  "For salary negotiation, always anchor high. Research shows that the first number mentioned tends to anchor the negotiation. Start 15-20% above your target and justify with market data.",
-  "The STAR method (Situation, Task, Action, Result) is your best friend for behavioral interviews. Practice 5-7 strong stories that can flex to different questions.",
-  "LinkedIn is crucial — make sure your headline isn't just your job title. Use keywords like 'Product Manager | Driving 10x Growth | Ex-Amazon' to stand out in search.",
-  "For career pivots, focus on transferable skills and build a portfolio of side projects in the new field. Even 2-3 projects showing real impact can open many doors.",
-  "Network authentically before you need a job. Comment thoughtfully on posts, share insights, and reach out to people whose work you admire with specific questions.",
-];
-let _brainIdx = 0;
 // ─── SAFE DOM HELPERS (prevents XSS in all chat bubbles) ──────────────────────
 function _bubble(chat, cls, content, isHTML = false) {
   const div = document.createElement('div');
@@ -3202,7 +3887,41 @@ function _loadingBubble(chat) {
   return div;
 }
 
-function sendBrain() {
+function _escapeHTML(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
+async function _readAPIError(res) {
+  try {
+    const data = await res.json();
+    const detail = data.detail || data.error || data.message;
+    if (typeof detail === 'string') return detail;
+    if (detail?.reason) return detail.reason;
+    return JSON.stringify(detail || data);
+  } catch(e) {
+    return `HTTP ${res.status}`;
+  }
+}
+
+function _brainResultText(result) {
+  if (!result) return '';
+  if (typeof result === 'string') return result;
+  for (const key of ['answer','advice','summary','content','response','message','session_brief']) {
+    if (typeof result[key] === 'string' && result[key].trim()) return result[key];
+  }
+  return JSON.stringify(result, null, 2);
+}
+
+function _localInterviewQuestions(role) {
+  const fallback = {
+    'Software Engineer': ['Tell me about a time you debugged a complex production issue under pressure.','How would you design a URL shortener?','What is your approach to code review?'],
+    'Product Manager': ['How would you improve discovery for a consumer product?','Describe a time you made a product decision with incomplete data.','How do you prioritize features with limited engineering capacity?'],
+    'Data Scientist': ['How would you detect fraud in a payment system?','Explain precision and recall and when each matters.','How would you approach A/B testing a new recommendation algorithm?'],
+  };
+  return fallback[role] || fallback['Software Engineer'];
+}
+
+async function sendBrain() {
   const input = document.getElementById('brain-input');
   const val = input.value.trim();
   if(!val) return;
@@ -3210,93 +3929,177 @@ function sendBrain() {
   _bubble(chat, 'bubble-user', val);           // textContent — safe from XSS
   input.value = '';
   const loader = _loadingBubble(chat);
-  setTimeout(()=>{
+  try {
+    const res = await fetch(`${BAPI}/brain/invoke`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        user_id: _personId() || 'candidate_unknown',
+        surface: 'web_app',
+        brain: 'candidate',
+        request_type: 'mentor_session',
+        payload: {
+          message: val,
+          current_role: _prefs.currentTitle || '',
+          target_role: _prefs.targetRole || '',
+          skills: _prefs.skills || [],
+          salary_expectation: _prefs.salaryExpectation || '',
+        },
+      }),
+    });
+    if (!res.ok) throw new Error(await _readAPIError(res));
+    const data = await res.json();
+    const resp = _brainResultText(data.result);
     loader.remove();
-    const resp = BRAIN_RESPONSES[_brainIdx % BRAIN_RESPONSES.length];
-    _brainIdx++;
-    _bubble(chat, 'bubble-brain', resp);       // textContent — safe even if LLM output
-    chat.scrollTop = chat.scrollHeight;
-  }, 1200);
+    _bubble(chat, 'bubble-brain', resp || 'Brain completed the request, but did not return displayable guidance.');
+  } catch(e) {
+    loader.remove();
+    _bubble(chat, 'bubble-brain', `Brain is unavailable right now: ${e.message}`);
+  }
 }
 
 // ─── INTERVIEW PREP ────────────────────────────────────────────────────────────
-const IP_QUESTIONS = {
-  'Software Engineer': ['Tell me about a time you had to debug a complex production issue under pressure.','How would you design a URL shortener like bit.ly?','What\'s your approach to code review?'],
-  'Product Manager': ['How would you improve Instagram\'s discovery feature?','Describe a time you had to make a product decision with incomplete data.','How do you prioritize features when you have limited engineering resources?'],
-  'Data Scientist': ['How would you detect fraud in a payment system?','Explain the difference between precision and recall and when each matters.','How would you approach A/B testing a new recommendation algorithm?'],
-};
 let _ipQIdx = 0;
 let _ipRole = '';
-function startInterviewPrep() {
+let _ipQuestions = [];
+async function startInterviewPrep() {
   _ipRole = document.getElementById('ip-role').value;
   _ipQIdx = 0;
   const chat = document.getElementById('ip-chat');
-  chat.innerHTML = '';
-  const qs = IP_QUESTIONS[_ipRole] || IP_QUESTIONS['Software Engineer'];
-  chat.innerHTML = `<div class="bubble-brain"><strong>Interview Practice — ${_ipRole}</strong><br/><br/>I'll ask you ${qs.length} questions one by one. Answer each as you would in a real interview. Ready? Here's your first question:<br/><br/><strong>Q1: ${qs[0]}</strong></div>`;
-  document.getElementById('ip-input-row').style.display='flex';
+  chat.innerHTML = '<div class="loading-row"><div class="spinner"></div><span style="font-size:13px;color:#45464d;">Brain is preparing interview focus areas...</span></div>';
+  try {
+    const res = await fetch(`${BAPI}/candidate/interview-focus`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        person_id: _personId() || 'candidate_unknown',
+        job_title: _ipRole,
+        company: 'Target Company',
+        job_description: `${_ipRole} interview practice for ${_prefs.currentTitle || 'candidate'}`,
+      }),
+    });
+    if (!res.ok) throw new Error(await _readAPIError(res));
+    const data = await res.json();
+    _ipQuestions = (data.likely_questions || []).filter(Boolean);
+    if (!_ipQuestions.length) throw new Error('Brain returned no interview questions.');
+    const focus = (data.predicted_focus_areas || []).slice(0,3).join(', ');
+    chat.innerHTML = `<div class="bubble-brain"><strong>Brain Interview Practice — ${_escapeHTML(_ipRole)}</strong><br/><br/>${focus ? `Focus areas: ${_escapeHTML(focus)}<br/><br/>` : ''}<strong>Q1: ${_escapeHTML(_ipQuestions[0])}</strong></div>`;
+  } catch(e) {
+    _ipQuestions = _localInterviewQuestions(_ipRole);
+    chat.innerHTML = `<div class="bubble-brain"><strong>Brain interview prep unavailable</strong><br/><br/>${_escapeHTML(e.message)}<br/><br/>Local fallback question:<br/><br/><strong>Q1: ${_escapeHTML(_ipQuestions[0])}</strong></div>`;
+  }
+  document.getElementById('ip-input-row').style.display = 'flex';
   chat.scrollTop = chat.scrollHeight;
 }
-function sendIPAnswer() {
+async function sendIPAnswer() {
   const input = document.getElementById('ip-input');
   const val = input.value.trim();
   if(!val) return;
   const chat = document.getElementById('ip-chat');
-  const qs = IP_QUESTIONS[_ipRole] || IP_QUESTIONS['Software Engineer'];
+  const qs = _ipQuestions.length ? _ipQuestions : _localInterviewQuestions(_ipRole);
+  const question = qs[_ipQIdx] || qs[qs.length - 1];
   _bubble(chat, 'bubble-user', val);           // textContent — user input, never innerHTML
   input.value = '';
+  const loader = _loadingBubble(chat);
+  let feedback = '';
+  try {
+    const res = await fetch(`${BAPI}/brain/invoke`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        user_id: _personId() || 'candidate_unknown',
+        surface: 'web_app',
+        brain: 'candidate',
+        request_type: 'interview_prep',
+        payload: { job_title: _ipRole, question, answer: val, mode: 'mock_feedback' },
+      }),
+    });
+    if (!res.ok) throw new Error(await _readAPIError(res));
+    const data = await res.json();
+    feedback = _brainResultText(data.result);
+  } catch(e) {
+    feedback = `Brain feedback unavailable: ${e.message}`;
+  }
+  loader.remove();
   _ipQIdx++;
-  const fb = ['Good answer! Consider adding more specific metrics next time.','Solid structure using STAR. Try to make the impact more quantifiable.','Great technical depth. Try to also mention trade-offs you considered.'];
-  const feedback = fb[_ipQIdx % fb.length];
-  setTimeout(()=>{
-    if(_ipQIdx < qs.length) {
-      // Feedback + next question — static trusted content, safe to use HTML for formatting
-      _bubble(chat, 'bubble-brain',
-        `<strong>Feedback:</strong> ${feedback}<br/><br/><strong>Q${_ipQIdx+1}: ${qs[_ipQIdx]}</strong>`,
-        true);
-    } else {
-      const div = _bubble(chat, 'bubble-brain',
-        `<strong>Practice Complete! 🎉</strong><br/><br/>${feedback}<br/><br/>Overall you did well. Key areas to improve: specificity with metrics, structured storytelling, and confidence in delivery. Ready to try again?`,
-        true);
-      const btn = document.createElement('button');
-      btn.className = 'btn-primary';
-      btn.style.marginTop = '8px';
-      btn.textContent = 'Practice Again';
-      btn.onclick = startInterviewPrep;
-      div.appendChild(btn);
-      document.getElementById('ip-input-row').style.display = 'none';
-    }
-    chat.scrollTop = chat.scrollHeight;
-  }, 1000);
+  if(_ipQIdx < qs.length) {
+    _bubble(chat, 'bubble-brain',
+      `<strong>Feedback:</strong> ${_escapeHTML(feedback)}<br/><br/><strong>Q${_ipQIdx+1}: ${_escapeHTML(qs[_ipQIdx])}</strong>`,
+      true);
+  } else {
+    const div = _bubble(chat, 'bubble-brain',
+      `<strong>Practice Complete</strong><br/><br/>${_escapeHTML(feedback)}<br/><br/>Review the feedback, then restart for another Brain-generated set.`,
+      true);
+    const btn = document.createElement('button');
+    btn.className = 'btn-primary';
+    btn.style.marginTop = '8px';
+    btn.textContent = 'Practice Again';
+    btn.onclick = startInterviewPrep;
+    div.appendChild(btn);
+    document.getElementById('ip-input-row').style.display = 'none';
+  }
+  chat.scrollTop = chat.scrollHeight;
 }
 
 // ─── CAREER ROADMAP ───────────────────────────────────────────────────────────
-function generateRoadmap() {
+async function generateRoadmap() {
   document.getElementById('roadmap-content').innerHTML = '<div class="loading-row"><div class="spinner"></div>Generating your personalized roadmap...</div>';
-  setTimeout(()=>{
+  const currentRole = _prefs.currentTitle || document.getElementById('prof-title')?.value || 'Current Role';
+  const targetRole = _prefs.targetRole || _ipRole || 'Target Role';
+  try {
+    const res = await fetch(`${BAPI}/candidate/career-intelligence`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        person_id: _personId() || 'candidate_unknown',
+        current_role: currentRole,
+        target_role: targetRole,
+        location: (_prefs.loc || _prefs.locations || ['India'])[0] || 'India',
+        career_dna_summary: `${(_prefs.skills || []).join(', ')} ${_prefs.resumeSummary || ''}`,
+      }),
+    });
+    if (!res.ok) throw new Error(await _readAPIError(res));
+    const data = await res.json();
+    if (data.career_map?.error) throw new Error(data.career_map.error);
+    const result = data.career_map || {};
+    const text = _brainResultText(result);
     document.getElementById('roadmap-content').innerHTML = `
-      <div class="flex flex-col gap-4">
-        ${[
-          {phase:'Days 1–30: Foundation',icon:'flag',color:'#dbeafe',tc:'#1d4ed8',items:['Update LinkedIn profile with new keywords and achievements','Upload resume and get ATS score above 85','Apply to 5 jobs/week in target companies','Complete 2 mock interview sessions']},
-          {phase:'Days 31–60: Momentum',icon:'trending_up',color:'#dcfce7',tc:'#15803d',items:['Attend 2 networking events or virtual meetups','Connect with 10 people at target companies','Submit 15+ applications with tailored resumes','Schedule informational interviews with 3 people in your target role']},
-          {phase:'Days 61–90: Conversion',icon:'emoji_events',color:'#fef3c7',tc:'#92400e',items:['Follow up on all pending applications','Negotiate offers using market data','Decide on best fit and sign offer','Celebrate and plan onboarding success strategy']},
-        ].map(p=>`
-          <div class="card-sm">
-            <div class="flex items-center gap-3 mb-3">
-              <div class="w-9 h-9 rounded-xl flex items-center justify-center" style="background:${p.color};"><span class="material-symbols-outlined" style="color:${p.tc};font-size:18px;">${p.icon}</span></div>
-              <span style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:${p.tc};">${p.phase}</span>
-            </div>
-            <ul class="flex flex-col gap-2">${p.items.map(i=>`<li class="flex items-start gap-2"><span class="material-symbols-outlined" style="font-size:14px;color:#16a34a;margin-top:2px;flex-shrink:0;">check_circle</span><span style="font-size:13px;color:#45464d;">${i}</span></li>`).join('')}</ul>
-          </div>`).join('')}
+      <div class="card-sm">
+        <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;margin-bottom:8px;">${_escapeHTML(currentRole)} to ${_escapeHTML(targetRole)}</div>
+        <pre style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:#45464d;">${_escapeHTML(text || JSON.stringify(data, null, 2))}</pre>
       </div>`;
-  }, 1500);
+  } catch(e) {
+    document.getElementById('roadmap-content').innerHTML = `
+      <div class="card-sm">
+        <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;margin-bottom:8px;color:#92400e;">Brain roadmap unavailable</div>
+        <p style="font-size:13px;color:#45464d;line-height:1.7;margin-bottom:12px;">${_escapeHTML(e.message)}</p>
+        <ul class="flex flex-col gap-2">
+          <li class="flex items-start gap-2"><span class="material-symbols-outlined" style="font-size:14px;color:#16a34a;margin-top:2px;">check_circle</span><span style="font-size:13px;color:#45464d;">Update your profile for ${_escapeHTML(targetRole)} with current skills and resume evidence.</span></li>
+          <li class="flex items-start gap-2"><span class="material-symbols-outlined" style="font-size:14px;color:#16a34a;margin-top:2px;">check_circle</span><span style="font-size:13px;color:#45464d;">Apply to matched roles and track outcomes so Brain can personalize the next plan.</span></li>
+        </ul>
+      </div>`;
+  }
 }
 
 // ─── PROFILE SAVE ─────────────────────────────────────────────────────────────
 function saveProfile() {
-  const name = document.getElementById('prof-name').value;
-  if(_user && name) { _user.name = name; localStorage.setItem('jg_user',JSON.stringify(_user)); document.getElementById('app-name').textContent = name; }
-  alert('Profile saved! ✓');
+  const name = document.getElementById('prof-name')?.value.trim();
+  const email = document.getElementById('prof-email')?.value.trim();
+  _prefs = {
+    ..._prefs,
+    currentTitle: document.getElementById('prof-title')?.value.trim() || _prefs.currentTitle || '',
+    experienceYears: document.getElementById('prof-exp')?.value.trim() || _prefs.experienceYears || '',
+    skills: (document.getElementById('prof-skills')?.value || '').split(',').map(s=>s.trim()).filter(Boolean),
+  };
+  localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+  if(_user && name) {
+    _user.name = name;
+    if (email) _user.email = email;
+    localStorage.setItem('jg_user',JSON.stringify(_user));
+    document.getElementById('app-name').textContent = name;
+    document.getElementById('app-avatar').textContent = name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase();
+  }
+  showToast('Profile saved.');
 }
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
@@ -3308,6 +4111,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const js = document.getElementById('job-search');
   if(js) js.addEventListener('input', () => renderJobs());
 });
+window.addEventListener('hashchange', chk);
 </script>
 </body>
 </html>

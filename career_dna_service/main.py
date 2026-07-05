@@ -59,6 +59,24 @@ def _get_cache():
 
 # ── Startup / Shutdown ──────────────────────────────────────────────────────
 
+def _asyncpg_dsn() -> str:
+    dsn = os.environ.get("POSTGRES_DSN")
+    if dsn:
+        return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+    return (
+        f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
+        f"@{os.environ.get('POSTGRES_HOST', 'postgres')}:{os.environ.get('POSTGRES_PORT', '5432')}"
+        f"/{os.environ['POSTGRES_DB']}"
+    )
+
+
+def _graph_unavailable(exc: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail="Career graph is unavailable right now. Start Neo4j and try again.",
+    )
+
+
 @app.on_event("startup")
 async def _startup():
     get_driver()  # initialises the module-level driver singleton (not a coroutine)
@@ -96,33 +114,36 @@ async def get_career_dna_profile(person_id: str) -> dict[str, Any]:
     if cached:
         return cached
 
-    rows = await run_query(
-        """
-        MATCH (p:Person {id: $person_id})
-        WHERE p.deleted_at IS NULL
-        OPTIONAL MATCH (p)-[hr:HELD_ROLE]->(r:Role)-[:AT_EMPLOYER]->(e:Employer)
-        OPTIONAL MATCH (p)-[hs:HAS_SKILL]->(s:Skill)
-        WITH p,
-             collect(DISTINCT {
-               sequence:    hr.sequence,
-               title:       r.title_canonical,
-               employer:    e.name_canonical,
-               seniority:   r.seniority_band,
-               function:    r.function_canonical,
-               is_current:  r.is_current,
-               start_date:  toString(r.start_date)
-             }) AS roles,
-             collect(DISTINCT {
-               skill_id:    s.canonical_id,
-               name:        s.name,
-               proficiency: hs.proficiency,
-               is_primary:  hs.is_primary,
-               years:       hs.years_of_use
-             }) AS skills
-        RETURN p.id AS person_id, roles, skills
-        """,
-        {"person_id": person_id},
-    )
+    try:
+        rows = await run_query(
+            """
+            MATCH (p:Person {id: $person_id})
+            WHERE p.deleted_at IS NULL
+            OPTIONAL MATCH (p)-[hr:HELD_ROLE]->(r:Role)-[:AT_EMPLOYER]->(e:Employer)
+            OPTIONAL MATCH (p)-[hs:HAS_SKILL]->(s:Skill)
+            WITH p,
+                 collect(DISTINCT {
+                   sequence:    hr.sequence,
+                   title:       r.title_canonical,
+                   employer:    e.name_canonical,
+                   seniority:   r.seniority_band,
+                   function:    r.function_canonical,
+                   is_current:  r.is_current,
+                   start_date:  toString(r.start_date)
+                 }) AS roles,
+                 collect(DISTINCT {
+                   skill_id:    s.canonical_id,
+                   name:        s.name,
+                   proficiency: hs.proficiency,
+                   is_primary:  hs.is_primary,
+                   years:       hs.years_of_use
+                 }) AS skills
+            RETURN p.id AS person_id, roles, skills
+            """,
+            {"person_id": person_id},
+        )
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
 
     if not rows:
         raise HTTPException(status_code=404, detail="Person not found")
@@ -160,13 +181,16 @@ async def get_trajectory(req: TrajectoryRequest) -> dict[str, Any]:
     if cached:
         return cached
 
-    result = await trajectory_query(
-        current_role=req.current_role,
-        current_seniority=req.current_seniority,
-        target_role=req.target_role,
-        max_years=req.max_years,
-        limit=req.limit,
-    )
+    try:
+        result = await trajectory_query(
+            current_role=req.current_role,
+            current_seniority=req.current_seniority,
+            target_role=req.target_role,
+            max_years=req.max_years,
+            limit=req.limit,
+        )
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
     await cache.set_trajectory(
         req.current_role, req.target_role, req.current_seniority, req.max_years, result
     )
@@ -183,7 +207,10 @@ async def get_skill_gap(candidate_id: str, target_role: str) -> dict[str, Any]:
     if cached:
         return {"candidate_id": candidate_id, "target_role": target_role, "gaps": cached}
 
-    gaps = await skill_gap_query(candidate_id=candidate_id, target_role=target_role)
+    try:
+        gaps = await skill_gap_query(candidate_id=candidate_id, target_role=target_role)
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
     await cache.set_skill_gap(candidate_id, target_role, gaps)
     return {"candidate_id": candidate_id, "target_role": target_role, "gaps": gaps}
 
@@ -273,8 +300,24 @@ async def upload_resume_file(
 async def _generate_embeddings(person_id: str) -> None:
     """Fire-and-forget: generate embeddings for roles ingested for this person."""
     try:
-        from .embeddings import embed_person
-        await embed_person(person_id)
+        from .embeddings import embed_person, embed_role, embed_skill
+        from .graph.queries.profile import get_career_narrative, get_full_profile
+
+        summary = await get_career_narrative(person_id)
+        if summary:
+            await embed_person(person_id, summary)
+
+        profile = await get_full_profile(person_id)
+        for role in profile.get("roles", [])[:8]:
+            role_id = role.get("id")
+            role_title = role.get("canonical") or role.get("title")
+            if role_id and role_title:
+                await embed_role(role_id, role_title)
+        for skill in profile.get("skills", [])[:20]:
+            skill_id = skill.get("id")
+            skill_name = skill.get("name")
+            if skill_id and skill_name:
+                await embed_skill(skill_id, skill_name)
     except Exception:
         pass  # Non-critical — embeddings improve vector search but aren't required
 
@@ -298,11 +341,7 @@ async def write_event(req: EventRequest) -> dict[str, Any]:
     import asyncpg
     import json
 
-    dsn = (
-        f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
-        f"@postgres:5432/{os.environ['POSTGRES_DB']}"
-    )
-    conn = await asyncpg.connect(dsn)
+    conn = await asyncpg.connect(_asyncpg_dsn())
     try:
         row_id = await conn.fetchval(
             """
@@ -352,18 +391,26 @@ async def ingest_outcome(req: OutcomeRequest) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
 
 
 @app.get("/career-dna/applications/{person_id}")
 async def get_applications(person_id: str) -> dict[str, Any]:
     """Full application tracker with status counters and timeline."""
-    return await get_application_tracker(person_id)
+    try:
+        return await get_application_tracker(person_id)
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
 
 
 @app.get("/career-dna/rejections/{person_id}")
 async def get_rejections(person_id: str) -> dict[str, Any]:
     """All rejection records for rejection_analysis agent."""
-    records = await get_rejection_history(person_id)
+    try:
+        records = await get_rejection_history(person_id)
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
     return {"person_id": person_id, "rejections": records, "total": len(records)}
 
 
@@ -397,7 +444,7 @@ async def ingest_github_endpoint(req: GitHubIngestRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"GitHub API error: {str(exc)}")
+        raise HTTPException(status_code=502, detail=f"GitHub or graph error: {str(exc)}")
 
 
 @app.post("/career-dna/proof/manual")
@@ -413,16 +460,24 @@ async def ingest_manual_endpoint(req: ManualProofRequest) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
 
 
 @app.get("/career-dna/proof/{person_id}")
 async def get_proof_endpoint(person_id: str) -> dict[str, Any]:
-    return await get_proof_of_work(person_id)
+    try:
+        return await get_proof_of_work(person_id)
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
 
 
 @app.get("/career-dna/platforms/{person_id}")
 async def get_platforms_endpoint(person_id: str) -> dict[str, Any]:
-    connections = await get_platform_connections(person_id)
+    try:
+        connections = await get_platform_connections(person_id)
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
     return {"person_id": person_id, "connections": connections}
 
 
@@ -749,7 +804,7 @@ async def add_to_shortlist(jd_id: str, req: ShortlistAddRequest) -> dict[str, An
     try:
         return await create_shortlist_entry(jd_id, req.person_id, req.dict(exclude_none=True))
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise _graph_unavailable(exc) from exc
 
 
 @app.get("/jd/{jd_id}/shortlist")
@@ -758,7 +813,7 @@ async def get_shortlist_endpoint(jd_id: str) -> dict[str, Any]:
     try:
         return {"jd_id": jd_id, "candidates": await get_shortlist(jd_id)}
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise _graph_unavailable(exc) from exc
 
 
 @app.put("/jd/{jd_id}/shortlist/stage")
@@ -767,7 +822,7 @@ async def update_stage(jd_id: str, req: ShortlistStageRequest) -> dict[str, Any]
     try:
         return await update_shortlist_stage(jd_id, req.person_id, req.stage, req.notes or "")
     except Exception as exc:
-        raise HTTPException(500, str(exc))
+        raise _graph_unavailable(exc) from exc
 
 
 # ── Soft Delete (GDPR tombstone) ─────────────────────────────────────────────

@@ -6,10 +6,12 @@ AI-powered job discovery pipeline.
 Flow:
   1. Brain generates targeted Google Jobs search queries from career DNA
   2. SerpAPI Google Jobs executes queries, results sorted newest first
-  3. Brain job_match_11d scores each job against career DNA
-  4. Results stored in Postgres
+  3. Career DNA pre-ranks each job so results are useful immediately
+  4. The web app upgrades visible jobs through Brain's 11-dimension matcher
+  5. Results stored in Postgres
 
-Each step is driven by the intelligence system — no hardcoded logic.
+The local score is a fallback/pre-rank. User-facing match intelligence should
+prefer Brain's AI score whenever the LLM provider is configured.
 """
 
 import asyncio
@@ -23,10 +25,21 @@ import httpx
 from .scraper import search_jobs_multi_window, ai_generate_jobs
 from .parser import parse_result
 from .contact_extractor import extract_contact
-from .storage import get_existing_keys, upsert_job, init_tables
+from .storage import get_existing_keys, get_search_configs, upsert_job, init_tables
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-BAPI_URL = os.getenv("BRAIN_API_URL", "http://brain_api:8000")
+
+
+def _brain_api_url() -> str:
+    configured = os.getenv("BRAIN_API_URL")
+    if configured:
+        return configured.rstrip("/")
+    if os.getenv("POSTGRES_HOST") in {"127.0.0.1", "localhost", "::1"}:
+        return "http://127.0.0.1:8000"
+    return "http://brain_api:8000"
+
+
+BAPI_URL = _brain_api_url()
 
 logger = logging.getLogger("job_scraper")
 
@@ -139,9 +152,36 @@ def _build_search_queries(career_dna: dict) -> list[str]:
     return unique
 
 
+def _has_career_dna_context(career_dna: dict) -> bool:
+    return any(
+        career_dna.get(key)
+        for key in (
+            "target_title",
+            "target_role",
+            "current_title",
+            "role_keywords",
+            "job_functions",
+            "jobFunctions",
+            "skills",
+            "core_skills",
+        )
+    )
+
+
+async def _configured_search_queries(source: Optional[str] = None) -> list[str]:
+    configs = await get_search_configs(source)
+    if source and not configs:
+        configs = await get_search_configs()
+    return [c["query"] for c in configs if c.get("query")]
+
+
 def _score_job_for_seeker(job_data: dict, career_dna: dict) -> dict:
     """
-    5-factor job seeker alignment score (no API call needed).
+    Fast local job seeker alignment pre-rank (no API call needed).
+
+    This keeps scrape output useful when the Brain API or LLM provider is not
+    available. The UI and Brain API still use job_match_11d for the final
+    AI-backed recommendation score.
 
     Factors (weighted):
       Title match       30% — target role keywords in job title
@@ -260,7 +300,110 @@ def _score_job_for_seeker(job_data: dict, career_dna: dict) -> dict:
     job_data["industry_score"]   = exp_score
     job_data["salary_score"]     = sal_score
     job_data["growth_score"]     = loc_score
+    job_data["match_source"]     = "local"
     return job_data
+
+
+def _job_match_key(job: dict) -> str:
+    return (job.get("url") or f"{job.get('title', '')}|{job.get('company', '')}|{job.get('location', '')}").strip().lower()
+
+
+def _dimension_average(dimensions: dict, keys: list[str]) -> int:
+    values = []
+    for key in keys:
+        try:
+            score = int(dimensions.get(key, {}).get("score", 0) or 0)
+        except (TypeError, ValueError):
+            score = 0
+        if score > 0:
+            values.append(score)
+    if not values:
+        return 0
+    return round(sum(values) / len(values))
+
+
+async def _brain_score_jobs(scored_jobs: list[dict], career_dna: dict) -> list[dict]:
+    if not scored_jobs or not _has_career_dna_context(career_dna):
+        return scored_jobs
+
+    career_dna_summary = ". ".join(
+        part for part in [
+            f"Target title: {career_dna.get('target_title') or career_dna.get('target_role')}" if career_dna.get("target_title") or career_dna.get("target_role") else "",
+            f"Current title: {career_dna.get('current_title')}" if career_dna.get("current_title") else "",
+            f"Skills: {', '.join(career_dna.get('core_skills') or career_dna.get('skills', []))}" if career_dna.get("core_skills") or career_dna.get("skills") else "",
+            f"Locations: {', '.join(career_dna.get('preferred_locations') or career_dna.get('locations', []))}" if career_dna.get("preferred_locations") or career_dna.get("locations") else "",
+            f"Experience: {career_dna.get('experience_years')}" if career_dna.get("experience_years") else "",
+            f"Salary expectation: {career_dna.get('salary_expectation')}" if career_dna.get("salary_expectation") else "",
+        ] if part
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=90) as client:
+            resp = await client.post(
+                f"{BAPI_URL}/candidate/jobs/match-batch",
+                json={
+                    "person_id": career_dna.get("person_id", "job-discovery"),
+                    "career_dna_summary": career_dna_summary or "Career DNA is available from onboarding and resume extraction.",
+                    "goals": ", ".join(str(v) for v in (career_dna.get("role_keywords") or career_dna.get("job_functions") or career_dna.get("jobFunctions") or [])),
+                    "motivators": ", ".join(str(v) for v in career_dna.get("motivators", [])),
+                    "work_style": career_dna.get("work_style", ""),
+                    "salary_floor": career_dna.get("salary_expectation", ""),
+                    "jobs": [
+                        {
+                            "job_title": job.get("title", ""),
+                            "company": job.get("company", ""),
+                            "job_description": job.get("description", ""),
+                            "url": job.get("url", ""),
+                        }
+                        for job in scored_jobs[:30]
+                    ],
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception as exc:
+        logger.warning("Brain job scoring unavailable; keeping local pre-rank: %s", exc)
+        return scored_jobs
+
+    by_key = {_job_match_key(job): job for job in scored_jobs}
+    upgraded = 0
+    for match in data.get("scored_jobs", []):
+        if match.get("error") or match.get("overall_score") is None:
+            continue
+        key = (match.get("url") or f"{match.get('job_title', '')}|{match.get('company', '')}|").strip().lower()
+        job = by_key.get(key)
+        if not job:
+            job = next(
+                (
+                    candidate for candidate in scored_jobs
+                    if candidate.get("title") == match.get("job_title")
+                    and candidate.get("company") == match.get("company")
+                ),
+                None,
+            )
+        if not job:
+            continue
+
+        dimensions = match.get("dimensions", {})
+        reasons = [str(r).strip() for r in match.get("top_3_reasons", []) if str(r).strip()]
+        risks = [str(r).strip() for r in match.get("top_3_risks", []) if str(r).strip()]
+        job["match_score"] = max(0, min(100, int(match.get("overall_score", 0))))
+        job["match_quality"] = match.get("tier") or job.get("match_quality", "Weak")
+        job["match_reasons"] = " · ".join(reasons) or job.get("match_reasons", "")
+        job["top_reasons"] = "\n".join(reasons) or job.get("top_reasons", "")
+        job["red_flags"] = " · ".join(risks) if risks else job.get("red_flags", "None")
+        job["career_dna_score"] = _dimension_average(dimensions, ["skill_alignment", "experience_relevance", "career_narrative_fit"]) or job.get("career_dna_score", 0)
+        job["industry_score"] = _dimension_average(dimensions, ["behavioral_fit", "motivational_alignment", "cultural_fit"]) or job.get("industry_score", 0)
+        job["salary_score"] = _dimension_average(dimensions, ["financial_alignment"]) or job.get("salary_score", 0)
+        job["growth_score"] = _dimension_average(dimensions, ["growth_trajectory", "job_readiness", "retention_probability"]) or job.get("growth_score", 0)
+        job["match_source"] = "brain"
+        upgraded += 1
+
+    if upgraded:
+        logger.info("Brain upgraded %d job match scores before persistence", upgraded)
+    else:
+        logger.info("Brain returned no usable job scores; keeping local pre-rank")
+    return scored_jobs
 
 
 async def run_pipeline(
@@ -272,7 +415,7 @@ async def run_pipeline(
     1. Build specific search queries from career DNA (target role + exp + skills + location)
     2. Try Brain for AI-enhanced queries; fall back to local builder if unavailable
     3. Google Jobs (SerpAPI) fetches results, newest first
-    4. Score each job with 5-factor seeker alignment (title/skills/exp/location/salary)
+    4. Pre-rank each job with local Career DNA signals
     5. Store in Postgres ordered by match score
     """
     await init_tables()
@@ -281,12 +424,18 @@ async def run_pipeline(
     existing_keys = await get_existing_keys()
 
     # ── Step 1: Build search queries ──────────────────────────────────────
-    # Try Brain first (AI-enhanced); fall back to local deterministic builder
-    queries = await _brain_generate_queries(career_dna)
+    # Person-specific runs use Career DNA. Scheduled/generic runs use saved configs.
+    queries: list[str] = []
+    if _has_career_dna_context(career_dna):
+        queries = await _brain_generate_queries(career_dna)
 
-    if not queries:
+    if not queries and _has_career_dna_context(career_dna):
         queries = _build_search_queries(career_dna)
         logger.info("Using local query builder: %s", queries)
+
+    if not queries:
+        queries = await _configured_search_queries(source)
+        logger.info("Using configured search queries: %s", queries)
 
     if not queries:
         logger.warning("No queries built — career DNA is empty")
@@ -332,8 +481,8 @@ async def run_pipeline(
         logger.info("Pipeline complete: no jobs found")
         return {"searched": searched, "found": found, "new": 0}
 
-    # ── Step 3: Score ALL jobs with 5-factor seeker alignment ────────────
-    logger.info("Scoring %d jobs with 5-factor seeker alignment…", len(raw_jobs))
+    # ── Step 3: Pre-rank all jobs with local Career DNA signals ──────────
+    logger.info("Pre-ranking %d jobs with local Career DNA signals…", len(raw_jobs))
 
     def _prepare_and_score(raw, job):
         contact  = extract_contact(job)
@@ -344,7 +493,7 @@ async def run_pipeline(
         job_data["via"]         = raw.via or ""
         job_data["thumbnail"]   = raw.thumbnail or ""
         job_data["job_type"]    = raw.job_type or job_data.get("job_type", "")
-        # 5-factor local scoring — no API call needed
+        # Local pre-rank; the UI upgrades visible jobs with Brain job_match_11d.
         job_data = _score_job_for_seeker(job_data, career_dna)
         if contact:
             job_data["contact_email"]   = contact.contact_email
@@ -353,6 +502,8 @@ async def run_pipeline(
         return job_data
 
     scored_jobs = [_prepare_and_score(r, j) for r, j in raw_jobs]
+
+    scored_jobs = await _brain_score_jobs(scored_jobs, career_dna)
 
     # ── Step 4: Store results, sorted highest score first ─────────────────
     for job_data in sorted(scored_jobs, key=lambda x: x.get("match_score", 0), reverse=True):

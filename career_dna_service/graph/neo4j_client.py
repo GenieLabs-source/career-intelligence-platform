@@ -16,6 +16,8 @@ def get_driver() -> AsyncDriver:
         _driver = AsyncGraphDatabase.driver(
             os.environ["NEO4J_URI"],
             auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]),
+            connection_timeout=3,
+            max_transaction_retry_time=2,
         )
     return _driver
 

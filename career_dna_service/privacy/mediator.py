@@ -14,16 +14,14 @@ from typing import Any
 
 import asyncpg
 
-_DSN_TEMPLATE = (
-    "postgresql://{user}:{password}@postgres:5432/{db}"
-)
-
-
 def _dsn() -> str:
-    return _DSN_TEMPLATE.format(
-        user=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"],
-        db=os.environ["POSTGRES_DB"],
+    dsn = os.environ.get("POSTGRES_DSN")
+    if dsn:
+        return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+    return (
+        f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
+        f"@{os.environ.get('POSTGRES_HOST', 'postgres')}:{os.environ.get('POSTGRES_PORT', '5432')}"
+        f"/{os.environ['POSTGRES_DB']}"
     )
 
 

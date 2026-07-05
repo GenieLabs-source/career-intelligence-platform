@@ -21,15 +21,30 @@ from typing import Any
 
 import asyncpg
 
-_DSN = os.environ.get(
+def _normalize_dsn(dsn: str) -> str:
+    return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+_DSN = _normalize_dsn(os.environ.get(
     "POSTGRES_DSN",
     f"postgresql://{os.environ.get('POSTGRES_USER','brain')}:{os.environ.get('POSTGRES_PASSWORD','brainsecret')}"
-    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:5432/{os.environ.get('POSTGRES_DB','brain')}",
-)
+    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:{os.environ.get('POSTGRES_PORT','5432')}"
+    f"/{os.environ.get('POSTGRES_DB','brain')}",
+))
+
+_source_column_ready = False
 
 
 async def _conn() -> asyncpg.Connection:
     return await asyncpg.connect(_DSN)
+
+
+async def _ensure_source_column(conn: asyncpg.Connection) -> None:
+    global _source_column_ready
+    if _source_column_ready:
+        return
+    await conn.execute("ALTER TABLE episodic_memory ADD COLUMN IF NOT EXISTS source TEXT")
+    _source_column_ready = True
 
 
 async def write_event(
@@ -39,15 +54,17 @@ async def write_event(
     session_id: str | None = None,
     surface: str = "web_app",
     trace_id: str | None = None,
+    source: str | None = None,
 ) -> str:
     """Append one career event. Returns the row UUID."""
     conn = await _conn()
     try:
+        await _ensure_source_column(conn)
         row_id = await conn.fetchval(
             """
             INSERT INTO episodic_memory
-              (person_id, session_id, surface, turn_type, content, trace_id)
-            VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+              (person_id, session_id, surface, turn_type, content, trace_id, source)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
             RETURNING id::text
             """,
             person_id,
@@ -56,6 +73,7 @@ async def write_event(
             turn_type,
             json.dumps(content),
             trace_id,
+            source,
         )
     finally:
         await conn.close()
@@ -71,6 +89,7 @@ async def get_recent_events(
     """Most recent events for a person, newest first."""
     conn = await _conn()
     try:
+        await _ensure_source_column(conn)
         filters = ["person_id = $1"]
         args: list[Any] = [person_id]
         idx = 2
@@ -86,7 +105,7 @@ async def get_recent_events(
         where = " AND ".join(filters)
         rows = await conn.fetch(
             f"""
-            SELECT id::text, occurred_at, session_id, surface, turn_type, content, trace_id
+            SELECT id::text, occurred_at, session_id, surface, turn_type, content, trace_id, source
             FROM episodic_memory
             WHERE {where}
             ORDER BY occurred_at DESC
@@ -106,6 +125,7 @@ async def get_recent_events(
             "turn_type": r["turn_type"],
             "content": json.loads(r["content"]),
             "trace_id": r["trace_id"],
+            "source": r["source"],
         }
         for r in rows
     ]
@@ -119,9 +139,10 @@ async def get_session_events(
     """All events for a specific session, chronological order."""
     conn = await _conn()
     try:
+        await _ensure_source_column(conn)
         rows = await conn.fetch(
             """
-            SELECT id::text, occurred_at, turn_type, content, trace_id
+            SELECT id::text, occurred_at, turn_type, content, trace_id, source
             FROM episodic_memory
             WHERE person_id = $1 AND session_id = $2
             ORDER BY occurred_at ASC
@@ -141,6 +162,7 @@ async def get_session_events(
             "turn_type": r["turn_type"],
             "content": json.loads(r["content"]),
             "trace_id": r["trace_id"],
+            "source": r["source"],
         }
         for r in rows
     ]

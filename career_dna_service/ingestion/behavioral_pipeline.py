@@ -32,9 +32,13 @@ _BEHAVIORAL_SCHEMA = {
 
 
 def _dsn() -> str:
+    dsn = os.environ.get("POSTGRES_DSN")
+    if dsn:
+        return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
     return (
         f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
-        f"@postgres:5432/{os.environ['POSTGRES_DB']}"
+        f"@{os.environ.get('POSTGRES_HOST', 'postgres')}:{os.environ.get('POSTGRES_PORT', '5432')}"
+        f"/{os.environ['POSTGRES_DB']}"
     )
 
 

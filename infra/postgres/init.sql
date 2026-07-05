@@ -1,6 +1,13 @@
 -- ── EXTENSIONS ────────────────────────────────────────────────────────────
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'timescaledb extension is not installed; continuing with regular tables';
+END
+$$;
 
 -- ── EVENT LOG (immutable audit trail, 7-year retention) ────────────────────
 CREATE TABLE IF NOT EXISTS event_log (
@@ -18,7 +25,13 @@ CREATE TABLE IF NOT EXISTS event_log (
     PRIMARY KEY (id, occurred_at)
 );
 
-SELECT create_hypertable('event_log', 'occurred_at', if_not_exists => TRUE);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'create_hypertable') THEN
+        EXECUTE 'SELECT create_hypertable(''event_log'', ''occurred_at'', if_not_exists => TRUE)';
+    END IF;
+END
+$$;
 CREATE INDEX IF NOT EXISTS event_log_person_idx ON event_log (person_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS event_log_trace_idx  ON event_log (trace_id);
 
@@ -32,10 +45,17 @@ CREATE TABLE IF NOT EXISTS episodic_memory (
     turn_type      TEXT         NOT NULL,  -- invoke_start|invoke_complete|conversation_turn
     content        JSONB        NOT NULL,
     trace_id       TEXT,
+    source         TEXT,
     PRIMARY KEY (id, occurred_at)
 );
 
-SELECT create_hypertable('episodic_memory', 'occurred_at', if_not_exists => TRUE);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'create_hypertable') THEN
+        EXECUTE 'SELECT create_hypertable(''episodic_memory'', ''occurred_at'', if_not_exists => TRUE)';
+    END IF;
+END
+$$;
 CREATE INDEX IF NOT EXISTS episodic_person_idx ON episodic_memory (person_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS episodic_session_idx ON episodic_memory (session_id, occurred_at DESC);
 

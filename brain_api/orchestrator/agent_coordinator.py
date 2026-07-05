@@ -8,6 +8,7 @@ import httpx
 
 from ..models.agent import AgentBudget, AgentInput, AgentOutput, MemoryHandle, TokenUsage
 from ..agents.registry import AGENT_REGISTRY
+from ..career_context import merge_career_dna_summary
 
 _DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
 
@@ -47,8 +48,14 @@ class AgentCoordinator:
         budget: dict,
     ) -> dict[str, Any]:
 
-        # Fetch Career DNA context once, inject into all agents
-        career_dna_summary = await self._fetch_career_dna_summary(person_id)
+        # Fetch Career DNA context once, but keep any caller-supplied persona
+        # context. Batch matching and synthetic validation often pass a fresh
+        # summary before the graph has been populated.
+        fetched_summary = await self._fetch_career_dna_summary(person_id)
+        career_dna_summary = merge_career_dna_summary(
+            payload.get("career_dna_summary"),
+            fetched_summary,
+        )
         enriched_payload = {**payload, "career_dna_summary": career_dna_summary}
 
         memory_handle = MemoryHandle(person_id=person_id, session_id=session_id)
@@ -144,7 +151,29 @@ class AgentCoordinator:
             tools=[],
             budget=agent_budget,
         )
-        return await agent.execute(agent_input, {"prior_outputs": context})
+        try:
+            return await agent.execute(agent_input, {"prior_outputs": context})
+        except Exception as exc:
+            from ..models.agent import Step
+
+            message = f"Agent '{agent_name}' failed: {exc}"
+            return AgentOutput(
+                result={
+                    "error": "agent_failed",
+                    "agent": agent_name,
+                    "message": str(exc),
+                },
+                confidence=0.0,
+                reasoning_trace=[Step(
+                    description=message,
+                    output=None,
+                    confidence=0.0,
+                )],
+                citations=[],
+                cost_usd=0.0,
+                tokens=TokenUsage(),
+                warnings=[message],
+            )
 
     async def _fetch_career_dna_summary(self, person_id: str) -> str:
         try:

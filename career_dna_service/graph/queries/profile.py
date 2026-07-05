@@ -14,7 +14,7 @@ async def get_full_profile(person_id: str) -> dict:
     # ── Roles ──────────────────────────────────────────────────────────────────
     roles = await run_query("""
         MATCH (p:Person {id: $pid})-[:HELD_ROLE]->(r:Role)
-        RETURN r.title AS title, r.title_canonical AS canonical, r.company AS company,
+        RETURN r.id AS id, r.title AS title, r.title_canonical AS canonical, r.company AS company,
                r.seniority_band AS seniority, toString(r.start_date) AS start_date,
                toString(r.end_date) AS end_date, r.is_current AS is_current,
                r.description AS description

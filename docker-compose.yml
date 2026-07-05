@@ -4,10 +4,11 @@ services:
   neo4j:
     image: neo4j:5.18-community
     container_name: brain_neo4j
-    # Ports NOT exposed to host — internal Docker network only
-    expose:
-      - "7474"
-      - "7687"
+    # Expose Neo4j to the host for local API processes and E2E tests.
+    # Containers still connect on neo4j:7687; host tools use localhost:7687.
+    ports:
+      - "127.0.0.1:${NEO4J_HTTP_HOST_PORT:-7474}:7474"
+      - "127.0.0.1:${NEO4J_BOLT_HOST_PORT:-7687}:7687"
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
       NEO4J_PLUGINS: '["apoc"]'
@@ -24,9 +25,10 @@ services:
   postgres:
     image: timescale/timescaledb:latest-pg16
     container_name: brain_postgres
-    # Port NOT exposed to host — internal Docker network only
-    expose:
-      - "5432"
+    # Expose Postgres to the host for local development/testing.
+    # Containers still connect on postgres:5432; host tools use localhost:5435.
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5435}:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -70,6 +72,9 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       SERPAPI_KEY: ${SERPAPI_KEY}
+      ENABLE_DEMO_JOBS: ${ENABLE_DEMO_JOBS:-false}
+      BRAIN_API_URL: http://brain_api:8000
+      BRAIN_ENV: ${BRAIN_ENV:-development}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
