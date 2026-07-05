@@ -17,5 +17,7 @@ docker-compose up --build
 
 - [Quickstart](docs/quickstart.md) — first run, résumé ingest, first invoke
 - [API Reference](docs/api.md) — all endpoints and schemas
-- [Architecture](docs/architecture.md) — system design, agents, privacy model
+- [Architecture README](docs/architecture/README.md) — diagrams, runtime topology, AI-first system architecture
+- [Component Design README](docs/component-design/README.md) — component-level and low-level design
+- [Architecture Notes](docs/architecture.md) — original system design, agents, privacy model
 - [Build Phases](docs/phases.md) — what's done, what's next
