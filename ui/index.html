@@ -14,7 +14,8 @@ tailwind.config={darkMode:"class",theme:{extend:{colors:{"background":"#fcf8fa",
 </script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
-body{background:#fcf8fa;font-family:'Inter',sans-serif;color:#1b1b1d;}
+html{width:100%;min-height:100%;overflow-x:hidden;}
+body{width:100%;min-height:100vh;max-width:100vw;overflow-x:hidden;background:#fcf8fa;font-family:'Inter',sans-serif;color:#1b1b1d;}
 .material-symbols-outlined{font-size:20px;vertical-align:middle;user-select:none;}
 /* scrollbar */
 ::-webkit-scrollbar{width:4px;height:4px;}
@@ -70,7 +71,7 @@ body{background:#fcf8fa;font-family:'Inter',sans-serif;color:#1b1b1d;}
 .jc-filter-chip.jc-filter-active{background:#dbeafe!important;border-color:#3b82f6!important;color:#1d4ed8!important;}
 .job-filter-panel{display:none;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin:-8px 0 18px;}
 .job-filter-panel.active{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:3000;background:#131b2e;color:#fff;border-radius:10px;padding:11px 16px;font-family:'Geist',sans-serif;font-size:13px;font-weight:600;box-shadow:0 14px 36px rgba(15,23,42,.24);max-width:min(520px,calc(100vw - 32px));text-align:center;}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5000;background:#131b2e;color:#fff;border-radius:10px;padding:11px 16px;font-family:'Geist',sans-serif;font-size:13px;font-weight:600;box-shadow:0 14px 36px rgba(15,23,42,.24);max-width:min(520px,calc(100vw - 32px));text-align:center;}
 /* Why This Fits panel */
 .jc-why{display:none;margin-top:16px;padding-top:16px;border-top:1px solid #f1f5f9;}
 .jc-card:hover .jc-why{display:block;animation:jcFade .18s ease;}
@@ -193,12 +194,38 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 /* Health dot */
 .sdot{width:8px;height:8px;border-radius:50%;background:#c6c6cd;display:inline-block;}
 .sdot.on{background:#22c55e;}
+.table-scroll{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;}
+.table-scroll table{min-width:720px;}
 </style>
 </head>
 <style>
 /* ── Onboarding / Landing extra styles ─────────────────────────────────── */
-.page{display:none;min-height:100vh;}
+.page{display:none;min-height:100vh;width:100%;max-width:100vw;overflow-x:hidden;}
 .page.active{display:flex;}
+#page-app,#page-rec-app,#page-coach-app{align-items:stretch;}
+#page-app>div:nth-child(2),#page-rec-app>div:nth-child(2),#page-coach-app>div:nth-child(2){min-width:0;max-width:100%;}
+#page-app>div:nth-child(2)>div:last-child,#page-rec-app>div:nth-child(2)>div:last-child,#page-coach-app>div:nth-child(2)>div:last-child{min-width:0;}
+#modal-container,#jd-modal-overlay>div{align-items:flex-start!important;}
+#modal-box,#jd-modal-overlay>div>div{max-height:calc(100vh - 48px);overflow-y:auto;}
+.booking-contact-header{margin-bottom:12px!important;padding-bottom:10px!important;}
+.booking-contact-section{margin-bottom:10px!important;}
+.booking-contact-section .flex-col{gap:8px!important;}
+.booking-resume-card{margin-bottom:10px!important;padding:12px!important;}
+.booking-resume-card h4{margin-bottom:6px!important;}
+.booking-resume-card .booking-resume-actions{margin-bottom:8px!important;}
+@media (max-width: 900px){
+  #page-app.active,#page-rec-app.active,#page-coach-app.active{flex-direction:column;}
+  #page-app>div:first-child,#page-rec-app>div:first-child,#page-coach-app>div:first-child{width:100%!important;min-height:auto!important;height:auto!important;position:relative!important;}
+  #page-app .grid.grid-cols-4,#page-rec-app .grid.grid-cols-4,#page-coach-app .grid.grid-cols-4{grid-template-columns:repeat(2,minmax(0,1fr));}
+  #page-coach-app .grid.grid-cols-3,#page-rec-app .grid.grid-cols-2{grid-template-columns:1fr;}
+  #page-coach-app .col-span-2{grid-column:span 1 / span 1!important;}
+}
+@media (max-width: 560px){
+  #page-role .grid,#page-ob1 .grid,#page-rec-ob .grid,#page-coach-ob1 .grid,#page-coach-ob2 .grid,#page-app .grid,#page-rec-app .grid,#page-coach-app .grid,.modal-form-grid{grid-template-columns:1fr!important;}
+  .auth-card,.ob-card{padding:28px;}
+  #modal-container,#jd-modal-overlay>div{padding:16px!important;}
+  #modal-box,#jd-modal-overlay>div>div{padding:24px!important;border-radius:16px!important;max-height:calc(100vh - 32px);}
+}
 
 /* Landing hero gradient */
 .hero-bg{background:linear-gradient(135deg,#0058be 0%,#131b2e 100%);}
@@ -1173,7 +1200,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 </div>
 
 <!-- ══ MODALS ═════════════════════════════════════════════════════════════════ -->
-<div id="modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;backdrop-filter:blur(4px);overflow-y:auto;" onclick="closeModal(event)">
+<div id="modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:4000;backdrop-filter:blur(4px);overflow-y:auto;" onclick="closeModal(event)">
   <div id="modal-container" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;">
     <div id="modal-box" style="background:#fff;border-radius:20px;width:100%;max-width:580px;padding:32px;position:relative;" onclick="event.stopPropagation()">
       <button onclick="closeModal()" style="position:absolute;top:16px;right:16px;background:none;border:none;cursor:pointer;"><span class="material-symbols-outlined" style="color:#76777d;">close</span></button>
@@ -1183,18 +1210,18 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 </div>
 
 <!-- Create JD Modal -->
-<div id="jd-modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;backdrop-filter:blur(4px);overflow-y:auto;" onclick="closeJDModal(event)">
+<div id="jd-modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:4000;backdrop-filter:blur(4px);overflow-y:auto;" onclick="closeJDModal(event)">
   <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;">
     <div style="background:#fff;border-radius:20px;width:100%;max-width:640px;padding:32px;position:relative;" onclick="event.stopPropagation()">
       <button onclick="closeJDModal()" style="position:absolute;top:16px;right:16px;background:none;border:none;cursor:pointer;"><span class="material-symbols-outlined" style="color:#76777d;">close</span></button>
       <h2 style="font-family:'Geist',sans-serif;font-size:22px;font-weight:700;margin-bottom:20px;">Create Job Description</h2>
       <div class="flex flex-col gap-4">
         <div><label>Job Title *</label><input type="text" id="jd-title" placeholder="e.g. Senior Software Engineer"/></div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-2 gap-4 modal-form-grid">
           <div><label>Department</label><input type="text" id="jd-dept" placeholder="Engineering"/></div>
           <div><label>Location</label><input type="text" id="jd-loc" placeholder="Bangalore / Remote"/></div>
         </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-2 gap-4 modal-form-grid">
           <div><label>Salary Range</label><input type="text" id="jd-sal" placeholder="₹20–35 LPA"/></div>
           <div><label>Experience Required</label><input type="text" id="jd-exp" placeholder="3–6 years"/></div>
         </div>
@@ -1251,10 +1278,20 @@ function discount(p,o){return Math.round((1-p/o)*100);}
 function fmtPrice(p){return '₹'+p.toLocaleString('en-IN');}
 
 // ─── PAGE ROUTING ──────────────────────────────────────────────────────────────
+function resetViewportPosition() {
+  document.documentElement.scrollLeft = 0;
+  document.body.scrollLeft = 0;
+  const scrollingEl = document.scrollingElement || document.documentElement;
+  if (scrollingEl) scrollingEl.scrollLeft = 0;
+  window.scrollTo(0, 0);
+}
+
 function showPage(id) {
+  resetViewportPosition();
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   const p = document.getElementById(id);
   if(p) p.classList.add('active');
+  requestAnimationFrame(resetViewportPosition);
 }
 
 // ─── HASH ROUTING ─────────────────────────────────────────────────────────────
@@ -1500,15 +1537,16 @@ async function _uploadResumeBackground(file) {
       let detail = '';
       try {
         const data = await res.json();
-        detail = data.detail?.message || data.detail?.reason || data.detail || '';
+        detail = _friendlyAIError(data.detail?.message || data.detail?.reason || data.detail, '');
       } catch(e) {}
       _setResumeUploadStatus('warn', `Resume parsing is unavailable right now${detail ? ': '+detail : ''}. You can still continue with onboarding preferences.`);
       setResumePageStatus('warn', `Resume parsing is unavailable right now${detail ? ': '+detail : ''}. You can still use the current resume tools.`);
     }
   } catch(e) {
     console.warn('Background resume upload (non-fatal):', e.message);
-    _setResumeUploadStatus('warn', `Resume upload did not complete: ${e.message}. You can still continue with onboarding preferences.`);
-    setResumePageStatus('warn', `Resume upload did not complete: ${e.message}.`);
+    const msg = _friendlyAIError(e.message, 'Resume upload did not complete.');
+    _setResumeUploadStatus('warn', `${msg} You can still continue with onboarding preferences.`);
+    setResumePageStatus('warn', msg);
   }
 }
 function obSubmitResume() {
@@ -1592,11 +1630,12 @@ Core skills, tools, platforms, and domain keywords.`;
 }
 
 function previewResume() {
-  const resumeName = _prefs.resume || 'No resume uploaded yet';
+  const hasResume = Boolean(_prefs.resume);
+  const resumeName = hasResume ? _prefs.resume : 'Career DNA resume readiness';
   openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Resume Preview</h2>
     <div class="p-4 rounded-xl" style="background:#f6f3f5;border:1px solid #e4e2e4;">
       <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${resumeName}</div>
-      <div style="font-size:13px;color:#45464d;line-height:1.6;">ATS score ${document.getElementById('ats-score')?.textContent || '82'}. Upload a resume to refresh Career DNA extraction and job matching signals.</div>
+      <div style="font-size:13px;color:#45464d;line-height:1.6;">ATS score ${document.getElementById('ats-score')?.textContent || '82'}. ${hasResume ? 'Upload a new resume to refresh Career DNA extraction and job matching signals.' : 'Upload a resume to replace this readiness preview with your extracted document signals.'}</div>
     </div>
     <button class="btn-primary w-full mt-4" style="justify-content:center;" onclick="closeModal()">Done</button>`);
 }
@@ -1656,6 +1695,7 @@ function rNavTo(section) {
   if(sec) sec.classList.add('active');
   const titles = {portal:'Recruiter Dashboard',jds:'Job Descriptions',candidates:'Candidates',pipeline:'Hiring Pipeline',approvals:'Pending Approvals'};
   document.getElementById('rec-section-title').textContent = titles[section] || '';
+  requestAnimationFrame(resetViewportPosition);
 }
 
 // ─── RECRUITER DATA (live API) ─────────────────────────────────────────────────
@@ -1729,7 +1769,7 @@ function _safeGraphMessage(detail) {
   if (/neo4j|bolt|7687|127\\.0\\.0\\.1|localhost|couldn'?t connect|connection/i.test(msg)) {
     return 'Career graph is unavailable right now. Start Neo4j and try again.';
   }
-  return msg || 'Career graph is unavailable right now.';
+  return _friendlyAIError(msg, 'Career graph is unavailable right now.');
 }
 
 function renderRecDashboard() {
@@ -1807,9 +1847,9 @@ async function brainShortlist(jdId, jdTitle) {
   try {
     const res = await fetch(`${BAPI}/recruiter/jd/${jdId}/shortlist/generate`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit: 8}) });
     const data = await res.json().catch(()=>({}));
-    if(!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    if(!res.ok) throw new Error(data.detail || data.error || data.message || `HTTP ${res.status}`);
     if(data.error || data.status === 'ai_unavailable' || data.status === 'graph_unavailable') {
-      _shortlistNotice = data.error || 'AI shortlisting is unavailable right now.';
+      _shortlistNotice = _friendlyAIError(data.error || data.message || data.detail, 'Brain AI shortlisting is unavailable right now.');
       showToast(_shortlistNotice);
     } else if(Number(data.generated || 0) === 0) {
       _shortlistNotice = 'Brain did not find graph candidates for this JD yet.';
@@ -1827,7 +1867,7 @@ async function brainShortlist(jdId, jdTitle) {
     }
     rNavTo('candidates');
   } catch(e) {
-    _shortlistNotice = e.message || 'Shortlisting is unavailable right now.';
+    _shortlistNotice = _friendlyAIError(e.message, 'Brain AI shortlisting is unavailable right now.');
     showToast(_shortlistNotice);
     openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Shortlisting unavailable</h2>
       <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${_shortlistNotice}</p>
@@ -1858,17 +1898,19 @@ async function brainRewriteJD(jdId) {
       let detail = `HTTP ${res.status}`;
       try {
         const data = await res.json();
-        detail = data.detail || detail;
+        detail = data.detail || data.error || data.message || detail;
       } catch(e) {}
       throw new Error(detail);
     }
     const data = await res.json();
+    const rewriteText = typeof data.rewritten_jd === 'string' ? data.rewritten_jd : _brainResultText(data.rewritten_jd || data.result || data);
     openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">AI Rewrite</h2>
-      <pre style="white-space:pre-wrap;background:#f6f3f5;border:1px solid #e4e2e4;border-radius:10px;padding:14px;font-size:12px;max-height:380px;overflow:auto;">${JSON.stringify(data.rewritten_jd || data.result || data, null, 2)}</pre>
+      <pre style="white-space:pre-wrap;background:#f6f3f5;border:1px solid #e4e2e4;border-radius:10px;padding:14px;font-size:12px;max-height:380px;overflow:auto;">${_escapeHTML(rewriteText)}</pre>
       <button class="btn-primary w-full mt-4" style="justify-content:center;" onclick="closeModal()">Done</button>`);
   } catch(e) {
+    const msg = _friendlyAIError(e.message, 'Brain AI rewrite is unavailable right now. Try again shortly.');
     openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">AI rewrite unavailable</h2>
-      <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${e.message}</p>
+      <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${msg}</p>
       <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>`);
   }
   finally { if (btn) { btn.disabled=false; btn.innerHTML='<span class="material-symbols-outlined" style="font-size:14px;">auto_fix_high</span> AI Rewrite'; } }
@@ -1881,7 +1923,7 @@ async function submitJDApproval(jdId) {
       body: JSON.stringify({ submitted_by: _recId() }),
     });
     if (res.ok) { await loadRecruiterData(); }
-  } catch(e) { showToast('Submit failed: ' + e.message); }
+  } catch(e) { showToast(_friendlyAIError(e.message, 'Submit failed. Please try again.')); }
 }
 
 function renderCandidates() {
@@ -1897,6 +1939,7 @@ function renderCandidates() {
   }
   el.innerHTML = `
     <div class="card">
+      <div class="table-scroll">
       <table style="width:100%;border-collapse:collapse;">
         <thead><tr style="text-align:left;border-bottom:2px solid #e4e2e4;">
           <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Candidate</th>
@@ -1918,6 +1961,7 @@ function renderCandidates() {
           </tr>`).join('')}
         </tbody>
       </table>
+      </div>
     </div>`;
 }
 
@@ -2048,7 +2092,7 @@ async function submitJD(status) {
       document.getElementById('jd-desc').value='';
       await loadRecruiterData();
     }
-  } catch(e) { showToast('Failed to create JD: ' + e.message); }
+  } catch(e) { showToast(_friendlyAIError(e.message, 'Failed to create JD. Please try again.')); }
   finally { btn.disabled=false; btn.textContent = ['pending', 'pending_approval', 'submit'].includes(status) ? 'Submit for Approval' : 'Save Draft'; }
 }
 
@@ -2179,6 +2223,7 @@ function showCoachSection(id) {
   if(sec) sec.classList.add('active');
   const titles = {dashboard:'Dashboard',sessions:'Sessions',earnings:'Earnings',myprofile:'My Profile',availability:'Availability',packages:'Packages',settings:'Settings'};
   document.getElementById('coach-section-title').textContent = titles[id] || id;
+  requestAnimationFrame(resetViewportPosition);
 }
 
 // Sessions are stored in localStorage per coach (persists across page loads)
@@ -2237,7 +2282,7 @@ function renderCoachSessions() {
     return;
   }
   el.innerHTML = `
-    <table style="width:100%;border-collapse:collapse;">
+    <div class="table-scroll"><table style="width:100%;border-collapse:collapse;">
       <thead><tr style="text-align:left;border-bottom:2px solid #e4e2e4;">
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Client</th>
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Date</th>
@@ -2262,7 +2307,7 @@ function renderCoachSessions() {
           </td>
         </tr>`).join('')}
       </tbody>
-    </table>`;
+    </table></div>`;
 }
 
 function renderEarningsTable() {
@@ -2275,7 +2320,7 @@ function renderEarningsTable() {
     return;
   }
   el.innerHTML = `
-    <table style="width:100%;border-collapse:collapse;">
+    <div class="table-scroll"><table style="width:100%;border-collapse:collapse;">
       <thead><tr style="text-align:left;border-bottom:2px solid #e4e2e4;">
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Client</th>
         <th style="padding:10px 12px;font-size:13px;color:#45464d;font-weight:600;">Session Type</th>
@@ -2292,7 +2337,7 @@ function renderEarningsTable() {
           <td style="padding:12px;"><span class="badge badge-green">Paid</span></td>
         </tr>`).join('')}
       </tbody>
-    </table>`;
+    </table></div>`;
 }
 
 // ── Brain session prep: Mentor + Research agents brief the coach ──────────────
@@ -2332,9 +2377,9 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
     if (res.ok) {
       const data = await res.json();
       const r = data.result || {};
-      brief = r.session_brief || r.summary || r.advice || JSON.stringify(r, null, 2);
+      brief = r.error ? _friendlyAIError(r.message || r.error, 'Brain Mentor Agent is unavailable right now. Review candidate profile manually before the session.') : _brainResultText(r);
     } else {
-      brief = `Unable to fetch AI brief (status ${res.status}). Review candidate profile manually before the session.`;
+      brief = 'Brain Mentor Agent is unavailable right now. Review candidate profile manually before the session.';
     }
 
     content.innerHTML = `
@@ -2346,7 +2391,7 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
             <div style="font-size:13px;color:#76777d;">${sessionTopic} · AI-generated by Brain Mentor Agent</div>
           </div>
         </div>
-        <div style="background:#f6f3f5;border-radius:10px;padding:16px;font-size:14px;line-height:1.7;white-space:pre-wrap;max-height:400px;overflow-y:auto;">${brief}</div>
+        <div style="background:#f6f3f5;border-radius:10px;padding:16px;font-size:14px;line-height:1.7;white-space:pre-wrap;max-height:400px;overflow-y:auto;">${_escapeHTML(brief || 'Brain completed the request, but did not return displayable guidance.')}</div>
         <div class="flex justify-end mt-4">
           <button class="btn-primary" onclick="closeModal()">Got it</button>
         </div>
@@ -2354,7 +2399,7 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
   } catch(e) {
     content.innerHTML = '<div style="padding:24px;"><p style="color:#dc2626;" id="_err_msg"></p><button class="btn-ghost mt-3" onclick="closeModal()">Close</button></div>';
     const _em = document.getElementById('_err_msg');
-    if (_em) _em.textContent = 'Error: ' + e.message;
+    if (_em) _em.textContent = _friendlyAIError(e.message, 'Brain Mentor Agent is unavailable right now.');
   }
 }
 
@@ -2560,6 +2605,7 @@ function navTo(section) {
   renderSubNav(section, cfg.tabs || []);
   if(section === 'tracker') loadTracker();
   if(section === 'resume') renderResumeStatus();
+  requestAnimationFrame(resetViewportPosition);
 }
 
 function renderSubNav(section, tabs) {
@@ -2579,6 +2625,7 @@ function subNavTo(section, subId) {
   if(subId === 'browse') { renderCoaches(); }
   if(subId === 'saved') { renderSavedJobs(); }
   if(subId === 'jobs') { renderJobs(_discoveredJobs); }
+  requestAnimationFrame(resetViewportPosition);
 }
 
 // ─── JOBS ──────────────────────────────────────────────────────────────────────
@@ -2718,7 +2765,7 @@ function _pollForNewJobs(showMessages) {
           <div class="card" style="text-align:center;padding:40px 24px;">
             <span class="material-symbols-outlined" style="font-size:40px;color:#c6c6cd;">search_off</span>
             <p style="margin-top:12px;font-size:15px;font-weight:600;">Search is taking longer than expected</p>
-            <p style="font-size:13px;color:#76777d;margin-bottom:20px;">The job scraper may need a SERPAPI_KEY in your .env for reliable results. Try again or add more job functions.</p>
+            <p style="font-size:13px;color:#76777d;margin-bottom:20px;">Job discovery is still warming up. Try again or add more job functions to broaden the search.</p>
             <button class="btn-primary" onclick="triggerScrape()">
               <span class="material-symbols-outlined" style="font-size:15px;">refresh</span> Try Again
             </button>
@@ -2817,7 +2864,7 @@ async function triggerScrape() {
     }, 5000);
   } catch(e) {
     _scrapeInProgress = false;
-    if(list) { list.innerHTML = '<div class="card"><p style="color:#c00;" id="_scrape_err"></p></div>'; const se=document.getElementById('_scrape_err'); if(se) se.textContent='Scrape failed: '+e.message; }
+    if(list) { list.innerHTML = '<div class="card"><p style="color:#c00;" id="_scrape_err"></p></div>'; const se=document.getElementById('_scrape_err'); if(se) se.textContent=_friendlyAIError(e.message, 'Job discovery is unavailable right now. Try again shortly.'); }
   }
 }
 
@@ -3319,7 +3366,7 @@ async function _recordJobInteraction(idx, action) {
     if(action === 'applied') _appliedJobIds.delete(jid);
     if(action === 'dismissed') _dismissedJobIds.delete(jid);
     renderJobs(_discoveredJobs);
-    showToast(`Could not record ${action}: ${e.message}`);
+    showToast(_friendlyAIError(e.message, `Could not record ${action}. Please try again.`));
   }
 }
 
@@ -3385,7 +3432,7 @@ async function _runJobMatch(idx) {
     renderJobs(_discoveredJobs);
   } catch(e) {
     if (panel) {
-      panel.innerHTML = `<div style="font-family:'Inter',sans-serif;font-size:12px;color:#dc2626;padding:4px 0;">Analysis failed: ${e.message}. Check Anthropic API credits.</div>`;
+      panel.innerHTML = `<div style="font-family:'Inter',sans-serif;font-size:12px;color:#dc2626;padding:4px 0;">Brain AI analysis is unavailable right now. Showing the saved Career DNA score.</div>`;
     }
   }
 }
@@ -3426,10 +3473,10 @@ function showMatchModal(job, brainResult, errorMessage='') {
   const risks = brainResult?.top_3_risks || (job.red_flags && job.red_flags !== 'None' ? [job.red_flags] : []);
   const score = brainResult?.overall_score ?? job.match ?? 0;
   const tier = brainResult?.tier || job.quality || 'Local Match';
-  const cleanError = String(errorMessage || '').replace(/[. ]+$/, '');
+  const cleanError = _friendlyAIError(errorMessage, 'Brain AI analysis is unavailable right now').replace(/[. ]+$/, '');
   const unavailable = errorMessage ? `
     <div style="background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;margin-bottom:16px;">
-      Live AI analysis is unavailable: ${cleanError}. Showing the local Career DNA score instead.
+      ${cleanError}. Showing the local Career DNA score instead.
     </div>` : '';
   openModal(`
     <div>
@@ -3649,7 +3696,7 @@ function bookingStep1HTML(c) {
   const name = _user ? _user.name : '';
   const email = _user ? _user.email : '';
   return `
-    <div class="flex items-center gap-3 mb-5 pb-4" style="border-bottom:1px solid #e4e2e4;">
+    <div class="booking-contact-header flex items-center gap-3 mb-5 pb-4" style="border-bottom:1px solid #e4e2e4;">
       <div class="w-12 h-12 rounded-full flex items-center justify-center" style="background:${coachColor(c.id)};font-family:'Geist',sans-serif;font-size:16px;font-weight:700;color:${coachTextColor(c.id)};">${coachInitials(c.name)}</div>
       <div>
         <div style="font-weight:700;font-family:'Geist',sans-serif;font-size:16px;">Book a Session with ${c.name}</div>
@@ -3657,7 +3704,7 @@ function bookingStep1HTML(c) {
       </div>
       <div class="ml-auto"><span class="badge badge-gray">Step 1 of 3</span></div>
     </div>
-    <div class="mb-5">
+    <div class="booking-contact-section mb-5">
       <h4 style="font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:12px;">Contact Information</h4>
       <div class="flex flex-col gap-3">
         <div><label>Full Name</label><input type="text" id="book-name" value="${name}" placeholder="Your name"/></div>
@@ -3666,9 +3713,9 @@ function bookingStep1HTML(c) {
         <div><label>LinkedIn URL (optional)</label><input type="text" id="book-linkedin" placeholder="https://linkedin.com/in/..."/></div>
       </div>
     </div>
-    <div class="mb-5 p-4 rounded-xl" style="background:#f0f5ff;border:1px solid #adc6ff;">
+    <div class="booking-resume-card mb-5 p-4 rounded-xl" style="background:#f0f5ff;border:1px solid #adc6ff;">
       <h4 style="font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:10px;">Resume</h4>
-      <div class="flex items-center justify-between mb-3">
+      <div class="booking-resume-actions flex items-center justify-between mb-3">
         <div class="flex items-center gap-3">
           <span class="material-symbols-outlined" style="color:#0058be;">description</span>
           <div>
@@ -3684,7 +3731,7 @@ function bookingStep1HTML(c) {
       <button class="btn-ghost" style="font-size:12px;color:#0058be;border-color:#adc6ff;"><span class="material-symbols-outlined" style="font-size:14px;">upload</span> Upload New Resume</button>
     </div>
     <div id="booking-contact-err" class="errc" style="display:none;margin-bottom:12px;"></div>
-    <button style="width:100%;padding:14px;background:#16a34a;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:700;font-family:'Geist',sans-serif;cursor:pointer;" onclick="validateBookingContact()">
+    <button style="width:100%;padding:12px;background:#16a34a;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:700;font-family:'Geist',sans-serif;cursor:pointer;" onclick="validateBookingContact()">
       Continue to Booking → 
     </button>`;
 }
@@ -3891,25 +3938,49 @@ function _escapeHTML(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 }
 
+function _friendlyAIError(error, fallback='Brain AI is unavailable right now. Try again shortly.') {
+  const msg = typeof error === 'string' ? error : JSON.stringify(error || '');
+  const compact = msg.replace(/\s+/g, ' ').trim();
+  const lower = compact.toLowerCase();
+  if (!compact) return fallback;
+  if (/^\s*[\[{]/.test(compact)) return fallback;
+  if (compact.length > 180) return fallback;
+  if (lower.includes('anthropic') || lower.includes('api_key') || lower.includes('api key') || lower.includes('credential') || lower.includes('credits') || lower.includes('llm') || lower.includes('openai')) {
+    return fallback;
+  }
+  if (lower.includes('http ') || lower.includes('brain returned')) return fallback;
+  return compact;
+}
+
 async function _readAPIError(res) {
   try {
     const data = await res.json();
     const detail = data.detail || data.error || data.message;
-    if (typeof detail === 'string') return detail;
-    if (detail?.reason) return detail.reason;
-    return JSON.stringify(detail || data);
+    if (typeof detail === 'string') return _friendlyAIError(detail);
+    if (detail?.reason) return _friendlyAIError(detail.reason);
+    return _friendlyAIError(detail || data);
   } catch(e) {
-    return `HTTP ${res.status}`;
+    return _friendlyAIError(`HTTP ${res.status}`);
   }
 }
 
 function _brainResultText(result) {
   if (!result) return '';
-  if (typeof result === 'string') return result;
+  if (typeof result === 'string') return _friendlyAIError(result, result);
+  if (result.error) return _friendlyAIError(result.message || result.error);
   for (const key of ['answer','advice','summary','content','response','message','session_brief']) {
-    if (typeof result[key] === 'string' && result[key].trim()) return result[key];
+    if (typeof result[key] === 'string' && result[key].trim()) return _friendlyAIError(result[key], result[key]);
   }
-  return JSON.stringify(result, null, 2);
+  const formatted = Object.entries(result)
+    .filter(([key, value]) => !['error','raw','trace','provider','metadata'].includes(key) && (typeof value === 'string' || Array.isArray(value)))
+    .slice(0, 4)
+    .map(([key, value]) => {
+      const label = key.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+      const text = Array.isArray(value) ? value.filter(Boolean).slice(0, 5).join('\n- ') : value;
+      return `${label}: ${Array.isArray(value) ? '\n- ' : ''}${text}`;
+    })
+    .join('\n\n');
+  return formatted || 'Brain completed the request, but did not return displayable guidance.';
 }
 
 function _localInterviewQuestions(role) {
@@ -3954,7 +4025,7 @@ async function sendBrain() {
     _bubble(chat, 'bubble-brain', resp || 'Brain completed the request, but did not return displayable guidance.');
   } catch(e) {
     loader.remove();
-    _bubble(chat, 'bubble-brain', `Brain is unavailable right now: ${e.message}`);
+    _bubble(chat, 'bubble-brain', _friendlyAIError(e.message, 'Brain AI is unavailable right now. Try again shortly.'));
   }
 }
 
@@ -3986,7 +4057,7 @@ async function startInterviewPrep() {
     chat.innerHTML = `<div class="bubble-brain"><strong>Brain Interview Practice — ${_escapeHTML(_ipRole)}</strong><br/><br/>${focus ? `Focus areas: ${_escapeHTML(focus)}<br/><br/>` : ''}<strong>Q1: ${_escapeHTML(_ipQuestions[0])}</strong></div>`;
   } catch(e) {
     _ipQuestions = _localInterviewQuestions(_ipRole);
-    chat.innerHTML = `<div class="bubble-brain"><strong>Brain interview prep unavailable</strong><br/><br/>${_escapeHTML(e.message)}<br/><br/>Local fallback question:<br/><br/><strong>Q1: ${_escapeHTML(_ipQuestions[0])}</strong></div>`;
+    chat.innerHTML = `<div class="bubble-brain"><strong>Brain interview prep unavailable</strong><br/><br/>${_escapeHTML(_friendlyAIError(e.message, 'Brain AI is unavailable right now.'))}<br/><br/>Local fallback question:<br/><br/><strong>Q1: ${_escapeHTML(_ipQuestions[0])}</strong></div>`;
   }
   document.getElementById('ip-input-row').style.display = 'flex';
   chat.scrollTop = chat.scrollHeight;
@@ -4018,7 +4089,7 @@ async function sendIPAnswer() {
     const data = await res.json();
     feedback = _brainResultText(data.result);
   } catch(e) {
-    feedback = `Brain feedback unavailable: ${e.message}`;
+    feedback = _friendlyAIError(e.message, 'Brain AI feedback is unavailable right now. Use the structure, clarity, and evidence in your answer as the review focus.');
   }
   loader.remove();
   _ipQIdx++;
@@ -4066,13 +4137,13 @@ async function generateRoadmap() {
     document.getElementById('roadmap-content').innerHTML = `
       <div class="card-sm">
         <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;margin-bottom:8px;">${_escapeHTML(currentRole)} to ${_escapeHTML(targetRole)}</div>
-        <pre style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:#45464d;">${_escapeHTML(text || JSON.stringify(data, null, 2))}</pre>
+        <pre style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:#45464d;">${_escapeHTML(text)}</pre>
       </div>`;
   } catch(e) {
     document.getElementById('roadmap-content').innerHTML = `
       <div class="card-sm">
         <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;margin-bottom:8px;color:#92400e;">Brain roadmap unavailable</div>
-        <p style="font-size:13px;color:#45464d;line-height:1.7;margin-bottom:12px;">${_escapeHTML(e.message)}</p>
+        <p style="font-size:13px;color:#45464d;line-height:1.7;margin-bottom:12px;">${_escapeHTML(_friendlyAIError(e.message, 'Brain AI roadmap is unavailable right now.'))}</p>
         <ul class="flex flex-col gap-2">
           <li class="flex items-start gap-2"><span class="material-symbols-outlined" style="font-size:14px;color:#16a34a;margin-top:2px;">check_circle</span><span style="font-size:13px;color:#45464d;">Update your profile for ${_escapeHTML(targetRole)} with current skills and resume evidence.</span></li>
           <li class="flex items-start gap-2"><span class="material-symbols-outlined" style="font-size:14px;color:#16a34a;margin-top:2px;">check_circle</span><span style="font-size:13px;color:#45464d;">Apply to matched roles and track outcomes so Brain can personalize the next plan.</span></li>
