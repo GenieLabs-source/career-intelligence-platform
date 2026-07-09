@@ -1,7 +1,22 @@
 from __future__ import annotations
 
 
-def job_match_error(job: dict, message: str) -> dict:
+REQUIRED_JOB_MATCH_DIMENSIONS = {
+    "skill_alignment",
+    "experience_relevance",
+    "behavioral_fit",
+    "motivational_alignment",
+    "career_narrative_fit",
+    "cultural_fit",
+    "financial_alignment",
+    "growth_trajectory",
+    "hidden_strengths",
+    "job_readiness",
+    "retention_probability",
+}
+
+
+def job_match_error(job: dict, message: str, trace_id: str | None = None) -> dict:
     return {
         "url": job.get("url", ""),
         "job_title": job.get("job_title", ""),
@@ -12,18 +27,27 @@ def job_match_error(job: dict, message: str) -> dict:
         "top_3_risks": [],
         "dimensions": {},
         "error": message,
+        "match_source": "brain_unavailable",
+        "analysis_mode": "fallback_required",
+        "ai_semantic_used": False,
+        "fallback_used": True,
+        "trace_id": trace_id,
     }
 
 
-def job_match_response(job: dict, agent_output: dict) -> dict:
+def job_match_response(job: dict, agent_output: dict, trace_id: str | None = None) -> dict:
     result = agent_output.get("result", {}) or {}
     warnings = agent_output.get("warnings", []) or []
+    dimensions = result.get("dimensions", {})
     if result.get("error"):
-        return job_match_error(job, result.get("message") or result.get("error"))
-    if warnings and not result.get("dimensions"):
-        return job_match_error(job, "; ".join(str(w) for w in warnings[:2]))
-    if not result.get("dimensions"):
-        return job_match_error(job, "Brain did not return 11-dimension match data.")
+        return job_match_error(job, result.get("message") or result.get("error"), trace_id=trace_id)
+    if warnings and not dimensions:
+        return job_match_error(job, "; ".join(str(w) for w in warnings[:2]), trace_id=trace_id)
+    if not dimensions:
+        return job_match_error(job, "Brain did not return 11-dimension match data.", trace_id=trace_id)
+    invalid_reason = _dimension_validation_error(dimensions)
+    if invalid_reason:
+        return job_match_error(job, invalid_reason, trace_id=trace_id)
 
     return {
         "url": job.get("url", ""),
@@ -33,5 +57,32 @@ def job_match_response(job: dict, agent_output: dict) -> dict:
         "tier": result.get("tier", "Weak"),
         "top_3_reasons": result.get("top_3_reasons_to_apply", []),
         "top_3_risks": result.get("top_3_risks", []),
-        "dimensions": result.get("dimensions", {}),
+        "dimensions": dimensions,
+        "match_source": "brain",
+        "analysis_mode": "ai_semantic",
+        "ai_semantic_used": True,
+        "fallback_used": False,
+        "trace_id": trace_id,
     }
+
+
+def _dimension_validation_error(dimensions: dict) -> str | None:
+    if not isinstance(dimensions, dict):
+        return "Brain returned malformed match dimensions."
+
+    missing = sorted(REQUIRED_JOB_MATCH_DIMENSIONS - set(dimensions))
+    if missing:
+        return f"Brain returned incomplete 11-dimension match data: missing {', '.join(missing[:4])}."
+
+    for name in REQUIRED_JOB_MATCH_DIMENSIONS:
+        dimension = dimensions.get(name)
+        if not isinstance(dimension, dict):
+            return f"Brain returned malformed dimension '{name}'."
+        score = dimension.get("score")
+        if not isinstance(score, (int, float)) or score < 0 or score > 100:
+            return f"Brain returned invalid score for dimension '{name}'."
+        if not str(dimension.get("rationale") or "").strip():
+            return f"Brain returned missing rationale for dimension '{name}'."
+        if dimension.get("signal") not in {"strong", "moderate", "weak", "unknown"}:
+            return f"Brain returned invalid signal for dimension '{name}'."
+    return None

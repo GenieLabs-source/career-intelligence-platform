@@ -6,6 +6,7 @@ import pytest
 
 import career_dna_service.job_scraper.run_scrape as run_scrape
 import career_dna_service.job_scraper.scraper as scraper
+import career_dna_service.job_scraper.storage as storage
 from brain_api.job_matching import job_match_response
 from brain_api.career_context import merge_career_dna_summary
 from career_dna_service.ingestion.file_parser import extract_text_from_bytes
@@ -62,6 +63,32 @@ Skills: SQL, Python, Pandas, Statistics, A/B Testing, Data Visualization, Tablea
 """
 
 
+JOB_MATCH_DIMENSIONS = [
+    "skill_alignment",
+    "experience_relevance",
+    "behavioral_fit",
+    "motivational_alignment",
+    "career_narrative_fit",
+    "cultural_fit",
+    "financial_alignment",
+    "growth_trajectory",
+    "hidden_strengths",
+    "job_readiness",
+    "retention_probability",
+]
+
+
+def _complete_dimensions(score: int = 82) -> dict:
+    return {
+        dimension: {
+            "score": score,
+            "rationale": f"{dimension.replace('_', ' ')} has enough evidence.",
+            "signal": "strong",
+        }
+        for dimension in JOB_MATCH_DIMENSIONS
+    }
+
+
 def test_memory_dsn_normalization_accepts_compose_asyncpg_url():
     dsn = "postgresql+asyncpg://brain:brainsecret@postgres:5432/brain"
     assert semantic._normalize_dsn(dsn) == "postgresql://brain:brainsecret@postgres:5432/brain"
@@ -96,6 +123,246 @@ def test_job_match_response_exposes_agent_failure_instead_of_fake_weak_score():
     assert response["overall_score"] is None
     assert response["tier"] == "Unavailable"
     assert "LLM provider" in response["error"]
+    assert response["match_source"] == "brain_unavailable"
+    assert response["analysis_mode"] == "fallback_required"
+    assert response["ai_semantic_used"] is False
+    assert response["fallback_used"] is True
+
+
+def test_job_match_response_marks_successful_brain_match_as_ai_semantic():
+    response = job_match_response(
+        {"job_title": "Backend Engineer", "company": "Acme", "url": "https://example.test"},
+        {
+            "result": {
+                "overall_score": 82,
+                "tier": "Strong",
+                "dimensions": _complete_dimensions(82),
+                "top_3_reasons_to_apply": ["Strong Python/FastAPI background"],
+                "top_3_risks": [],
+            },
+            "warnings": [],
+        },
+        trace_id="trace-ai-semantic-1",
+    )
+
+    assert response["overall_score"] == 82
+    assert response["match_source"] == "brain"
+    assert response["analysis_mode"] == "ai_semantic"
+    assert response["ai_semantic_used"] is True
+    assert response["fallback_used"] is False
+    assert response["trace_id"] == "trace-ai-semantic-1"
+
+
+def test_job_match_response_rejects_partial_dimension_payload_as_fallback_required():
+    response = job_match_response(
+        {"job_title": "Backend Engineer", "company": "Acme", "url": "https://example.test"},
+        {
+            "result": {
+                "overall_score": 82,
+                "tier": "Strong",
+                "dimensions": {
+                    "skill_alignment": {
+                        "score": 90,
+                        "rationale": "Python/FastAPI fit",
+                        "signal": "strong",
+                    }
+                },
+            },
+            "warnings": [],
+        },
+        trace_id="trace-partial-dims",
+    )
+
+    assert response["overall_score"] is None
+    assert response["match_source"] == "brain_unavailable"
+    assert response["analysis_mode"] == "fallback_required"
+    assert response["fallback_used"] is True
+    assert "incomplete 11-dimension" in response["error"]
+    assert response["trace_id"] == "trace-partial-dims"
+
+
+@pytest.mark.asyncio
+async def test_brain_score_jobs_carries_ai_trace_metadata(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "scored_jobs": [
+                    {
+                        "url": "https://example.test/jobs/backend",
+                        "job_title": "Backend Engineer",
+                        "company": "Acme",
+                        "overall_score": 88,
+                        "tier": "Excellent",
+                        "top_3_reasons": ["Strong Python/FastAPI match"],
+                        "top_3_risks": [],
+                        "dimensions": _complete_dimensions(88),
+                        "trace_id": "trace-batch-ai-1",
+                        "analysis_mode": "ai_semantic",
+                        "ai_semantic_used": True,
+                        "fallback_used": False,
+                    }
+                ]
+            }
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def post(self, url, json):
+            return FakeResponse()
+
+    monkeypatch.setattr(run_scrape.httpx, "AsyncClient", FakeClient)
+
+    jobs = [
+        {
+            "title": "Backend Engineer",
+            "company": "Acme",
+            "url": "https://example.test/jobs/backend",
+            "description": "Build Python FastAPI services.",
+            "match_score": 62,
+            "match_source": "local",
+        }
+    ]
+    career_dna = {
+        "person_id": "trace-person",
+        "target_title": "Backend Engineer",
+        "skills": ["Python", "FastAPI"],
+    }
+
+    scored = await run_scrape._brain_score_jobs(jobs, career_dna)
+
+    assert scored[0]["match_score"] == 88
+    assert scored[0]["match_source"] == "brain"
+    assert scored[0]["match_trace_id"] == "trace-batch-ai-1"
+    assert scored[0]["analysis_mode"] == "ai_semantic"
+    assert scored[0]["ai_semantic_used"] is True
+    assert scored[0]["fallback_used"] is False
+    assert scored[0]["match_scored_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_discovered_job_storage_persists_lightweight_trace_metadata(monkeypatch):
+    class FakeConn:
+        def __init__(self):
+            self.sql = ""
+            self.args = ()
+
+        async def fetchval(self, sql, *args):
+            return None
+
+        async def execute(self, sql, *args):
+            self.sql = sql
+            self.args = args
+
+    class Acquire:
+        def __init__(self, conn):
+            self.conn = conn
+
+        async def __aenter__(self):
+            return self.conn
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    class FakePool:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def acquire(self):
+            return Acquire(self.conn)
+
+    conn = FakeConn()
+
+    async def fake_get_pool():
+        return FakePool(conn)
+
+    monkeypatch.setattr(storage, "get_pool", fake_get_pool)
+
+    inserted = await storage.upsert_job({
+        "job_key": "acme-backend",
+        "title": "Backend Engineer",
+        "company": "Acme",
+        "url": "https://example.test/jobs/backend",
+        "match_score": 88,
+        "match_source": "brain",
+        "match_trace_id": "trace-store-1",
+        "analysis_mode": "ai_semantic",
+        "ai_semantic_used": True,
+        "fallback_used": False,
+    })
+
+    assert inserted is True
+    assert "match_trace_id" in conn.sql
+    assert "analysis_mode" in conn.sql
+    assert "ai_semantic_used" in conn.sql
+    assert "trace-store-1" in conn.args
+    assert "ai_semantic" in conn.args
+
+
+@pytest.mark.asyncio
+async def test_discovered_job_storage_updates_existing_rows_with_trace_metadata(monkeypatch):
+    class FakeConn:
+        def __init__(self):
+            self.sql = ""
+            self.args = ()
+
+        async def fetchval(self, sql, *args):
+            return 42
+
+        async def execute(self, sql, *args):
+            self.sql = sql
+            self.args = args
+
+    class Acquire:
+        def __init__(self, conn):
+            self.conn = conn
+
+        async def __aenter__(self):
+            return self.conn
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    class FakePool:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def acquire(self):
+            return Acquire(self.conn)
+
+    conn = FakeConn()
+
+    async def fake_get_pool():
+        return FakePool(conn)
+
+    monkeypatch.setattr(storage, "get_pool", fake_get_pool)
+
+    inserted = await storage.upsert_job({
+        "job_key": "acme-backend",
+        "title": "Backend Engineer",
+        "company": "Acme",
+        "url": "https://example.test/jobs/backend",
+        "match_score": 91,
+        "match_source": "brain",
+        "match_trace_id": "trace-existing-row",
+        "analysis_mode": "ai_semantic",
+        "ai_semantic_used": True,
+        "fallback_used": False,
+    })
+
+    assert inserted is False
+    assert "ON CONFLICT" in conn.sql
+    assert "match_trace_id   = EXCLUDED.match_trace_id" in conn.sql
+    assert "trace-existing-row" in conn.args
 
 
 def test_default_job_search_configs_exist_for_clean_database_seed():
@@ -111,9 +378,6 @@ async def test_generic_scrape_uses_configured_queries(monkeypatch):
 
     async def fake_init_tables():
         return None
-
-    async def fake_existing_keys():
-        return set()
 
     async def fake_configs(source=None):
         return [{"query": "configured backend engineer remote", "source": "general"}]
@@ -137,7 +401,6 @@ async def test_generic_scrape_uses_configured_queries(monkeypatch):
         return True
 
     monkeypatch.setattr(run_scrape, "init_tables", fake_init_tables)
-    monkeypatch.setattr(run_scrape, "get_existing_keys", fake_existing_keys)
     monkeypatch.setattr(run_scrape, "get_search_configs", fake_configs)
     monkeypatch.setattr(run_scrape, "search_jobs_multi_window", fake_search)
     monkeypatch.setattr(run_scrape, "ai_generate_jobs", fake_ai_generate_jobs)
@@ -148,6 +411,56 @@ async def test_generic_scrape_uses_configured_queries(monkeypatch):
     assert queries_seen == ["configured backend engineer remote"]
     assert result == {"searched": 1, "found": 1, "new": 1}
     assert inserted[0]["title"] == "Backend Engineer"
+
+
+@pytest.mark.asyncio
+async def test_scrape_refreshes_existing_job_rows_with_new_match_metadata(monkeypatch):
+    refreshed: list[dict] = []
+
+    async def fake_init_tables():
+        return None
+
+    async def fake_configs(source=None):
+        return [{"query": "configured backend engineer remote", "source": "general"}]
+
+    async def fake_search(query, source="general", target_count=10, client=None):
+        return [RawSearchResult(
+            title="Backend Engineer",
+            company="Acme",
+            url="https://example.test/jobs/existing-backend",
+            description="Build Python and SQL APIs. 3+ years of experience.",
+            location="Remote",
+            source=source,
+        )]
+
+    async def fake_ai_generate_jobs(queries, career_dna, count=15):
+        return []
+
+    async def fake_brain_score_jobs(scored_jobs, career_dna):
+        for job in scored_jobs:
+            job["match_source"] = "brain"
+            job["match_trace_id"] = "trace-refresh-existing"
+            job["analysis_mode"] = "ai_semantic"
+            job["ai_semantic_used"] = True
+            job["fallback_used"] = False
+        return scored_jobs
+
+    async def fake_upsert(job_data):
+        refreshed.append(job_data)
+        return False
+
+    monkeypatch.setattr(run_scrape, "init_tables", fake_init_tables)
+    monkeypatch.setattr(run_scrape, "get_search_configs", fake_configs)
+    monkeypatch.setattr(run_scrape, "search_jobs_multi_window", fake_search)
+    monkeypatch.setattr(run_scrape, "ai_generate_jobs", fake_ai_generate_jobs)
+    monkeypatch.setattr(run_scrape, "_brain_score_jobs", fake_brain_score_jobs)
+    monkeypatch.setattr(run_scrape, "upsert_job", fake_upsert)
+
+    result = await run_scrape.run_pipeline()
+
+    assert result == {"searched": 1, "found": 1, "new": 0}
+    assert refreshed[0]["match_source"] == "brain"
+    assert refreshed[0]["match_trace_id"] == "trace-refresh-existing"
 
 
 @pytest.mark.asyncio

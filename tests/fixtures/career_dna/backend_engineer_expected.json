@@ -1,0 +1,33 @@
+{
+  "roles": [
+    {
+      "title": "Senior Backend Engineer",
+      "company": "FinGrid",
+      "criticality": "critical"
+    }
+  ],
+  "skills": ["Python", "FastAPI", "SQL", "Redis", "Docker", "Neo4j"],
+  "achievements": [
+    {
+      "description_terms": ["improved API latency"],
+      "metric": "38%",
+      "criticality": "critical"
+    }
+  ],
+  "education": [
+    {
+      "institution": "National Institute of Technology",
+      "degree": "B.Tech",
+      "field": "Computer Science",
+      "year": "2017"
+    }
+  ],
+  "certifications": [
+    {
+      "name": "AWS Certified Solutions Architect",
+      "issuer": "Amazon Web Services",
+      "year": "2022"
+    }
+  ],
+  "unsupported_claims": ["Kubernetes", "people management", "machine learning"]
+}

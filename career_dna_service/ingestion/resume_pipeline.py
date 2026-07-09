@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import uuid
@@ -114,12 +115,23 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
         return {"status": "error", "reason": "extraction_parse_failed", "raw": raw[:300]}
 
     stats = {"nodes_created": 0, "edges_created": 0, "skipped": 0, "review_queue": []}
+    additional_evidence = _collect_unmapped_extraction_fields(extraction)
+    skills_written = 0
+    written_achievement_indexes: set[int] = set()
 
     # ── Step 2: Work history ────────────────────────────────────────────────
     for i, role in enumerate(extraction.get("work_history", []), start=1):
         if role.get("title_confidence", 0) < 0.5:
             stats["skipped"] += 1
-            stats["review_queue"].append({"type": "role", "reason": "low_title_confidence", "data": role.get("title_raw")})
+            review_item = {"type": "role", "reason": "low_title_confidence", "data": role.get("title_raw")}
+            stats["review_queue"].append(review_item)
+            _add_additional_evidence(
+                additional_evidence,
+                category="role",
+                reason="low_title_confidence",
+                data=role,
+                text=role.get("title_raw") or role.get("description") or "",
+            )
             continue
 
         role_id = str(uuid.uuid4())
@@ -168,7 +180,7 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
         stats["edges_created"] += 2
 
         # Achievements for this role
-        for ach in extraction.get("achievements", []):
+        for ach_index, ach in enumerate(extraction.get("achievements", []), start=1):
             if ach.get("in_role_sequence") == i:
                 ach_id = str(uuid.uuid4())
                 await run_write(
@@ -180,6 +192,7 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
                       metric_type: $metric_type,
                       metric_value: $metric_value,
                       metric_unit: $metric_unit,
+                      context: $context,
                       schema_version: 1
                     })
                     MERGE (r)-[:HAS_ACHIEVEMENT]->(a)
@@ -191,10 +204,18 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
                         "metric_type": ach.get("metric_type", "qualitative"),
                         "metric_value": ach.get("metric_value"),
                         "metric_unit": ach.get("metric_unit"),
+                        "context": ach.get("context", ""),
                     },
                 )
                 stats["nodes_created"] += 1
                 stats["edges_created"] += 1
+                written_achievement_indexes.add(ach_index)
+
+    _preserve_unlinked_achievements(
+        additional_evidence,
+        extraction.get("achievements", []),
+        written_achievement_indexes,
+    )
 
     # ── Step 3: Education ───────────────────────────────────────────────────
     for edu in extraction.get("education", []):
@@ -244,12 +265,20 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
 
         for skill_data, (canonical_id, canon_conf) in zip(raw_skills, canonical_results):
             if canonical_id is None or canon_conf < 0.80:
-                stats["review_queue"].append({
+                review_item = {
                     "type": "skill",
                     "reason": "low_canonical_confidence",
                     "raw": skill_data.get("skill_raw"),
                     "confidence": canon_conf,
-                })
+                }
+                stats["review_queue"].append(review_item)
+                _add_additional_evidence(
+                    additional_evidence,
+                    category="skill",
+                    reason="low_canonical_confidence",
+                    data={**skill_data, "canonical_confidence": canon_conf},
+                    text=skill_data.get("skill_raw") or "",
+                )
                 continue
 
             await run_write(
@@ -264,13 +293,17 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
                   hs.confidence        = $confidence,
                   hs.canonical_conf    = $canon_conf,
                   hs.source            = 'resume',
-                  hs.is_primary        = $is_primary
+                  hs.is_primary        = $is_primary,
+                  hs.context_snippets_json = $context_snippets_json
                 ON MATCH SET
                   hs.proficiency = CASE
                     WHEN $confidence > hs.confidence THEN $proficiency
                     ELSE hs.proficiency END,
                   hs.confidence     = CASE WHEN $confidence > hs.confidence THEN $confidence ELSE hs.confidence END,
-                  hs.canonical_conf = CASE WHEN $canon_conf > hs.canonical_conf THEN $canon_conf ELSE hs.canonical_conf END
+                  hs.canonical_conf = CASE WHEN $canon_conf > hs.canonical_conf THEN $canon_conf ELSE hs.canonical_conf END,
+                  hs.context_snippets_json = CASE
+                    WHEN $context_snippets_json <> '[]' THEN $context_snippets_json
+                    ELSE hs.context_snippets_json END
                 """,
                 {
                     "person_id": person_id,
@@ -281,10 +314,12 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
                     "confidence": skill_data.get("proficiency_confidence", 0.5),
                     "canon_conf": canon_conf,
                     "is_primary": skill_data.get("proficiency_inferred", 0) >= 0.7,
+                    "context_snippets_json": json.dumps(skill_data.get("context_snippets") or [], default=str),
                 },
             )
             stats["nodes_created"] += 1
             stats["edges_created"] += 1
+            skills_written += 1
 
     # ── Step 5: Certifications ───────────────────────────────────────────────
     for cert in extraction.get("certifications", []):
@@ -302,6 +337,41 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
                 "year": cert.get("year"),
             },
         )
+        stats["edges_created"] += 1
+
+    # ── Step 6: Preserve unmapped / low-confidence evidence ──────────────────
+    for evidence in additional_evidence:
+        data_json = json.dumps(evidence.get("data", {}), default=str, sort_keys=True)
+        await run_write(
+            """
+            MERGE (p:Person {id: $person_id})
+            MERGE (ae:AdditionalEvidence {
+              person_id: $person_id,
+              category: $category,
+              reason: $reason,
+              data_hash: $data_hash
+            })
+              ON CREATE SET ae.id = $evidence_id,
+                            ae.text = $text,
+                            ae.data_json = $data_json,
+                            ae.source = 'resume_pipeline',
+                            ae.schema_version = 1,
+                            ae.created_at = datetime()
+              ON MATCH SET ae.text = $text,
+                           ae.data_json = $data_json
+            MERGE (p)-[:HAS_ADDITIONAL_EVIDENCE]->(ae)
+            """,
+            {
+                "person_id": person_id,
+                "evidence_id": str(uuid.uuid4()),
+                "category": evidence["category"],
+                "reason": evidence["reason"],
+                "text": evidence.get("text", ""),
+                "data_json": data_json,
+                "data_hash": _evidence_hash(evidence["category"], evidence["reason"], data_json),
+            },
+        )
+        stats["nodes_created"] += 1
         stats["edges_created"] += 1
 
     # ── Write to semantic memory so scoring/query builder always has latest data ──
@@ -366,8 +436,9 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
         "work_history_entries": len(extraction.get("work_history", [])),
         "education_entries": len(extraction.get("education", [])),
         "skills_extracted": len(raw_skills),
-        "skills_written": stats["nodes_created"] - (len(extraction.get("work_history", [])) * 2),
+        "skills_written": skills_written,
         "certifications": len(extraction.get("certifications", [])),
+        "additional_evidence": len(additional_evidence),
         "skipped": stats["skipped"],
         "review_queue_size": len(stats["review_queue"]),
         "tokens_used": tokens_used,
@@ -378,6 +449,120 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
 
 def _canonical_id(prefix: str, name: str) -> str:
     return f"{prefix}:{name.lower().replace(' ', '-').replace(',', '').replace('.', '')[:60]}"
+
+
+def _collect_unmapped_extraction_fields(extraction: dict[str, Any]) -> list[dict[str, Any]]:
+    known_keys = {"work_history", "education", "skills", "achievements", "certifications"}
+    additional: list[dict[str, Any]] = []
+    for key, value in extraction.items():
+        if key in known_keys or value in (None, "", [], {}):
+            continue
+        _add_additional_evidence(
+            additional,
+            category="unmapped_extraction",
+            reason=f"field_not_in_canonical_model:{key}",
+            data={key: value},
+            text=_evidence_text(value),
+        )
+    additional.extend(_collect_nested_unmapped_extraction_fields(extraction))
+    return additional
+
+
+SECTION_ALLOWED_KEYS = {
+    "work_history": {
+        "title_raw", "title_canonical", "title_confidence", "employer_raw",
+        "employer_canonical", "employer_confidence", "start_date", "end_date",
+        "is_current", "employment_type", "location_raw", "description",
+    },
+    "education": {
+        "institution_raw", "institution_canonical", "degree_type", "field",
+        "start_year", "end_year", "gpa", "honors",
+    },
+    "skills": {
+        "skill_raw", "canonical_confidence", "proficiency_inferred",
+        "proficiency_confidence", "years_mentioned", "context_snippets",
+    },
+    "achievements": {
+        "description", "metric_type", "metric_value", "metric_unit",
+        "context", "in_role_sequence",
+    },
+    "certifications": {"name", "issuer", "year"},
+}
+
+
+def _collect_nested_unmapped_extraction_fields(extraction: dict[str, Any]) -> list[dict[str, Any]]:
+    additional: list[dict[str, Any]] = []
+    for section, allowed_keys in SECTION_ALLOWED_KEYS.items():
+        items = extraction.get(section, [])
+        if not isinstance(items, list):
+            continue
+        for index, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                continue
+            for key, value in item.items():
+                if key in allowed_keys or value in (None, "", [], {}):
+                    continue
+                _add_additional_evidence(
+                    additional,
+                    category=f"{section}_extra",
+                    reason=f"field_not_in_canonical_model:{section}.{key}",
+                    data={"index": index, key: value},
+                    text=_evidence_text(value),
+                )
+    return additional
+
+
+def _add_additional_evidence(
+    additional: list[dict[str, Any]],
+    *,
+    category: str,
+    reason: str,
+    data: Any,
+    text: str,
+) -> None:
+    additional.append({
+        "category": category,
+        "reason": reason,
+        "data": data,
+        "text": text[:500] if text else "",
+    })
+
+
+def _preserve_unlinked_achievements(
+    additional: list[dict[str, Any]],
+    achievements: list[dict[str, Any]],
+    written_indexes: set[int],
+) -> None:
+    for index, achievement in enumerate(achievements, start=1):
+        if index in written_indexes:
+            continue
+        _add_additional_evidence(
+            additional,
+            category="achievement",
+            reason="achievement_without_written_role",
+            data={"index": index, **achievement},
+            text=achievement.get("description") or achievement.get("context") or "",
+        )
+
+
+def _evidence_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "; ".join(_evidence_text(v) for v in value[:5])[:500]
+    if isinstance(value, dict):
+        parts = []
+        for key, item in list(value.items())[:8]:
+            if item in (None, "", [], {}):
+                continue
+            parts.append(f"{key}: {_evidence_text(item)}")
+        return "; ".join(parts)[:500]
+    return str(value)
+
+
+def _evidence_hash(category: str, reason: str, data_json: str) -> str:
+    raw = f"{category}|{reason}|{data_json}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _normalize_date(raw: str) -> str:

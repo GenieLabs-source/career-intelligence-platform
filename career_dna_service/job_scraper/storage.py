@@ -68,6 +68,11 @@ async def init_tables() -> None:
                 growth_score     INT DEFAULT 0,
                 top_reasons      TEXT,
                 match_source     TEXT DEFAULT 'local',
+                match_trace_id   TEXT,
+                analysis_mode    TEXT,
+                ai_semantic_used BOOLEAN DEFAULT FALSE,
+                fallback_used    BOOLEAN DEFAULT FALSE,
+                match_scored_at  TIMESTAMPTZ,
                 contact_email   TEXT,
                 recruiter_name  TEXT,
                 recruiter_title TEXT,
@@ -85,6 +90,11 @@ async def init_tables() -> None:
             ("growth_score",    "INT DEFAULT 0"),
             ("top_reasons",     "TEXT"),
             ("match_source",    "TEXT DEFAULT 'local'"),
+            ("match_trace_id",  "TEXT"),
+            ("analysis_mode",   "TEXT"),
+            ("ai_semantic_used","BOOLEAN DEFAULT FALSE"),
+            ("fallback_used",   "BOOLEAN DEFAULT FALSE"),
+            ("match_scored_at", "TIMESTAMPTZ"),
             ("via",             "TEXT"),
             ("thumbnail",       "TEXT"),
         ]:
@@ -128,17 +138,16 @@ async def upsert_job(job_data: dict) -> bool:
         existing = await conn.fetchval(
             "SELECT id FROM discovered_jobs WHERE job_key=$1", job_data["job_key"]
         )
-        if existing:
-            return False
         await conn.execute("""
             INSERT INTO discovered_jobs (
                 job_key, title, company, role, url, description, location,
                 salary, date_posted, experience_years, job_type, required_skills, source,
                 match_score, match_quality, match_reasons, red_flags,
                 career_dna_score, industry_score, salary_score, growth_score, top_reasons, match_source,
+                match_trace_id, analysis_mode, ai_semantic_used, fallback_used, match_scored_at,
                 via, thumbnail,
                 contact_email, recruiter_name, recruiter_title
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
             ON CONFLICT (job_key) DO UPDATE SET
                 match_score      = EXCLUDED.match_score,
                 match_quality    = EXCLUDED.match_quality,
@@ -151,6 +160,11 @@ async def upsert_job(job_data: dict) -> bool:
                 growth_score     = EXCLUDED.growth_score,
                 top_reasons      = EXCLUDED.top_reasons,
                 match_source     = EXCLUDED.match_source,
+                match_trace_id   = EXCLUDED.match_trace_id,
+                analysis_mode    = EXCLUDED.analysis_mode,
+                ai_semantic_used = EXCLUDED.ai_semantic_used,
+                fallback_used    = EXCLUDED.fallback_used,
+                match_scored_at  = EXCLUDED.match_scored_at,
                 via              = EXCLUDED.via,
                 thumbnail        = EXCLUDED.thumbnail
         """,
@@ -177,13 +191,18 @@ async def upsert_job(job_data: dict) -> bool:
             job_data.get("growth_score", 0),
             job_data.get("top_reasons", ""),
             job_data.get("match_source", "local"),
+            job_data.get("match_trace_id"),
+            job_data.get("analysis_mode"),
+            bool(job_data.get("ai_semantic_used", False)),
+            bool(job_data.get("fallback_used", False)),
+            job_data.get("match_scored_at"),
             job_data.get("via", ""),
             job_data.get("thumbnail", ""),
             job_data.get("contact_email"),
             job_data.get("recruiter_name"),
             job_data.get("recruiter_title"),
         )
-    return True
+    return existing is None
 
 
 async def get_jobs(

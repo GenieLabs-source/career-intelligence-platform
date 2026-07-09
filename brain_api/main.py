@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import time
 import uuid
@@ -41,6 +42,7 @@ agent_coordinator    = AgentCoordinator()
 confidence_controller = ConfidenceController()
 auditor              = Auditor()
 synthesis_engine     = SynthesisEngine()
+logger               = logging.getLogger("brain_api.invoke")
 
 
 def _asyncpg_dsn() -> str:
@@ -153,6 +155,13 @@ async def invoke(request: OrchestratorRequest) -> OrchestratorResponse:
     )
 
     latency_ms = int((time.monotonic() - start) * 1000)
+
+    if request.request_type == "job_match":
+        logger.info(
+            "Career DNA match explainability trace persistence skipped for now; trace_id=%s latency_ms=%s",
+            trace_id,
+            latency_ms,
+        )
 
     # Write episodic turn (post-invoke) — captures outcome for future context
     _write_episodic_turn_bg(
@@ -1223,6 +1232,7 @@ async def match_jobs_batch(req: JobMatchBatchRequest):
     import asyncio as _asyncio
 
     async def _score_one(job: dict) -> dict:
+        trace_id = str(uuid.uuid4())
         try:
             orch = OrchestratorRequest(
                 request_type="job_match",
@@ -1238,7 +1248,9 @@ async def match_jobs_batch(req: JobMatchBatchRequest):
                     "motivators": req.motivators or "",
                     "work_style": req.work_style or "",
                     "salary_floor": req.salary_floor or "",
+                    "trace_id": trace_id,
                 },
+                trace_id=trace_id,
             )
             classification = await decision_engine.classify(
                 request_type="job_match",
@@ -1254,9 +1266,13 @@ async def match_jobs_batch(req: JobMatchBatchRequest):
                 session_id=None,
                 budget={"max_latency_ms": 15000},
             )
-            return job_match_response(job, agent_output)
+            logger.info(
+                "Career DNA batch match explainability trace persistence skipped for now; trace_id=%s",
+                trace_id,
+            )
+            return job_match_response(job, agent_output, trace_id=trace_id)
         except Exception as exc:
-            return job_match_error(job, str(exc))
+            return job_match_error(job, str(exc), trace_id=trace_id)
 
     # Run up to 5 in parallel to stay within rate limits
     chunk = req.jobs[:20]

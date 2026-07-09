@@ -126,3 +126,214 @@ def test_resume_upload_browser_flow_consumes_profile_adapter_shape():
         "Senior Backend Engineer with skills in FastAPI, PostgreSQL, Neo4j"
     )
     assert "Resume uploaded" in result["uploadStatus"]
+
+
+def test_browser_job_match_flow_prefers_brain_ai_and_keeps_trace_metadata():
+    sync_api = _require_browser_tests()
+    screenshot_path = Path(__file__).resolve().parents[1] / "testruns" / "browser-career-dna-ai-match.png"
+    screenshot_path.parent.mkdir(exist_ok=True)
+
+    with _serve_ui() as base_url:
+        with sync_api.sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page.goto(f"{base_url}/index.html", wait_until="domcontentloaded")
+
+            page.evaluate(
+                """
+                () => {
+                  window.__testCalls = [];
+                  window.fetch = async (url, options = {}) => {
+                    window.__testCalls.push(String(url));
+                    if (String(url).includes('/brain/invoke')) {
+                      return {
+                        ok: true,
+                        json: async () => ({
+                          trace_id: 'trace-ui-ai-match-1',
+                          result: {
+                            job_title: 'Senior Backend Platform Engineer',
+                            company: 'Acme Cloud',
+                            overall_score: 86,
+                            tier: 'Excellent',
+                            analysis_mode: 'ai_semantic',
+                            ai_semantic_used: true,
+                            fallback_used: false,
+                            dimensions: {
+                              skill_alignment: {score: 92, rationale: 'Python and FastAPI align strongly.', signal: 'strong'},
+                              experience_relevance: {score: 88, rationale: 'Backend platform history aligns.', signal: 'strong'},
+                              career_narrative_fit: {score: 82, rationale: 'Next logical backend platform step.', signal: 'strong'},
+                              behavioral_fit: {score: 76, rationale: 'Profile suggests structured execution.', signal: 'moderate'},
+                              motivational_alignment: {score: 78, rationale: 'Platform scale is aligned.', signal: 'moderate'},
+                              cultural_fit: {score: 74, rationale: 'Moderate culture signal.', signal: 'moderate'},
+                              financial_alignment: {score: 80, rationale: 'Salary appears aligned.', signal: 'moderate'},
+                              growth_trajectory: {score: 84, rationale: 'Good growth path.', signal: 'strong'},
+                              hidden_strengths: {score: 79, rationale: 'Systems thinking is a hidden edge.', signal: 'moderate'},
+                              job_readiness: {score: 86, rationale: 'Ready for backend platform scope.', signal: 'strong'},
+                              retention_probability: {score: 72, rationale: 'Moderate retention confidence.', signal: 'moderate'}
+                            },
+                            top_3_reasons_to_apply: ['Python/FastAPI platform experience is a strong fit'],
+                            top_3_risks: []
+                          }
+                        })
+                      };
+                    }
+                    throw new Error(`Unexpected fetch ${url}`);
+                  };
+
+                  _user = {name: 'Browser User', email: 'browser.user@example.com', role: 'seeker'};
+                  _prefs = {
+                    jobFunctions: ['Backend Engineering'],
+                    skills: ['Python', 'FastAPI', 'PostgreSQL'],
+                    locations: ['Remote']
+                  };
+                  localStorage.setItem('jg_user', JSON.stringify(_user));
+                  localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+
+                  showPage('page-app');
+                  navTo('discover');
+                  subNavTo('discover', 'jobs');
+
+                  _discoveredJobs = [normaliseJob({
+                    id: 101,
+                    title: 'Senior Backend Platform Engineer',
+                    company: 'Acme Cloud',
+                    description: 'Build Python FastAPI services with PostgreSQL and Redis.',
+                    location: 'Remote',
+                    salary: '40-55 LPA',
+                    job_type: 'Full-time',
+                    match_score: 61,
+                    match_quality: 'Good',
+                    match_source: 'local'
+                  })];
+                  renderJobs(_discoveredJobs);
+                }
+                """
+            )
+            page.hover(".jc-card")
+            page.locator(".jc-analyse-btn").click(force=True)
+            page.wait_for_function("() => _discoveredJobs[0] && _discoveredJobs[0].aiScored === true")
+            result = page.evaluate(
+                """
+                () => {
+                  const job = _discoveredJobs[0];
+                  return {
+                    calls: window.__testCalls || [],
+                    match: job.match,
+                    quality: job.quality,
+                    aiScored: job.aiScored,
+                    matchSource: job.match_source,
+                    analysisMode: job.analysis_mode,
+                    aiSemanticUsed: job.ai_semantic_used,
+                    fallbackUsed: job.fallback_used,
+                    traceId: job.match_trace_id,
+                    cardText: document.querySelector('.jc-card')?.textContent || ''
+                  };
+                }
+                """
+            )
+            page.screenshot(path=str(screenshot_path), full_page=True)
+            browser.close()
+
+    assert any("/brain/invoke" in call for call in result["calls"])
+    assert result["match"] == 86
+    assert result["quality"] == "Excellent"
+    assert result["aiScored"] is True
+    assert result["matchSource"] == "brain"
+    assert result["analysisMode"] == "ai_semantic"
+    assert result["aiSemanticUsed"] is True
+    assert result["fallbackUsed"] is False
+    assert result["traceId"] == "trace-ui-ai-match-1"
+    assert "BRAIN AI" in result["cardText"]
+    assert screenshot_path.exists()
+
+
+def test_browser_job_match_flow_rejects_partial_brain_dimensions():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url:
+        with sync_api.sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page.goto(f"{base_url}/index.html", wait_until="domcontentloaded")
+
+            page.evaluate(
+                """
+                () => {
+                  window.__testCalls = [];
+                  window.fetch = async (url, options = {}) => {
+                    window.__testCalls.push(String(url));
+                    if (String(url).includes('/brain/invoke')) {
+                      return {
+                        ok: true,
+                        json: async () => ({
+                          trace_id: 'trace-ui-partial-match',
+                          result: {
+                            job_title: 'Senior Backend Platform Engineer',
+                            company: 'Acme Cloud',
+                            overall_score: 86,
+                            tier: 'Excellent',
+                            dimensions: {
+                              skill_alignment: {score: 92, rationale: 'Python and FastAPI align strongly.', signal: 'strong'}
+                            },
+                            top_3_reasons_to_apply: ['Partial payload should not be trusted'],
+                            top_3_risks: []
+                          }
+                        })
+                      };
+                    }
+                    throw new Error(`Unexpected fetch ${url}`);
+                  };
+
+                  _user = {name: 'Browser User', email: 'browser.user@example.com', role: 'seeker'};
+                  _prefs = {jobFunctions: ['Backend Engineering'], skills: ['Python'], locations: ['Remote']};
+                  localStorage.setItem('jg_user', JSON.stringify(_user));
+                  localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+
+                  showPage('page-app');
+                  navTo('discover');
+                  subNavTo('discover', 'jobs');
+
+                  _discoveredJobs = [normaliseJob({
+                    id: 102,
+                    title: 'Senior Backend Platform Engineer',
+                    company: 'Acme Cloud',
+                    description: 'Build Python FastAPI services.',
+                    location: 'Remote',
+                    salary: '40-55 LPA',
+                    job_type: 'Full-time',
+                    match_score: 61,
+                    match_quality: 'Good',
+                    match_source: 'local'
+                  })];
+                  renderJobs(_discoveredJobs);
+                }
+                """
+            )
+            page.hover(".jc-card")
+            page.locator(".jc-analyse-btn").click(force=True)
+            page.wait_for_function(
+                "() => document.querySelector('.jc-why')?.textContent.includes('Brain AI analysis is unavailable')"
+            )
+            result = page.evaluate(
+                """
+                () => {
+                  const job = _discoveredJobs[0];
+                  return {
+                    calls: window.__testCalls || [],
+                    match: job.match,
+                    aiScored: job.aiScored,
+                    matchSource: job.match_source,
+                    analysisMode: job.analysis_mode,
+                    fallbackText: document.querySelector('.jc-why')?.textContent || ''
+                  };
+                }
+                """
+            )
+            browser.close()
+
+    assert any("/brain/invoke" in call for call in result["calls"])
+    assert result["match"] == 61
+    assert result["aiScored"] is False
+    assert result["matchSource"] == "local"
+    assert result["analysisMode"] == ""
+    assert "Brain AI analysis is unavailable" in result["fallbackText"]

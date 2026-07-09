@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import os
+from datetime import datetime, timezone
 from typing import Optional
 
 import httpx
@@ -25,7 +26,7 @@ import httpx
 from .scraper import search_jobs_multi_window, ai_generate_jobs
 from .parser import parse_result
 from .contact_extractor import extract_contact
-from .storage import get_existing_keys, get_search_configs, upsert_job, init_tables
+from .storage import get_search_configs, upsert_job, init_tables
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
@@ -397,6 +398,11 @@ async def _brain_score_jobs(scored_jobs: list[dict], career_dna: dict) -> list[d
         job["salary_score"] = _dimension_average(dimensions, ["financial_alignment"]) or job.get("salary_score", 0)
         job["growth_score"] = _dimension_average(dimensions, ["growth_trajectory", "job_readiness", "retention_probability"]) or job.get("growth_score", 0)
         job["match_source"] = "brain"
+        job["match_trace_id"] = match.get("trace_id") or ""
+        job["analysis_mode"] = match.get("analysis_mode") or "ai_semantic"
+        job["ai_semantic_used"] = bool(match.get("ai_semantic_used", True))
+        job["fallback_used"] = bool(match.get("fallback_used", False))
+        job["match_scored_at"] = datetime.now(timezone.utc)
         upgraded += 1
 
     if upgraded:
@@ -421,7 +427,6 @@ async def run_pipeline(
     await init_tables()
 
     career_dna = career_dna or {}
-    existing_keys = await get_existing_keys()
 
     # ── Step 1: Build search queries ──────────────────────────────────────
     # Person-specific runs use Career DNA. Scheduled/generic runs use saved configs.
@@ -447,6 +452,7 @@ async def run_pipeline(
 
     # ── Step 2: Collect raw results from Google Jobs ──────────────────────
     raw_jobs: list[tuple] = []   # (RawSearchResult, ParsedJob)
+    seen_keys: set[str] = set()
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         for query in queries[:8]:
@@ -459,9 +465,9 @@ async def run_pipeline(
                 found    += len(raw_results)
                 for raw in raw_results:
                     job = parse_result(raw)
-                    if job and job.job_key not in existing_keys:
+                    if job and job.job_key not in seen_keys:
                         raw_jobs.append((raw, job))
-                        existing_keys.add(job.job_key)
+                        seen_keys.add(job.job_key)
                 await asyncio.sleep(0.5)
             except Exception as exc:
                 logger.warning("Query failed [%s]: %s", query, exc)
@@ -473,9 +479,9 @@ async def run_pipeline(
         found += len(ai_results)
         for raw in ai_results:
             job = parse_result(raw)
-            if job and job.job_key not in existing_keys:
+            if job and job.job_key not in seen_keys:
                 raw_jobs.append((raw, job))
-                existing_keys.add(job.job_key)
+                seen_keys.add(job.job_key)
 
     if not raw_jobs:
         logger.info("Pipeline complete: no jobs found")

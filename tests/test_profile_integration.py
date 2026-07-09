@@ -5,6 +5,8 @@ import uuid
 
 import pytest
 
+from career_dna_service.validation.cv_correlation import correlate_cv_to_career_dna
+
 
 def _load_dotenv_defaults() -> None:
     env_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
@@ -134,6 +136,33 @@ async def test_full_profile_reader_against_live_neo4j_resume_and_legacy_shapes()
 
         profile = await get_full_profile(person_id)
         narrative = await get_career_narrative(person_id)
+        correlation = correlate_cv_to_career_dna(
+            resume_text=(
+                "Senior Backend Engineer at FinGrid. Built FastAPI services. "
+                "Improved API latency by 38%. B.Tech in Computer Science from "
+                "National Institute of Technology in 2017. AWS Certified Solutions "
+                "Architect by Amazon Web Services in 2022."
+            ),
+            profile=profile,
+            report_text=narrative,
+            expected_facts={
+                "roles": [{"title": "Senior Backend Engineer", "company": "FinGrid"}],
+                "skills": ["FastAPI"],
+                "achievements": [{"description_terms": ["Improved API latency"], "metric": "38%"}],
+                "education": [{
+                    "institution": "National Institute of Technology",
+                    "degree": "B.Tech",
+                    "field": "Computer Science",
+                    "year": "2017",
+                }],
+                "certifications": [{
+                    "name": "AWS Certified Solutions Architect",
+                    "issuer": "Amazon Web Services",
+                    "year": "2022",
+                }],
+                "unsupported_claims": ["Kubernetes", "people management"],
+            },
+        )
 
         assert profile["roles"][0]["title_canonical"] == "Senior Backend Engineer"
         assert profile["roles"][0]["company"] == "FinGrid"
@@ -158,6 +187,8 @@ async def test_full_profile_reader_against_live_neo4j_resume_and_legacy_shapes()
         assert "Senior Backend Engineer at FinGrid" in narrative
         assert "Improved API latency by 38%" in narrative
         assert "AWS Certified Solutions Architect by Amazon Web Services" in narrative
+        assert correlation["passed"] is True
+        assert correlation["coverage"] == 100
     finally:
         try:
             await cleanup()

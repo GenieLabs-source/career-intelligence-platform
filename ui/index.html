@@ -2809,6 +2809,10 @@ function normaliseJob(j) {
     salary_score:     j.salary_score     || 0,
     growth_score:     j.growth_score     || 0,
     match_source: j.match_source || '',
+    match_trace_id: j.match_trace_id || j.trace_id || '',
+    analysis_mode: j.analysis_mode || '',
+    ai_semantic_used: Boolean(j.ai_semantic_used),
+    fallback_used: Boolean(j.fallback_used),
     aiScored: j.match_source === 'brain',
     isAI,
     isDemo: j.source === 'demo',
@@ -2905,6 +2909,33 @@ function _dimensionAverage(dims, keys) {
   return vals.length ? Math.round(vals.reduce((a,b)=>a+b,0) / vals.length) : 0;
 }
 
+const JOB_MATCH_DIMENSIONS = [
+  'skill_alignment',
+  'experience_relevance',
+  'behavioral_fit',
+  'motivational_alignment',
+  'career_narrative_fit',
+  'cultural_fit',
+  'financial_alignment',
+  'growth_trajectory',
+  'hidden_strengths',
+  'job_readiness',
+  'retention_probability',
+];
+
+function _validateBrainMatchDimensions(dims) {
+  if(!dims || typeof dims !== 'object') return 'Brain did not return 11-dimension match data.';
+  for(const key of JOB_MATCH_DIMENSIONS) {
+    const d = dims[key];
+    if(!d || typeof d !== 'object') return `Brain match is missing ${key.replaceAll('_',' ')}.`;
+    const score = Number(d.score);
+    if(!Number.isFinite(score) || score < 0 || score > 100) return `Brain match has an invalid ${key.replaceAll('_',' ')} score.`;
+    if(!String(d.rationale || '').trim()) return `Brain match is missing ${key.replaceAll('_',' ')} rationale.`;
+    if(!['strong','moderate','weak','unknown'].includes(d.signal)) return `Brain match has an invalid ${key.replaceAll('_',' ')} signal.`;
+  }
+  return '';
+}
+
 async function _enhanceJobsWithBrain(jobs) {
   const targetJobs = (jobs || []).filter(j => j && !j.aiScored).slice(0, 12);
   if(!targetJobs.length) return;
@@ -2962,6 +2993,10 @@ async function _enhanceJobsWithBrain(jobs) {
       job.industry_score = _dimensionAverage(dims, ['behavioral_fit','motivational_alignment','cultural_fit']) || job.industry_score;
       job.salary_score = _dimensionAverage(dims, ['financial_alignment']) || job.salary_score;
       job.growth_score = _dimensionAverage(dims, ['growth_trajectory','job_readiness','retention_probability']) || job.growth_score;
+      job.match_trace_id = s.trace_id || job.match_trace_id || '';
+      job.analysis_mode = s.analysis_mode || 'ai_semantic';
+      job.ai_semantic_used = s.ai_semantic_used !== false;
+      job.fallback_used = Boolean(s.fallback_used);
     });
 
     if(targetJobs.some(j => j.aiScored)) renderJobs(_discoveredJobs);
@@ -3411,6 +3446,8 @@ async function _runJobMatch(idx) {
     const match = data.result || {};
     if (match.error) throw new Error(match.message || match.error);
     const dims  = match.dimensions || {};
+    const dimensionError = _validateBrainMatchDimensions(dims);
+    if (dimensionError) throw new Error(dimensionError);
 
     const avg = (...keys) => {
       const vals = keys.map(k => dims[k]?.score || 0).filter(v => v > 0);
@@ -3423,6 +3460,10 @@ async function _runJobMatch(idx) {
     j.aiScored          = true;
     j.match_source      = 'brain';
     j.match_reasons     = (match.top_3_reasons_to_apply || []).slice(0,2).join(' · ');
+    j.match_trace_id    = data.trace_id || match.trace_id || j.match_trace_id || '';
+    j.analysis_mode     = match.analysis_mode || 'ai_semantic';
+    j.ai_semantic_used  = match.ai_semantic_used !== false;
+    j.fallback_used     = Boolean(match.fallback_used);
     j.career_dna_score  = avg('skill_alignment','experience_relevance','career_narrative_fit');
     j.industry_score    = avg('behavioral_fit','motivational_alignment','cultural_fit');
     j.salary_score      = avg('financial_alignment');
@@ -3462,6 +3503,9 @@ async function deepMatchJob(job) {
     const result = await res.json();
     const r = result.result || {};
     if(r.error) throw new Error(r.message || r.error);
+    const dimensionError = _validateBrainMatchDimensions(r.dimensions || {});
+    if(dimensionError) throw new Error(dimensionError);
+    r.trace_id = result.trace_id || r.trace_id || '';
     showMatchModal(job, r);
   } catch(e) {
     showMatchModal(job, null, e.message);

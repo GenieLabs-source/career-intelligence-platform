@@ -21,6 +21,7 @@ def resume_schema_graph(monkeypatch):
                     "metric_value": 38,
                     "metric_unit": "%",
                     "metric": "38 %",
+                    "context": "LedgerWorks latency section",
                     "impact": "Improved API latency",
                     "confidence": None,
                     "status": None,
@@ -77,6 +78,7 @@ def resume_schema_graph(monkeypatch):
                     "proficiency": 0.82,
                     "years": 4,
                     "is_primary": True,
+                    "context_snippets_json": '["Built FastAPI services.", "Owned PostgreSQL APIs."]',
                 }
             ]
 
@@ -141,6 +143,10 @@ async def test_full_profile_reads_resume_pipeline_schema_losslessly(resume_schem
     assert result["skills"][0]["display_name"] == "FastAPI"
     assert result["skills"][0]["proficiency"] == 0.82
     assert result["skills"][0]["years"] == 4
+    assert result["skills"][0]["context_snippets"] == [
+        "Built FastAPI services.",
+        "Owned PostgreSQL APIs.",
+    ]
 
     assert result["education"][0]["institution"] == "National Institute of Technology"
     assert result["education"][0]["degree_type"] == "bachelor"
@@ -160,6 +166,7 @@ async def test_full_profile_reads_resume_pipeline_schema_losslessly(resume_schem
     assert achievement["role_title"] == "Senior Backend Engineer"
     assert achievement["status"] == "verified"
     assert achievement["confidence"] == 0.95
+    assert achievement["context"] == "LedgerWorks latency section"
     assert len(result["achievements"]) == 1
 
     assert result["certifications"][0]["name"] == "AWS Certified Solutions Architect"
@@ -367,3 +374,37 @@ def test_role_linked_achievements_with_same_claim_remain_role_distinct():
 
     assert len(merged) == 2
     assert {row["role_id"] for row in merged} == {"role-1", "role-2"}
+
+
+@pytest.mark.asyncio
+async def test_full_profile_reads_additional_evidence_without_losing_json(monkeypatch):
+    async def fake_run_query(query: str, params: dict):
+        if "HAS_ADDITIONAL_EVIDENCE" in query:
+            return [
+                {
+                    "id": "additional-1",
+                    "category": "skill",
+                    "reason": "low_canonical_confidence",
+                    "source": "resume_pipeline",
+                    "text": "COBOL++",
+                    "data_json": '{"skill_raw": "COBOL++", "canonical_confidence": 0.42}',
+                    "created_at": "2026-07-08T12:00:00Z",
+                }
+            ]
+        return []
+
+    monkeypatch.setattr(profile_queries, "run_query", fake_run_query)
+
+    result = await profile_queries.get_full_profile("person-with-additional")
+
+    assert result["additional_evidence"] == [
+        {
+            "id": "additional-1",
+            "category": "skill",
+            "reason": "low_canonical_confidence",
+            "source": "resume_pipeline",
+            "text": "COBOL++",
+            "created_at": "2026-07-08T12:00:00Z",
+            "data": {"skill_raw": "COBOL++", "canonical_confidence": 0.42},
+        }
+    ]

@@ -5,6 +5,8 @@ Career DNA full profile read — surfaces all graph data for a person.
 Used by the candidate profile dashboard.
 """
 
+import json
+
 from ..neo4j_client import run_query
 
 
@@ -49,9 +51,11 @@ async def get_full_profile(person_id: str) -> dict:
                hp['source'] AS source,
                hp['proficiency'] AS proficiency,
                coalesce(hp['years'], hp['years_of_use']) AS years,
-               hp['is_primary'] AS is_primary
+               hp['is_primary'] AS is_primary,
+               hp['context_snippets_json'] AS context_snippets_json
         ORDER BY hp['is_primary'] DESC, hp['confidence'] DESC, name ASC
     """, {"pid": person_id})
+    skills = [_normalize_skill_row(skill) for skill in skills]
 
     # ── Education ──────────────────────────────────────────────────────────────
     degree_education = await run_query("""
@@ -94,6 +98,7 @@ async def get_full_profile(person_id: str) -> dict:
                ap['metric_type'] AS metric_type,
                ap['metric_value'] AS metric_value,
                ap['metric_unit'] AS metric_unit,
+               ap['context'] AS context,
                CASE
                  WHEN ap['metric'] IS NOT NULL THEN ap['metric']
                  WHEN ap['metric_value'] IS NOT NULL AND ap['metric_unit'] IS NOT NULL
@@ -118,6 +123,7 @@ async def get_full_profile(person_id: str) -> dict:
                ap['metric_type'] AS metric_type,
                ap['metric_value'] AS metric_value,
                ap['metric_unit'] AS metric_unit,
+               ap['context'] AS context,
                CASE
                  WHEN ap['metric'] IS NOT NULL THEN ap['metric']
                  WHEN ap['metric_value'] IS NOT NULL AND ap['metric_unit'] IS NOT NULL
@@ -224,7 +230,23 @@ async def get_full_profile(person_id: str) -> dict:
         ORDER BY hc.year DESC, c.name ASC
     """, {"pid": person_id})
 
-    additional_evidence = []
+    # ── Additional / Misc Evidence ─────────────────────────────────────────────
+    additional_evidence_rows = await run_query("""
+        MATCH (p:Person {id: $pid})-[:HAS_ADDITIONAL_EVIDENCE]->(ae:AdditionalEvidence)
+        WITH ae, properties(ae) AS ap
+        RETURN coalesce(ap['id'], elementId(ae)) AS id,
+               ap['category'] AS category,
+               ap['reason'] AS reason,
+               ap['source'] AS source,
+               ap['text'] AS text,
+               ap['data_json'] AS data_json,
+               toString(ap['created_at']) AS created_at
+        ORDER BY created_at DESC
+    """, {"pid": person_id})
+    additional_evidence = [
+        _normalize_additional_evidence_row(row)
+        for row in additional_evidence_rows
+    ]
 
     # ── DNA score summary ──────────────────────────────────────────────────────
     total_nodes = (
@@ -354,6 +376,29 @@ def _normalize_achievement_row(achievement: dict) -> dict:
     normalized["metric"] = _normalize_metric_text(
         normalized.get("metric") or _format_metric(normalized)
     )
+    return normalized
+
+
+def _normalize_skill_row(skill: dict) -> dict:
+    normalized = dict(skill)
+    context_json = normalized.pop("context_snippets_json", None)
+    if context_json and "context_snippets" not in normalized:
+        try:
+            parsed = json.loads(context_json)
+            normalized["context_snippets"] = parsed if isinstance(parsed, list) else [str(parsed)]
+        except (TypeError, json.JSONDecodeError):
+            normalized["context_snippets"] = [str(context_json)]
+    return normalized
+
+
+def _normalize_additional_evidence_row(row: dict) -> dict:
+    normalized = dict(row)
+    data_json = normalized.pop("data_json", None)
+    if data_json and "data" not in normalized:
+        try:
+            normalized["data"] = json.loads(data_json)
+        except (TypeError, json.JSONDecodeError):
+            normalized["data"] = data_json
     return normalized
 
 

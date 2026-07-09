@@ -34,6 +34,30 @@ Run the focused Career DNA profile adapter tests:
 python3 -m pytest -q tests/test_profile_reader.py
 ```
 
+Run the CV-to-Career-DNA correlation and no-data-loss tests:
+
+```bash
+python3 -m pytest -q tests/test_cv_correlation.py tests/test_resume_ingestion_lossless.py tests/test_profile_reader.py
+```
+
+Run the AI-first job-match guardrail and lightweight traceability tests:
+
+```bash
+python3 -m pytest -q tests/test_synthetic_validation.py
+```
+
+Run the full focused Career DNA validation suite:
+
+```bash
+python3 -m pytest -q \
+  tests/test_cv_correlation.py \
+  tests/test_resume_ingestion_lossless.py \
+  tests/test_profile_reader.py \
+  tests/test_synthetic_validation.py \
+  tests/test_profile_integration.py \
+  tests/test_profile_browser.py
+```
+
 Run the live Neo4j integration test. This test is skipped by default and requires Neo4j to be running:
 
 ```bash
@@ -49,6 +73,8 @@ python3 -m pip install playwright
 python3 -m playwright install chromium
 RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_profile_browser.py
 ```
+
+The browser test writes its Career DNA match screenshot to `testruns/browser-career-dna-ai-match.png`.
 
 The integration and browser tests are opt-in so the normal suite stays fast and does not fail on machines without Neo4j or browser dependencies.
 

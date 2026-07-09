@@ -1,0 +1,18 @@
+Ananya Rao
+Senior Backend Engineer
+
+Experience
+Senior Backend Engineer, FinGrid, 2021-present
+Built Python and FastAPI services, PostgreSQL schemas, Redis-backed queues,
+Docker deployments, and Neo4j-backed risk graph features.
+
+Software Engineer, LedgerWorks, 2018-2021
+Built SQL-heavy financial reporting APIs and improved API latency by 38%.
+
+Education
+B.Tech in Computer Science, National Institute of Technology, 2017
+
+Certifications
+AWS Certified Solutions Architect, Amazon Web Services, 2022
+
+Skills: Python, FastAPI, SQL, Redis, Docker, Neo4j
