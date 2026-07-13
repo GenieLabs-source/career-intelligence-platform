@@ -1,0 +1,41 @@
+flowchart LR
+    V(["🎙 VOICE AGENT<br/>'a warm human on a call'<br/>Alexa-class minimum<br/>NEVER robotic"])
+
+    V --> IN["🎧 Input (STT)"]
+    IN --> I1["Streaming speech-to-text"]
+    IN --> I2["Indian-accent robust<br/>Hinglish code-switch tolerant"]
+    IN --> I3["In-app mic + WhatsApp<br/>voice notes → same pipeline"]
+    IN --> I4["Word-level timestamps<br/>for evidence citation"]
+
+    V --> OUT["🔊 Output (TTS)"]
+    OUT --> T1["Neural expressive TTS only<br/>concatenative voices BANNED"]
+    OUT --> T2["Prosody control (SSML)<br/>pauses · emphasis · rate<br/>₹ / LPA / Cr read naturally"]
+    OUT --> T3["Emotional register<br/>warmer for venting<br/>brighter for wins<br/>measured for decisions"]
+    OUT --> T4["Streaming synthesis<br/>speak while generating"]
+
+    V --> DYN["⚡ Conversation dynamics"]
+    DYN --> D1["Latency: speech-end →<br/>first audio < 1.2s (p90)<br/>TTS TTFB < 300ms"]
+    DYN --> D2["Barge-in: user interrupts,<br/>coach stops < 200ms"]
+    DYN --> D3["Backchannels: 'mm-hm',<br/>'got it' — light, tunable"]
+    DYN --> D4["Thinking sounds,<br/>never dead air"]
+
+    V --> PER["🎭 Persona"]
+    PER --> P1["ONE named coach voice<br/>per language"]
+    PER --> P2["Consistent app ↔ WhatsApp"]
+    PER --> P3["Chosen WITH Mentor<br/>personality — voice IS the<br/>personality made audible"]
+    PER --> P4["Languages: Indian-English,<br/>Hindi, top regional at launch"]
+
+    V --> ARCH["🏗 Architecture rule"]
+    ARCH --> R1["Voice lives at the surface<br/>boundary — I/O, not cognition"]
+    ARCH --> R2["Transcript = canonical record<br/>(audio kept as pointer)"]
+    ARCH --> R3["All extraction, audit, memory<br/>run on text — identical to<br/>text mode"]
+
+    V --> GATE["✅ Launch gates"]
+    GATE --> G1["MOS ≥ 4.3"]
+    GATE --> G2["≥ 80% blind listeners:<br/>'sounds like a person'"]
+    GATE --> G3["Eval suite: pronunciation,<br/>latency, barge-in, WER on<br/>accented + code-switched sets"]
+    GATE --> G4["💰 Buy, don't build<br/>per-minute cost outside LLM<br/>budget → premium / capped"]
+
+    style V fill:#1a1a2e,stroke:#f5a623,stroke-width:3px,color:#ffffff
+    style GATE fill:#3d0000,stroke:#e94560,color:#ffffff
+    style ARCH fill:#0f3460,stroke:#90caf9,color:#ffffff

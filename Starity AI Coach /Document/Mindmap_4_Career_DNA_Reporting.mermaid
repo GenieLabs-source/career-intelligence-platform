@@ -1,0 +1,47 @@
+flowchart LR
+    subgraph SOURCES["📥 SOURCES (ingestion pipelines)"]
+        S1["📄 Résumé<br/>Pipeline 1"]
+        S2["💬 Coach conversations<br/>Pipeline 2 — continuous,<br/>app + WhatsApp, text + voice"]
+        S3["👆 Behavioral signals<br/>Pipeline 3"]
+        S4["✅ Roadmap outcomes +<br/>self-reported events<br/>Pipeline 4 (partial)"]
+        S5["📎 Evidence uploads<br/>decks · reports · links<br/>(Resume Optimizer repository)"]
+    end
+
+    subgraph GRAPH["🌳 CAREER DNA GRAPH"]
+        G1["Facts: roles · skills ·<br/>education · achievements"]
+        G2["Intelligence: goals ·<br/>constraints · behavioral<br/>profile (gated) · stage"]
+        G3["Trajectory spine:<br/>stages → transitions →<br/>outcomes + comparable peers"]
+        G4["Every property:<br/>confidence score +<br/>evidence link"]
+    end
+
+    subgraph REPORT["📊 REPORT SURFACES"]
+        R1["Professional Profile<br/>= the Career DNA Report<br/>forecast · narrative · skills ·<br/>evidence vault · work style ·<br/>future intent"]
+        R2["Career Analytics<br/>= Career Intelligence Report<br/>pattern · gaps · strategic path ·<br/>alternatives · market intel ·<br/>executive summary"]
+        R3["Resume Optimizer<br/>score · ATS match ·<br/>'missing from résumé' ·<br/>evidence-cited bullet fixes"]
+    end
+
+    subgraph TRUST["🛡 TRUST RULES (every block)"]
+        T1["Every score →<br/>click-to-evidence"]
+        T2["Every inference →<br/>confidence badge + dispute"]
+        T3["Thin data →<br/>'building — N cases so far',<br/>never fabricated numbers"]
+        T4["Behavioral sections →<br/>consent-gated<br/>Demographics → NEVER shown<br/>in any score"]
+    end
+
+    subgraph OUT["🎯 GOAL → OUTCOME"]
+        O1["WHO you are<br/>evidence-validated identity"]
+        O2["WHERE you stand<br/>rank · readiness · gaps"]
+        O3["WHERE you can go<br/>paths · timelines ·<br/>development areas"]
+        O4["User: clarity + market<br/>narrative + direction"]
+        O5["System: every edit/dispute<br/>= a graph write →<br/>graph gets smarter"]
+        O6["Report → Roadmap →<br/>WhatsApp follow-through<br/>diagnosis → prescription →<br/>adherence"]
+    end
+
+    SOURCES --> GRAPH
+    GRAPH --> REPORT
+    TRUST -.applies to.-> REPORT
+    REPORT --> OUT
+    O5 -.feedback loop.-> GRAPH
+
+    style GRAPH fill:#0f3460,stroke:#e94560,stroke-width:2px,color:#ffffff
+    style TRUST fill:#3d0000,stroke:#e94560,color:#ffffff
+    style OUT fill:#1b4332,stroke:#95d5b2,color:#ffffff

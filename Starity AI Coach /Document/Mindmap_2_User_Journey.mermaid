@@ -1,0 +1,31 @@
+flowchart TD
+    A["1️⃣ Sign in<br/>Google / Email"] --> B["2️⃣ Intake form<br/>Location · DOB · Gender · Language<br/>(DOB/Gender → DemographicSignal,<br/>Auditor-only by structural gate)"]
+    B --> C["📄 Résumé<br/>upload / paste / manual"]
+    C --> D["Pipeline 1: Résumé ingestion<br/>extract → canonicalise → graph<br/>confidence < 0.6 flagged"]
+    D --> E["3️⃣ Coach jumps in<br/>🎙 voice or 💬 text (user's choice)"]
+    E --> F["Coach contract intake<br/>3.1 what support? → Goal node<br/>3.2 how to help? → tone params<br/>3.3 how often? → cadence"]
+    F --> G["4️⃣ Career deep-dive<br/>R1 easy → hard<br/>R2 bullet-by-bullet, max 2–3 Qs<br/>R3 every Q earns a graph write<br/>~10–12 min, then progressive"]
+    G --> H["🌳 Career DNA grows<br/>goals · aspirations · constraints<br/>skills+evidence · hidden strengths"]
+    H --> I["✨ Initial Career DNA Report<br/>+ roadmap seed"]
+    I --> J["5️⃣ Dashboard"]
+
+    J --> K["👤 Profile<br/>Professional Profile<br/>Resume Optimizer<br/>Career Analytics"]
+    J --> L["🧞 AI Career Coach<br/>text + voice<br/>every answer grounded<br/>in Career DNA"]
+
+    L --> M["🗺 Roadmap offered<br/>committed, dated,<br/>checkable actions"]
+    M --> N{"WhatsApp<br/>check-ins?<br/>(consent in chat)"}
+    N -- "Yes: user sends<br/>opt-in message" --> O["💬 WhatsApp loop<br/>nudges in chosen cadence<br/>chat + voice notes"]
+    N -- No --> P["In-app follow-ups only"]
+
+    O --> Q["User replies<br/>text or voice note<br/>→ STT → same brain,<br/>full context"]
+    Q --> R["Roadmap updated<br/>done / missed / blocked<br/>= outcome signals"]
+    R --> S["📈 Weekly re-run<br/>forecast · gaps · salary<br/>→ Monday coach's brief"]
+    S --> H
+    P --> R
+
+    style A fill:#e3f2fd,stroke:#1976d2
+    style H fill:#0f3460,stroke:#e94560,stroke-width:2px,color:#ffffff
+    style I fill:#fff3e0,stroke:#f57c00,stroke-width:2px
+    style L fill:#16213e,stroke:#f5a623,stroke-width:2px,color:#ffffff
+    style O fill:#1b4332,stroke:#95d5b2,stroke-width:2px,color:#ffffff
+    style N fill:#fce4ec,stroke:#c2185b

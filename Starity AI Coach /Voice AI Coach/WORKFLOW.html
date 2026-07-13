@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Genie Coach — User Flow & System/Coding Flow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{ --bg:#FAFAF8; --card:#fff; --ink:#1A1614; --sub:#5A5653; --faint:#9A9490; --line:#E8E4DE;
+    --r:#7D1739; --r-d:#93274C; --r50:#FBF0F3; --b:#2C4A6E; --b50:#EEF3F9; --green:#286B3A; --green50:#EBF4EE;
+    --amber:#8A5C16; --amber50:#FEF5E7; --font:'DM Sans',system-ui,sans-serif; }
+  *{box-sizing:border-box} body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink);padding:30px 26px 60px}
+  h1{font-size:24px;letter-spacing:-.02em;margin:0} .sub{color:var(--sub);font-size:13.5px;margin:6px 0 22px}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:20px;font-size:12px;color:var(--sub)}
+  .legend b{display:inline-flex;align-items:center;gap:6px} .sw{width:12px;height:12px;border-radius:3px}
+  .scroll{overflow-x:auto;padding-bottom:12px} .flow{display:inline-grid;grid-auto-flow:column;gap:0;min-width:100%}
+  .phase{display:grid;grid-template-rows:auto 1fr auto 1fr;gap:0;min-width:210px;border-right:1px dashed var(--line)}
+  .phase:last-child{border-right:none}
+  .pname{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--r-d);padding:10px 14px;background:var(--r50);border-bottom:.5px solid var(--line)}
+  .lane-lbl{writing-mode:horizontal-tb;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
+  .cell{padding:14px}
+  .box{background:var(--card);border:.5px solid var(--line);border-radius:9px;padding:11px 12px;font-size:12px;line-height:1.45;box-shadow:0 6px 16px -12px rgba(26,22,20,.3);position:relative}
+  .box.user{border-left:3px solid var(--b)} .box.sys{border-left:3px solid var(--r)}
+  .box.dna{border-left:3px solid var(--green);background:var(--green50)} .box .t{font-weight:600}
+  .box .d{color:var(--sub);margin-top:3px;font-size:11px}
+  .seam{display:inline-block;margin-top:6px;font-size:9.5px;font-weight:700;color:#fff;background:var(--r);border-radius:4px;padding:1px 6px}
+  .rowlane{display:grid;grid-template-columns:64px 1fr;align-items:stretch;border-bottom:.5px solid var(--line)}
+  .rowlane .lane-lbl{display:flex;align-items:center;justify-content:center;padding:6px;border-right:.5px solid var(--line);background:var(--bg)}
+  .userlane .lane-lbl{color:var(--b)} .syslane .lane-lbl{color:var(--r)}
+  .arrow{position:absolute;right:-19px;top:50%;transform:translateY(-50%);color:var(--faint);z-index:2;font-size:15px}
+  .between{grid-column:1 / -1;height:22px;display:flex;align-items:center;justify-content:center;color:var(--faint)}
+  .note{margin-top:24px;background:var(--card);border:.5px solid var(--line);border-radius:10px;padding:16px 18px;font-size:12.5px;line-height:1.6}
+  .note b{color:var(--r-d)} .note code{background:var(--line);border-radius:4px;padding:1px 5px;font-family:monospace;font-size:11px}
+  .modes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+  .mode{border:.5px solid var(--line);border-radius:10px;padding:14px;background:var(--card)}
+  .mode h3{margin:0 0 6px;font-size:13px} .mode.on{border-top:3px solid var(--green)} .mode.co{border-top:3px solid var(--r)}
+  .mode ul{margin:6px 0 0;padding-left:16px;font-size:12px;color:var(--sub);line-height:1.5}
+</style>
+</head>
+<body>
+  <h1>Genie Career Coach — User Flow &amp; System / Coding Flow</h1>
+  <div class="sub">Front stage (what the user experiences) aligned with back stage (what the code does), phase by phase. The agent serves two modes: <b>Onboarding</b> (builds Career DNA) and <b>Coaching</b> (uses Career DNA).</div>
+
+  <div class="legend">
+    <b><span class="sw" style="background:var(--b)"></span> User action</b>
+    <b><span class="sw" style="background:var(--r)"></span> System / code</b>
+    <b><span class="sw" style="background:var(--green)"></span> Career DNA (graph)</b>
+    <b><span class="seam" style="margin:0">SEAM</span> where your CTO connects his layer</b>
+  </div>
+
+  <div class="scroll">
+    <div class="flow">
+
+      <!-- PHASE 1 -->
+      <div class="phase">
+        <div class="pname">1 · Sign-in &amp; Intake</div>
+        <div class="rowlane userlane"><div class="lane-lbl">User</div><div class="cell"><div class="box user"><div class="t">Signs in, fills intake</div><div class="d">Location, DOB, gender, language.</div><span class="arrow">›</span></div></div></div>
+        <div class="rowlane syslane"><div class="lane-lbl">System</div><div class="cell"><div class="box sys"><div class="t">Auth + session mint</div><div class="d">SaaS auth → opaque voice token (person_id server-side).</div></div></div></div>
+      </div>
+
+      <!-- PHASE 2 -->
+      <div class="phase">
+        <div class="pname">2 · Résumé ingestion</div>
+        <div class="rowlane userlane"><div class="lane-lbl">User</div><div class="cell"><div class="box user"><div class="t">Uploads / pastes résumé</div><span class="arrow">›</span></div></div></div>
+        <div class="rowlane syslane"><div class="lane-lbl">System</div><div class="cell"><div class="box sys"><div class="t">Pipeline 1 → graph</div><div class="d">Extract → canonicalise → first Career DNA nodes.</div><span class="seam">SEAM ③ ingestion</span></div></div></div>
+      </div>
+
+      <!-- PHASE 3 -->
+      <div class="phase">
+        <div class="pname">3 · Onboarding deep-dive (voice / chat)</div>
+        <div class="rowlane userlane"><div class="lane-lbl">User</div><div class="cell"><div class="box user"><div class="t">Talks to the coach</div><div class="d">~10 min R1→R3 interview. Voice or text (their choice).</div><span class="arrow">›</span></div></div></div>
+        <div class="rowlane syslane"><div class="lane-lbl">System</div><div class="cell">
+          <div class="box sys"><div class="t">ElevenLabs STT/TTS ↔ bridge</div><div class="d">Onboarding prompt drives the interview. <b>LLM</b> asks &amp; probes.</div></div>
+          <div class="box dna" style="margin-top:8px"><div class="t">Every answer → graph write</div><div class="d">Transcript → ingestion → skills, evidence, hidden strengths (confidence-scored).</div><span class="seam">SEAM ③</span></div>
+        </div></div>
+      </div>
+
+      <!-- PHASE 4 -->
+      <div class="phase">
+        <div class="pname">4 · Career DNA built</div>
+        <div class="rowlane userlane"><div class="lane-lbl">User</div><div class="cell"><div class="box user"><div class="t">Sees initial Career DNA report</div><div class="d">Profile · Analytics · Resume Optimizer.</div><span class="arrow">›</span></div></div></div>
+        <div class="rowlane syslane"><div class="lane-lbl">System</div><div class="cell"><div class="box dna"><div class="t">Career DNA graph = source of truth</div><div class="d">Neo4j + vectors. Your CTO's advanced Intelligence layer.</div><span class="seam">SEAM ①</span></div></div></div>
+      </div>
+
+      <!-- PHASE 5 -->
+      <div class="phase">
+        <div class="pname">5 · Ongoing coaching (chat / voice)</div>
+        <div class="rowlane userlane"><div class="lane-lbl">User</div><div class="cell"><div class="box user"><div class="t">"I feel stuck…"</div><div class="d">Asks about a real career problem.</div><span class="arrow">›</span></div></div></div>
+        <div class="rowlane syslane"><div class="lane-lbl">System</div><div class="cell">
+          <div class="box sys"><div class="t">Recall + reason</div><div class="d">Read Career DNA (SEAM ①) + memory → <b>LLM</b> writes the coach reply.</div><span class="seam">SEAM ② brain</span></div>
+        </div></div>
+      </div>
+
+      <!-- PHASE 6 -->
+      <div class="phase">
+        <div class="pname">6 · Solution → Plan &amp; roadmap</div>
+        <div class="rowlane userlane"><div class="lane-lbl">User</div><div class="cell"><div class="box user"><div class="t">Gets a dated roadmap</div><div class="d">Step-by-step plan, in-chat / in-voice.</div><span class="arrow">›</span></div></div></div>
+        <div class="rowlane syslane"><div class="lane-lbl">System</div><div class="cell"><div class="box sys"><div class="t">Planner call</div><div class="d"><b>LLM</b> drafts structured JSON (title, horizon, dated action-points). Saved as active plan.</div><span class="seam">SEAM ②</span></div></div></div>
+      </div>
+
+      <!-- PHASE 7 -->
+      <div class="phase">
+        <div class="pname">7 · Accountability</div>
+        <div class="rowlane userlane"><div class="lane-lbl">User</div><div class="cell"><div class="box user"><div class="t">Gets check-ins</div><div class="d">WhatsApp or in-app, at chosen cadence. Replies → answered in context.</div></div></div></div>
+        <div class="rowlane syslane"><div class="lane-lbl">System</div><div class="cell"><div class="box sys"><div class="t">Scheduler + messaging</div><div class="d">Cadence from plan horizon → <b>LLM</b> writes nudge → Meta WhatsApp / outbox. Reply → recall → reply.</div></div></div></div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="modes">
+    <div class="mode on"><h3>🟢 Onboarding mode — builds Career DNA</h3>
+      <ul><li>Deep-dive interview prompt (R1→R3), mines skills / evidence / strengths</li><li>Every answer → transcript → <b>your CTO's ingestion</b> → graph write</li><li>Runs once at onboarding (and continuously as Pipeline 2)</li></ul></div>
+    <div class="mode co"><h3>🔴 Coaching mode — uses Career DNA</h3>
+      <ul><li>Reads the Career DNA graph (SEAM ①) + memory</li><li>Advises, drafts the dated roadmap, holds accountable</li><li>What is already built &amp; verified</li></ul></div>
+  </div>
+
+  <div class="note">
+    <b>Where the LLM thinks vs. where the Brain plumbs.</b> The service (“Brain”) never reasons on its own — it gathers context, calls the <b>LLM (Claude via OpenRouter)</b>, parses, stores, and delivers. Three touchpoints are LLM-authored: the coaching reply, the roadmap draft, and each accountability check-in. Everything else (memory, persistence, cadence, security, delivery) is orchestration.<br><br>
+    <b>Your CTO's connection points (seams):</b>
+    <b>①</b> Career DNA <i>read</i> — <code>CAREER_DNA_SERVICE_URL</code> + <code>/career-dna/narrative/{person_id}</code>.
+    <b>②</b> Reasoning — <code>BRAIN_API_URL</code> (<code>/brain/converse/stream</code>, <code>/brain/chat</code>, <code>/brain/plan/generate</code>); his advanced Brain implements or wraps these.
+    <b>③</b> Career DNA <i>write</i> — onboarding transcripts → his ingestion pipelines. The agent already emits every turn.
+  </div>
+</body>
+</html>

@@ -1,0 +1,44 @@
+flowchart LR
+    CORE(["🧞 GENIE COACH<br/>AI Substrate<br/>(Candidate Brain only)"])
+
+    CORE --> ORCH["🎛 Orchestrator Brain"]
+    ORCH --> O1["Decision Engine<br/>intent: vent · decide · plan<br/>learn · check-in · update-me"]
+    ORCH --> O2["Goal Prioritizer<br/>what matters most now"]
+    ORCH --> O3["Strategy Selector<br/>shallow (default) vs deep"]
+    ORCH --> O4["Confidence Controller<br/>how sure must we be"]
+    ORCH --> O5["Agent Coordinator<br/>dispatch · monitor · assemble"]
+
+    CORE --> AG["🤖 Cognitive Agents"]
+    AG --> A1["⭐ Mentor Agent<br/>frontier tier · always<br/>the coach personality"]
+    AG --> A2["Behavioral Intelligence<br/>tone · pacing · style<br/>(consent-gated)"]
+    AG --> A3["Career Forecasting<br/>trajectory projections<br/>+ comparable-case counts"]
+    AG --> A4["Planner · Research · Critic"]
+    AG --> A5["Execution Agent<br/>ONE tool: WhatsApp<br/>→ user only"]
+    AG --> A6["❌ Deferred:<br/>Simulation · Prediction<br/>(graph too young)"]
+
+    CORE --> MEM["🧠 Memory Layer"]
+    MEM --> M1["Episodic<br/>every turn, app + WhatsApp"]
+    MEM --> M2["Semantic<br/>facts · goals · résumé"]
+    MEM --> M3["Procedural<br/>habits · timing · channel"]
+    MEM --> M4["Behavioral<br/>inferred profile (gated)"]
+    MEM --> M5["🌳 CAREER DNA STORE<br/>Neo4j graph + vectors<br/>THE MOAT"]
+
+    CORE --> SAFE["🛡 Safety Systems"]
+    SAFE --> S1["Auditor<br/>hallucination · confidence<br/>contradiction · bias scaffold"]
+    SAFE --> S2["Grounding rule<br/>zero-citation answers<br/>= BLOCKED"]
+    SAFE --> S3["Synthesis + Explainability<br/>inline + drilldown 'why'"]
+
+    CORE --> ECON["💰 Economics"]
+    ECON --> E1["3 model tiers<br/>triage → reasoning → frontier"]
+    ECON --> E2["Budgets<br/>$0.05 free · $0.50 premium<br/>per MAU/month"]
+    ECON --> E3["Caching<br/>prompt-prefix · embeddings<br/>trajectory precompute"]
+
+    CORE --> NEW["➕ Added by sub-product"]
+    NEW --> N1["🎙 Voice Layer<br/>human-grade STT/TTS<br/>surface boundary only"]
+    NEW --> N2["💬 WhatsApp Gateway<br/>new registered surface"]
+
+    style CORE fill:#1a1a2e,stroke:#e94560,stroke-width:3px,color:#ffffff
+    style M5 fill:#0f3460,stroke:#e94560,stroke-width:2px,color:#ffffff
+    style A1 fill:#16213e,stroke:#f5a623,stroke-width:2px,color:#ffffff
+    style S2 fill:#3d0000,stroke:#e94560,color:#ffffff
+    style NEW fill:#1b4332,stroke:#95d5b2,color:#ffffff
