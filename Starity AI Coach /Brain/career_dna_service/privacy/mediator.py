@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+"""
+Privacy Mediator — consent gate for all behavioral data reads/writes.
+
+Every read or write to behavioral_memory must pass through consent_check().
+If consent is absent or expired, the operation is structurally blocked — not
+logged and quietly swallowed, but raised so callers know why data is missing.
+"""
+
+import os
+from datetime import datetime, timezone
+from typing import Any
+
+import asyncpg
+
+_DSN_TEMPLATE = (
+    "postgresql://{user}:{password}@postgres:5432/{db}"
+)
+
+
+def _dsn() -> str:
+    return _DSN_TEMPLATE.format(
+        user=os.environ["POSTGRES_USER"],
+        password=os.environ["POSTGRES_PASSWORD"],
+        db=os.environ["POSTGRES_DB"],
+    )
+
+
+class ConsentDenied(Exception):
+    """Raised when behavioral data is requested without valid consent."""
+
+
+async def consent_check(person_id: str, purpose: str) -> bool:
+    """
+    Returns True if the person has active consent for the given purpose.
+    Raises ConsentDenied if consent is absent or expired.
+
+    Purposes: behavioral_profile | retention_predict | mentor_session
+    """
+    conn = await asyncpg.connect(_dsn())
+    try:
+        row = await conn.fetchrow(
+            """
+            SELECT granted, expires_at, scope
+            FROM consent_records
+            WHERE person_id = $1 AND purpose = $2
+            ORDER BY granted_at DESC
+            LIMIT 1
+            """,
+            person_id,
+            purpose,
+        )
+    finally:
+        await conn.close()
+
+    if not row:
+        raise ConsentDenied(
+            f"No consent record for person={person_id} purpose={purpose}. "
+            "User must explicitly grant consent before behavioral data can be accessed."
+        )
+
+    if not row["granted"]:
+        raise ConsentDenied(
+            f"Consent explicitly denied for person={person_id} purpose={purpose}."
+        )
+
+    if row["expires_at"] and row["expires_at"] < datetime.now(timezone.utc):
+        raise ConsentDenied(
+            f"Consent expired for person={person_id} purpose={purpose} "
+            f"(expired {row['expires_at'].isoformat()})."
+        )
+
+    return True
+
+
+async def grant_consent(
+    person_id: str,
+    purpose: str,
+    scope: list[str],
+    expires_days: int = 365,
+) -> dict[str, Any]:
+    """
+    Write a consent grant record. Called by the user-facing consent flow.
+    scope: list of data categories consented to (e.g. ["work_style", "motivators"])
+    """
+    import json
+    from datetime import timedelta
+
+    conn = await asyncpg.connect(_dsn())
+    try:
+        expires_at = datetime.now(timezone.utc) + timedelta(days=expires_days)
+        await conn.execute(
+            """
+            INSERT INTO consent_records
+              (person_id, purpose, granted, scope, granted_at, expires_at)
+            VALUES ($1, $2, true, $3, now(), $4)
+            ON CONFLICT (person_id, purpose)
+            DO UPDATE SET granted=true, scope=$3, granted_at=now(), expires_at=$4
+            """,
+            person_id,
+            purpose,
+            json.dumps(scope),
+            expires_at,
+        )
+    finally:
+        await conn.close()
+
+    return {
+        "status": "consent_granted",
+        "person_id": person_id,
+        "purpose": purpose,
+        "scope": scope,
+        "expires_at": expires_at.isoformat(),
+    }
+
+
+async def revoke_consent(person_id: str, purpose: str) -> dict[str, Any]:
+    """Revoke consent. Behavioral data reads will be blocked from this point."""
+    conn = await asyncpg.connect(_dsn())
+    try:
+        await conn.execute(
+            """
+            UPDATE consent_records
+            SET granted = false, revoked_at = now()
+            WHERE person_id = $1 AND purpose = $2
+            """,
+            person_id,
+            purpose,
+        )
+    finally:
+        await conn.close()
+
+    return {"status": "consent_revoked", "person_id": person_id, "purpose": purpose}
+
+
+async def list_consent(person_id: str) -> list[dict[str, Any]]:
+    """Return all consent records for a person — used by the transparency dashboard."""
+    conn = await asyncpg.connect(_dsn())
+    try:
+        rows = await conn.fetch(
+            """
+            SELECT purpose, granted, scope, granted_at, expires_at, revoked_at
+            FROM consent_records
+            WHERE person_id = $1
+            ORDER BY granted_at DESC
+            """,
+            person_id,
+        )
+    finally:
+        await conn.close()
+
+    return [dict(r) for r in rows]

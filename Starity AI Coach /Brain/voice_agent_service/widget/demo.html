@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Genie Voice Coach — Widget Demo</title>
+  <style>
+    body { margin: 0; min-height: 100vh; font-family: system-ui, sans-serif;
+           background: radial-gradient(1200px 600px at 70% -10%, #1b2a4a, #0d1220);
+           color: #e6e9f0; display: grid; place-items: center; }
+    .card { max-width: 560px; padding: 40px; }
+    h1 { font-size: 28px; margin: 0 0 8px; }
+    p { color: #9aa4bd; line-height: 1.6; }
+    code { background: #16213e; padding: 2px 6px; border-radius: 5px; font-size: 13px; }
+    .log { margin-top: 24px; background: #0f1626; border: 1px solid #1e2b47; border-radius: 10px;
+           padding: 14px 16px; font: 12px/1.6 ui-monospace, monospace; color: #7fd1b9;
+           max-height: 180px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🧞 Genie Voice Coach</h1>
+    <p>This page embeds the <code>&lt;voice-coach&gt;</code> widget. Click the mic (bottom-right)
+       to start a session. It calls <code>/voice/session/start</code> on the voice service and,
+       when ElevenLabs is configured, opens a live voice call.</p>
+    <p>Until an ElevenLabs agent is wired, the widget honestly reports
+       <em>“Voice isn't configured yet”</em> instead of faking a call.</p>
+    <div class="log" id="log">state log →</div>
+  </div>
+
+  <!-- Point api-base at the voice service. In production, prefer token-endpoint. -->
+  <voice-coach api-base="http://127.0.0.1:8002" user-id="person_123"></voice-coach>
+
+  <script type="module" src="./voice-coach-widget.js"></script>
+  <script>
+    const log = document.getElementById("log");
+    document.querySelector("voice-coach").addEventListener("statechange", (e) => {
+      const { state, message } = e.detail;
+      log.textContent += `\n[${new Date().toLocaleTimeString()}] ${state}${message ? " — " + message : ""}`;
+      log.scrollTop = log.scrollHeight;
+    });
+  </script>
+</body>
+</html>

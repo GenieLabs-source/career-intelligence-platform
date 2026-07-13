@@ -1,0 +1,181 @@
+version: "3.9"
+
+services:
+  neo4j:
+    image: neo4j:5.18-community
+    container_name: brain_neo4j
+    # Ports NOT exposed to host — internal Docker network only
+    expose:
+      - "7474"
+      - "7687"
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: apoc.*
+    volumes:
+      - neo4j_data:/data
+      - ./infra/neo4j:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "${NEO4J_PASSWORD}", "RETURN 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  postgres:
+    image: timescale/timescaledb:latest-pg16
+    container_name: brain_postgres
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: brain_redis
+    # Port NOT exposed to host — internal Docker network only
+    expose:
+      - "6379"
+    command: redis-server --requirepass ${REDIS_PASSWORD}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  career_dna_service:
+    build:
+      context: .
+      dockerfile: career_dna_service/Dockerfile
+    container_name: brain_career_dna
+    ports:
+      - "8001:8001"
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD}
+      POSTGRES_DSN: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL_FRONTIER: ${OPENROUTER_MODEL_FRONTIER:-anthropic/claude-opus-4.8}
+      OPENROUTER_MODEL_REASONING: ${OPENROUTER_MODEL_REASONING:-anthropic/claude-sonnet-4.6}
+      OPENROUTER_MODEL_TRIAGE: ${OPENROUTER_MODEL_TRIAGE:-anthropic/claude-haiku-4.5}
+      SERPAPI_KEY: ${SERPAPI_KEY}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  brain_api:
+    build:
+      context: .
+      dockerfile: brain_api/Dockerfile
+    container_name: brain_api
+    ports:
+      - "8000:8000"
+    environment:
+      CAREER_DNA_SERVICE_URL: http://career_dna_service:8001
+      POSTGRES_DSN: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL_FRONTIER: ${OPENROUTER_MODEL_FRONTIER:-anthropic/claude-opus-4.8}
+      OPENROUTER_MODEL_REASONING: ${OPENROUTER_MODEL_REASONING:-anthropic/claude-sonnet-4.6}
+      OPENROUTER_MODEL_TRIAGE: ${OPENROUTER_MODEL_TRIAGE:-anthropic/claude-haiku-4.5}
+      VOICE_MODEL: ${VOICE_MODEL:-claude-sonnet-4-6}
+      VOICE_MAX_TOKENS: ${VOICE_MAX_TOKENS:-300}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-r2}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      BRAIN_ENV: ${BRAIN_ENV:-development}
+    depends_on:
+      career_dna_service:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  voice_agent_service:
+    build:
+      context: .
+      dockerfile: voice_agent_service/Dockerfile
+    container_name: brain_voice_agent
+    ports:
+      - "8002:8002"
+    environment:
+      BRAIN_API_URL: http://brain_api:8000
+      CAREER_DNA_SERVICE_URL: http://career_dna_service:8001
+      VOICE_FAST_PATH: ${VOICE_FAST_PATH:-true}
+      VOICE_DEFAULT_PERSON_ID: ${VOICE_DEFAULT_PERSON_ID:-}
+      VOICE_PROVIDER: ${VOICE_PROVIDER:-elevenlabs}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      BRIDGE_SHARED_SECRET: ${BRIDGE_SHARED_SECRET:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_AGENT_ID: ${ELEVENLABS_AGENT_ID:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:-dev-insecure-secret}
+      BRAIN_ENV: ${BRAIN_ENV:-development}
+    depends_on:
+      brain_api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  brain_ui:
+    image: nginx:alpine
+    container_name: brain_ui
+    ports:
+      - "3000:80"
+    volumes:
+      - ./ui:/usr/share/nginx/html:ro
+    depends_on:
+      brain_api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  neo4j_data:
+  postgres_data:
+  redis_data:

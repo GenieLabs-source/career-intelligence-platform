@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+"""
+Semantic memory — structured facts about a person's career intent.
+
+Fact types used across the product:
+  career_intent   — target_role, current_title, experience_years, career_goal
+  skills          — individual skill entries with proficiency
+  preference      — job_types, preferred_locations, work_style
+  salary          — expectation, currency, basis (LPA/annual/monthly)
+  constraint      — must_avoid, hard_requirements
+"""
+
+import json
+import os
+from typing import Any
+
+import asyncpg
+
+_DSN = os.environ.get(
+    "POSTGRES_DSN",
+    f"postgresql://{os.environ.get('POSTGRES_USER','brain')}:{os.environ.get('POSTGRES_PASSWORD','brainsecret')}"
+    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:5432/{os.environ.get('POSTGRES_DB','brain')}",
+)
+
+
+async def _conn() -> asyncpg.Connection:
+    return await asyncpg.connect(_DSN)
+
+
+async def upsert_fact(
+    person_id: str,
+    fact_type: str,
+    fact_key: str,
+    fact_value: Any,
+    confidence: float = 1.0,
+    source: str | None = None,
+) -> None:
+    """
+    Insert or update a structured fact. Higher-confidence values win on conflict.
+    """
+    conn = await _conn()
+    try:
+        await conn.execute(
+            """
+            INSERT INTO semantic_memory
+              (person_id, fact_type, fact_key, fact_value, confidence, source)
+            VALUES ($1, $2, $3, $4::jsonb, $5, $6)
+            ON CONFLICT (person_id, fact_type, fact_key)
+            DO UPDATE SET
+              fact_value = CASE
+                WHEN EXCLUDED.confidence >= semantic_memory.confidence
+                THEN EXCLUDED.fact_value
+                ELSE semantic_memory.fact_value END,
+              confidence = GREATEST(EXCLUDED.confidence, semantic_memory.confidence),
+              source     = EXCLUDED.source,
+              updated_at = NOW()
+            """,
+            person_id,
+            fact_type,
+            fact_key,
+            json.dumps(fact_value),
+            confidence,
+            source,
+        )
+    finally:
+        await conn.close()
+
+
+async def upsert_many(person_id: str, facts: list[dict], source: str) -> None:
+    """Bulk upsert. Each dict must have: fact_type, fact_key, fact_value, confidence (opt)."""
+    for f in facts:
+        await upsert_fact(
+            person_id=person_id,
+            fact_type=f["fact_type"],
+            fact_key=f["fact_key"],
+            fact_value=f["fact_value"],
+            confidence=f.get("confidence", 1.0),
+            source=source,
+        )
+
+
+async def get_facts(
+    person_id: str,
+    fact_type: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return all semantic facts for a person, optionally filtered by type."""
+    conn = await _conn()
+    try:
+        if fact_type:
+            rows = await conn.fetch(
+                """
+                SELECT fact_type, fact_key, fact_value, confidence, source, updated_at
+                FROM semantic_memory
+                WHERE person_id = $1 AND fact_type = $2
+                ORDER BY fact_type, fact_key
+                """,
+                person_id,
+                fact_type,
+            )
+        else:
+            rows = await conn.fetch(
+                """
+                SELECT fact_type, fact_key, fact_value, confidence, source, updated_at
+                FROM semantic_memory
+                WHERE person_id = $1
+                ORDER BY fact_type, fact_key
+                """,
+                person_id,
+            )
+    finally:
+        await conn.close()
+
+    return [
+        {
+            "fact_type": r["fact_type"],
+            "fact_key": r["fact_key"],
+            "fact_value": json.loads(r["fact_value"]),
+            "confidence": r["confidence"],
+            "source": r["source"],
+            "updated_at": r["updated_at"].isoformat(),
+        }
+        for r in rows
+    ]
+
+
+async def get_fact(
+    person_id: str,
+    fact_type: str,
+    fact_key: str,
+) -> Any | None:
+    """Return the fact_value for a single fact, or None if not found."""
+    conn = await _conn()
+    try:
+        row = await conn.fetchrow(
+            """
+            SELECT fact_value FROM semantic_memory
+            WHERE person_id = $1 AND fact_type = $2 AND fact_key = $3
+            """,
+            person_id,
+            fact_type,
+            fact_key,
+        )
+    finally:
+        await conn.close()
+    return json.loads(row["fact_value"]) if row else None
+
+
+async def delete_fact(person_id: str, fact_type: str, fact_key: str) -> None:
+    conn = await _conn()
+    try:
+        await conn.execute(
+            """
+            DELETE FROM semantic_memory
+            WHERE person_id = $1 AND fact_type = $2 AND fact_key = $3
+            """,
+            person_id,
+            fact_type,
+            fact_key,
+        )
+    finally:
+        await conn.close()
+
+
+async def get_career_dna(person_id: str) -> dict[str, Any]:
+    """
+    Build a career_dna dict from semantic memory — used by the job scoring
+    and query builder so they always use the latest persisted profile,
+    not just the onboarding snapshot.
+    """
+    facts = await get_facts(person_id)
+    dna: dict[str, Any] = {"person_id": person_id}
+
+    for f in facts:
+        ft, fk, fv = f["fact_type"], f["fact_key"], f["fact_value"]
+        if ft == "career_intent":
+            dna[fk] = fv                          # target_role, current_title, experience_years
+        elif ft == "skills":
+            dna.setdefault("skills", []).append(fv if isinstance(fv, str) else fk)
+        elif ft == "preference":
+            if fk == "preferred_locations":
+                dna["preferred_locations"] = fv if isinstance(fv, list) else [fv]
+            elif fk == "job_types":
+                dna["job_types"] = fv if isinstance(fv, list) else [fv]
+            elif fk == "job_functions":
+                dna["job_functions"] = fv if isinstance(fv, list) else [fv]
+        elif ft == "salary":
+            if fk == "expectation":
+                dna["salary_expectation"] = str(fv)
+
+    # Normalise key names so run_scrape.py can find them
+    if "target_role" in dna and "target_title" not in dna:
+        dna["target_title"] = dna["target_role"]
+    if "skills" in dna:
+        dna["core_skills"] = dna["skills"]
+
+    return dna
