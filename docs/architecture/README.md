@@ -20,11 +20,12 @@ flowchart LR
     dna --> jobs["Job discovery<br/>AI queries, SerpAPI, scoring, storage"]
     dna --> proof["Proof, outcomes, company, shortlist APIs"]
 
-    ingest --> anthropic["Anthropic Claude<br/>extraction and reasoning"]
-    agents --> anthropic
-    jobs --> anthropic
+    ingest --> gateway["AI Gateway<br/>task model routing, normalized responses,<br/>usage and cost metadata"]
+    agents --> gateway
+    jobs --> gateway
+    gateway --> providers["Generation providers<br/>Anthropic, OpenAI-compatible,<br/>or registered adapter"]
     jobs --> serpapi["SerpAPI / Google Jobs"]
-    dna --> openai["OpenAI embeddings"]
+    dna --> embeddings["Embedding Gateway<br/>OpenAI-compatible or registered adapter"]
 
     brain --> pg["Postgres / TimescaleDB<br/>semantic, episodic, behavioral,<br/>jobs, audit, configs"]
     dna --> pg
@@ -42,15 +43,18 @@ sequenceDiagram
     participant UI as Browser SPA
     participant DNA as Career DNA Service :8001
     participant Brain as Brain API :8000
-    participant Claude as Anthropic Claude
+    participant Gateway as AI Gateway
+    participant Provider as Configured AI provider
     participant Search as SerpAPI
     participant PG as Postgres
     participant Graph as Neo4j
 
     Seeker->>UI: Sign in, choose target role, upload resume
     UI->>DNA: POST /career-dna/ingest/resume/upload
-    DNA->>Claude: Extract structured work history, skills, achievements
-    Claude-->>DNA: JSON extraction with confidence values
+    DNA->>Gateway: Generate extraction JSON (extraction task)
+    Gateway->>Provider: Provider-native request using configured model
+    Provider-->>Gateway: Text and token usage
+    Gateway-->>DNA: Normalized JSON and cost metadata
     DNA->>Graph: Write Person, Role, Employer, Skill, Achievement nodes
     DNA->>PG: Write semantic and episodic memory events
     DNA-->>UI: Ingest status and profile summary
@@ -58,7 +62,9 @@ sequenceDiagram
     UI->>DNA: POST /jobs/scrape-for-person
     DNA->>PG: Persist onboarding facts in semantic_memory
     DNA->>Brain: POST /brain/invoke request_type=job_discover
-    Brain->>Claude: Generate targeted search queries
+    Brain->>Gateway: Generate targeted search queries (discovery task)
+    Gateway->>Provider: Provider-native request
+    Provider-->>Gateway: Search query JSON
     Brain-->>DNA: AI-generated query list
     DNA->>Search: Fetch Google Jobs results
     DNA->>PG: Store discovered_jobs with local pre-rank
@@ -68,7 +74,9 @@ sequenceDiagram
     Seeker->>UI: Open job match details
     UI->>Brain: POST /brain/invoke request_type=job_match
     Brain->>DNA: GET /career-dna/{person_id}
-    Brain->>Claude: Run job_match_11d agent
+    Brain->>Gateway: Run job_match_11d (matching task)
+    Gateway->>Provider: Provider-native request
+    Provider-->>Gateway: Match JSON and token usage
     Brain->>PG: Append invoke_start and invoke_complete events
     Brain-->>UI: AI match score, rationale, warnings
 ```
@@ -92,8 +100,8 @@ Job Genie is a career intelligence platform built around two Python/FastAPI back
 
 | Dependency | Used by | Purpose |
 | --- | --- | --- |
-| Anthropic Claude | Brain API, Career DNA ingestion, job discovery | Resume extraction, agent reasoning, recruiter intelligence, query generation, synthesis |
-| OpenAI embeddings | Career DNA service | Optional graph/vector embeddings for people, roles, and skills |
+| Configured generation provider | Brain API, Career DNA ingestion, job discovery | Resume extraction, agent reasoning, recruiter intelligence, query generation, synthesis |
+| Configured embedding provider | Career DNA service | Optional graph/vector embeddings for people, roles, and skills |
 | SerpAPI | Job discovery | Google Jobs retrieval |
 | GitHub API | Proof-of-work ingestion | Repository/project proof import |
 
@@ -124,7 +132,7 @@ Postgres owns durable relational state used by both services:
 | `discovered_jobs` | Job discovery | Scraped or generated jobs with local and AI match metadata |
 | `job_search_configs` | Job discovery | Seed and user-configured job search query schedules |
 
-Neo4j owns relationship-heavy Career DNA data: people, roles, employers, skills, achievements, degrees, applications, referrals, company metadata, and career transitions. The graph is read by skill gap, trajectory, tracker, referral, and narrative endpoints.
+Neo4j owns relationship-heavy Career DNA data: people, roles, employers, skills, achievements, degrees, applications, referrals, company metadata, and career transitions. Resume ingestion maintains one current resume-owned subgraph per person: stable person-owned identities are upserted, stale facts are pruned atomically, and shared employer/skill/institution/certification taxonomy nodes are retained. Each UI selection first receives a server-issued person-scoped order. Snapshot lookup and reuse occur under the cross-process per-person ingestion guard, and the commit path rechecks both that order and the fingerprint after AI extraction. A lower order, or an equal order carrying different content, cannot replace the current graph; an exact repeat advances the accepted order without another extraction. Post-commit person and role embedding writes re-acquire that same guard and recheck the accepted fingerprint and order before storing vectors, so an older in-flight model response cannot cross a replacement transaction. UI uploads remain bound to the account that selected them, while profile refreshes are cancellable and do not block the upload queue. Successful commits invalidate in-flight Insights reads, and a browser storage event refreshes the winning profile in other open tabs for the same person. On the first post-upgrade upload, structurally identifiable markerless v1 resume records are migrated into the same stale-record cleanup. The file fingerprint is provenance and replay metadata rather than a graph-version key. The graph is read by skill gap, trajectory, tracker, referral, and narrative endpoints.
 
 Redis is used as a cache/support store. The system must remain functionally correct when cache reads miss.
 
@@ -135,7 +143,7 @@ The AI path is layered:
 1. The UI or Career DNA service calls `POST /brain/invoke` with a concrete `request_type`.
 2. `DecisionEngine` maps the request to one or more agents. Unknown request types can be classified by a triage model, then fall back to `planner`.
 3. `AgentCoordinator` fetches Career DNA context, merges caller-supplied context, applies budget tiers, and runs either a shallow single-agent strategy or a deep planner/worker/critic strategy.
-4. Agents call Anthropic Claude through `BaseAgent._llm`.
+4. Agents call the shared `ai_gateway` through `BaseAgent._llm`; task classes select independently configured model IDs.
 5. `Auditor` checks every Brain output before user delivery.
 6. `SynthesisEngine` produces the final result, explanation, confidence, warnings, and trace ID.
 
@@ -143,16 +151,22 @@ Important AI-first paths:
 
 | Workflow | AI component | Deterministic support |
 | --- | --- | --- |
-| Resume ingestion | Claude extracts structured resume JSON | Confidence gates, canonicalization, graph writes |
+| Resume ingestion | The configured extraction model produces structured resume JSON | Confidence gates, canonicalization, lossless miscellaneous fields, graph writes |
 | Job discovery | `job_query_generator` creates search queries | Local query builder fallback and local job pre-rank |
 | Candidate and recruiter job match | `job_match_11d` evaluates fit | Response shaping and unavailable-state handling |
 | Recruiter workflows | `recruiter_brain` analyzes JDs, candidates, questions, offer strategy | Graph candidate retrieval and shortlist persistence |
-| Resume optimization and career intelligence | Brain candidate endpoints and agents | Input validation, response formatting |
-| Interview prep | `interview_prep_agent` and UI chat loop | Local fallback questions when AI is unavailable |
+| AI Career Coach | `mentor` through audited `/brain/invoke` | Stable person-scoped session ID and bounded persisted conversation context |
+| Career roadmap | Audited `career_forecasting`, `salary_intelligence`, and `alternate_path` calls | Contract validation and explicit unavailable states |
+| Interview prep | Audited `interview_prep_agent` question generation and answer evaluation | Schema normalization plus local questions only when AI is unavailable |
 
 ### Request Boundaries
 
 The Browser SPA calls both backend services directly in local development:
+
+The current sign-in screen is a demo identity surface, not production
+authentication. Production deployment requires an identity provider or gateway
+that binds the authenticated subject to `person_id`; CORS and person filtering
+alone are not authorization.
 
 | UI need | API boundary |
 | --- | --- |
@@ -167,7 +181,9 @@ The system favors explicit degraded states over fake confidence:
 
 | Failure area | Behavior |
 | --- | --- |
-| Missing Anthropic key | Brain agents report unavailable; resume ingestion returns a clear missing-key error |
+| Missing selected-provider configuration | Brain agents report unavailable; resume ingestion returns a clear provider-configuration error |
+| Provider timeout, rate limit, or 5xx | The gateway returns a typed retryable error without leaking credentials |
+| Audit model unavailable | The result is annotated as unaudited instead of receiving a false passing score |
 | Brain query generation failure | Job discovery falls back to deterministic query construction |
 | Graph unavailable | Career DNA graph endpoints return `503` with a user-actionable message |
 | Memory write failure during job scrape | Logged as non-fatal so discovery can continue |

@@ -9,9 +9,9 @@ Google Jobs (via SerpAPI) is the right choice because:
   - Supports date filtering: chips=date_posted:today / 3days / week / month
   - Results sorted newest first (most relevant for job seekers)
 
-When SERPAPI_KEY is not set, falls back to AI-generated job listings using
-Anthropic. Local development can opt into deterministic demo listings with
-ENABLE_DEMO_JOBS=true so the UI can be tested end to end without external keys.
+When SERPAPI_KEY is not set, falls back to AI-generated job listings using the
+configured provider. Local development can opt into deterministic demo listings
+with ENABLE_DEMO_JOBS=true so the UI can be tested end to end without external keys.
 """
 
 import asyncio
@@ -19,11 +19,11 @@ import os
 from typing import Optional
 
 import httpx
+from ai_gateway import AIResponse, ProviderResponseError, gateway
 
 from .models import RawSearchResult
 
 SERPAPI_KEY = os.getenv("SERPAPI_KEY", "")
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
 # Date chips in descending order of recency — we try today first, then expand
 DATE_WINDOWS = [
@@ -38,6 +38,37 @@ DEFAULT_SEARCH_CONFIGS = [
     {"query": "product manager Bangalore", "source": "general"},
     {"query": "data analyst remote India", "source": "general"},
 ]
+
+
+class GeneratedJobResults(list[RawSearchResult]):
+    """List-compatible AI job result carrying provider usage for cost analysis."""
+
+    def __init__(
+        self,
+        jobs: list[RawSearchResult] | None = None,
+        *,
+        tokens_used: int = 0,
+        cost_usd: float = 0.0,
+        model: str = "",
+    ) -> None:
+        super().__init__(jobs or [])
+        self.tokens_used = tokens_used
+        self.cost_usd = cost_usd
+        self.model = model
+
+
+def _generated_job_results(
+    jobs: list[RawSearchResult] | None = None,
+    response: AIResponse | None = None,
+) -> GeneratedJobResults:
+    if response is None:
+        return GeneratedJobResults(jobs)
+    return GeneratedJobResults(
+        jobs,
+        tokens_used=response.total_tokens,
+        cost_usd=float(response.metadata.get("estimated_cost_usd", 0.0)),
+        model=response.model,
+    )
 
 
 def _demo_jobs_enabled() -> bool:
@@ -72,6 +103,15 @@ def _demo_location_from_query(query: str) -> str:
         if location.lower() in query.lower():
             return "Remote" if location == "India" else location
     return "Remote"
+
+
+def _format_demo_title(template: str, role: str) -> str:
+    seniority = {"junior", "associate", "mid", "senior", "lead", "staff", "principal"}
+    prefix = template.partition("{role}")[0].strip().lower()
+    role_parts = role.split()
+    if prefix in seniority and role_parts and role_parts[0].lower() in seniority:
+        role = " ".join(role_parts[1:]) or role
+    return template.format(role=role)
 
 
 def _demo_generated_jobs(
@@ -117,7 +157,7 @@ def _demo_generated_jobs(
         role = base_role or _demo_role_from_query(query)
         location = base_location or _demo_location_from_query(query)
         title_template, salary_template, job_type = templates[idx % len(templates)]
-        title = title_template.format(role=role)
+        title = _format_demo_title(title_template, role)
         salary = salary_template.format(salary=salaries[idx % len(salaries)])
         company = companies[idx % len(companies)]
         posted = "today" if idx < 3 else f"{idx} days ago"
@@ -257,30 +297,26 @@ async def ai_generate_jobs(
     count: int = 15,
 ) -> list[RawSearchResult]:
     """
-    AI fallback: when no SERPAPI_KEY, use Anthropic to generate realistic job listings
-    that match the candidate's profile. These are clearly marked as AI-generated.
+    AI fallback: when no SERPAPI_KEY, use the configured provider to generate realistic
+    job listings that match the candidate's profile. These are clearly marked as AI-generated.
     Makes the UI useful immediately while the user sets up a SERPAPI key.
     Without external keys, deterministic demo listings are returned only when
     ENABLE_DEMO_JOBS=true.
     """
-    if not ANTHROPIC_API_KEY:
+    if not gateway.is_configured():
         if _demo_jobs_enabled():
-            return _demo_generated_jobs(queries, career_dna, count)
-        return []
-
-    import anthropic
-    import json
-
-    client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
+            return GeneratedJobResults(_demo_generated_jobs(queries, career_dna, count))
+        return GeneratedJobResults()
 
     roles = career_dna.get("role_keywords", []) or career_dna.get("jobFunctions", [])
     locations = career_dna.get("preferred_locations", []) or career_dna.get("locations", [])
     skills = career_dna.get("core_skills", []) or career_dna.get("skills", [])
 
     prompt = f"""Generate {count} realistic job listings for a candidate with this profile:
-Roles they're targeting: {', '.join(roles[:5]) if roles else 'not specified'}
-Locations: {', '.join(locations[:3]) if locations else 'India / Remote'}
-Key skills: {', '.join(skills[:10]) if skills else 'not specified'}
+Candidate reference: {career_dna.get('person_id') or 'global'}
+Roles they're targeting: {', '.join(roles) if roles else 'not specified'}
+Locations: {', '.join(locations) if locations else 'India / Remote'}
+Key skills: {', '.join(skills) if skills else 'not specified'}
 
 Return a JSON array of job objects. Each object:
 {{
@@ -303,19 +339,13 @@ Requirements:
 
 Return only the JSON array, no other text."""
 
+    response: AIResponse | None = None
     try:
-        msg = await client.messages.create(
-            model="claude-haiku-4-5-20251001",
+        jobs_data, response = await gateway.generate_json(
+            task="job_generation",
             max_tokens=3000,
-            messages=[{"role": "user", "content": prompt}],
+            user=prompt,
         )
-        text = msg.content[0].text.strip()
-        # Strip markdown fences
-        if text.startswith("```"):
-            text = text.split("```")[1]
-            if text.startswith("json"):
-                text = text[4:]
-        jobs_data = json.loads(text.strip())
 
         results = []
         for j in jobs_data:
@@ -328,6 +358,8 @@ Return only the JSON array, no other text."""
                 location=j.get("location", ""),
                 source=f"ai:{j.get('source','general')}",
             ))
-        return results
+        return _generated_job_results(results, response)
+    except ProviderResponseError as exc:
+        return _generated_job_results(response=exc.response)
     except Exception:
-        return []
+        return _generated_job_results(response=response)

@@ -1,0 +1,9 @@
+FROM career-intelligence-platform-career_dna_service:latest
+
+WORKDIR /app
+
+COPY career_dna_service/ career_dna_service/
+COPY ai_gateway/ ai_gateway/
+COPY memory/ memory/
+COPY settings.py settings.py
+COPY test_support/ test_support/

@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-import asyncio
+import hashlib
+import math
 import os
-from typing import Any, Optional
+from contextlib import asynccontextmanager
+from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from ai_gateway import EmbeddingGateway, gateway
+from settings import settings as app_settings
 
-from .graph.neo4j_client import get_driver
+from .graph.neo4j_client import close_driver, get_driver, initialize_schema
 from .graph.queries.trajectory import trajectory_query
 from .graph.queries.skill_gap import skill_gap_query
-from .ingestion.resume_pipeline import ingest_resume
+from .ingestion.resume_pipeline import ingest_resume, reserve_resume_upload_order
 from .ingestion.discovery_pipeline import (
     start_discovery,
     send_message,
@@ -34,11 +38,42 @@ from .ingestion.proof_of_work_pipeline import (
 from .job_scraper.api import router as jobs_router
 from .job_scraper.scheduler import start_scheduler, stop_scheduler
 from .job_scraper.storage import init_tables as init_job_tables
+from .privacy.mediator import grant_consent, list_consent, revoke_consent
 
-app = FastAPI(title="Career DNA Service", version="1.0.0")
+
+async def _startup():
+    get_driver()
+    await initialize_schema()
+    await init_job_tables()
+    start_scheduler()
+
+
+async def _shutdown():
+    await close_driver()
+    stop_scheduler()
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    await _startup()
+    try:
+        yield
+    finally:
+        await _shutdown()
+
+
+app = FastAPI(title="Career DNA Service", version="1.0.0", lifespan=_lifespan)
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    ).split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -46,6 +81,7 @@ app.include_router(jobs_router)
 
 # Lazy import to avoid import-time Redis connection failure
 _cache = None
+_embedding_gateway = EmbeddingGateway()
 
 
 def _get_cache():
@@ -57,7 +93,7 @@ def _get_cache():
     return _cache
 
 
-# ── Startup / Shutdown ──────────────────────────────────────────────────────
+# ── Runtime helpers ─────────────────────────────────────────────────────────
 
 def _asyncpg_dsn() -> str:
     dsn = os.environ.get("POSTGRES_DSN")
@@ -70,6 +106,35 @@ def _asyncpg_dsn() -> str:
     )
 
 
+_CREATE_ERASURE_TOMBSTONES_SQL = """
+    CREATE TABLE IF NOT EXISTS privacy_erasure_tombstones (
+        subject_id_hash TEXT PRIMARY KEY,
+        erased_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+"""
+
+_ACQUIRE_PERSON_ERASURE_LOCKS_SQL = """
+    WITH primary_lock AS MATERIALIZED (
+      SELECT pg_advisory_xact_lock($1)
+    ), semantic_lock AS MATERIALIZED (
+      SELECT pg_advisory_xact_lock(
+        hashtextextended('privacy-erasure-semantic:' || $2, 0)
+      )
+      FROM primary_lock
+    )
+    SELECT 1 FROM semantic_lock
+"""
+
+
+def _person_erasure_hash(person_id: str) -> str:
+    return hashlib.sha256(person_id.encode()).hexdigest()
+
+
+def _person_erasure_lock_id(person_id: str) -> int:
+    digest = hashlib.sha256(f"privacy-erasure:{person_id}".encode()).digest()[:8]
+    return int.from_bytes(digest, byteorder="big", signed=True)
+
+
 def _graph_unavailable(exc: Exception) -> HTTPException:
     return HTTPException(
         status_code=503,
@@ -77,29 +142,188 @@ def _graph_unavailable(exc: Exception) -> HTTPException:
     )
 
 
-@app.on_event("startup")
-async def _startup():
-    get_driver()  # initialises the module-level driver singleton (not a coroutine)
+async def _require_readable_person(person_id: str) -> None:
+    """Use Neo4j as the authority before returning any cached profile data."""
+    from .graph.neo4j_client import run_query
+
     try:
-        await init_job_tables()
-        start_scheduler()
-    except Exception:
-        pass  # DB may not be ready at startup; will retry on first request
+        rows = await run_query(
+            """
+            MATCH (p:Person {id: $person_id})
+            WHERE p.deleted_at IS NULL
+            RETURN 1 AS is_readable
+            """,
+            {"person_id": person_id},
+        )
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="Person not found")
 
 
-@app.on_event("shutdown")
-async def _shutdown():
-    from .graph.neo4j_client import _driver
-    if _driver:
-        await _driver.close()
-    stop_scheduler()
+def _postgres_identifier(identifier: str) -> str:
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+async def _purge_postgres_person_data(person_id: str) -> list[str]:
+    """Delete a person's rows from every user table scoped by person_id."""
+    import asyncpg
+
+    connection = await asyncpg.connect(_asyncpg_dsn())
+    try:
+        await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
+        async with connection.transaction():
+            await connection.execute(
+                _ACQUIRE_PERSON_ERASURE_LOCKS_SQL,
+                _person_erasure_lock_id(person_id),
+                person_id,
+            )
+            await connection.execute(
+                """
+                INSERT INTO privacy_erasure_tombstones (subject_id_hash)
+                VALUES ($1)
+                ON CONFLICT (subject_id_hash) DO UPDATE
+                SET erased_at = now()
+                """,
+                _person_erasure_hash(person_id),
+            )
+
+        # Keep the durable write barrier even if a later table purge fails.
+        async with connection.transaction():
+            await connection.execute(
+                _ACQUIRE_PERSON_ERASURE_LOCKS_SQL,
+                _person_erasure_lock_id(person_id),
+                person_id,
+            )
+            rows = await connection.fetch(
+                """
+                SELECT DISTINCT c.table_schema, c.table_name
+                FROM information_schema.columns AS c
+                JOIN information_schema.tables AS t
+                  ON t.table_schema = c.table_schema
+                 AND t.table_name = c.table_name
+                WHERE c.column_name = 'person_id'
+                  AND t.table_type = 'BASE TABLE'
+                  AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
+                  AND c.table_schema NOT LIKE '_timescaledb_%'
+                ORDER BY c.table_schema, c.table_name
+                """
+            )
+            purged_tables = []
+            for row in rows:
+                schema = str(row["table_schema"])
+                table = str(row["table_name"])
+                qualified_table = (
+                    f"{_postgres_identifier(schema)}.{_postgres_identifier(table)}"
+                )
+                await connection.execute(
+                    f"DELETE FROM {qualified_table} WHERE person_id = $1",
+                    person_id,
+                )
+                purged_tables.append(f"{schema}.{table}")
+        return purged_tables
+    finally:
+        await connection.close()
 
 
 # ── Health ──────────────────────────────────────────────────────────────────
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "career_dna"}
+    return {
+        "status": "ok",
+        "service": "career_dna",
+        "llm_provider": app_settings.ai_provider,
+        "llm_provider_configured": gateway.is_configured(),
+        "embedding_provider": app_settings.embedding_provider,
+        "embedding_provider_configured": _embedding_gateway.is_configured(),
+        "models": {
+            "extraction": app_settings.ai_model_extraction,
+            "discovery": app_settings.ai_model_discovery,
+            "behavioral": app_settings.ai_model_behavioral,
+            "job_generation": app_settings.ai_model_job_generation,
+            "embedding": app_settings.embedding_model,
+        },
+    }
+
+
+# ── Behavioral Consent ─────────────────────────────────────────────────────
+
+ConsentPurpose = Literal[
+    "behavioral_profile",
+    "retention_predict",
+    "mentor_session",
+]
+
+
+class ConsentRequest(BaseModel):
+    person_id: str = Field(min_length=1, max_length=200)
+    purpose: ConsentPurpose
+    scope: list[str] = Field(min_length=1, max_length=50)
+    expires_days: int = Field(default=365, ge=1, le=3650)
+
+
+def _normalized_consent_scope(scope: list[str]) -> list[str]:
+    normalized = list(dict.fromkeys(item.strip() for item in scope if item.strip()))
+    if not normalized or any(len(item) > 100 for item in normalized):
+        raise HTTPException(
+            status_code=422,
+            detail="Consent scope must contain non-empty labels of at most 100 characters.",
+        )
+    return normalized
+
+
+def _normalized_person_id(person_id: str) -> str:
+    normalized = person_id.strip()
+    if not normalized:
+        raise HTTPException(status_code=422, detail="person_id is required")
+    return normalized
+
+
+@app.post("/career-dna/consent")
+async def grant_behavioral_consent(req: ConsentRequest) -> dict[str, Any]:
+    try:
+        return await grant_consent(
+            _normalized_person_id(req.person_id),
+            req.purpose,
+            _normalized_consent_scope(req.scope),
+            req.expires_days,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Consent storage is unavailable right now. Try again shortly.",
+        ) from exc
+
+
+@app.get("/career-dna/consent/{person_id}")
+async def get_behavioral_consent(person_id: str) -> dict[str, Any]:
+    person_id = _normalized_person_id(person_id)
+    try:
+        return {"person_id": person_id, "consents": await list_consent(person_id)}
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Consent storage is unavailable right now. Try again shortly.",
+        ) from exc
+
+
+@app.delete("/career-dna/consent/{person_id}/{purpose}")
+async def revoke_behavioral_consent(
+    person_id: str,
+    purpose: ConsentPurpose,
+) -> dict[str, Any]:
+    person_id = _normalized_person_id(person_id)
+    try:
+        return await revoke_consent(person_id, purpose)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Consent storage is unavailable right now. Try again shortly.",
+        ) from exc
 
 
 # ── Person Profile ──────────────────────────────────────────────────────────
@@ -109,9 +333,12 @@ async def get_career_dna_profile(person_id: str) -> dict[str, Any]:
     from .graph.neo4j_client import run_query
     from . import cache
 
-    # Try cache first
+    await _require_readable_person(person_id)
+
+    # Cached profile payloads are safe only while the graph identity is active.
     cached = await cache.get_career_dna(person_id)
     if cached:
+        await _require_readable_person(person_id)
         return cached
 
     try:
@@ -119,25 +346,50 @@ async def get_career_dna_profile(person_id: str) -> dict[str, Any]:
             """
             MATCH (p:Person {id: $person_id})
             WHERE p.deleted_at IS NULL
-            OPTIONAL MATCH (p)-[hr:HELD_ROLE]->(r:Role)-[:AT_EMPLOYER]->(e:Employer)
+            OPTIONAL MATCH (p)-[hr:HELD_ROLE]->(r:Role)
+            OPTIONAL MATCH (r)-[:AT_EMPLOYER]->(e:Employer)
             OPTIONAL MATCH (p)-[hs:HAS_SKILL]->(s:Skill)
             WITH p,
-                 collect(DISTINCT {
-                   sequence:    hr.sequence,
-                   title:       r.title_canonical,
-                   employer:    e.name_canonical,
-                   seniority:   r.seniority_band,
-                   function:    r.function_canonical,
-                   is_current:  r.is_current,
-                   start_date:  toString(r.start_date)
-                 }) AS roles,
-                 collect(DISTINCT {
-                   skill_id:    s.canonical_id,
-                   name:        s.name,
-                   proficiency: hs.proficiency,
-                   is_primary:  hs.is_primary,
-                   years:       hs.years_of_use
-                 }) AS skills
+                 collect(DISTINCT CASE
+                   WHEN r IS NOT NULL AND (
+                     p.current_resume_fingerprint IS NULL OR
+                     hr.resume_fingerprint = p.current_resume_fingerprint OR (
+                       hr.resume_fingerprint IS NULL AND
+                       hr.superseded_by_resume_fingerprint IS NULL AND
+                       coalesce(hr.source, r.source) IS NOT NULL AND
+                       NOT (toLower(toString(coalesce(hr.source, r.source))) IN [
+                         'resume', 'resume_pipeline', 'resume_upload', 'cv',
+                         'cv_import', 'legacy', 'legacy_import'
+                       ])
+                     )
+                   ) THEN {
+                     sequence:    hr.sequence,
+                     title:       r.title_canonical,
+                     employer:    e.name_canonical,
+                     seniority:   r.seniority_band,
+                     function:    r.function_canonical,
+                     is_current:  r.is_current,
+                     start_date:  toString(r.start_date)
+                   } END) AS roles,
+                 collect(DISTINCT CASE
+                   WHEN s IS NOT NULL AND (
+                     p.current_resume_fingerprint IS NULL OR
+                     hs.resume_fingerprint = p.current_resume_fingerprint OR (
+                       hs.resume_fingerprint IS NULL AND
+                       hs.superseded_by_resume_fingerprint IS NULL AND
+                       hs.source IS NOT NULL AND
+                       NOT (toLower(toString(hs.source)) IN [
+                         'resume', 'resume_pipeline', 'resume_upload', 'cv',
+                         'cv_import', 'legacy', 'legacy_import'
+                       ])
+                     )
+                   ) THEN {
+                     skill_id:    s.canonical_id,
+                     name:        s.name,
+                     proficiency: hs.proficiency,
+                     is_primary:  hs.is_primary,
+                     years:       hs.years_of_use
+                   } END) AS skills
             RETURN p.id AS person_id, roles, skills
             """,
             {"person_id": person_id},
@@ -157,6 +409,7 @@ async def get_career_dna_profile(person_id: str) -> dict[str, Any]:
         ),
         "skills": [s for s in row["skills"] if s.get("skill_id")],
     }
+    await _require_readable_person(person_id)
     await cache.set_career_dna(person_id, result)
     return result
 
@@ -203,14 +456,17 @@ async def get_trajectory(req: TrajectoryRequest) -> dict[str, Any]:
 async def get_skill_gap(candidate_id: str, target_role: str) -> dict[str, Any]:
     from . import cache
 
+    await _require_readable_person(candidate_id)
     cached = await cache.get_skill_gap(candidate_id, target_role)
     if cached:
+        await _require_readable_person(candidate_id)
         return {"candidate_id": candidate_id, "target_role": target_role, "gaps": cached}
 
     try:
         gaps = await skill_gap_query(candidate_id=candidate_id, target_role=target_role)
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
+    await _require_readable_person(candidate_id)
     await cache.set_skill_gap(candidate_id, target_role, gaps)
     return {"candidate_id": candidate_id, "target_role": target_role, "gaps": gaps}
 
@@ -222,33 +478,84 @@ class ResumeIngestRequest(BaseModel):
     resume_text: str
 
 
+class ResumeUploadReservationRequest(BaseModel):
+    person_id: str
+
+
+@app.post("/career-dna/ingest/resume/reserve")
+async def reserve_resume_upload(
+    req: ResumeUploadReservationRequest,
+) -> dict[str, Any]:
+    from memory.semantic import PersonErasedError
+
+    try:
+        upload_order = await reserve_resume_upload_order(req.person_id)
+    except PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Resume ingestion is disabled because this identity was erased.",
+        ) from exc
+    return {"person_id": req.person_id, "upload_order": upload_order}
+
+
 @app.post("/career-dna/ingest/resume")
 async def ingest_resume_endpoint(req: ResumeIngestRequest) -> dict[str, Any]:
     from . import cache
+    from memory.semantic import PersonErasedError
 
-    result = await ingest_resume(person_id=req.person_id, resume_text=req.resume_text)
+    try:
+        upload_order = await reserve_resume_upload_order(req.person_id)
+    except PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Resume ingestion is disabled because this identity was erased.",
+        ) from exc
+    result = await ingest_resume(
+        person_id=req.person_id,
+        resume_text=req.resume_text,
+        upload_order=upload_order,
+    )
     if result.get("status") == "error":
-        raise HTTPException(status_code=422, detail=result)
+        raise HTTPException(
+            status_code=410 if result.get("reason") == "person_erased" else 422,
+            detail=result,
+        )
+
+    if result.get("status") == "superseded":
+        return result
 
     # Bust person's cache after ingest
     await cache.invalidate_person(req.person_id)
 
-    # Kick off embedding generation for new roles (non-blocking)
-    asyncio.create_task(_generate_embeddings(req.person_id))
-
-    return result
+    embedding_usage = await _generate_embeddings(
+        req.person_id,
+        expected_resume_fingerprint=result.get("resume_fingerprint"),
+        expected_upload_order=result.get("upload_order"),
+    )
+    return _include_embedding_usage(result, embedding_usage)
 
 
 @app.post("/career-dna/ingest/resume/upload")
 async def upload_resume_file(
     person_id: str = Form(...),
     file: UploadFile = File(...),
+    upload_order: int | None = Form(None, ge=0),
 ) -> dict[str, Any]:
     """
     Pipeline 1 (extension) — accept PDF, DOCX, or TXT resume file.
     Extracts text, then passes to the same ingest_resume pipeline as text paste.
     """
     from . import cache
+    from memory.semantic import PersonErasedError
+
+    if upload_order is None:
+        try:
+            upload_order = await reserve_resume_upload_order(person_id)
+        except PersonErasedError as exc:
+            raise HTTPException(
+                status_code=410,
+                detail="Resume ingestion is disabled because this identity was erased.",
+            ) from exc
 
     # Size guard
     data = await file.read()
@@ -282,44 +589,130 @@ async def upload_resume_file(
         )
 
     # Run the same resume pipeline
-    result = await ingest_resume(person_id=person_id, resume_text=resume_text)
+    result = await ingest_resume(
+        person_id=person_id,
+        resume_text=resume_text,
+        upload_order=upload_order,
+    )
     if result.get("status") == "error":
-        raise HTTPException(status_code=422, detail=result)
+        raise HTTPException(
+            status_code=410 if result.get("reason") == "person_erased" else 422,
+            detail=result,
+        )
+
+    if result.get("status") == "superseded":
+        return {
+            **result,
+            "filename": file.filename,
+            "format": fmt,
+            "extracted_chars": len(resume_text),
+        }
 
     await cache.invalidate_person(person_id)
-    asyncio.create_task(_generate_embeddings(person_id))
+    embedding_usage = await _generate_embeddings(
+        person_id,
+        expected_resume_fingerprint=result.get("resume_fingerprint"),
+        expected_upload_order=result.get("upload_order"),
+    )
 
     return {
-        **result,
+        **_include_embedding_usage(result, embedding_usage),
         "filename": file.filename,
         "format": fmt,
         "extracted_chars": len(resume_text),
     }
 
 
-async def _generate_embeddings(person_id: str) -> None:
-    """Fire-and-forget: generate embeddings for roles ingested for this person."""
+async def _generate_embeddings(
+    person_id: str,
+    *,
+    expected_resume_fingerprint: str | None = None,
+    expected_upload_order: int | None = None,
+) -> dict[str, Any]:
+    """Generate profile embeddings and return complete, serializable usage."""
     try:
-        from .embeddings import embed_person, embed_role, embed_skill
+        from .embeddings import embed_profile_batch
         from .graph.queries.profile import get_career_narrative, get_full_profile
 
         summary = await get_career_narrative(person_id)
-        if summary:
-            await embed_person(person_id, summary)
-
         profile = await get_full_profile(person_id)
-        for role in profile.get("roles", [])[:8]:
-            role_id = role.get("id")
-            role_title = role.get("canonical") or role.get("title")
-            if role_id and role_title:
-                await embed_role(role_id, role_title)
-        for skill in profile.get("skills", [])[:20]:
-            skill_id = skill.get("id")
-            skill_name = skill.get("name")
-            if skill_id and skill_name:
-                await embed_skill(skill_id, skill_name)
-    except Exception:
-        pass  # Non-critical — embeddings improve vector search but aren't required
+        return await embed_profile_batch(
+            person_id=person_id,
+            summary_text=summary,
+            roles=profile.get("roles", []),
+            skills=profile.get("skills", []),
+            expected_resume_fingerprint=expected_resume_fingerprint,
+            expected_upload_order=expected_upload_order,
+        )
+    except Exception as exc:
+        return {
+            "status": "failed",
+            "provider": app_settings.embedding_provider,
+            "model": app_settings.embedding_model,
+            "input_tokens": 0,
+            "cost_usd": 0.0,
+            "usage_source": "not_attempted",
+            "call_count": 0,
+            "item_count": 0,
+            "success_count": 0,
+            "failure_count": 0,
+            "items": [],
+            "failure": {
+                "stage": "profile_load",
+                "code": "profile_unavailable",
+                "error_type": type(exc).__name__,
+            },
+        }
+
+
+def _include_embedding_usage(
+    result: dict[str, Any],
+    embedding_usage: dict[str, Any],
+) -> dict[str, Any]:
+    """Add embedding spend without silently under-reporting unknown usage."""
+    enriched = dict(result)
+    ai_usage = dict(result.get("ai_usage") or {})
+    generation_total = dict(ai_usage.get("total") or {})
+    embedding_input = embedding_usage.get("input_tokens")
+    embedding_cost = embedding_usage.get("cost_usd")
+    usage_known = (
+        type(embedding_input) is int
+        and embedding_input >= 0
+        and isinstance(embedding_cost, (int, float))
+        and not isinstance(embedding_cost, bool)
+        and math.isfinite(float(embedding_cost))
+        and float(embedding_cost) >= 0.0
+    )
+
+    if usage_known:
+        input_tokens = int(generation_total.get("input_tokens") or 0) + embedding_input
+        output_tokens = int(generation_total.get("output_tokens") or 0)
+        total_tokens = int(generation_total.get("total_tokens") or 0) + embedding_input
+        estimated_cost = round(
+            float(generation_total.get("estimated_cost_usd") or 0.0)
+            + float(embedding_cost),
+            10,
+        )
+    else:
+        input_tokens = None
+        output_tokens = int(generation_total.get("output_tokens") or 0)
+        total_tokens = None
+        estimated_cost = None
+
+    ai_usage["generation_total"] = generation_total
+    ai_usage["embedding"] = embedding_usage
+    ai_usage["total"] = {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "estimated_cost_usd": estimated_cost,
+        "cost_complete": usage_known,
+    }
+    enriched["ai_usage"] = ai_usage
+    enriched["embedding_usage"] = embedding_usage
+    enriched["tokens_used"] = total_tokens
+    enriched["estimated_cost_usd"] = estimated_cost
+    return enriched
 
 
 # ── Event Log Write ──────────────────────────────────────────────────────────
@@ -533,9 +926,11 @@ async def discovery_status(session_id: str) -> dict[str, Any]:
 @app.get("/career-dna/profile/{person_id}")
 async def get_full_profile_endpoint(person_id: str) -> dict[str, Any]:
     """Full Career DNA profile — all nodes: roles, skills, goals, motivators, proof, etc."""
-    from .graph.queries.profile import get_full_profile
+    from .graph.queries.profile import PersonNotFoundError, get_full_profile
     try:
         return await get_full_profile(person_id)
+    except PersonNotFoundError as exc:
+        raise HTTPException(404, "Person not found") from exc
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
@@ -543,10 +938,12 @@ async def get_full_profile_endpoint(person_id: str) -> dict[str, Any]:
 @app.get("/career-dna/narrative/{person_id}")
 async def get_narrative(person_id: str) -> dict[str, Any]:
     """AI-ready Career DNA narrative string — for use as LLM context."""
-    from .graph.queries.profile import get_career_narrative
+    from .graph.queries.profile import PersonNotFoundError, get_career_narrative
     try:
         narrative = await get_career_narrative(person_id)
         return {"person_id": person_id, "narrative": narrative}
+    except PersonNotFoundError as exc:
+        raise HTTPException(404, "Person not found") from exc
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
@@ -825,26 +1222,179 @@ async def update_stage(jd_id: str, req: ShortlistStageRequest) -> dict[str, Any]
         raise _graph_unavailable(exc) from exc
 
 
-# ── Soft Delete (GDPR tombstone) ─────────────────────────────────────────────
+# ── GDPR erasure ─────────────────────────────────────────────────────────────
+
+_TOMBSTONE_PERSON_QUERY = """
+    MERGE (p:Person {id: $person_id})
+    WITH p, coalesce(p.deleted_at, datetime()) AS deleted_at
+    SET p = {
+      id: $person_id,
+      deleted_at: deleted_at,
+      deletion_status: 'tombstoned'
+    }
+    RETURN p.id AS person_id
+"""
+
+_PERSON_GRAPH_CLEANUP_QUERIES = (
+    """
+    MATCH (p:Person {id: $person_id})
+    MATCH (p)-[]->(parent)-[]->(child)
+    WHERE (
+      (parent:Role AND child:Achievement) OR
+      (parent:Application AND (
+        child:OutcomeEvent OR child:RejectionRecord OR child:SalaryRecord
+      ))
+    )
+      AND (
+        parent.person_id = $person_id OR
+        NOT EXISTS {
+          MATCH (other:Person)-[*1..2]->(child)
+          WHERE other.id <> $person_id
+        }
+      )
+    WITH collect(DISTINCT child) AS private_children
+    FOREACH (child IN private_children | DETACH DELETE child)
+    RETURN size(private_children) AS deleted_nodes
+    """,
+    """
+    MATCH (p:Person {id: $person_id})-[]-(node)
+    WHERE (
+      node:ResumeSource OR node:Role OR node:Achievement OR node:Degree OR
+      node:Education OR node:AdditionalEvidence OR node:Goal OR
+      node:Motivator OR node:WorkStyle OR node:Constraint OR
+      node:HiddenStrength OR node:DefiningStory OR node:PlatformConnection OR
+      node:ProofOfWork OR node:Application OR node:OutcomeEvent OR
+      node:RejectionRecord OR node:SalaryRecord OR node:ProfessionalProfile
+    )
+      AND (
+        node.person_id = $person_id OR
+        NOT EXISTS {
+          MATCH (other:Person)-[*1..2]->(node)
+          WHERE other.id <> $person_id
+        }
+      )
+    WITH collect(DISTINCT node) AS private_nodes
+    FOREACH (node IN private_nodes | DETACH DELETE node)
+    RETURN size(private_nodes) AS deleted_nodes
+    """,
+    """
+    MATCH (node)
+    WHERE node.person_id = $person_id
+      AND NOT node:Person
+    WITH collect(DISTINCT node) AS scoped_nodes
+    FOREACH (node IN scoped_nodes | DETACH DELETE node)
+    RETURN size(scoped_nodes) AS deleted_nodes
+    """,
+    """
+    MATCH (p:Person {id: $person_id})
+    OPTIONAL MATCH (p)-[rel]-()
+    WITH collect(rel) AS person_relationships
+    FOREACH (rel IN person_relationships | DELETE rel)
+    RETURN size(person_relationships) AS deleted_relationships
+    """,
+)
+
+_DELETE_PERSON_TOMBSTONE_QUERY = """
+    MATCH (p:Person {id: $person_id})
+    WHERE p.deleted_at IS NOT NULL
+    DETACH DELETE p
+    RETURN $person_id AS person_id
+"""
 
 @app.delete("/career-dna/{person_id}")
 async def tombstone_person(person_id: str) -> dict[str, Any]:
-    """
-    GDPR right-to-erasure: overwrite PII, retain structural nodes for aggregates.
-    Never hard-deletes — uses tombstone pattern from System Design §7.2.
-    """
-    from .graph.neo4j_client import run_write
+    """Establish a durable write barrier, then erase graph and relational data."""
+    from .graph.neo4j_client import run_write, run_write_batch
     from . import cache
 
-    await run_write(
-        """
-        MATCH (p:Person {id: $person_id})
-        SET p.deleted_at  = datetime(),
-            p.email       = '[redacted]',
-            p.name        = '[redacted]',
-            p.embedding   = null
-        """,
-        {"person_id": person_id},
-    )
-    await cache.invalidate_person(person_id)
-    return {"status": "tombstoned", "person_id": person_id}
+    persistence = {
+        "neo4j_tombstone": "pending",
+        "neo4j_person_data": "pending",
+        "postgres_person_data": "pending",
+        "profile_cache": "pending",
+        "neo4j_identity": "pending",
+    }
+    errors = []
+    purged_tables: list[str] = []
+
+    # The Postgres marker is the cross-store authority. Establish it before graph
+    # cleanup so an ingestion that starts later cannot recreate the Neo4j identity.
+    try:
+        purged_tables = await _purge_postgres_person_data(person_id)
+        persistence["postgres_person_data"] = "complete"
+    except Exception as exc:
+        persistence["postgres_person_data"] = "failed"
+        errors.append({
+            "component": "postgres_person_data",
+            "error_type": type(exc).__name__,
+        })
+
+    try:
+        await run_write(_TOMBSTONE_PERSON_QUERY, {"person_id": person_id})
+        persistence["neo4j_tombstone"] = "complete"
+    except Exception as exc:
+        persistence["neo4j_tombstone"] = "failed"
+        persistence["neo4j_person_data"] = "skipped"
+        errors.append({"component": "neo4j_tombstone", "error_type": type(exc).__name__})
+
+    try:
+        await cache.erase_person(person_id)
+        persistence["profile_cache"] = "complete"
+    except Exception as exc:
+        persistence["profile_cache"] = "failed"
+        errors.append({"component": "profile_cache", "error_type": type(exc).__name__})
+
+    if persistence["neo4j_tombstone"] == "complete":
+        try:
+            await run_write_batch([
+                (query, {"person_id": person_id})
+                for query in _PERSON_GRAPH_CLEANUP_QUERIES
+            ])
+            persistence["neo4j_person_data"] = "complete"
+        except Exception as exc:
+            persistence["neo4j_person_data"] = "failed"
+            errors.append({
+                "component": "neo4j_person_data",
+                "error_type": type(exc).__name__,
+            })
+
+    if not errors:
+        try:
+            await run_write(
+                _DELETE_PERSON_TOMBSTONE_QUERY,
+                {"person_id": person_id},
+            )
+            persistence["neo4j_identity"] = "complete"
+        except Exception as exc:
+            persistence["neo4j_identity"] = "failed"
+            errors.append({
+                "component": "neo4j_identity",
+                "error_type": type(exc).__name__,
+            })
+
+    if errors:
+        if persistence["neo4j_identity"] == "pending":
+            persistence["neo4j_identity"] = (
+                "retained"
+                if persistence["neo4j_tombstone"] == "complete"
+                else "skipped"
+            )
+        completed = any(value == "complete" for value in persistence.values())
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "partial" if completed else "failed",
+                "person_id": person_id,
+                "message": "Deletion did not complete in every persistence layer.",
+                "persistence": persistence,
+                "errors": errors,
+                "retryable": True,
+            },
+        )
+
+    return {
+        "status": "deleted",
+        "person_id": person_id,
+        "persistence": persistence,
+        "postgres_tables_purged": purged_tables,
+    }

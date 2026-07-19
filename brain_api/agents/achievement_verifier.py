@@ -14,12 +14,11 @@ Cross-checks:
 Called via request_type = 'achievement_verify'
 """
 
-import json
 from typing import Any
 
 from .base import BaseAgent
-from .utils import strip_json_fences as _strip_fences
-from ..models.agent import AgentInput, AgentOutput, Step
+from .utils import parse_json_object
+from ..models.agent import AgentInput, AgentOutput, Step, TokenUsage
 
 SYSTEM = """You are an achievement verification specialist. Your job is to cross-check resume claims
 against verified Career DNA data (role records, GitHub activity, outcome history).
@@ -81,17 +80,15 @@ class AchievementVerifierAgent(BaseAgent):
                 reasoning_trace=[],
                 citations=[],
                 cost_usd=0,
-                tokens=None,
+                tokens=TokenUsage(),
             )
 
         user_prompt = _build_prompt(claims, career_dna, proof_of_work, outcomes)
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=2500)
 
-        raw = _strip_fences(text)
-
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
+            parsed = parse_json_object(text)
+        except ValueError:
             parsed = {"verifications": [], "raw": text, "overall_credibility_score": 0}
 
         confidence = parsed.get("overall_credibility_score", 50) / 100
@@ -109,7 +106,7 @@ class AchievementVerifierAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=[],
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 

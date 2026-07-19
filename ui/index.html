@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self' blob:"/>
 <title>Job Genie — Career Intelligence</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
@@ -26,6 +27,7 @@ body{width:100%;min-height:100vh;max-width:100vw;overflow-x:hidden;background:#f
 .nav-item:hover{background:#eae7e9;color:#1b1b1d;}
 .nav-item.active{background:#d8e2ff;color:#0058be;font-weight:600;border-right:3px solid #0058be;}
 .nav-item .material-symbols-outlined{font-size:20px;}
+#app-name,#rec-name-disp{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 /* sub-nav tabs */
 .sub-tab{padding:0 4px 16px;font-family:'Geist',sans-serif;font-size:14px;font-weight:500;color:#45464d;cursor:pointer;border-bottom:2px solid transparent;transition:all .15s;white-space:nowrap;}
 .sub-tab:hover{color:#0058be;}
@@ -176,9 +178,36 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 /* completeness bar */
 .completeness-bar{height:6px;background:#e4e2e4;border-radius:3px;overflow:hidden;margin-top:8px;}
 .completeness-fill{height:100%;background:#0058be;border-radius:3px;}
-/* ATS ring */
-.ats-ring{width:80px;height:80px;border-radius:50%;border:6px solid #d8e2ff;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
-.ats-ring span{font-size:22px;font-weight:700;font-family:'Geist',sans-serif;color:#0058be;}
+/* Career DNA evidence */
+.dna-ring{width:80px;height:80px;border-radius:50%;border:6px solid #d8e2ff;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.dna-ring span{font-size:20px;font-weight:700;font-family:'Geist',sans-serif;color:#0058be;}
+.dna-overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:20px;}
+.dna-metric{min-width:0;padding:14px 0;border-top:1px solid #e4e2e4;}
+.dna-metric-label{font-family:'Geist',sans-serif;font-size:12px;font-weight:600;color:#64748b;margin-bottom:5px;}
+.dna-metric-value{font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:#1b1b1d;line-height:1.35;overflow-wrap:anywhere;}
+.dna-section{padding:18px 0;border-top:1px solid #e4e2e4;}
+.dna-section:first-child{padding-top:0;border-top:0;}
+.dna-section-title{font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:10px;}
+.dna-chip-list{display:flex;flex-wrap:wrap;gap:8px;}
+.dna-chip{display:inline-flex;max-width:100%;padding:5px 9px;border-radius:6px;background:#f1f5f9;color:#334155;font-size:12px;font-weight:600;overflow-wrap:anywhere;}
+.dna-evidence-list{display:grid;gap:10px;}
+.dna-evidence-row{padding:10px 0;border-top:1px solid #f1f5f9;font-size:13px;line-height:1.55;color:#45464d;overflow-wrap:anywhere;}
+.dna-evidence-row:first-child{border-top:0;padding-top:0;}
+.request-state{display:flex;align-items:flex-start;gap:9px;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5;margin-bottom:16px;}
+.request-state.loading{background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;}
+.request-state.ok{background:#f0fdf4;border:1px solid #86efac;color:#166534;}
+.request-state.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;}
+.request-state.error{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;}
+.insight-value{font-size:28px;font-weight:700;font-family:'Geist',sans-serif;line-height:1.1;overflow-wrap:anywhere;}
+.insight-provenance{font-size:12px;color:#64748b;line-height:1.45;margin-top:7px;}
+.evidence-state{display:inline-flex;align-items:center;border-radius:6px;padding:3px 7px;font-family:'Geist',sans-serif;font-size:11px;font-weight:700;}
+.evidence-state.verified{background:#dcfce7;color:#166534;}
+.evidence-state.unverified{background:#fff7ed;color:#9a3412;}
+.evidence-state.unknown{background:#f1f5f9;color:#475569;}
+.danger-zone{border-color:#fecaca;background:#fffafa;}
+.btn-danger{display:inline-flex;align-items:center;gap:6px;padding:10px 16px;background:#fff;color:#b91c1c;border:1px solid #dc2626;border-radius:8px;font-family:'Geist',sans-serif;font-size:14px;font-weight:600;cursor:pointer;}
+.btn-danger:hover{background:#fef2f2;}
+.btn-danger:disabled{opacity:.55;cursor:not-allowed;}
 /* workspace */
 .ws-card{background:#fff;border:1px solid #c6c6cd;border-radius:12px;padding:24px;cursor:pointer;transition:all .2s;}
 .ws-card:hover{border-color:#0058be;box-shadow:0 4px 16px rgba(0,88,190,.1);}
@@ -216,6 +245,16 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 @media (max-width: 900px){
   #page-app.active,#page-rec-app.active,#page-coach-app.active{flex-direction:column;}
   #page-app>div:first-child,#page-rec-app>div:first-child,#page-coach-app>div:first-child{width:100%!important;min-height:auto!important;height:auto!important;position:relative!important;}
+  #page-app>div:first-child{display:grid!important;grid-template-columns:minmax(150px,1fr) minmax(0,210px) auto;border-right:0!important;border-bottom:1px solid #e4e2e4;overflow:visible!important;}
+  #page-app>div:first-child>div:first-child{padding:12px 16px!important;border-bottom:0!important;}
+  #page-app>div:first-child>div:nth-child(2){grid-column:2;grid-row:1;padding:10px 16px!important;border-bottom:0!important;min-width:0;max-width:210px;}
+  #page-app>div:first-child>nav{grid-column:1 / -1;display:flex;gap:4px;overflow-x:auto;padding:8px!important;border-top:1px solid #e4e2e4;scroll-snap-type:x mandatory;scroll-padding-inline:8px;}
+  #page-app>div:first-child>nav .nav-item{flex:0 0 auto;margin:0;border-right:0;padding:8px 12px;scroll-snap-align:start;}
+  #page-app>div:first-child>nav .nav-item.active{border-right:0;border-bottom:2px solid #0058be;}
+  #page-app>div:first-child>div:last-child{display:flex;grid-column:3;grid-row:1;align-items:center;padding:8px!important;border-top:0!important;}
+  #page-app>div:first-child>div:last-child .nav-item{margin:0;padding:10px;font-size:0;border:0;}
+  #page-app>div:first-child>div:last-child .material-symbols-outlined{font-size:20px;}
+  #app-name{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   #page-app .grid.grid-cols-4,#page-rec-app .grid.grid-cols-4,#page-coach-app .grid.grid-cols-4{grid-template-columns:repeat(2,minmax(0,1fr));}
   #page-coach-app .grid.grid-cols-3,#page-rec-app .grid.grid-cols-2{grid-template-columns:1fr;}
   #page-coach-app .col-span-2{grid-column:span 1 / span 1!important;}
@@ -225,6 +264,26 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
   .auth-card,.ob-card{padding:28px;}
   #modal-container,#jd-modal-overlay>div{padding:16px!important;}
   #modal-box,#jd-modal-overlay>div>div{padding:24px!important;border-radius:16px!important;max-height:calc(100vh - 32px);}
+  .jc-card{flex-direction:column;}
+  .jc-content{padding:16px;}
+  .jc-actions{flex-wrap:wrap;align-items:stretch;}
+  .jc-actions>div[style*="flex:1"]{display:none;}
+  .jc-btn-primary,.jc-btn-secondary{flex:1 1 auto;text-align:center;}
+  .jc-match{width:100%;padding:12px 16px;min-height:72px;}
+  .jc-match-compact{flex-direction:row;justify-content:center;gap:10px;}
+  .jc-match-compact .jc-mbar-wrap{width:min(140px,40vw);margin-top:0;}
+  .jc-card:hover .jc-match-compact{display:flex;}
+  .jc-card:hover .jc-match-expanded{display:none;}
+  #page-app>div:first-child{grid-template-columns:minmax(130px,1fr) auto auto;}
+  #page-app>div:first-child>div:nth-child(2){max-width:none;padding:10px 8px!important;}
+  #page-app>div:first-child>div:nth-child(2) .flex-1{display:none;}
+  #page-app>div:nth-child(2)>div:first-child{padding-left:16px!important;padding-right:16px!important;}
+  #page-app>div:nth-child(2)>div:last-child{padding:20px 16px!important;}
+  #app-subtabs{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px!important;overflow:visible!important;width:100%;}
+  #app-subtabs .sub-tab{padding:8px 2px 10px;text-align:center;min-width:0;}
+  .dna-overview-grid{grid-template-columns:1fr;gap:0;}
+  .dna-ring{width:68px;height:68px;}
+  .insight-value{font-size:24px;}
 }
 
 /* Landing hero gradient */
@@ -327,7 +386,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div class="feat-card text-left">
         <div class="w-10 h-10 rounded-xl flex items-center justify-center mb-4" style="background:rgba(173,198,255,.2);"><span class="material-symbols-outlined" style="color:#adc6ff;">group</span></div>
         <h3 style="font-family:'Geist',sans-serif;font-size:18px;font-weight:600;color:#fff;margin-bottom:8px;">Expert Coach Marketplace</h3>
-        <p style="color:rgba(255,255,255,.6);font-size:14px;line-height:1.6;">Book 1:1 sessions with top career coaches, recruiters and industry leaders from top companies.</p>
+        <p style="color:rgba(255,255,255,.6);font-size:14px;line-height:1.6;">Explore sample coach profiles alongside the AI coaching workflows.</p>
       </div>
     </div>
   </div>
@@ -342,9 +401,9 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
         <span style="font-family:'Geist',sans-serif;font-size:22px;font-weight:700;color:#fff;">Job Genie</span>
       </div>
       <h2 style="font-family:'Geist',sans-serif;font-size:40px;font-weight:700;color:#fff;line-height:1.2;margin-bottom:16px;">Your AI-powered<br/>career companion</h2>
-      <p style="color:rgba(255,255,255,.7);font-size:16px;line-height:1.7;margin-bottom:40px;">Join thousands of professionals using Job Genie to land their dream jobs, grow their careers and connect with expert coaches.</p>
+      <p style="color:rgba(255,255,255,.7);font-size:16px;line-height:1.7;margin-bottom:40px;">Use Career DNA evidence to explore job fit, coaching, and career planning in one workspace.</p>
       <div class="flex flex-col gap-5">
-        <div class="flex items-center gap-4"><div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:rgba(255,255,255,.15);"><span class="material-symbols-outlined" style="color:#adc6ff;">check_circle</span></div><span style="color:rgba(255,255,255,.85);font-size:15px;">AI job matching with 90%+ accuracy</span></div>
+        <div class="flex items-center gap-4"><div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:rgba(255,255,255,.15);"><span class="material-symbols-outlined" style="color:#adc6ff;">check_circle</span></div><span style="color:rgba(255,255,255,.85);font-size:15px;">AI job matching grounded in Career DNA evidence</span></div>
         <div class="flex items-center gap-4"><div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:rgba(255,255,255,.15);"><span class="material-symbols-outlined" style="color:#adc6ff;">check_circle</span></div><span style="color:rgba(255,255,255,.85);font-size:15px;">Personalized resume & interview coaching</span></div>
         <div class="flex items-center gap-4"><div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:rgba(255,255,255,.15);"><span class="material-symbols-outlined" style="color:#adc6ff;">check_circle</span></div><span style="color:rgba(255,255,255,.85);font-size:15px;">1:1 sessions with expert career coaches</span></div>
         <div class="flex items-center gap-4"><div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:rgba(255,255,255,.15);"><span class="material-symbols-outlined" style="color:#adc6ff;">check_circle</span></div><span style="color:rgba(255,255,255,.85);font-size:15px;">Track applications & get actionable insights</span></div>
@@ -421,7 +480,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <button class="btn-primary w-full" style="justify-content:center;background:#92400e;" onclick="selectRole('coach')">Get Started →</button>
     </div>
   </div>
-  <div class="mt-8"><span style="font-size:13px;color:#76777d;cursor:pointer;" onclick="signOut()">← Sign out</span></div>
+  <div class="mt-8"><span style="font-size:13px;color:#76777d;cursor:pointer;" onclick="signOutUser()">← Sign out</span></div>
 </div>
 <!-- ══ PAGE 4 — JOB SEEKER OB1 ═══════════════════════════════════════════════ -->
 <div id="page-ob1" class="page flex-col items-center" style="background:#fcf8fa;padding:40px 16px;overflow-y:auto;">
@@ -700,7 +759,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div class="flex items-center gap-3">
         <div id="app-avatar" class="w-10 h-10 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:#0058be;flex-shrink:0;">P</div>
         <div class="flex-1 min-w-0">
-          <div id="app-name" style="font-weight:600;font-size:14px;truncate;">Prajesh M</div>
+          <div id="app-name" style="font-weight:600;font-size:14px;">Prajesh M</div>
           <div style="font-size:11px;color:#45464d;">Job Seeker</div>
         </div>
       </div>
@@ -715,7 +774,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div class="nav-item" id="nav-insights" onclick="navTo('insights')"><span class="material-symbols-outlined">insights</span> Insights</div>
     </nav>
     <div style="padding:12px 8px;border-top:1px solid #e4e2e4;">
-      <div class="nav-item" onclick="signOut()"><span class="material-symbols-outlined">logout</span> Sign out</div>
+      <div class="nav-item" onclick="signOutUser()"><span class="material-symbols-outlined">logout</span> Sign out</div>
     </div>
   </div>
 
@@ -809,6 +868,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <!-- COACHES -->
       <div id="section-coach" class="section-panel">
         <div id="sub-panel-browse" class="sub-panel active">
+          <div class="request-state warn"><span class="material-symbols-outlined" style="font-size:18px;">science</span><span>Sample coach profiles for local product evaluation.</span></div>
           <!-- Filter pills -->
           <div class="flex gap-3 flex-wrap mb-6" id="coach-filter-bar">
             <span class="chip active" onclick="filterCoaches('all',this)">All</span>
@@ -847,7 +907,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
               <button class="btn-primary" onclick="startInterviewPrep()"><span class="material-symbols-outlined" style="font-size:16px;">play_arrow</span> Start Practice</button>
             </div>
             <div id="ip-chat" class="flex flex-col gap-3" style="min-height:200px;"></div>
-            <div id="ip-input-row" class="flex gap-2 mt-4" style="display:none!important;">
+            <div id="ip-input-row" class="flex gap-2 mt-4" style="display:none;">
               <input type="text" id="ip-input" placeholder="Your answer..." style="flex:1;" onkeydown="if(event.key==='Enter')sendIPAnswer()"/>
               <button class="btn-primary" onclick="sendIPAnswer()"><span class="material-symbols-outlined">send</span></button>
             </div>
@@ -866,14 +926,25 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <!-- RESUME -->
       <div id="section-resume" class="section-panel">
         <div id="sub-panel-analyze" class="sub-panel active">
+          <div id="career-dna-request-state" class="request-state loading" role="status" aria-live="polite">
+            <span class="material-symbols-outlined" style="font-size:18px;">sync</span>
+            <span>Career DNA has not been loaded yet.</span>
+          </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div class="card">
               <div class="flex items-center justify-between mb-4">
-                <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">ATS Score</h3>
-                <div class="ats-ring"><span id="ats-score">82</span></div>
+                <div>
+                  <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Career DNA Completeness</h3>
+                  <p style="font-size:12px;color:#64748b;margin-top:4px;">Profile evidence returned by the Career DNA API</p>
+                </div>
+                <div class="dna-ring"><span id="dna-completeness">Unknown</span></div>
               </div>
-              <div class="completeness-bar"><div class="completeness-fill" id="ats-bar" style="width:82%;"></div></div>
-              <div style="font-size:13px;color:#45464d;margin-top:8px;">Your resume passes most ATS systems. A few tweaks can get you to 90+.</div>
+              <div class="completeness-bar"><div class="completeness-fill" id="dna-completeness-bar" style="width:0;"></div></div>
+              <div class="dna-overview-grid">
+                <div class="dna-metric"><div class="dna-metric-label">Current role</div><div class="dna-metric-value" id="dna-current-role">Unknown</div></div>
+                <div class="dna-metric"><div class="dna-metric-label">Experience from role dates</div><div class="dna-metric-value" id="dna-experience">Unknown</div></div>
+                <div class="dna-metric"><div class="dna-metric-label">Evidence totals</div><div class="dna-metric-value" id="dna-evidence-totals">Unknown</div></div>
+              </div>
             </div>
             <div class="card">
               <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;margin-bottom:12px;">Quick Actions</h3>
@@ -886,37 +957,72 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
               <div id="resume-page-status" class="mt-4" style="display:none;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;"></div>
             </div>
           </div>
+          <div class="card mt-6" id="career-dna-details">
+            <div class="dna-section">
+              <div class="dna-section-title">Skills</div>
+              <div id="dna-skills" class="dna-chip-list"><span class="evidence-state unknown">Unknown</span></div>
+            </div>
+            <div class="dna-section">
+              <div class="dna-section-title">Roles</div>
+              <div id="dna-roles" class="dna-evidence-list"><div class="dna-evidence-row">No role evidence loaded.</div></div>
+            </div>
+            <div class="dna-section">
+              <div class="dna-section-title">Achievements</div>
+              <div id="dna-achievements" class="dna-evidence-list"><div class="dna-evidence-row">No achievement evidence loaded.</div></div>
+            </div>
+            <div class="dna-section">
+              <div class="dna-section-title">Additional evidence</div>
+              <div id="dna-additional-evidence" class="dna-evidence-list"><div class="dna-evidence-row">No additional evidence loaded.</div></div>
+            </div>
+          </div>
         </div>
       </div>
 
       <!-- PROFILE -->
       <div id="section-profile" class="section-panel">
-        <div class="card max-w-2xl">
-          <h3 style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;margin-bottom:20px;">My Profile</h3>
-          <div class="flex flex-col gap-5">
-            <div class="grid grid-cols-2 gap-4">
-              <div><label>Full Name</label><input type="text" id="prof-name" placeholder="Your name"/></div>
-              <div><label>Email</label><input type="email" id="prof-email" placeholder="you@example.com"/></div>
+        <div class="max-w-2xl flex flex-col gap-6">
+          <div class="card">
+            <h3 style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;margin-bottom:20px;">My Profile</h3>
+            <div class="flex flex-col gap-5">
+              <div class="grid grid-cols-2 gap-4">
+                <div><label>Full Name</label><input type="text" id="prof-name" placeholder="Your name"/></div>
+                <div><label>Email</label><input type="email" id="prof-email" placeholder="you@example.com"/></div>
+              </div>
+              <div><label>Current Title</label><input type="text" id="prof-title" placeholder="e.g. Software Engineer"/></div>
+              <div><label>Experience (years)</label><input type="number" id="prof-exp" min="0" max="50" step="0.1" placeholder="Unknown"/></div>
+              <div><label>Skills (comma separated)</label><input type="text" id="prof-skills" placeholder="Python, React, SQL..."/></div>
+              <button class="btn-primary" onclick="saveProfile()"><span class="material-symbols-outlined" style="font-size:16px;">save</span> Save Profile</button>
             </div>
-            <div><label>Current Title</label><input type="text" id="prof-title" placeholder="e.g. Software Engineer"/></div>
-            <div><label>Experience (years)</label><input type="number" id="prof-exp" min="0" max="50" placeholder="5"/></div>
-            <div><label>Skills (comma separated)</label><input type="text" id="prof-skills" placeholder="Python, React, SQL..."/></div>
-            <button class="btn-primary" onclick="saveProfile()"><span class="material-symbols-outlined" style="font-size:16px;">save</span> Save Profile</button>
+          </div>
+          <div class="card danger-zone">
+            <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;color:#991b1b;margin-bottom:6px;">Data and privacy</h3>
+            <p style="font-size:13px;color:#7f1d1d;line-height:1.6;margin-bottom:16px;">Permanently erase your Career DNA, jobs, applications, coaching memory, and this browser's local Job Genie data.</p>
+            <button id="delete-my-data-button" class="btn-danger" onclick="openDeleteDataConfirmation()"><span class="material-symbols-outlined" style="font-size:18px;">delete_forever</span> Delete My Data</button>
+            <div id="delete-data-status" role="status" aria-live="polite" style="display:none;margin-top:14px;"></div>
           </div>
         </div>
       </div>
 
       <!-- INSIGHTS -->
       <div id="section-insights" class="section-panel">
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
-          <div class="card text-center"><div style="font-size:32px;font-weight:700;font-family:'Geist',sans-serif;color:#0058be;">24</div><div style="font-size:13px;color:#45464d;margin-top:4px;">Jobs Matched</div></div>
-          <div class="card text-center"><div style="font-size:32px;font-weight:700;font-family:'Geist',sans-serif;color:#15803d;">7</div><div style="font-size:13px;color:#45464d;margin-top:4px;">Applications Sent</div></div>
-          <div class="card text-center"><div style="font-size:32px;font-weight:700;font-family:'Geist',sans-serif;color:#92400e;">3</div><div style="font-size:13px;color:#45464d;margin-top:4px;">Interviews Scheduled</div></div>
+        <div id="insights-request-state" class="request-state loading" role="status" aria-live="polite">
+          <span class="material-symbols-outlined" style="font-size:18px;">sync</span>
+          <span>Insights have not been loaded yet.</span>
         </div>
-        <div class="card"><h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;margin-bottom:16px;">Market Salary Insights</h3>
-          <div class="flex flex-col gap-4">
-            <div><div class="flex justify-between mb-2"><span style="font-size:13px;font-weight:500;">Software Engineer L3</span><span style="font-size:13px;color:#45464d;">₹18L–₹28L</span></div><div class="sal-bar-wrap"><div class="sal-bar" style="width:70%;"></div></div></div>
-            <div><div class="flex justify-between mb-2"><span style="font-size:13px;font-weight:500;">Product Manager</span><span style="font-size:13px;color:#45464d;">₹22L–₹40L</span></div><div class="sal-bar-wrap"><div class="sal-bar" style="width:85%;"></div></div></div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
+          <div class="card"><div id="insight-jobs-count" class="insight-value" style="color:#0058be;">Unknown</div><div style="font-size:13px;color:#45464d;margin-top:6px;">Person-scoped jobs</div><div id="insight-jobs-source" class="insight-provenance">Not loaded</div></div>
+          <div class="card"><div id="insight-applications-count" class="insight-value" style="color:#15803d;">Unknown</div><div style="font-size:13px;color:#45464d;margin-top:6px;">Applications</div><div id="insight-applications-source" class="insight-provenance">Not loaded</div></div>
+          <div class="card"><div id="insight-interviews-count" class="insight-value" style="color:#92400e;">Unknown</div><div style="font-size:13px;color:#45464d;margin-top:6px;">Interview-stage applications</div><div id="insight-interviews-source" class="insight-provenance">Not loaded</div></div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="card">
+            <div class="flex items-center justify-between gap-3 mb-4"><h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Career evidence</h3><span id="insight-profile-state" class="evidence-state unknown">Unknown</span></div>
+            <div id="insight-profile-summary" style="font-size:13px;color:#45464d;line-height:1.7;">Profile evidence has not been loaded.</div>
+          </div>
+          <div class="card">
+            <div class="flex items-center justify-between gap-3 mb-4"><h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Compensation evidence</h3><span id="insight-salary-state" class="evidence-state unknown">Unknown</span></div>
+            <div id="insight-salary-values" style="font-size:13px;color:#45464d;line-height:1.7;">No profile-derived compensation evidence loaded.</div>
+            <p style="font-size:12px;color:#64748b;line-height:1.5;margin-top:12px;">Profile salary targets are user-provided evidence, not verified market estimates.</p>
           </div>
         </div>
       </div>
@@ -938,7 +1044,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div class="flex items-center gap-3">
         <div id="rec-avatar" class="w-10 h-10 rounded-full flex items-center justify-center" style="background:#2170e4;font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:#fff;flex-shrink:0;">R</div>
         <div class="flex-1 min-w-0">
-          <div id="rec-name-disp" style="font-weight:600;font-size:14px;color:#fff;truncate;">Recruiter</div>
+          <div id="rec-name-disp" style="font-weight:600;font-size:14px;color:#fff;">Recruiter</div>
           <div id="rec-company-disp" style="font-size:11px;color:#adc6ff;">Acme Corp</div>
         </div>
       </div>
@@ -951,7 +1057,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div class="nav-item" id="rnav-approvals" onclick="rNavTo('approvals')" style="color:rgba(255,255,255,.7);"><span class="material-symbols-outlined">approval</span> Approvals <span id="approval-badge" class="badge badge-red ml-auto" style="display:none;">0</span></div>
     </nav>
     <div style="padding:12px 8px;border-top:1px solid rgba(255,255,255,.08);">
-      <div class="nav-item" onclick="signOut()" style="color:rgba(255,255,255,.6);"><span class="material-symbols-outlined">logout</span> Sign out</div>
+      <div class="nav-item" onclick="signOutUser()" style="color:rgba(255,255,255,.6);"><span class="material-symbols-outlined">logout</span> Sign out</div>
     </div>
   </div>
 
@@ -1047,7 +1153,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div class="nav-item" id="cnav-settings" onclick="showCoachSection('settings')"><span class="material-symbols-outlined">settings</span> Settings</div>
     </nav>
     <div style="padding:12px 8px;border-top:1px solid #e4e2e4;">
-      <div class="nav-item" onclick="signOut()"><span class="material-symbols-outlined">logout</span> Sign out</div>
+      <div class="nav-item" onclick="signOutUser()"><span class="material-symbols-outlined">logout</span> Sign out</div>
     </div>
   </div>
 
@@ -1128,7 +1234,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
               <div class="flex gap-3 mt-3">
                 <span class="badge" style="background:rgba(255,255,255,.2);color:#fff;"><span class="material-symbols-outlined" style="font-size:12px;">star</span> 4.97</span>
                 <span class="badge" style="background:rgba(255,255,255,.2);color:#fff;">1,243 Sessions</span>
-                <span class="badge" style="background:rgba(22,163,74,.3);color:#bbf7d0;">✓ Verified</span>
+                <span class="badge" style="background:rgba(255,255,255,.18);color:#fff;">Local demo profile</span>
               </div>
             </div>
             <button class="btn-ghost ml-auto" style="color:#fff;border-color:rgba(255,255,255,.3);"><span class="material-symbols-outlined" style="font-size:16px;">edit</span> Edit Banner</button>
@@ -1186,10 +1292,10 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
         <div class="card max-w-xl">
           <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;margin-bottom:16px;">Account Settings</h3>
           <div class="flex flex-col gap-4">
-            <div><label>Notification Email</label><input type="email" placeholder="vijay@gmail.com"/></div>
-            <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">Email notifications for bookings</span><input type="checkbox" checked style="width:20px;height:20px;"/></div>
-            <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">SMS notifications</span><input type="checkbox" style="width:20px;height:20px;"/></div>
-            <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">Show profile publicly</span><input type="checkbox" checked style="width:20px;height:20px;"/></div>
+            <div><label>Notification Email</label><input type="email" id="coach-setting-email" placeholder="vijay@gmail.com"/></div>
+            <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">Email notifications for bookings</span><input type="checkbox" id="coach-setting-email-bookings" checked style="width:20px;height:20px;"/></div>
+            <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">SMS notifications</span><input type="checkbox" id="coach-setting-sms" style="width:20px;height:20px;"/></div>
+            <div class="flex items-center justify-between p-3 rounded-xl" style="background:#f6f3f5;"><span style="font-size:14px;font-weight:500;">Show profile publicly</span><input type="checkbox" id="coach-setting-public" checked style="width:20px;height:20px;"/></div>
             <button class="btn-primary" style="background:#16a34a;" onclick="saveCoachSettings()">Save Settings</button>
           </div>
         </div>
@@ -1240,9 +1346,94 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 const BAPI = 'http://localhost:8000';
 const DAPI = 'http://localhost:8001';
 
+// ─── SAFE RENDERING ──────────────────────────────────────────────────────────
+function _escapeHTML(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
+function _escapeAttr(value) {
+  return _escapeHTML(value).replace(/`/g, '&#96;');
+}
+
+function _escapeJSArg(value) {
+  const json = JSON.stringify(String(value ?? '')).replace(/[\u2028\u2029]/g, ch => ch === '\u2028' ? '\\u2028' : '\\u2029');
+  return _escapeAttr(json);
+}
+
+function _safeHTTPURL(value) {
+  try {
+    const url = new URL(String(value ?? '').trim(), window.location.href);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : '';
+  } catch(e) {
+    return '';
+  }
+}
+
+function _finiteNumber(value, fallback=0, min=-Infinity, max=Infinity) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+}
+
+function _optionalScore(value) {
+  if(value === null || value === undefined || value === '') return null;
+  const score = Number(value);
+  return Number.isFinite(score) ? Math.round(Math.min(100, Math.max(0, score))) : null;
+}
+
 // ─── STATE ────────────────────────────────────────────────────────────────────
+const LOCAL_DEMO_PERSON_IDS_KEY = 'jg_local_demo_person_ids_v1';
+
+function _readLocalDemoPersonIds() {
+  try {
+    const value = JSON.parse(localStorage.getItem(LOCAL_DEMO_PERSON_IDS_KEY) || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch(e) {
+    return {};
+  }
+}
+
+function _newLocalDemoPersonId() {
+  if(globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const random = Math.floor(Math.random() * 16);
+    return (ch === 'x' ? random : (random & 0x3) | 0x8).toString(16);
+  });
+}
+
+function _legacyPersonId(email) {
+  return String(email || '').replace(/[@.]/g, '_') || null;
+}
+
+// This UUID map only keeps local demo data stable between browser sessions. It
+// is deliberately separate from real authentication and grants no authorization.
+function _ensureLocalDemoPersonId(user, {preserveLegacy=false}={}) {
+  if(!user) return null;
+  const email = String(user.email || '').trim().toLowerCase();
+  const ids = _readLocalDemoPersonIds();
+  const explicitlyStored = String(user.personId || user.person_id || '').trim();
+  let personId = explicitlyStored || (email ? String(ids[email] || '').trim() : '');
+  if(!personId && preserveLegacy) {
+    personId = String(localStorage.getItem('jg_person_id') || '').trim() || _legacyPersonId(email) || '';
+  }
+  if(!personId && email) personId = _newLocalDemoPersonId();
+  if(!personId) return null;
+  user.personId = personId;
+  delete user.person_id;
+  if(email && ids[email] !== personId) {
+    ids[email] = personId;
+    localStorage.setItem(LOCAL_DEMO_PERSON_IDS_KEY, JSON.stringify(ids));
+  }
+  return personId;
+}
+
 function _personId() {
-  return _user?.email?.replace(/[@.]/g, '_') || null;
+  return _ensureLocalDemoPersonId(_user);
+}
+
+function _storeLocalDemoUser({preserveLegacy=false}={}) {
+  if(!_user) return;
+  _ensureLocalDemoPersonId(_user, {preserveLegacy});
+  localStorage.setItem('jg_user', JSON.stringify(_user));
 }
 
 let _user = null;
@@ -1311,6 +1502,7 @@ function chk() {
     const u = localStorage.getItem('jg_user');
     if(u) {
       _user = JSON.parse(u);
+      _storeLocalDemoUser({preserveLegacy:true});
       const pr = localStorage.getItem('jg_prefs');
       if(pr) _prefs = JSON.parse(pr);
       // If hash requests a different role, switch (lets role-specific URLs always work)
@@ -1368,10 +1560,15 @@ function _showRoleLogin(role) {
   showPage('page-auth');
 }
 
-function signOut() {
+function signOutUser() {
+  _invalidateResumeUploadSession();
   localStorage.removeItem('jg_user');
   localStorage.removeItem('jg_prefs');
   _user = null; _prefs = {};
+  ['auth-name', 'auth-email', 'auth-pass'].forEach(id => {
+    const input = document.getElementById(id);
+    if(input) input.value = '';
+  });
   const hash = window.location.hash.replace('#','').toLowerCase();
   const hashRole = {jobseeker:'seeker', recruiter:'recruiter', coach:'coach'}[hash] || null;
   if (hashRole) _showRoleLogin(hashRole);
@@ -1409,21 +1606,24 @@ function authWithEmail() {
   const errEl = document.getElementById('auth-err');
   if(!email || !pass) { errEl.textContent = 'Please fill in all fields.'; errEl.style.display='block'; return; }
   const name = _authModeState === 'signup' ? (document.getElementById('auth-name').value.trim() || email.split('@')[0]) : (email.split('@')[0]);
+  _invalidateResumeUploadSession();
   _user = { name, email, role: null };
-  localStorage.setItem('jg_user', JSON.stringify(_user));
+  _storeLocalDemoUser();
   _afterAuth();
 }
 function authWithGoogleFallback() {
   const email = 'user@gmail.com';
+  _invalidateResumeUploadSession();
   _user = { name: 'Demo User', email, role: null };
-  localStorage.setItem('jg_user', JSON.stringify(_user));
+  _storeLocalDemoUser();
   _afterAuth();
 }
 function handleGoogleCredential(response) {
   try {
     const payload = JSON.parse(atob(response.credential.split('.')[1]));
+    _invalidateResumeUploadSession();
     _user = { name: payload.name || 'User', email: payload.email, role: null };
-    localStorage.setItem('jg_user', JSON.stringify(_user));
+    _storeLocalDemoUser();
     _afterAuth();
   } catch(e) { authWithGoogleFallback(); }
 }
@@ -1474,6 +1674,463 @@ function goOb2() {
 // ─── RESUME UPLOAD ─────────────────────────────────────────────────────────────
 let _resumeFile = null;
 let _resumeUploadPromise = null;   // background upload starts the moment file is selected
+let _resumeReservationPromise = null;
+let _resumeUploadSelectionId = 0;
+let _resumeUploadSessionId = 0;
+let _resumeProfileRefreshPromise = null;
+const _activeResumeUploadControllers = new Set();
+let _careerDNAProfile = null;
+let _careerDNAProfilePersonId = '';
+let _careerDNAProfilePromise = null;
+let _careerDNAProfileError = '';
+let _careerDNAProfileRequestId = 0;
+let _careerDNAProfileController = null;
+let _insightsRequestId = 0;
+let _insightsController = null;
+const RESUME_SNAPSHOT_EVENT_KEY = 'jg_resume_snapshot_event';
+
+function _invalidateInsightsRequest() {
+  _insightsRequestId += 1;
+  if(_insightsController) _insightsController.abort();
+  _insightsController = null;
+}
+
+function _resetResumeUploadUI() {
+  const preview = document.getElementById('resume-preview');
+  if(preview) preview.style.display = 'none';
+  ['resume-fname', 'resume-fsize'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.textContent = '';
+  });
+  ['resume-upload-status', 'resume-page-status'].forEach(id => {
+    const el = document.getElementById(id);
+    if(!el) return;
+    el.textContent = '';
+    el.style.display = 'none';
+  });
+  ['resume-file', 'resume-upload-2'].forEach(id => {
+    const input = document.getElementById(id);
+    if(input) input.value = '';
+  });
+}
+
+function _resetInsightsUI() {
+  _setInsightMetric('insight-jobs-count', 'insight-jobs-source', 'Unknown', 'No active person scope');
+  _setInsightMetric('insight-applications-count', 'insight-applications-source', 'Unknown', 'No active person scope');
+  _setInsightMetric('insight-interviews-count', 'insight-interviews-source', 'Unknown', 'No active person scope');
+  const profileState = document.getElementById('insight-profile-state');
+  const profileSummary = document.getElementById('insight-profile-summary');
+  const salaryState = document.getElementById('insight-salary-state');
+  const salaryValues = document.getElementById('insight-salary-values');
+  if(profileState) {
+    profileState.className = 'evidence-state unknown';
+    profileState.textContent = 'Unknown';
+  }
+  if(profileSummary) profileSummary.textContent = 'No active profile evidence is loaded.';
+  if(salaryState) {
+    salaryState.className = 'evidence-state unknown';
+    salaryState.textContent = 'Unknown';
+  }
+  if(salaryValues) salaryValues.textContent = 'No active compensation evidence is loaded.';
+  _setInsightsRequestState('loading', 'Insights will load for the active profile.');
+}
+
+function _insightsPanelIsActive() {
+  return document.getElementById('section-insights')?.classList.contains('active') === true;
+}
+
+function _suspendInsightsForResumeUpload() {
+  _invalidateInsightsRequest();
+  _resetInsightsUI();
+  if(_insightsPanelIsActive()) {
+    _setInsightsRequestState('loading', 'Waiting for the selected resume upload to finish...');
+  }
+}
+
+function _refreshInsightsForCurrentSnapshot() {
+  _invalidateInsightsRequest();
+  _resetInsightsUI();
+  if(_insightsPanelIsActive() && _personId()) void loadInsights();
+}
+
+function _notifyResumeSnapshotCommitted(personId, uploadOrder, filename) {
+  try {
+    localStorage.setItem(RESUME_SNAPSHOT_EVENT_KEY, JSON.stringify({
+      personId,
+      uploadOrder,
+      filename,
+      nonce:`${Date.now()}-${Math.random()}`,
+    }));
+  } catch(error) {}
+}
+
+function _recordCommittedResume(filename, uploadOrder) {
+  const order = Number(uploadOrder);
+  if(!Number.isSafeInteger(order) || order < 1) return false;
+  const knownOrder = Number(_prefs.resumeUploadOrder || 0);
+  if(Number.isSafeInteger(knownOrder) && knownOrder > order) return false;
+  _prefs.resumeIngested = true;
+  _prefs.resumeUploadOrder = order;
+  if(typeof filename === 'string' && filename.trim()) {
+    _prefs.resume = filename.trim();
+  }
+  localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+  return true;
+}
+
+window.addEventListener('storage', event => {
+  if(event.key !== RESUME_SNAPSHOT_EVENT_KEY || !event.newValue) return;
+  let snapshotEvent;
+  try { snapshotEvent = JSON.parse(event.newValue); } catch(error) { return; }
+  if(!snapshotEvent || snapshotEvent.personId !== _personId()) return;
+  if(!_recordCommittedResume(snapshotEvent.filename, snapshotEvent.uploadOrder)) return;
+  _careerDNAProfileRequestId += 1;
+  if(_careerDNAProfileController) _careerDNAProfileController.abort();
+  _careerDNAProfileController = null;
+  _careerDNAProfile = null;
+  _careerDNAProfilePersonId = '';
+  _careerDNAProfilePromise = null;
+  _careerDNAProfileError = '';
+  _refreshInsightsForCurrentSnapshot();
+  void loadCareerDNAProfile({force:true});
+});
+
+function _invalidateResumeUploadSession() {
+  _resumeUploadSessionId += 1;
+  _resumeUploadSelectionId += 1;
+  _activeResumeUploadControllers.forEach(controller => controller.abort());
+  _activeResumeUploadControllers.clear();
+  _resumeFile = null;
+  _resumeUploadPromise = null;
+  _resumeReservationPromise = null;
+  _resumeProfileRefreshPromise = null;
+  _careerDNAProfileRequestId += 1;
+  if(_careerDNAProfileController) _careerDNAProfileController.abort();
+  _careerDNAProfileController = null;
+  _careerDNAProfile = null;
+  _careerDNAProfilePersonId = '';
+  _careerDNAProfilePromise = null;
+  _careerDNAProfileError = '';
+  _invalidateInsightsRequest();
+  _resetResumeUploadUI();
+  _resetInsightsUI();
+}
+
+async function _reserveResumeUploadOrder(personId, sessionId=_resumeUploadSessionId) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
+  _activeResumeUploadControllers.add(controller);
+  try {
+    const response = await fetch(`${DAPI}/career-dna/ingest/resume/reserve`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({person_id:personId}),
+      signal:controller.signal,
+    });
+    if(!response.ok) throw new Error('Resume upload could not be reserved.');
+    const result = await response.json();
+    const uploadOrder = Number(result?.upload_order);
+    if(!Number.isSafeInteger(uploadOrder) || uploadOrder < 1) {
+      throw new Error('Resume upload reservation returned an invalid order.');
+    }
+    if(sessionId !== _resumeUploadSessionId || personId !== _personId()) {
+      throw new Error('Resume upload session changed.');
+    }
+    return uploadOrder;
+  } finally {
+    clearTimeout(timeoutId);
+    _activeResumeUploadControllers.delete(controller);
+  }
+}
+
+function _profileRoles(profile) {
+  const roles = profile?.roles || profile?.work_history || [];
+  return Array.isArray(roles) ? roles : [];
+}
+
+function _profileSkills(profile) {
+  const skills = Array.isArray(profile?.skills) ? profile.skills : [];
+  return skills.map(skill => {
+    if(typeof skill === 'string') return skill.trim();
+    return String(skill?.name || skill?.display_name || skill?.skill_canonical || skill?.skill_raw || '').trim();
+  }).filter(Boolean);
+}
+
+function _roleTitle(role) {
+  return String(role?.title_canonical || role?.title || role?.title_raw || role?.canonical || '').trim();
+}
+
+function _roleEmployer(role) {
+  return String(role?.employer || role?.company || role?.employer_canonical || role?.employer_raw || '').trim();
+}
+
+function _currentProfileRole(profile) {
+  const roles = _profileRoles(profile);
+  return profile?.summary?.current_role || roles.find(role => role?.is_current === true) || roles[0] || null;
+}
+
+function _parseRoleEvidenceDate(value, boundary='start') {
+  if(value === null || value === undefined || value === '') return null;
+  const text = String(value).trim();
+  if(!text) return null;
+  if(/^(present|current|now|ongoing)$/i.test(text)) return boundary === 'end' ? Date.now() : null;
+
+  let match = text.match(/^(\d{4})$/);
+  if(match) {
+    const year = Number(match[1]);
+    if(year < 1900 || year > new Date().getFullYear() + 1) return null;
+    return boundary === 'end'
+      ? Date.UTC(year, 11, 31, 23, 59, 59)
+      : Date.UTC(year, 0, 1);
+  }
+
+  match = text.match(/^(\d{4})[-/](\d{1,2})$/);
+  if(match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if(year < 1900 || year > new Date().getFullYear() + 1 || month < 1 || month > 12) return null;
+    return boundary === 'end'
+      ? Date.UTC(year, month, 0, 23, 59, 59)
+      : Date.UTC(year, month - 1, 1);
+  }
+
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function _deriveExperienceFromRoleDates(roles) {
+  if(!Array.isArray(roles) || !roles.length) {
+    return {known:false, label:'Unknown', reason:'No role date evidence'};
+  }
+  const intervals = [];
+  for(const role of roles) {
+    const startRaw = role?.start_date || role?.start_date_raw;
+    const endRaw = role?.end_date || role?.end_date_raw;
+    const start = _parseRoleEvidenceDate(startRaw, 'start');
+    const end = role?.is_current === true && !endRaw
+      ? Date.now()
+      : _parseRoleEvidenceDate(endRaw, 'end');
+    if(start === null || end === null || end < start) {
+      return {known:false, label:'Unknown', reason:'Role dates are incomplete or invalid'};
+    }
+    intervals.push({start, end});
+  }
+
+  intervals.sort((a, b) => a.start - b.start);
+  const merged = [];
+  for(const interval of intervals) {
+    const previous = merged[merged.length - 1];
+    if(previous && interval.start <= previous.end + 86400000) {
+      previous.end = Math.max(previous.end, interval.end);
+    } else {
+      merged.push({...interval});
+    }
+  }
+  const milliseconds = merged.reduce((total, interval) => total + interval.end - interval.start, 0);
+  const years = milliseconds / (365.2425 * 86400000);
+  if(!Number.isFinite(years) || years < 0) {
+    return {known:false, label:'Unknown', reason:'Role dates could not be measured'};
+  }
+  const rounded = Math.round(years * 10) / 10;
+  const display = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  return {
+    known:true,
+    years:rounded,
+    preferenceValue:display,
+    label:`${display} ${rounded === 1 ? 'year' : 'years'}`,
+    reason:'Calculated from non-overlapping role date ranges',
+  };
+}
+
+function _setCareerDNARequestState(kind, message) {
+  const el = document.getElementById('career-dna-request-state');
+  if(!el) return;
+  el.className = `request-state ${kind}`;
+  const icon = kind === 'ok' ? 'check_circle' : kind === 'error' ? 'error' : kind === 'warn' ? 'warning' : 'sync';
+  el.innerHTML = `<span class="material-symbols-outlined" style="font-size:18px;">${icon}</span><span>${_escapeHTML(message)}</span>`;
+}
+
+function _roleDateDisplay(role) {
+  const start = role?.start_date_raw || role?.start_date || 'Unknown start';
+  const end = role?.is_current === true
+    ? 'Present'
+    : (role?.end_date_raw || role?.end_date || 'Unknown end');
+  return `${start} - ${end}`;
+}
+
+function _additionalProfileEvidence(profile) {
+  const evidence = [];
+  const additional = Array.isArray(profile?.additional_evidence) ? profile.additional_evidence : [];
+  additional.forEach(item => {
+    const category = String(item?.category || 'Additional').trim();
+    let detail = String(item?.text || item?.reason || '').trim();
+    if(!detail && item?.data && typeof item.data === 'object') {
+      detail = Object.values(item.data).filter(value => typeof value === 'string' || typeof value === 'number').slice(0, 4).join(' | ');
+    }
+    if(!detail && item?.data_json) detail = String(item.data_json).slice(0, 240);
+    evidence.push({category, detail:detail || 'Evidence retained without a displayable summary.'});
+  });
+  const certifications = Array.isArray(profile?.certifications) ? profile.certifications : [];
+  certifications.forEach(item => {
+    const name = String(item?.name || 'Certification').trim();
+    const issuer = String(item?.issuer || '').trim();
+    evidence.push({category:'Certification', detail:issuer ? `${name} - ${issuer}` : name});
+  });
+  const proof = Array.isArray(profile?.proof_of_work) ? profile.proof_of_work : [];
+  proof.forEach(item => {
+    const name = String(item?.title || item?.platform || 'Proof of work').trim();
+    const detail = String(item?.description || item?.url || '').trim();
+    evidence.push({category:'Proof of work', detail:detail ? `${name} - ${detail}` : name});
+  });
+  return evidence;
+}
+
+function _syncPrefsFromCareerDNA(profile) {
+  const roles = _profileRoles(profile);
+  const currentRole = _currentProfileRole(profile);
+  const title = _roleTitle(currentRole);
+  const skills = _profileSkills(profile);
+  const experience = _deriveExperienceFromRoleDates(roles);
+  if(title) _prefs.currentTitle = title;
+  if(skills.length) _prefs.skills = skills.slice(0, 20);
+  if(experience.known) {
+    _prefs.experienceYears = experience.preferenceValue;
+    _prefs.experienceSource = 'career_dna_role_dates';
+  } else if(_prefs.experienceSource === 'career_dna_role_dates') {
+    delete _prefs.experienceYears;
+    delete _prefs.experienceSource;
+  }
+  if(title) _prefs.resumeSummary = `${title}${skills.length ? ` with skills in ${skills.slice(0, 5).join(', ')}` : ''}`;
+  localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+}
+
+function renderCareerDNAProfile(profile=_careerDNAProfile, errorMessage=_careerDNAProfileError) {
+  const completenessEl = document.getElementById('dna-completeness');
+  const completenessBar = document.getElementById('dna-completeness-bar');
+  const roleEl = document.getElementById('dna-current-role');
+  const experienceEl = document.getElementById('dna-experience');
+  const totalsEl = document.getElementById('dna-evidence-totals');
+  const skillsEl = document.getElementById('dna-skills');
+  const rolesEl = document.getElementById('dna-roles');
+  const achievementsEl = document.getElementById('dna-achievements');
+  const additionalEl = document.getElementById('dna-additional-evidence');
+  if(!completenessEl) return;
+
+  if(!profile) {
+    completenessEl.textContent = 'Unknown';
+    if(completenessBar) completenessBar.style.width = '0%';
+    if(roleEl) roleEl.textContent = 'Unknown';
+    if(experienceEl) experienceEl.textContent = 'Unknown';
+    if(totalsEl) totalsEl.textContent = 'Unknown';
+    if(skillsEl) skillsEl.innerHTML = '<span class="evidence-state unknown">Unknown</span>';
+    if(rolesEl) rolesEl.innerHTML = '<div class="dna-evidence-row">No role evidence available.</div>';
+    if(achievementsEl) achievementsEl.innerHTML = '<div class="dna-evidence-row">No achievement evidence available.</div>';
+    if(additionalEl) additionalEl.innerHTML = '<div class="dna-evidence-row">No additional evidence available.</div>';
+    if(errorMessage) _setCareerDNARequestState('error', errorMessage);
+    return;
+  }
+
+  const roles = _profileRoles(profile);
+  const skills = _profileSkills(profile);
+  const achievements = Array.isArray(profile?.achievements) ? profile.achievements : [];
+  const additional = _additionalProfileEvidence(profile);
+  const currentRole = _currentProfileRole(profile);
+  const experience = _deriveExperienceFromRoleDates(roles);
+  const completeness = _optionalScore(profile?.completeness_pct);
+
+  completenessEl.textContent = completeness === null ? 'Unknown' : `${completeness}%`;
+  if(completenessBar) completenessBar.style.width = `${completeness === null ? 0 : completeness}%`;
+  if(roleEl) roleEl.textContent = _roleTitle(currentRole) || 'Unknown';
+  if(experienceEl) {
+    experienceEl.textContent = experience.label;
+    experienceEl.title = experience.reason;
+  }
+  if(totalsEl) totalsEl.textContent = `${roles.length} roles | ${skills.length} skills | ${achievements.length} achievements`;
+  if(skillsEl) skillsEl.innerHTML = skills.length
+    ? skills.map(skill => `<span class="dna-chip">${_escapeHTML(skill)}</span>`).join('')
+    : '<span class="evidence-state unknown">Unknown</span>';
+  if(rolesEl) rolesEl.innerHTML = roles.length
+    ? roles.map(role => {
+        const title = _roleTitle(role) || 'Untitled role';
+        const employer = _roleEmployer(role);
+        return `<div class="dna-evidence-row"><strong>${_escapeHTML(title)}</strong>${employer ? ` at ${_escapeHTML(employer)}` : ''}<br/><span style="color:#64748b;">${_escapeHTML(_roleDateDisplay(role))}</span></div>`;
+      }).join('')
+    : '<div class="dna-evidence-row">No role evidence returned by the profile API.</div>';
+  if(achievementsEl) achievementsEl.innerHTML = achievements.length
+    ? achievements.map(item => {
+        const description = String(item?.description || item?.impact || 'Achievement without a displayable description.');
+        const metric = String(item?.metric || '').trim();
+        return `<div class="dna-evidence-row">${_escapeHTML(description)}${metric && !description.includes(metric) ? ` <strong>${_escapeHTML(metric)}</strong>` : ''}</div>`;
+      }).join('')
+    : '<div class="dna-evidence-row">No achievement evidence returned by the profile API.</div>';
+  if(additionalEl) additionalEl.innerHTML = additional.length
+    ? additional.map(item => `<div class="dna-evidence-row"><span class="evidence-state unknown" style="margin-right:7px;">${_escapeHTML(item.category)}</span>${_escapeHTML(item.detail)}</div>`).join('')
+    : '<div class="dna-evidence-row">No certifications, proof of work, or additional evidence returned by the profile API.</div>';
+  _setCareerDNARequestState('ok', 'Career DNA loaded. Completeness reflects available profile evidence, not an ATS score.');
+}
+
+async function loadCareerDNAProfile({force=false}={}) {
+  const personId = _personId();
+  if(!personId) {
+    _careerDNAProfileRequestId += 1;
+    _careerDNAProfile = null;
+    _careerDNAProfileError = 'Career DNA is unavailable because this browser has no active profile.';
+    renderCareerDNAProfile();
+    return null;
+  }
+  if(!force && _careerDNAProfilePromise) return _careerDNAProfilePromise;
+
+  if(force && _careerDNAProfileController) _careerDNAProfileController.abort();
+  const requestId = ++_careerDNAProfileRequestId;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  _careerDNAProfileController = controller;
+  _careerDNAProfileError = '';
+  _setCareerDNARequestState('loading', 'Loading Career DNA evidence...');
+  const request = (async () => {
+    try {
+      const response = await fetch(
+        `${DAPI}/career-dna/profile/${encodeURIComponent(personId)}`,
+        {signal: controller.signal},
+      );
+      if(!response.ok) {
+        throw new Error(response.status === 404
+          ? 'No Career DNA profile was found for this person.'
+          : 'Career DNA could not be loaded. Please try again.');
+      }
+      const profile = await response.json();
+      if(!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+        throw new Error('Career DNA returned an invalid profile response.');
+      }
+      if(requestId !== _careerDNAProfileRequestId || personId !== _personId()) {
+        return profile;
+      }
+      _careerDNAProfile = profile;
+      _careerDNAProfilePersonId = personId;
+      _careerDNAProfileError = '';
+      _syncPrefsFromCareerDNA(profile);
+      renderCareerDNAProfile(profile, '');
+      return profile;
+    } catch(error) {
+      if(requestId !== _careerDNAProfileRequestId || personId !== _personId()) {
+        return _careerDNAProfile;
+      }
+      _careerDNAProfile = null;
+      _careerDNAProfilePersonId = personId;
+      _careerDNAProfileError = error?.name === 'AbortError'
+        ? 'Career DNA profile refresh timed out. Please try again.'
+        : _friendlyAIError(error?.message, 'Career DNA could not be loaded. Please try again.');
+      renderCareerDNAProfile(null, _careerDNAProfileError);
+      return null;
+    } finally {
+      clearTimeout(timeoutId);
+      if(_careerDNAProfileController === controller) _careerDNAProfileController = null;
+      if(_careerDNAProfilePromise === request) _careerDNAProfilePromise = null;
+    }
+  })();
+  _careerDNAProfilePromise = request;
+  return request;
+}
 
 function _setResumeUploadStatus(kind, message) {
   const el = document.getElementById('resume-upload-status');
@@ -1488,8 +2145,32 @@ function _setResumeUploadStatus(kind, message) {
 }
 
 function handleResumeDrop(e) { e.preventDefault(); document.getElementById('resume-drop').classList.remove('drag'); const f = e.dataTransfer.files[0]; if(f) setResumeFile(f); }
-function handleResumeSelect(e) { const f = e.target.files[0]; if(f) setResumeFile(f); }
+function handleResumeSelect(e) {
+  const f = e.target.files[0];
+  if(f) setResumeFile(f);
+  // Allow choosing the same file again from this control after the upload completes.
+  e.target.value = '';
+}
 function setResumeFile(f) {
+  const selectionId = ++_resumeUploadSelectionId;
+  const sessionId = _resumeUploadSessionId;
+  const personId = _personId();
+  if(!personId) {
+    _setResumeUploadStatus('warn', 'Sign in before uploading a resume.');
+    return;
+  }
+  _suspendInsightsForResumeUpload();
+  const previousReservation = _resumeReservationPromise;
+  const uploadOrderPromise = (async () => {
+    if(previousReservation) {
+      try { await previousReservation; } catch(error) {}
+    }
+    if(sessionId !== _resumeUploadSessionId || personId !== _personId()) {
+      throw new Error('Resume upload session changed.');
+    }
+    return _reserveResumeUploadOrder(personId, sessionId);
+  })();
+  _resumeReservationPromise = uploadOrderPromise;
   _resumeFile = f;
   const preview = document.getElementById('resume-preview');
   if (preview) preview.style.display = 'flex';
@@ -1497,43 +2178,145 @@ function setResumeFile(f) {
   const fsize = document.getElementById('resume-fsize');
   if (fname) fname.textContent = f.name;
   if (fsize) fsize.textContent = (f.size/1024).toFixed(1)+' KB';
-  _prefs.resume = f.name;
+  _prefs.pendingResume = f.name;
   localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
   _setResumeUploadStatus('loading', 'Uploading resume in the background...');
   setResumePageStatus('loading', `Selected ${f.name}. Uploading and refreshing resume analysis...`);
-  // Start upload immediately in background — don't block the Continue button
-  _resumeUploadPromise = _uploadResumeBackground(f);
+  const previousUpload = _resumeUploadPromise;
+  _resumeUploadPromise = (async () => {
+    let uploadOrder;
+    try {
+      uploadOrder = await uploadOrderPromise;
+    } catch(error) {
+      if(
+        sessionId === _resumeUploadSessionId
+        && personId === _personId()
+        && selectionId === _resumeUploadSelectionId
+      ) {
+        const message = _friendlyAIError(error?.message, 'Resume upload could not be started.');
+        _setResumeUploadStatus('warn', message);
+        setResumePageStatus('warn', message);
+        if(_prefs.pendingResume === f.name) delete _prefs.pendingResume;
+        localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+        _refreshInsightsForCurrentSnapshot();
+      }
+      return {status:'cancelled', reason:'upload_reservation_failed'};
+    }
+    if(previousUpload) {
+      try { await previousUpload; } catch(error) {}
+    }
+    if(sessionId !== _resumeUploadSessionId || personId !== _personId()) {
+      return {status:'cancelled', reason:'user_session_changed'};
+    }
+    return _uploadResumeBackground(
+      f,
+      selectionId,
+      personId,
+      sessionId,
+      uploadOrder,
+    );
+  })();
 }
 
-async function _uploadResumeBackground(file) {
-  if (!_user) return;
+async function _refreshCareerDNAAfterResume(
+  isRelevant,
+  {reportMissing=true}={},
+) {
+  const refresh = (async () => {
+    const profile = await loadCareerDNAProfile({force:true});
+    if(!isRelevant()) return profile;
+    if(!profile && reportMissing) {
+      setResumePageStatus('warn', 'Resume uploaded, but the latest Career DNA evidence is not available yet. Open Resume to retry.');
+    }
+    return profile;
+  })();
+  _resumeProfileRefreshPromise = refresh;
+  try {
+    return await refresh;
+  } finally {
+    if(_resumeProfileRefreshPromise === refresh) _resumeProfileRefreshPromise = null;
+  }
+}
+
+async function _uploadResumeBackground(
+  file,
+  selectionId=null,
+  personId=_personId(),
+  sessionId=_resumeUploadSessionId,
+  uploadOrder=null,
+) {
+  if (!_user || !personId) return {status:'cancelled', reason:'no_active_user'};
+  const resolvedUploadOrder = uploadOrder ?? await _reserveResumeUploadOrder(
+    personId,
+    sessionId,
+  );
+  const isSessionCurrent = () => (
+    sessionId === _resumeUploadSessionId && personId === _personId()
+  );
+  const isCurrentSelection = () => (
+    isSessionCurrent()
+    && (selectionId === null || selectionId === _resumeUploadSelectionId)
+  );
+  if(!isSessionCurrent()) return {status:'cancelled', reason:'user_session_changed'};
+  const ctrl = new AbortController();
+  const timeoutId = setTimeout(() => ctrl.abort(), 30000);
+  _activeResumeUploadControllers.add(ctrl);
   try {
     const fd = new FormData();
-    fd.append('person_id', _personId());
+    fd.append('person_id', personId);
     fd.append('file', file);
-    const ctrl = new AbortController();
-    setTimeout(() => ctrl.abort(), 30000);
+    fd.append('upload_order', String(resolvedUploadOrder));
     const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, { method:'POST', body:fd, signal:ctrl.signal });
     if (res.ok) {
-      _prefs.resumeIngested = true;
-      _setResumeUploadStatus('ok', 'Resume uploaded and Career DNA extraction started.');
-      setResumePageStatus('ok', 'Resume uploaded. Career DNA extraction has started and your profile will refresh as data arrives.');
-      // Fetch career DNA profile to extract title/skills
-      try {
-        const pr = await fetch(`${DAPI}/career-dna/profile/${_personId()}`);
-        if (pr.ok) {
-          const profile = await pr.json();
-          const roles = profile.roles || profile.work_history || [];
-          const currentRole = roles.find(r => r.is_current) || roles[0];
-          if (currentRole) _prefs.currentTitle = currentRole.title_canonical || currentRole.title_raw || '';
-          const skills = (profile.skills || []).map(s => s.name || s.skill_canonical || s.skill_raw || '').filter(Boolean);
-          if (skills.length) _prefs.skills = skills.slice(0, 20);
-          if (roles.length) _prefs.experienceYears = `${Math.max(1, roles.length * 2)} years`;
-          if (currentRole) _prefs.resumeSummary = `${_prefs.currentTitle} with skills in ${skills.slice(0,5).join(', ')}`;
-        }
-      } catch(e) {}
+      let result = {};
+      try { result = await res.json(); } catch(error) {}
+      if(!isSessionCurrent()) {
+        return {status:'cancelled', reason:'user_session_changed'};
+      }
+      if(result?.status === 'superseded') {
+        if(!isCurrentSelection()) return result;
+        if(_prefs.pendingResume === file.name) delete _prefs.pendingResume;
+        localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+        _setResumeUploadStatus('warn', 'A newer resume upload is already active. This older selection was not applied.');
+        setResumePageStatus('warn', 'A newer resume upload was kept, so this older selection did not replace Career DNA.');
+        _refreshInsightsForCurrentSnapshot();
+        void _refreshCareerDNAAfterResume(isCurrentSelection);
+        return result;
+      }
+      const selectionIsCurrent = isCurrentSelection();
+      const committedUploadOrder = Number(
+        result?.upload_order || resolvedUploadOrder
+      );
+      _refreshInsightsForCurrentSnapshot();
+      if(selectionIsCurrent && _prefs.pendingResume === file.name) {
+        delete _prefs.pendingResume;
+      }
+      const committedFilenameAccepted = _recordCommittedResume(
+        file.name,
+        committedUploadOrder,
+      );
       localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+      if(committedFilenameAccepted) {
+        _notifyResumeSnapshotCommitted(
+          personId,
+          committedUploadOrder,
+          file.name,
+        );
+      }
+      if(selectionIsCurrent && committedFilenameAccepted) {
+        _setResumeUploadStatus('ok', 'Resume uploaded and Career DNA extraction started.');
+        setResumePageStatus('ok', 'Resume uploaded. Career DNA extraction has started and your profile will refresh as data arrives.');
+      } else if(selectionIsCurrent) {
+        _setResumeUploadStatus('warn', 'A newer resume upload is already active. This older selection was not applied.');
+        setResumePageStatus('warn', 'A newer resume upload was kept, so this older selection did not replace Career DNA.');
+      }
+      void _refreshCareerDNAAfterResume(
+        selectionIsCurrent ? isCurrentSelection : isSessionCurrent,
+        {reportMissing:selectionIsCurrent},
+      );
+      return result;
     } else {
+      if(!isCurrentSelection()) return;
       let detail = '';
       try {
         const data = await res.json();
@@ -1541,18 +2324,29 @@ async function _uploadResumeBackground(file) {
       } catch(e) {}
       _setResumeUploadStatus('warn', `Resume parsing is unavailable right now${detail ? ': '+detail : ''}. You can still continue with onboarding preferences.`);
       setResumePageStatus('warn', `Resume parsing is unavailable right now${detail ? ': '+detail : ''}. You can still use the current resume tools.`);
+      if(_prefs.pendingResume === file.name) delete _prefs.pendingResume;
+      localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+      _refreshInsightsForCurrentSnapshot();
+      return {status:'error', detail};
     }
   } catch(e) {
+    if(!isCurrentSelection()) return;
     console.warn('Background resume upload (non-fatal):', e.message);
     const msg = _friendlyAIError(e.message, 'Resume upload did not complete.');
     _setResumeUploadStatus('warn', `${msg} You can still continue with onboarding preferences.`);
     setResumePageStatus('warn', msg);
+    if(_prefs.pendingResume === file.name) delete _prefs.pendingResume;
+    localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
+    _refreshInsightsForCurrentSnapshot();
+    return {status:'error', reason:e?.name === 'AbortError' ? 'upload_timeout' : 'upload_failed'};
+  } finally {
+    clearTimeout(timeoutId);
+    _activeResumeUploadControllers.delete(ctrl);
   }
 }
 function obSubmitResume() {
   // Upload already running in background since file was selected.
   // Continue button always proceeds immediately — never blocks the user.
-  _prefs.resume = _resumeFile ? _resumeFile.name : null;
   localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
   _triggerPersonScrape();
   enterApp();
@@ -1591,13 +2385,10 @@ function setResumePageStatus(kind, message) {
   el.textContent = message;
 }
 
-function renderResumeStatus() {
-  const score = _prefs.resumeIngested ? 88 : 82;
-  const scoreEl = document.getElementById('ats-score');
-  const barEl = document.getElementById('ats-bar');
-  if(scoreEl) scoreEl.textContent = score;
-  if(barEl) barEl.style.width = `${score}%`;
+async function renderResumeStatus() {
   if(_prefs.resume) setResumePageStatus('ok', `Current resume: ${_prefs.resume}`);
+  renderCareerDNAProfile();
+  return loadCareerDNAProfile({force:true});
 }
 
 function downloadResumeTemplate() {
@@ -1631,13 +2422,203 @@ Core skills, tools, platforms, and domain keywords.`;
 
 function previewResume() {
   const hasResume = Boolean(_prefs.resume);
-  const resumeName = hasResume ? _prefs.resume : 'Career DNA resume readiness';
+  const resumeName = hasResume ? _prefs.resume : 'Career DNA profile evidence';
+  const completeness = _optionalScore(_careerDNAProfile?.completeness_pct);
+  const currentRole = _roleTitle(_currentProfileRole(_careerDNAProfile)) || 'Unknown';
+  const experience = _deriveExperienceFromRoleDates(_profileRoles(_careerDNAProfile));
   openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Resume Preview</h2>
     <div class="p-4 rounded-xl" style="background:#f6f3f5;border:1px solid #e4e2e4;">
-      <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${resumeName}</div>
-      <div style="font-size:13px;color:#45464d;line-height:1.6;">ATS score ${document.getElementById('ats-score')?.textContent || '82'}. ${hasResume ? 'Upload a new resume to refresh Career DNA extraction and job matching signals.' : 'Upload a resume to replace this readiness preview with your extracted document signals.'}</div>
+      <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${_escapeHTML(resumeName)}</div>
+      <div style="font-size:13px;color:#45464d;line-height:1.7;">Career DNA completeness: ${completeness === null ? 'Unknown' : `${completeness}%`}.<br/>Current role: ${_escapeHTML(currentRole)}.<br/>Experience from role dates: ${_escapeHTML(experience.label)}.</div>
+      <div style="font-size:12px;color:#64748b;line-height:1.5;margin-top:8px;">${hasResume ? 'Upload a new resume to refresh the extracted profile evidence.' : 'Upload a resume to create profile evidence.'}</div>
     </div>
     <button class="btn-primary w-full mt-4" style="justify-content:center;" onclick="closeModal()">Done</button>`);
+}
+
+function _setInsightsRequestState(kind, message) {
+  const el = document.getElementById('insights-request-state');
+  if(!el) return;
+  el.className = `request-state ${kind}`;
+  const icon = kind === 'ok' ? 'check_circle' : kind === 'error' ? 'error' : kind === 'warn' ? 'warning' : 'sync';
+  el.innerHTML = `<span class="material-symbols-outlined" style="font-size:18px;">${icon}</span><span>${_escapeHTML(message)}</span>`;
+}
+
+function _setInsightMetric(valueId, sourceId, value, sourceText) {
+  const valueEl = document.getElementById(valueId);
+  const sourceEl = document.getElementById(sourceId);
+  if(valueEl) valueEl.textContent = value;
+  if(sourceEl) sourceEl.textContent = sourceText;
+}
+
+async function _fetchInsightJSON(url, signal=null) {
+  const response = await fetch(url, signal ? {signal} : {});
+  if(!response.ok) throw new Error(`Request failed with status ${response.status}`);
+  return response.json();
+}
+
+function _formatProfileSalary(value, currency) {
+  if(value === null || value === undefined || value === '') return '';
+  const number = Number(value);
+  if(Number.isFinite(number)) {
+    try {
+      return new Intl.NumberFormat(currency === 'USD' ? 'en-US' : 'en-IN', {
+        style:'currency', currency, maximumFractionDigits:0,
+      }).format(number);
+    } catch(e) {}
+  }
+  return String(value).trim();
+}
+
+function _profileSalaryEvidence(profile) {
+  const goals = Array.isArray(profile?.goals) ? profile.goals : [];
+  const rows = [];
+  goals.forEach((goal, index) => {
+    const goalLabel = String(goal?.target_role || goal?.description || `Goal ${index + 1}`).trim();
+    const inr = _formatProfileSalary(goal?.salary_floor_inr, 'INR');
+    const usd = _formatProfileSalary(goal?.salary_floor_usd, 'USD');
+    if(inr) rows.push({label:goalLabel, value:`${inr} INR salary floor`});
+    if(usd) rows.push({label:goalLabel, value:`${usd} USD salary floor`});
+  });
+  return rows;
+}
+
+function _renderInsightsProfile(profile) {
+  const stateEl = document.getElementById('insight-profile-state');
+  const summaryEl = document.getElementById('insight-profile-summary');
+  const salaryStateEl = document.getElementById('insight-salary-state');
+  const salaryEl = document.getElementById('insight-salary-values');
+  const currentRole = _roleTitle(_currentProfileRole(profile)) || 'Unknown';
+  const roles = _profileRoles(profile);
+  const skills = _profileSkills(profile);
+  const experience = _deriveExperienceFromRoleDates(roles);
+  const completeness = _optionalScore(profile?.completeness_pct);
+
+  if(stateEl) {
+    stateEl.className = 'evidence-state verified';
+    stateEl.textContent = 'API evidence';
+  }
+  if(summaryEl) {
+    summaryEl.innerHTML = [
+      `<strong>Current role:</strong> ${_escapeHTML(currentRole)}`,
+      `<strong>Experience:</strong> ${_escapeHTML(experience.label)} <span style="color:#64748b;">(${_escapeHTML(experience.reason)})</span>`,
+      `<strong>Completeness:</strong> ${completeness === null ? 'Unknown' : `${completeness}%`}`,
+      `<strong>Evidence:</strong> ${roles.length} roles | ${skills.length} skills`,
+    ].join('<br/>');
+  }
+
+  const salaryEvidence = _profileSalaryEvidence(profile);
+  if(salaryEvidence.length) {
+    if(salaryStateEl) {
+      salaryStateEl.className = 'evidence-state unverified';
+      salaryStateEl.textContent = 'Unverified';
+    }
+    if(salaryEl) salaryEl.innerHTML = salaryEvidence.map(row =>
+      `<div class="dna-evidence-row"><strong>${_escapeHTML(row.label)}</strong><br/>${_escapeHTML(row.value)}</div>`
+    ).join('');
+  } else {
+    if(salaryStateEl) {
+      salaryStateEl.className = 'evidence-state unknown';
+      salaryStateEl.textContent = 'Unknown';
+    }
+    if(salaryEl) salaryEl.textContent = 'Unknown. The Career DNA profile contains no salary target evidence.';
+  }
+}
+
+function _renderInsightsProfileError() {
+  const stateEl = document.getElementById('insight-profile-state');
+  const summaryEl = document.getElementById('insight-profile-summary');
+  const salaryStateEl = document.getElementById('insight-salary-state');
+  const salaryEl = document.getElementById('insight-salary-values');
+  if(stateEl) {
+    stateEl.className = 'evidence-state unknown';
+    stateEl.textContent = 'Unknown';
+  }
+  if(summaryEl) summaryEl.textContent = 'Unknown. The person-scoped profile request failed; no career values were inferred.';
+  if(salaryStateEl) {
+    salaryStateEl.className = 'evidence-state unknown';
+    salaryStateEl.textContent = 'Unknown';
+  }
+  if(salaryEl) salaryEl.textContent = 'Unknown. The profile request failed; no compensation value was inferred.';
+}
+
+async function loadInsights() {
+  const personId = _personId();
+  if(!personId) {
+    _invalidateInsightsRequest();
+    _setInsightsRequestState('error', 'Insights are unavailable because this browser has no active profile.');
+    _setInsightMetric('insight-jobs-count', 'insight-jobs-source', 'Unknown', 'No active person scope');
+    _setInsightMetric('insight-applications-count', 'insight-applications-source', 'Unknown', 'No active person scope');
+    _setInsightMetric('insight-interviews-count', 'insight-interviews-source', 'Unknown', 'No active person scope');
+    _renderInsightsProfileError();
+    return null;
+  }
+
+  if(_insightsController) _insightsController.abort();
+  const requestId = ++_insightsRequestId;
+  const sessionId = _resumeUploadSessionId;
+  const selectionId = _resumeUploadSelectionId;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  _insightsController = controller;
+  const isCurrentRequest = () => (
+    requestId === _insightsRequestId
+    && sessionId === _resumeUploadSessionId
+    && selectionId === _resumeUploadSelectionId
+    && personId === _personId()
+  );
+  _setInsightsRequestState('loading', 'Loading person-scoped jobs, applications, and Career DNA evidence...');
+  const encodedPersonId = encodeURIComponent(personId);
+  const results = await Promise.allSettled([
+    _fetchInsightJSON(`${DAPI}/jobs/discovered?person_id=${encodedPersonId}&limit=50&min_score=0`, controller.signal),
+    _fetchInsightJSON(`${DAPI}/career-dna/applications/${encodedPersonId}`, controller.signal),
+    _fetchInsightJSON(`${DAPI}/career-dna/profile/${encodedPersonId}`, controller.signal),
+  ]);
+  clearTimeout(timeoutId);
+  if(_insightsController === controller) _insightsController = null;
+  if(!isCurrentRequest()) return results;
+  const [jobsResult, applicationsResult, profileResult] = results;
+
+  if(jobsResult.status === 'fulfilled') {
+    const jobs = Array.isArray(jobsResult.value?.jobs) ? jobsResult.value.jobs : [];
+    const count = Number.isFinite(Number(jobsResult.value?.count)) ? Number(jobsResult.value.count) : jobs.length;
+    _setInsightMetric('insight-jobs-count', 'insight-jobs-source', String(count), 'Verified person-scoped jobs API response');
+  } else {
+    _setInsightMetric('insight-jobs-count', 'insight-jobs-source', 'Unknown', 'Request failed; no job count inferred');
+  }
+
+  if(applicationsResult.status === 'fulfilled') {
+    const applications = Array.isArray(applicationsResult.value?.applications) ? applicationsResult.value.applications : [];
+    const interviewCount = applications.filter(application => {
+      const status = String(application?.current_status || '').toLowerCase();
+      return status.includes('interview') || status === 'technical_round' || status === 'hr_round';
+    }).length;
+    _setInsightMetric('insight-applications-count', 'insight-applications-source', String(applications.length), 'Verified person-scoped applications API response');
+    _setInsightMetric('insight-interviews-count', 'insight-interviews-source', String(interviewCount), 'Derived from current application statuses');
+  } else {
+    _setInsightMetric('insight-applications-count', 'insight-applications-source', 'Unknown', 'Request failed; no application count inferred');
+    _setInsightMetric('insight-interviews-count', 'insight-interviews-source', 'Unknown', 'Request failed; no interview count inferred');
+  }
+
+  if(profileResult.status === 'fulfilled' && profileResult.value && typeof profileResult.value === 'object') {
+    _careerDNAProfile = profileResult.value;
+    _careerDNAProfilePersonId = personId;
+    _careerDNAProfileError = '';
+    _syncPrefsFromCareerDNA(profileResult.value);
+    renderCareerDNAProfile(profileResult.value, '');
+    _renderInsightsProfile(profileResult.value);
+  } else {
+    _renderInsightsProfileError();
+  }
+
+  const failed = results.filter(result => result.status === 'rejected').length;
+  if(failed === 0) {
+    _setInsightsRequestState('ok', 'Insights loaded from person-scoped API evidence. Salary targets remain explicitly unverified.');
+  } else if(failed === results.length) {
+    _setInsightsRequestState('error', 'Insights could not be loaded. All values remain unknown.');
+  } else {
+    _setInsightsRequestState('warn', `${failed} insight request${failed === 1 ? '' : 's'} failed. Unavailable values remain unknown.`);
+  }
+  return results;
 }
 
 function enterApp() {
@@ -1706,7 +2687,7 @@ let _recCands = [];     // loaded from Career DNA shortlist
 let _activeJDId = null; // JD currently selected for shortlisting
 let _shortlistNotice = '';
 
-function _recId() { return _user?.email?.replace(/[@.]/g,'_') || 'recruiter'; }
+function _recId() { return _personId() || 'recruiter'; }
 function _companyId() { const p = JSON.parse(localStorage.getItem('jg_prefs')||'{}'); return (p.company||'company').toLowerCase().replace(/\s+/g,'_'); }
 
 async function loadRecruiterData() {
@@ -1716,13 +2697,13 @@ async function loadRecruiterData() {
     if (res.ok) {
       const data = await res.json();
       _recJDs = (data.jds || data || []).map(j => ({
-        id: j.jd_id || j.id,
+        id: String(j.jd_id || j.id || ''),
         title: j.job_title || j.title || 'Untitled',
         dept: j.department || 'General',
         loc: j.location || 'TBD',
         sal: j.salary_min && j.salary_max ? `₹${j.salary_min}–${j.salary_max} LPA` : (j.sal || 'Competitive'),
         status: j.status || 'draft',
-        candidates: j.candidate_count || 0,
+        candidates: _finiteNumber(j.candidate_count, 0, 0),
         raw: j,
       }));
     }
@@ -1739,14 +2720,14 @@ async function loadShortlist(jdId) {
   _activeJDId = jdId;
   _shortlistNotice = '';
   try {
-    const res = await fetch(`${DAPI}/jd/${jdId}/shortlist`);
+    const res = await fetch(`${DAPI}/jd/${encodeURIComponent(jdId)}/shortlist`);
     if (res.ok) {
       const data = await res.json();
       _recCands = (data.candidates || []).map(c => ({
-        id: c.person_id,
-        name: c.person_id.replace(/_/g,' '),
+        id: String(c.person_id || ''),
+        name: String(c.person_id || 'Candidate').replace(/_/g,' '),
         role: c.job_title || 'Candidate',
-        match: c.match_score || 0,
+        match: _finiteNumber(c.match_score, 0, 0, 100),
         stage: c.stage || 'Applied',
         status: 'active',
       }));
@@ -1785,9 +2766,9 @@ function renderRecDashboard() {
   } else {
     jdEl.innerHTML = _recJDs.slice(0,4).map(j => `
       <div class="flex items-center justify-between py-3" style="border-bottom:1px solid #f3f4f6;">
-        <div><div style="font-weight:600;font-size:14px;">${j.title}</div><div style="font-size:12px;color:#45464d;">${j.dept} · ${j.loc}</div></div>
-        <div class="flex items-center gap-3"><span class="rec-status ${statusClass[j.status]||'st-draft'}">${statusLabel[j.status]||j.status}</span>
-        <span style="font-size:12px;color:#0058be;cursor:pointer;" onclick="loadShortlist('${j.id}');rNavTo('candidates')">View candidates →</span></div>
+        <div><div style="font-weight:600;font-size:14px;">${_escapeHTML(j.title)}</div><div style="font-size:12px;color:#45464d;">${_escapeHTML(j.dept)} · ${_escapeHTML(j.loc)}</div></div>
+        <div class="flex items-center gap-3"><span class="rec-status ${statusClass[j.status]||'st-draft'}">${_escapeHTML(statusLabel[j.status]||j.status)}</span>
+        <span style="font-size:12px;color:#0058be;cursor:pointer;" onclick="loadShortlist(${_escapeJSArg(j.id)});rNavTo('candidates')">View candidates →</span></div>
       </div>`).join('');
   }
 
@@ -1796,9 +2777,9 @@ function renderRecDashboard() {
       ? '<div style="text-align:center;padding:24px;color:#76777d;font-size:13px;">Select a JD and click "Find Candidates" to let Brain shortlist talent.</div>'
       : _recCands.slice(0,4).map(c => `
         <div class="flex items-center gap-3 py-3" style="border-bottom:1px solid #f3f4f6;">
-          <div class="w-9 h-9 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-family:'Geist',sans-serif;font-size:13px;font-weight:700;color:#0058be;flex-shrink:0;">${c.name.split(' ').map(n=>n[0]).join('').toUpperCase()}</div>
-          <div class="flex-1"><div style="font-weight:600;font-size:14px;">${c.name}</div><div style="font-size:12px;color:#45464d;">${c.role} · ${c.stage}</div></div>
-          <span class="badge badge-blue">${c.match}%</span>
+          <div class="w-9 h-9 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-family:'Geist',sans-serif;font-size:13px;font-weight:700;color:#0058be;flex-shrink:0;">${_escapeHTML(String(c.name).split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase())}</div>
+          <div class="flex-1"><div style="font-weight:600;font-size:14px;">${_escapeHTML(c.name)}</div><div style="font-size:12px;color:#45464d;">${_escapeHTML(c.role)} · ${_escapeHTML(c.stage)}</div></div>
+          <span class="badge badge-blue">${_finiteNumber(c.match,0,0,100)}%</span>
         </div>`).join('');
   }
 }
@@ -1819,21 +2800,21 @@ function renderJDs() {
     <div class="card mb-3">
       <div class="flex items-center justify-between">
         <div>
-          <div style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">${j.title}</div>
-          <div style="font-size:13px;color:#45464d;margin-top:2px;">${j.dept} · ${j.loc} · ${j.sal}</div>
+          <div style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">${_escapeHTML(j.title)}</div>
+          <div style="font-size:13px;color:#45464d;margin-top:2px;">${_escapeHTML(j.dept)} · ${_escapeHTML(j.loc)} · ${_escapeHTML(j.sal)}</div>
         </div>
         <div class="flex items-center gap-3 flex-wrap">
-          <span class="rec-status ${statusClass[j.status]||'st-draft'}">${statusLabel[j.status]||j.status}</span>
-          <button class="btn-sm" onclick="brainShortlist('${j.id}','${j.title.replace(/'/g,'')}')">
+          <span class="rec-status ${statusClass[j.status]||'st-draft'}">${_escapeHTML(statusLabel[j.status]||j.status)}</span>
+          <button class="btn-sm" onclick="brainShortlist(${_escapeJSArg(j.id)},${_escapeJSArg(j.title)})">
             <span class="material-symbols-outlined" style="font-size:14px;">psychology</span> Find Candidates
           </button>
-          <button class="btn-sm" onclick="brainRewriteJD('${j.id}')">
+          <button class="btn-sm" onclick="brainRewriteJD(${_escapeJSArg(j.id)})">
             <span class="material-symbols-outlined" style="font-size:14px;">auto_fix_high</span> AI Rewrite
           </button>
-          ${j.status==='draft' ? `<button class="btn-sm" style="background:#dcfce7;color:#15803d;border-color:#86efac;" onclick="submitJDApproval('${j.id}')">
+          ${j.status==='draft' ? `<button class="btn-sm" style="background:#dcfce7;color:#15803d;border-color:#86efac;" onclick="submitJDApproval(${_escapeJSArg(j.id)})">
             <span class="material-symbols-outlined" style="font-size:14px;">send</span> Submit
           </button>` : ''}
-          ${j.status==='approved' ? `<button class="btn-sm" style="background:#dbeafe;color:#1d4ed8;border-color:#93c5fd;" onclick="publishJD('${j.id}')">
+          ${j.status==='approved' ? `<button class="btn-sm" style="background:#dbeafe;color:#1d4ed8;border-color:#93c5fd;" onclick="publishJD(${_escapeJSArg(j.id)})">
             <span class="material-symbols-outlined" style="font-size:14px;">campaign</span> Publish
           </button>` : ''}
         </div>
@@ -1845,7 +2826,7 @@ async function brainShortlist(jdId, jdTitle) {
   const btn = event.target.closest('button');
   if (btn) { btn.disabled = true; btn.textContent = 'Finding…'; }
   try {
-    const res = await fetch(`${BAPI}/recruiter/jd/${jdId}/shortlist/generate`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit: 8}) });
+    const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(jdId)}/shortlist/generate`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit: 8}) });
     const data = await res.json().catch(()=>({}));
     if(!res.ok) throw new Error(data.detail || data.error || data.message || `HTTP ${res.status}`);
     if(data.error || data.status === 'ai_unavailable' || data.status === 'graph_unavailable') {
@@ -1870,7 +2851,7 @@ async function brainShortlist(jdId, jdTitle) {
     _shortlistNotice = _friendlyAIError(e.message, 'Brain AI shortlisting is unavailable right now.');
     showToast(_shortlistNotice);
     openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Shortlisting unavailable</h2>
-      <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${_shortlistNotice}</p>
+      <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${_escapeHTML(_shortlistNotice)}</p>
       <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>`);
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:14px;">psychology</span> Find Candidates'; }
@@ -1910,7 +2891,7 @@ async function brainRewriteJD(jdId) {
   } catch(e) {
     const msg = _friendlyAIError(e.message, 'Brain AI rewrite is unavailable right now. Try again shortly.');
     openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">AI rewrite unavailable</h2>
-      <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${msg}</p>
+      <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">${_escapeHTML(msg)}</p>
       <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>`);
   }
   finally { if (btn) { btn.disabled=false; btn.innerHTML='<span class="material-symbols-outlined" style="font-size:14px;">auto_fix_high</span> AI Rewrite'; } }
@@ -1918,7 +2899,7 @@ async function brainRewriteJD(jdId) {
 
 async function submitJDApproval(jdId) {
   try {
-    const res = await fetch(`${BAPI}/recruiter/jd/${jdId}/submit-approval`, {
+    const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(jdId)}/submit-approval`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ submitted_by: _recId() }),
     });
@@ -1933,7 +2914,7 @@ function renderCandidates() {
     el.innerHTML = `<div class="card" style="text-align:center;padding:40px;">
       <span class="material-symbols-outlined" style="font-size:40px;color:#c6c6cd;">group_off</span>
       <p style="margin-top:12px;font-size:14px;font-weight:600;">No candidates shortlisted yet</p>
-      <p style="font-size:13px;color:#76777d;">${_shortlistNotice || 'Go to Job Descriptions and click "Find Candidates" on a JD to let Brain shortlist talent from the Career DNA graph.'}</p>
+      <p style="font-size:13px;color:#76777d;">${_escapeHTML(_shortlistNotice || 'Go to Job Descriptions and click "Find Candidates" on a JD to let Brain shortlist talent from the Career DNA graph.')}</p>
     </div>`;
     return;
   }
@@ -1950,13 +2931,13 @@ function renderCandidates() {
         </tr></thead>
         <tbody>${_recCands.map(c=>`
           <tr style="border-bottom:1px solid #f3f4f6;">
-            <td style="padding:12px;"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-size:12px;font-weight:700;color:#0058be;">${c.name.split(' ').map(n=>n[0]).join('').toUpperCase()}</div><div style="font-weight:600;font-size:14px;">${c.name}</div></div></td>
-            <td style="padding:12px;font-size:13px;color:#45464d;">${c.role}</td>
-            <td style="padding:12px;"><span class="badge badge-blue">${c.match}%</span></td>
-            <td style="padding:12px;"><span class="badge badge-gray">${c.stage}</span></td>
+            <td style="padding:12px;"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-size:12px;font-weight:700;color:#0058be;">${_escapeHTML(String(c.name).split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase())}</div><div style="font-weight:600;font-size:14px;">${_escapeHTML(c.name)}</div></div></td>
+            <td style="padding:12px;font-size:13px;color:#45464d;">${_escapeHTML(c.role)}</td>
+            <td style="padding:12px;"><span class="badge badge-blue">${_finiteNumber(c.match,0,0,100)}%</span></td>
+            <td style="padding:12px;"><span class="badge badge-gray">${_escapeHTML(c.stage)}</span></td>
             <td style="padding:12px;"><div class="flex gap-2">
-              <button class="btn-sm" onclick="moveStage('${c.id}','Screening')">Screen</button>
-              <button class="btn-sm" onclick="moveStage('${c.id}','Interview')">Interview</button>
+              <button class="btn-sm" onclick="moveStage(${_escapeJSArg(c.id)},'Screening')">Screen</button>
+              <button class="btn-sm" onclick="moveStage(${_escapeJSArg(c.id)},'Interview')">Interview</button>
             </div></td>
           </tr>`).join('')}
         </tbody>
@@ -1968,7 +2949,7 @@ function renderCandidates() {
 async function moveStage(personId, newStage) {
   if (!_activeJDId) return;
   try {
-    await fetch(`${DAPI}/jd/${_activeJDId}/shortlist/stage`, {
+    await fetch(`${DAPI}/jd/${encodeURIComponent(_activeJDId)}/shortlist/stage`, {
       method:'PUT', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ person_id: personId, stage: newStage }),
     });
@@ -1988,7 +2969,7 @@ function renderRecPipeline() {
         <span style="font-family:'Geist',sans-serif;font-size:13px;font-weight:700;color:${textColors[i]};">${s}</span>
         <span class="badge" style="background:${colors[i]};color:${textColors[i]};">${cards.length}</span>
       </div>
-      ${cards.length ? cards.map(c=>`<div class="card-sm mb-2"><div style="font-weight:600;font-size:13px;">${c.name}</div><div style="font-size:12px;color:#45464d;">${c.role}</div><span class="badge badge-blue mt-2">${c.match}% match</span></div>`).join('') : `<div style="font-size:12px;color:#c6c6cd;text-align:center;padding:12px 0;">No candidates</div>`}
+      ${cards.length ? cards.map(c=>`<div class="card-sm mb-2"><div style="font-weight:600;font-size:13px;">${_escapeHTML(c.name)}</div><div style="font-size:12px;color:#45464d;">${_escapeHTML(c.role)}</div><span class="badge badge-blue mt-2">${_finiteNumber(c.match,0,0,100)}% match</span></div>`).join('') : `<div style="font-size:12px;color:#c6c6cd;text-align:center;padding:12px 0;">No candidates</div>`}
     </div>`;
   }).join('');
 }
@@ -2006,18 +2987,18 @@ function renderApprovalQueue() {
     : pending.map(j=>`
       <div class="card mb-4">
         <div class="flex items-center justify-between mb-3">
-          <div><div style="font-family:'Geist',sans-serif;font-size:17px;font-weight:700;">${j.title}</div><div style="font-size:13px;color:#45464d;">${j.dept} · ${j.loc} · ${j.sal}</div></div>
+          <div><div style="font-family:'Geist',sans-serif;font-size:17px;font-weight:700;">${_escapeHTML(j.title)}</div><div style="font-size:13px;color:#45464d;">${_escapeHTML(j.dept)} · ${_escapeHTML(j.loc)} · ${_escapeHTML(j.sal)}</div></div>
           <span class="rec-status st-pending">Pending Review</span>
         </div>
         <div class="flex gap-3">
-          <button class="btn-approve" onclick="approveJD('${j.id}')"><span class="material-symbols-outlined" style="font-size:16px;">check_circle</span> Approve</button>
-          <button class="btn-reject" onclick="rejectJD('${j.id}')"><span class="material-symbols-outlined" style="font-size:16px;">cancel</span> Reject</button>
+          <button class="btn-approve" onclick="approveJD(${_escapeJSArg(j.id)})"><span class="material-symbols-outlined" style="font-size:16px;">check_circle</span> Approve</button>
+          <button class="btn-reject" onclick="rejectJD(${_escapeJSArg(j.id)})"><span class="material-symbols-outlined" style="font-size:16px;">cancel</span> Reject</button>
         </div>
       </div>`).join('');
 }
 
 async function approveJD(id) {
-  const res = await fetch(`${BAPI}/recruiter/jd/${id}/approve`, {
+  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/approve`, {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ approver_id: _recId(), approver_name: _user?.name || 'Approver', notes: 'Approved from recruiter portal' }),
@@ -2030,11 +3011,11 @@ async function rejectJD(id) {
   openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Reject JD</h2>
     <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:12px;">Add a short reason for the hiring manager.</p>
     <textarea id="jd-reject-reason" placeholder="What should be fixed?">Needs revision before publishing.</textarea>
-    <button class="btn-reject w-full mt-4" style="justify-content:center;" onclick="confirmRejectJD('${id}')">Reject JD</button>`);
+    <button class="btn-reject w-full mt-4" style="justify-content:center;" onclick="confirmRejectJD(${_escapeJSArg(id)})">Reject JD</button>`);
 }
 async function confirmRejectJD(id) {
   const reason = document.getElementById('jd-reject-reason')?.value || 'Needs revision before publishing.';
-  const res = await fetch(`${BAPI}/recruiter/jd/${id}/reject`, {
+  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/reject`, {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ approver_id: _recId(), approver_name: _user?.name || 'Approver', reason, feedback: reason }),
@@ -2046,7 +3027,7 @@ async function confirmRejectJD(id) {
 }
 
 async function publishJD(id) {
-  const res = await fetch(`${BAPI}/recruiter/jd/${id}/publish`, { method:'PUT' });
+  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/publish`, { method:'PUT' });
   if(!res.ok) { showToast(`Publish failed: HTTP ${res.status}`); return; }
   showToast('JD published.');
   await loadRecruiterData();
@@ -2114,10 +3095,18 @@ function initCoachOb() {
 function toggleHelp(el, h) { el.classList.toggle('sel'); if(_selHelp.has(h)) _selHelp.delete(h); else _selHelp.add(h); }
 function previewCoachPhoto(e) {
   const f = e.target.files[0]; if(!f) return;
+  if(!['image/png','image/jpeg','image/gif','image/webp'].includes(f.type)) {
+    showToast('Choose a PNG, JPEG, GIF, or WebP image.');
+    return;
+  }
   const r = new FileReader();
   r.onload = ev => {
     const av = document.getElementById('coach-avatar-preview');
-    av.innerHTML = `<img src="${ev.target.result}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;"/>`;
+    const img = document.createElement('img');
+    img.alt = '';
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:50%;';
+    img.src = String(ev.target.result || '');
+    av.replaceChildren(img);
     _coachProfile.photo = ev.target.result;
   };
   r.readAsDataURL(f);
@@ -2209,6 +3198,7 @@ function enterCoachApp() {
   renderCoachSessions();
   renderCoachPackages();
   renderAvailability();
+  renderCoachSettings();
   renderSpecTags();
   renderEarningsTable();
 }
@@ -2221,6 +3211,8 @@ function showCoachSection(id) {
   const sec = document.getElementById('csection-'+id);
   if(nav) nav.classList.add('active');
   if(sec) sec.classList.add('active');
+  if(id === 'availability') renderAvailability();
+  if(id === 'settings') renderCoachSettings();
   const titles = {dashboard:'Dashboard',sessions:'Sessions',earnings:'Earnings',myprofile:'My Profile',availability:'Availability',packages:'Packages',settings:'Settings'};
   document.getElementById('coach-section-title').textContent = titles[id] || id;
   requestAnimationFrame(resetViewportPosition);
@@ -2229,7 +3221,12 @@ function showCoachSection(id) {
 // Sessions are stored in localStorage per coach (persists across page loads)
 // In a full backend this would be a real bookings API
 function _getCoachSessions() {
-  return JSON.parse(localStorage.getItem('jg_coach_sessions') || '[]');
+  try {
+    const sessions = JSON.parse(localStorage.getItem('jg_coach_sessions') || '[]');
+    return Array.isArray(sessions) ? sessions : [];
+  } catch(e) {
+    return [];
+  }
 }
 function _saveCoachSessions(sessions) {
   localStorage.setItem('jg_coach_sessions', JSON.stringify(sessions));
@@ -2242,7 +3239,7 @@ function renderCoachDashboard() {
   // Stats
   const upcoming = sessions.filter(s=>s.status==='Upcoming').length;
   const completed = sessions.filter(s=>s.status==='Completed').length;
-  const earned = sessions.filter(s=>s.status==='Completed').reduce((t,s)=>t+(s.price||0),0);
+  const earned = sessions.filter(s=>s.status==='Completed').reduce((t,s)=>t+_finiteNumber(s.price,0,0),0);
   const statEls = {
     'coach-stat-upcoming': upcoming,
     'coach-stat-completed': completed,
@@ -2259,14 +3256,14 @@ function renderCoachDashboard() {
   }
   recentEl.innerHTML = sessions.slice(0,4).map(s => `
     <div class="flex items-center gap-3 py-3" style="border-bottom:1px solid #f3f4f6;">
-      <div class="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0" style="background:#d8e2ff;font-size:12px;font-weight:700;font-family:'Geist',sans-serif;color:#0058be;">${s.name.split(' ').map(n=>n[0]).join('')}</div>
+      <div class="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0" style="background:#d8e2ff;font-size:12px;font-weight:700;font-family:'Geist',sans-serif;color:#0058be;">${_escapeHTML(String(s.name || '').split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase())}</div>
       <div class="flex-1">
-        <div style="font-weight:600;font-size:14px;">${s.name}</div>
-        <div style="font-size:12px;color:#45464d;">${s.type} · ${s.date} ${s.time||''}</div>
+        <div style="font-weight:600;font-size:14px;">${_escapeHTML(s.name)}</div>
+        <div style="font-size:12px;color:#45464d;">${_escapeHTML(s.type)} · ${_escapeHTML(s.date)} ${_escapeHTML(s.time||'')}</div>
       </div>
       <div class="flex items-center gap-2">
-        <span class="badge ${s.status==='Upcoming'?'badge-blue':s.status==='Completed'?'badge-green':'badge-red'}">${s.status}</span>
-        ${s.status==='Upcoming' ? `<button class="btn-sm" style="font-size:11px;" onclick="brainSessionPrep('${s.candidateId||''}','${s.name}','${s.type}')">
+        <span class="badge ${s.status==='Upcoming'?'badge-blue':s.status==='Completed'?'badge-green':'badge-red'}">${_escapeHTML(s.status)}</span>
+        ${s.status==='Upcoming' ? `<button class="btn-sm" style="font-size:11px;" onclick="brainSessionPrep(${_escapeJSArg(s.candidateId||'')},${_escapeJSArg(s.name)},${_escapeJSArg(s.type)})">
           <span class="material-symbols-outlined" style="font-size:12px;">psychology</span> AI Prep
         </button>` : ''}
       </div>
@@ -2294,14 +3291,14 @@ function renderCoachSessions() {
       </tr></thead>
       <tbody>${sessions.map(s=>`
         <tr style="border-bottom:1px solid #f3f4f6;">
-          <td style="padding:12px;"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-size:11px;font-weight:700;color:#0058be;">${s.name.split(' ').map(n=>n[0]).join('')}</div><span style="font-weight:600;font-size:14px;">${s.name}</span></div></td>
-          <td style="padding:12px;font-size:13px;color:#45464d;">${s.date}</td>
-          <td style="padding:12px;font-size:13px;color:#45464d;">${s.time||'—'}</td>
-          <td style="padding:12px;font-size:13px;">${s.type}</td>
-          <td style="padding:12px;"><span class="badge ${s.status==='Upcoming'?'badge-blue':s.status==='Completed'?'badge-green':'badge-red'}">${s.status}</span></td>
-          <td style="padding:12px;font-size:13px;font-weight:600;color:${s.status==='Completed'?'#15803d':'#45464d'};">${s.status==='Completed'?'₹'+(s.price||0).toLocaleString('en-IN'):'—'}</td>
+          <td style="padding:12px;"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-size:11px;font-weight:700;color:#0058be;">${_escapeHTML(String(s.name || '').split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase())}</div><span style="font-weight:600;font-size:14px;">${_escapeHTML(s.name)}</span></div></td>
+          <td style="padding:12px;font-size:13px;color:#45464d;">${_escapeHTML(s.date)}</td>
+          <td style="padding:12px;font-size:13px;color:#45464d;">${_escapeHTML(s.time||'—')}</td>
+          <td style="padding:12px;font-size:13px;">${_escapeHTML(s.type)}</td>
+          <td style="padding:12px;"><span class="badge ${s.status==='Upcoming'?'badge-blue':s.status==='Completed'?'badge-green':'badge-red'}">${_escapeHTML(s.status)}</span></td>
+          <td style="padding:12px;font-size:13px;font-weight:600;color:${s.status==='Completed'?'#15803d':'#45464d'};">${s.status==='Completed'?'₹'+_finiteNumber(s.price,0,0).toLocaleString('en-IN'):'—'}</td>
           <td style="padding:12px;">
-            ${s.status==='Upcoming'?`<button class="btn-sm" onclick="brainSessionPrep('${s.candidateId||''}','${s.name}','${s.type}')">
+            ${s.status==='Upcoming'?`<button class="btn-sm" onclick="brainSessionPrep(${_escapeJSArg(s.candidateId||'')},${_escapeJSArg(s.name)},${_escapeJSArg(s.type)})">
               <span class="material-symbols-outlined" style="font-size:12px;">psychology</span> AI Prep
             </button>`:''}
           </td>
@@ -2330,10 +3327,10 @@ function renderEarningsTable() {
       </tr></thead>
       <tbody>${txns.map(t=>`
         <tr style="border-bottom:1px solid #f3f4f6;">
-          <td style="padding:12px;font-weight:600;font-size:14px;">${t.name}</td>
-          <td style="padding:12px;font-size:13px;color:#45464d;">${t.type}</td>
-          <td style="padding:12px;font-size:13px;color:#45464d;">${t.date}</td>
-          <td style="padding:12px;font-size:13px;font-weight:700;color:#15803d;">₹${(t.price||0).toLocaleString('en-IN')}</td>
+          <td style="padding:12px;font-weight:600;font-size:14px;">${_escapeHTML(t.name)}</td>
+          <td style="padding:12px;font-size:13px;color:#45464d;">${_escapeHTML(t.type)}</td>
+          <td style="padding:12px;font-size:13px;color:#45464d;">${_escapeHTML(t.date)}</td>
+          <td style="padding:12px;font-size:13px;font-weight:700;color:#15803d;">₹${_finiteNumber(t.price,0,0).toLocaleString('en-IN')}</td>
           <td style="padding:12px;"><span class="badge badge-green">Paid</span></td>
         </tr>`).join('')}
       </tbody>
@@ -2349,7 +3346,7 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
     <div style="padding:32px;text-align:center;">
       <span class="material-symbols-outlined" style="font-size:40px;color:#0058be;animation:spin 1s linear infinite;">psychology</span>
       <p style="margin-top:16px;font-size:15px;font-weight:600;">Brain is preparing your session brief…</p>
-      <p style="font-size:13px;color:#76777d;margin-top:8px;">Mentor + Research agents are analysing ${candidateName}'s profile</p>
+      <p style="font-size:13px;color:#76777d;margin-top:8px;">Brain Mentor is analysing ${_escapeHTML(candidateName)}'s profile and session goals</p>
     </div>`;
   modal.style.display = 'block';
 
@@ -2363,6 +3360,7 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
         surface: 'web_app',
         brain: 'candidate',
         request_type: 'mentor_session',
+        max_latency_ms: 60000,
         payload: {
           candidate_name: candidateName,
           session_topic: sessionTopic,
@@ -2387,8 +3385,8 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
         <div class="flex items-center gap-3 mb-4">
           <span class="material-symbols-outlined" style="font-size:28px;color:#0058be;">psychology</span>
           <div>
-            <div style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;">Session Brief — ${candidateName}</div>
-            <div style="font-size:13px;color:#76777d;">${sessionTopic} · AI-generated by Brain Mentor Agent</div>
+            <div style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;">Session Brief — ${_escapeHTML(candidateName)}</div>
+            <div style="font-size:13px;color:#76777d;">${_escapeHTML(sessionTopic)} · AI-generated by Brain Mentor Agent</div>
           </div>
         </div>
         <div style="background:#f6f3f5;border-radius:10px;padding:16px;font-size:14px;line-height:1.7;white-space:pre-wrap;max-height:400px;overflow-y:auto;">${_escapeHTML(brief || 'Brain completed the request, but did not return displayable guidance.')}</div>
@@ -2406,12 +3404,12 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
 // When a candidate books a session, store it so the coach sees it
 function _recordBookingForCoach(coachId, candidateName, sessionType, date, time, price) {
   const sessions = _getCoachSessions();
-  sessions.unshift({ id:`sess_${Date.now()}`, name:candidateName, type:sessionType, date, time, price, status:'Upcoming', candidateId: _user?.email?.replace(/[@.]/g,'_')||'' });
+  sessions.unshift({ id:`sess_${Date.now()}`, name:candidateName, type:sessionType, date, time, price, status:'Upcoming', candidateId: _personId() || '' });
   _saveCoachSessions(sessions);
 }
 
 function _recordBookingForSeeker(coach, date, time) {
-  const bookings = JSON.parse(localStorage.getItem('jg_seeker_bookings') || '[]');
+  const bookings = _getSeekerBookings();
   bookings.unshift({
     id: `booking_${Date.now()}`,
     coach: coach?.name || 'Coach',
@@ -2424,17 +3422,26 @@ function _recordBookingForSeeker(coach, date, time) {
   localStorage.setItem('jg_seeker_bookings', JSON.stringify(bookings));
 }
 
+function _getSeekerBookings() {
+  try {
+    const bookings = JSON.parse(localStorage.getItem('jg_seeker_bookings') || '[]');
+    return Array.isArray(bookings) ? bookings : [];
+  } catch(e) {
+    return [];
+  }
+}
+
 function showMyBookings() {
-  const bookings = JSON.parse(localStorage.getItem('jg_seeker_bookings') || '[]');
+  const bookings = _getSeekerBookings();
   openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:16px;">My Sessions</h2>
     ${bookings.length ? bookings.map(b=>`
       <div class="card-sm mb-3">
         <div class="flex items-center justify-between">
           <div>
-            <div style="font-weight:700;font-size:14px;">${b.coach}</div>
-            <div style="font-size:13px;color:#45464d;">${b.type} · ${b.date} at ${b.time}</div>
+            <div style="font-weight:700;font-size:14px;">${_escapeHTML(b.coach)}</div>
+            <div style="font-size:13px;color:#45464d;">${_escapeHTML(b.type)} · ${_escapeHTML(b.date)} at ${_escapeHTML(b.time)}</div>
           </div>
-          <span class="badge badge-green">${b.status}</span>
+          <span class="badge badge-green">${_escapeHTML(b.status)}</span>
         </div>
       </div>`).join('') : '<p style="font-size:14px;color:#45464d;">No sessions booked yet.</p>'}
     <button class="btn-primary w-full mt-3" style="justify-content:center;" onclick="closeModal()">Done</button>`);
@@ -2443,11 +3450,17 @@ function renderAvailability() {
   const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   const slots = ['9:00 AM','10:00 AM','11:00 AM','2:00 PM','3:00 PM','4:00 PM','5:00 PM'];
   const avail = {Monday:[1,1,0,1,1,0,0],Tuesday:[0,1,1,1,0,1,0],Wednesday:[1,0,1,1,1,0,0],Thursday:[1,1,0,0,1,1,0],Friday:[0,1,1,1,0,0,0],Saturday:[0,0,0,1,1,1,0],Sunday:[0,0,0,0,0,0,0]};
+  const defaults = days.flatMap(day => slots.filter((slot, index) => avail[day][index]).map(slot => `${day}|${slot}`));
+  const selected = new Set(Array.isArray(_coachProfile.availability) ? _coachProfile.availability : defaults);
   document.getElementById('avail-grid').innerHTML = days.map(d => `
     <div class="mb-4">
       <div style="font-family:'Geist',sans-serif;font-size:14px;font-weight:600;margin-bottom:8px;color:#1b1b1d;">${d}</div>
       <div class="flex flex-wrap gap-2">
-        ${slots.map((s,i) => `<button class="btn-sm avail-slot ${avail[d][i]?'sel':''}" style="${avail[d][i]?'background:#dcfce7;color:#15803d;border-color:#86efac;':''}" onclick="toggleAvailSlot(this)">${s}</button>`).join('')}
+        ${slots.map(s => {
+          const key = `${d}|${s}`;
+          const isSelected = selected.has(key);
+          return `<button class="btn-sm avail-slot ${isSelected?'sel':''}" data-availability-key="${key}" style="${isSelected?'background:#dcfce7;color:#15803d;border-color:#86efac;':''}" onclick="toggleAvailSlot(this)">${s}</button>`;
+        }).join('')}
       </div>
     </div>`).join('');
 }
@@ -2459,26 +3472,27 @@ function toggleAvailSlot(el) {
   el.style.borderColor = !isSel ? '#86efac' : '';
 }
 function saveAvailability() {
-  const selected = document.querySelectorAll('.avail-slot.sel').length;
-  _coachProfile.availabilitySlots = selected;
+  const selected = Array.from(document.querySelectorAll('.avail-slot.sel')).map(el => el.dataset.availabilityKey).filter(Boolean);
+  _coachProfile.availability = selected;
+  _coachProfile.availabilitySlots = selected.length;
   localStorage.setItem('jg_coach_profile', JSON.stringify(_coachProfile));
-  showToast(`Availability saved (${selected} slots).`);
+  showToast(`Availability saved (${selected.length} slots).`);
 }
 
 function previewCoachProfile() {
   const cp = JSON.parse(localStorage.getItem('jg_coach_profile') || '{}');
   const name = cp.name || _user?.name || 'Coach';
   const title = cp.title || cp.specialties || 'Career Coach';
-  const tags = Array.isArray(cp.help) ? cp.help : _coachSpecTags;
+  const tags = Array.isArray(cp.help) ? cp.help : (Array.isArray(_coachSpecTags) ? _coachSpecTags : []);
   openModal(`<div class="flex items-center gap-4 mb-4">
-      <div class="w-16 h-16 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-family:'Geist',sans-serif;font-size:22px;font-weight:700;color:#0058be;">${name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase()}</div>
+      <div class="w-16 h-16 rounded-full flex items-center justify-center" style="background:#d8e2ff;font-family:'Geist',sans-serif;font-size:22px;font-weight:700;color:#0058be;">${_escapeHTML(String(name).split(' ').map(n=>n[0]||'').join('').slice(0,2).toUpperCase())}</div>
       <div>
-        <div style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;">${name}</div>
-        <div style="font-size:13px;color:#45464d;">${title}</div>
+        <div style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;">${_escapeHTML(name)}</div>
+        <div style="font-size:13px;color:#45464d;">${_escapeHTML(title)}</div>
       </div>
     </div>
-    <p style="font-size:14px;color:#45464d;line-height:1.7;margin-bottom:14px;">${cp.bio || 'Career coaching profile preview.'}</p>
-    <div class="flex flex-wrap gap-2 mb-5">${tags.map(t=>`<span class="chip">${t}</span>`).join('')}</div>
+    <p style="font-size:14px;color:#45464d;line-height:1.7;margin-bottom:14px;">${_escapeHTML(cp.bio || 'Career coaching profile preview.')}</p>
+    <div class="flex flex-wrap gap-2 mb-5">${tags.map(t=>`<span class="chip">${_escapeHTML(t)}</span>`).join('')}</div>
     <button class="btn-primary w-full" style="justify-content:center;background:#16a34a;" onclick="closeModal()">Done</button>`);
 }
 
@@ -2488,7 +3502,7 @@ function shareCoachProfile() {
   const link = `${location.origin}${location.pathname}#coach-profile-${name}`;
   openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Share Profile Link</h2>
     <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:12px;">Use this link to share your public coaching profile.</p>
-    <input type="text" value="${link}" readonly style="width:100%;margin-bottom:16px;"/>
+    <input type="text" value="${_escapeAttr(link)}" readonly style="width:100%;margin-bottom:16px;"/>
     <button class="btn-primary w-full" style="justify-content:center;background:#16a34a;" onclick="closeModal();showToast('Profile link ready to share.')">Done</button>`);
 }
 
@@ -2499,9 +3513,27 @@ function requestCoachPayout() {
 }
 
 function saveCoachSettings() {
+  _coachProfile.settings = {
+    notificationEmail: document.getElementById('coach-setting-email')?.value.trim() || '',
+    emailBookings: Boolean(document.getElementById('coach-setting-email-bookings')?.checked),
+    sms: Boolean(document.getElementById('coach-setting-sms')?.checked),
+    publicProfile: Boolean(document.getElementById('coach-setting-public')?.checked),
+  };
   _coachProfile.settingsSavedAt = new Date().toISOString();
   localStorage.setItem('jg_coach_profile', JSON.stringify(_coachProfile));
   showToast('Settings saved.');
+}
+
+function renderCoachSettings() {
+  const settings = _coachProfile.settings || {};
+  const email = document.getElementById('coach-setting-email');
+  const emailBookings = document.getElementById('coach-setting-email-bookings');
+  const sms = document.getElementById('coach-setting-sms');
+  const publicProfile = document.getElementById('coach-setting-public');
+  if(email) email.value = settings.notificationEmail || _user?.email || '';
+  if(emailBookings) emailBookings.checked = settings.emailBookings ?? true;
+  if(sms) sms.checked = settings.sms ?? false;
+  if(publicProfile) publicProfile.checked = settings.publicProfile ?? true;
 }
 
 const COACH_PKGS_DEFAULT = [
@@ -2514,13 +3546,13 @@ function renderCoachPackages() {
   document.getElementById('coach-packages-grid').innerHTML = pkgs.map((p,i) => `
     <div class="card">
       <div class="flex items-start justify-between mb-3">
-        <div style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">${p.name||'Package '+(i+1)}</div>
+        <div style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">${_escapeHTML(p.name||'Package '+(i+1))}</div>
         <button class="btn-sm"><span class="material-symbols-outlined" style="font-size:14px;">edit</span></button>
       </div>
-      <div style="font-size:13px;color:#45464d;margin-bottom:12px;">${p.desc||'Session description'}</div>
+      <div style="font-size:13px;color:#45464d;margin-bottom:12px;">${_escapeHTML(p.desc||'Session description')}</div>
       <div class="flex items-center gap-3 mb-3">
         <span class="material-symbols-outlined" style="font-size:16px;color:#45464d;">schedule</span>
-        <span style="font-size:13px;">${p.dur} mins</span>
+        <span style="font-size:13px;">${_escapeHTML(p.dur)} mins</span>
       </div>
       <div class="flex items-baseline gap-2">
         <span style="font-family:'Geist',sans-serif;font-size:22px;font-weight:700;">₹${Number(p.price||0).toLocaleString('en-IN')}</span>
@@ -2553,7 +3585,7 @@ function renderSpecTags() {
   const el = document.getElementById('coach-spec-tags');
   if(!el) return;
   el.innerHTML = _coachSpecTags.map(t => `
-    <span class="chip active" style="gap:6px;">${t} <span style="cursor:pointer;font-size:16px;color:#0058be;line-height:1;" onclick="removeSpecTag('${t}')">×</span></span>`).join('');
+    <span class="chip active" style="gap:6px;">${_escapeHTML(t)} <span style="cursor:pointer;font-size:16px;color:#0058be;line-height:1;" onclick="removeSpecTag(${_escapeJSArg(t)})">×</span></span>`).join('');
 }
 function removeSpecTag(t) { _coachSpecTags = _coachSpecTags.filter(x=>x!==t); renderSpecTags(); }
 function addSpecTag() { const v = document.getElementById('spec-tag-input').value.trim(); if(!v) return; _coachSpecTags.push(v); document.getElementById('spec-tag-input').value=''; renderSpecTags(); }
@@ -2589,11 +3621,12 @@ const NAV_CONFIG = {
   tracker: {title:'Application Tracker', tabs:[{id:'pipeline',lbl:'Pipeline'},{id:'timeline',lbl:'Timeline'}]},
   coach: {title:'Career Coaching', tabs:[{id:'browse',lbl:'Browse Coaches'},{id:'brain',lbl:'AI Brain Coach'},{id:'interview',lbl:'Interview Prep'},{id:'roadmap',lbl:'Career Roadmap'}]},
   resume: {title:'Resume Manager', tabs:[{id:'analyze',lbl:'Analysis'}]},
-  profile: {title:'My Profile', tabs:[]},
+  profile: {title:'Profile & Settings', tabs:[]},
   insights: {title:'Career Insights', tabs:[]},
 };
 
 function navTo(section) {
+  let sectionRequest = null;
   document.querySelectorAll('[id^="nav-"]').forEach(n => n.classList.remove('active'));
   document.querySelectorAll('.section-panel').forEach(s => {if(s.closest('#page-app')) s.classList.remove('active');});
   const navEl = document.getElementById('nav-'+section);
@@ -2604,8 +3637,16 @@ function navTo(section) {
   document.getElementById('app-section-title').textContent = cfg.title || section;
   renderSubNav(section, cfg.tabs || []);
   if(section === 'tracker') loadTracker();
-  if(section === 'resume') renderResumeStatus();
-  requestAnimationFrame(resetViewportPosition);
+  if(section === 'resume') sectionRequest = renderResumeStatus();
+  if(section === 'profile') renderSeekerProfile();
+  if(section === 'insights') sectionRequest = loadInsights();
+  requestAnimationFrame(() => {
+    resetViewportPosition();
+    if(navEl && window.matchMedia('(max-width: 900px)').matches) {
+      navEl.scrollIntoView({behavior:'auto', block:'nearest', inline:'start'});
+    }
+  });
+  return sectionRequest;
 }
 
 function renderSubNav(section, tabs) {
@@ -2623,6 +3664,7 @@ function subNavTo(section, subId) {
   const subEl = document.getElementById('sub-panel-'+subId);
   if(subEl) subEl.classList.add('active');
   if(subId === 'browse') { renderCoaches(); }
+  if(subId === 'brain') { renderBrainConversation(); }
   if(subId === 'saved') { renderSavedJobs(); }
   if(subId === 'jobs') { renderJobs(_discoveredJobs); }
   requestAnimationFrame(resetViewportPosition);
@@ -2670,7 +3712,7 @@ async function loadJobInteractions() {
   const pid = _personId();
   if(!pid) return;
   try {
-    const res = await fetch(`${DAPI}/jobs/interactions/${pid}`);
+    const res = await fetch(`${DAPI}/jobs/interactions/${encodeURIComponent(pid)}`);
     if(!res.ok) return;
     const data = await res.json();
     _savedJobIds = new Set((data.saved || []).map(String));
@@ -2718,7 +3760,7 @@ function _showFindingState(list) {
       </div>
       <h3 style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;margin-bottom:8px;">Finding your jobs…</h3>
       <p style="font-size:14px;color:#45464d;max-width:360px;margin:0 auto 24px;">
-        Searching Naukri, Wellfound, and other job boards for <strong>${roles}</strong> roles in <strong>${locs}</strong>.
+        Searching Naukri, Wellfound, and other job boards for <strong>${_escapeHTML(roles)}</strong> roles in <strong>${_escapeHTML(locs)}</strong>.
       </p>
       <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:8px;">
         <div class="spinner"></div>
@@ -2777,7 +3819,9 @@ function _pollForNewJobs(showMessages) {
 
 async function _fetchDiscoveredJobs() {
   try {
-    const res = await fetch(`${DAPI}/jobs/discovered?limit=50&min_score=0`);
+    const personId = _personId();
+    if(!personId) return [];
+    const res = await fetch(`${DAPI}/jobs/discovered?person_id=${encodeURIComponent(personId)}&limit=50&min_score=0`);
     if(!res.ok) return [];
     const data = await res.json();
     return (data.jobs || []).map(normaliseJob);
@@ -2785,34 +3829,38 @@ async function _fetchDiscoveredJobs() {
 }
 
 function normaliseJob(j) {
-  const isAI = (j.source || '').startsWith('ai:') || j.source === 'ai';
+  const source = String(j.source || '');
+  const isAI = source.startsWith('ai:') || source === 'ai';
   return {
     id: j.id,
-    title: j.title || 'Unknown Role',
-    company: j.company || 'Unknown Company',
-    loc: j.location || '',
-    sal: j.salary || '',
-    via: j.via || '',
-    thumbnail: j.thumbnail || '',
-    match: j.match_score || 0,
-    quality: j.match_quality || 'Low',
-    posted: j.date_posted || (j.discovered_at ? timeSince(j.discovered_at) : ''),
-    url: isAI ? '' : (j.url || ''),
-    source: j.source || '',
-    description: j.description || '',
-    type: j.job_type || 'Full-time',
-    red_flags: j.red_flags || '',
-    match_reasons: j.match_reasons || '',
-    top_reasons: j.top_reasons || '',
-    career_dna_score: j.career_dna_score || 0,
-    industry_score:   j.industry_score   || 0,
-    salary_score:     j.salary_score     || 0,
-    growth_score:     j.growth_score     || 0,
-    match_source: j.match_source || '',
-    match_trace_id: j.match_trace_id || j.trace_id || '',
-    analysis_mode: j.analysis_mode || '',
+    personId: String(j.person_id || ''),
+    title: String(j.title || 'Unknown Role'),
+    company: String(j.company || 'Unknown Company'),
+    loc: String(j.location || ''),
+    sal: String(j.salary || ''),
+    via: String(j.via || ''),
+    thumbnail: _safeHTTPURL(j.thumbnail),
+    match: Math.round(_finiteNumber(j.match_score, 0, 0, 100)),
+    quality: String(j.match_quality || 'Low'),
+    posted: String(j.date_posted || (j.discovered_at ? timeSince(j.discovered_at) : '')),
+    url: isAI ? '' : _safeHTTPURL(j.url),
+    source,
+    description: String(j.description || ''),
+    type: String(j.job_type || 'Full-time'),
+    red_flags: String(j.red_flags || ''),
+    match_reasons: String(j.match_reasons || ''),
+    top_reasons: String(j.top_reasons || ''),
+    career_dna_score: _optionalScore(j.career_dna_score),
+    industry_score:   _optionalScore(j.industry_score),
+    salary_score:     _optionalScore(j.salary_score),
+    growth_score:     _optionalScore(j.growth_score),
+    dimension_evidence: j.dimension_evidence && typeof j.dimension_evidence === 'object' ? j.dimension_evidence : null,
+    match_source: String(j.match_source || ''),
+    match_trace_id: String(j.match_trace_id || j.trace_id || ''),
+    analysis_mode: String(j.analysis_mode || ''),
     ai_semantic_used: Boolean(j.ai_semantic_used),
     fallback_used: Boolean(j.fallback_used),
+    evidence_coverage: j.evidence_coverage && typeof j.evidence_coverage === 'object' ? j.evidence_coverage : null,
     aiScored: j.match_source === 'brain',
     isAI,
     isDemo: j.source === 'demo',
@@ -2835,9 +3883,16 @@ async function triggerScrape() {
   if(list) list.innerHTML = '<div class="loading-row"><div class="spinner"></div>Scraping jobs from LinkedIn, Naukri, and other sources… This takes 30-60 seconds.</div>';
 
   const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
+  const roleKeywords = Array.isArray(prefs.jobFunctions) && prefs.jobFunctions.length
+    ? prefs.jobFunctions
+    : (Array.isArray(prefs.jf) ? prefs.jf : []);
+  const preferredLocations = Array.isArray(prefs.locations) && prefs.locations.length
+    ? prefs.locations
+    : (Array.isArray(prefs.loc) ? prefs.loc : []);
   const careerDna = {
-    role_keywords: prefs.jobFunctions || [],
-    preferred_locations: prefs.locations || [],
+    person_id: _personId(),
+    role_keywords: roleKeywords,
+    preferred_locations: preferredLocations,
   };
 
   try {
@@ -2852,7 +3907,7 @@ async function triggerScrape() {
     const poll = setInterval(async () => {
       attempts++;
       try {
-        const r2 = await fetch(`${DAPI}/jobs/discovered?limit=50&min_score=0`);
+        const r2 = await fetch(`${DAPI}/jobs/discovered?person_id=${encodeURIComponent(_personId())}&limit=50&min_score=0`);
         const data = await r2.json();
         if((data.jobs||[]).length > 0 || attempts > 12) {
           clearInterval(poll);
@@ -2893,20 +3948,65 @@ function _jobBrainKey(j) {
 
 function _careerDnaPromptFromPrefs(prefs) {
   const parts = [];
-  const roles = prefs.jobFunctions || prefs.jf || [];
   const skills = prefs.skills || [];
-  const locs = prefs.locations || prefs.loc || [];
-  if(roles.length) parts.push(`Target functions: ${roles.join(', ')}`);
-  if(skills.length) parts.push(`Skills: ${skills.join(', ')}`);
-  if(locs.length) parts.push(`Preferred locations: ${locs.join(', ')}`);
+  if(prefs.currentTitle) parts.push(`Current role: ${prefs.currentTitle}`);
+  if(skills.length) parts.push(`Extracted skills: ${skills.join(', ')}`);
   if(prefs.exp || prefs.experience_years) parts.push(`Experience: ${prefs.exp || prefs.experience_years}`);
-  if(prefs.salary || prefs.salary_expectation) parts.push(`Salary expectation: ${prefs.salary || prefs.salary_expectation}`);
-  return parts.join('. ') || 'Career DNA is still being built from onboarding and resume signals.';
+  return parts.join('. ');
+}
+
+function _dimensionSummary(dims, keys) {
+  const knownScores = [];
+  let unknownCount = 0;
+  keys.forEach(key => {
+    const dimension = dims?.[key];
+    const score = _optionalScore(dimension?.score);
+    if(!dimension || dimension.signal === 'unknown' || score === null) {
+      unknownCount++;
+      return;
+    }
+    knownScores.push(score);
+  });
+  return {
+    available: knownScores.length > 0,
+    score: knownScores.length ? Math.round(knownScores.reduce((a,b)=>a+b,0) / knownScores.length) : null,
+    knownCount: knownScores.length,
+    unknownCount,
+    total: keys.length,
+  };
 }
 
 function _dimensionAverage(dims, keys) {
-  const vals = keys.map(k => Number(dims?.[k]?.score || 0)).filter(v => v > 0);
-  return vals.length ? Math.round(vals.reduce((a,b)=>a+b,0) / vals.length) : 0;
+  return _dimensionSummary(dims, keys).score;
+}
+
+function _jobEvidence(job, key, scoreKey) {
+  const stored = job.dimension_evidence?.[key];
+  if(stored && typeof stored === 'object') {
+    const score = _optionalScore(stored.score);
+    return {
+      available: stored.available !== false && score !== null,
+      score,
+      knownCount: _finiteNumber(stored.knownCount, score === null ? 0 : 1, 0),
+      unknownCount: _finiteNumber(stored.unknownCount, 0, 0),
+      total: _finiteNumber(stored.total, 1, 1),
+    };
+  }
+  const score = _optionalScore(job[scoreKey]);
+  return {available: score !== null && score > 0, score, knownCount: score !== null && score > 0 ? 1 : 0, unknownCount: 0, total: 1};
+}
+
+function _scoreEvidenceText(kind, evidence) {
+  if(!evidence.available || evidence.score === null) return 'Evidence unavailable.';
+  const score = evidence.score;
+  const strength = score >= 80 ? 'Strong' : score >= 60 ? 'Moderate' : score >= 40 ? 'Some' : 'Limited';
+  const subject = kind === 'career'
+    ? 'career trajectory alignment'
+    : kind === 'industry'
+      ? 'alignment with the role and industry requirements'
+      : 'alignment';
+  const partial = evidence.unknownCount > 0 ? ' Based on the evidence currently available.' : '';
+  return `${score}% — ${strength} evidence of ${subject}.${partial}`;
 }
 
 const JOB_MATCH_DIMENSIONS = [
@@ -2934,6 +4034,37 @@ function _validateBrainMatchDimensions(dims) {
     if(!['strong','moderate','weak','unknown'].includes(d.signal)) return `Brain match has an invalid ${key.replaceAll('_',' ')} signal.`;
   }
   return '';
+}
+
+function _applyBrainMatchToJob(job, match, response = {}) {
+  const dims = match.dimensions || {};
+  const reasons = (match.top_3_reasons_to_apply || match.top_3_reasons || []).filter(Boolean);
+  const risks = (match.top_3_risks || []).filter(Boolean);
+  const evidence = {
+    career_dna: _dimensionSummary(dims, ['skill_alignment','experience_relevance','career_narrative_fit']),
+    industry: _dimensionSummary(dims, ['behavioral_fit','motivational_alignment','cultural_fit']),
+    salary: _dimensionSummary(dims, ['financial_alignment']),
+    growth: _dimensionSummary(dims, ['growth_trajectory','job_readiness','retention_probability']),
+  };
+
+  job.match = Math.round(_finiteNumber(match.overall_score ?? job.match, 0, 0, 100));
+  job.quality = String(match.tier || job.quality || 'Local Match');
+  job.aiScored = true;
+  job.match_source = 'brain';
+  job.match_reasons = reasons.slice(0, 2).join(' · ') || job.match_reasons;
+  job.top_reasons = reasons.join('\n') || job.top_reasons;
+  job.red_flags = risks.length ? risks.join(' · ') : job.red_flags;
+  job.match_trace_id = response.trace_id || match.trace_id || job.match_trace_id || '';
+  job.analysis_mode = match.analysis_mode || 'ai_semantic';
+  job.ai_semantic_used = match.ai_semantic_used !== false;
+  job.fallback_used = Boolean(match.fallback_used);
+  job.dimension_evidence = evidence;
+  job.career_dna_score = evidence.career_dna.score;
+  job.industry_score = evidence.industry.score;
+  job.salary_score = evidence.salary.score;
+  job.growth_score = evidence.growth.score;
+  job.evidence_coverage = match.evidence_coverage || job.evidence_coverage || null;
+  return job;
 }
 
 async function _enhanceJobsWithBrain(jobs) {
@@ -2972,7 +4103,7 @@ async function _enhanceJobsWithBrain(jobs) {
     const byKey = new Map();
     targetJobs.forEach(j => byKey.set(_jobBrainKey(j), j));
     scored.forEach(s => {
-      if(s.error || !Number(s.overall_score)) return;
+      if(s.error || !Number.isFinite(Number(s.overall_score))) return;
       const key = String(s.url || `${s.job_title || ''}|${s.company || ''}|`).trim().toLowerCase();
       const job = byKey.get(key) || targetJobs.find(j =>
         j.title === s.job_title && j.company === s.company
@@ -2982,21 +4113,29 @@ async function _enhanceJobsWithBrain(jobs) {
       const dims = s.dimensions || {};
       const reasons = Array.isArray(s.top_3_reasons) ? s.top_3_reasons.filter(Boolean) : [];
       const risks = Array.isArray(s.top_3_risks) ? s.top_3_risks.filter(Boolean) : [];
-      job.match = Math.max(0, Math.min(100, Number(s.overall_score)));
-      job.quality = s.tier || job.quality;
+      const evidence = {
+        career_dna: _dimensionSummary(dims, ['skill_alignment','experience_relevance','career_narrative_fit']),
+        industry: _dimensionSummary(dims, ['behavioral_fit','motivational_alignment','cultural_fit']),
+        salary: _dimensionSummary(dims, ['financial_alignment']),
+        growth: _dimensionSummary(dims, ['growth_trajectory','job_readiness','retention_probability']),
+      };
+      job.match = Math.round(_finiteNumber(s.overall_score, 0, 0, 100));
+      job.quality = String(s.tier || job.quality || 'Local Match');
       job.aiScored = true;
       job.match_source = 'brain';
       job.match_reasons = reasons.join(' · ') || job.match_reasons;
       job.top_reasons = reasons.join('\n') || job.top_reasons;
       job.red_flags = risks.length ? risks.join(' · ') : job.red_flags;
-      job.career_dna_score = _dimensionAverage(dims, ['skill_alignment','experience_relevance','career_narrative_fit']) || job.career_dna_score;
-      job.industry_score = _dimensionAverage(dims, ['behavioral_fit','motivational_alignment','cultural_fit']) || job.industry_score;
-      job.salary_score = _dimensionAverage(dims, ['financial_alignment']) || job.salary_score;
-      job.growth_score = _dimensionAverage(dims, ['growth_trajectory','job_readiness','retention_probability']) || job.growth_score;
+      job.dimension_evidence = evidence;
+      job.career_dna_score = evidence.career_dna.score;
+      job.industry_score = evidence.industry.score;
+      job.salary_score = evidence.salary.score;
+      job.growth_score = evidence.growth.score;
       job.match_trace_id = s.trace_id || job.match_trace_id || '';
       job.analysis_mode = s.analysis_mode || 'ai_semantic';
       job.ai_semantic_used = s.ai_semantic_used !== false;
       job.fallback_used = Boolean(s.fallback_used);
+      job.evidence_coverage = s.evidence_coverage || job.evidence_coverage || null;
     });
 
     if(targetJobs.some(j => j.aiScored)) renderJobs(_discoveredJobs);
@@ -3023,11 +4162,11 @@ function renderSavedJobs() {
         <div style="display:flex;align-items:flex-start;gap:14px;">
           <div class="jc-logo"><span class="material-symbols-outlined" style="font-size:22px;color:#94a3b8;">business</span></div>
           <div style="flex:1;min-width:0;">
-            <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:#0f172a;">${j.title}</div>
-            <div style="font-size:13px;color:#64748b;margin-top:2px;">${j.company}${j.loc ? ' · '+j.loc : ''}${j.sal ? ' · '+j.sal : ''}</div>
-            <div style="font-size:12px;color:#334155;margin-top:8px;">${j.match_reasons || j.top_reasons || 'Saved for follow-up.'}</div>
+            <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;color:#0f172a;">${_escapeHTML(j.title)}</div>
+            <div style="font-size:13px;color:#64748b;margin-top:2px;">${_escapeHTML(j.company)}${j.loc ? ' · '+_escapeHTML(j.loc) : ''}${j.sal ? ' · '+_escapeHTML(j.sal) : ''}</div>
+            <div style="font-size:12px;color:#334155;margin-top:8px;">${_escapeHTML(j.match_reasons || j.top_reasons || 'Saved for follow-up.')}</div>
           </div>
-          <div class="badge badge-blue">${j.match}% Match</div>
+          <div class="badge badge-blue">${_finiteNumber(j.match,0,0,100)}% Match</div>
         </div>
       </div>`).join('')}`;
 }
@@ -3080,18 +4219,24 @@ function renderJobs(jobs) {
 
   _renderedJobs = filtered;
   list.innerHTML = filtered.map((j, idx) => {
+    const match = Math.round(_finiteNumber(j.match, 0, 0, 100));
+    const careerEvidence = _jobEvidence(j, 'career_dna', 'career_dna_score');
+    const industryEvidence = _jobEvidence(j, 'industry', 'industry_score');
+    const salaryEvidence = _jobEvidence(j, 'salary', 'salary_score');
+    const growthEvidence = _jobEvidence(j, 'growth', 'growth_score');
     // Tier colours
-    const tierColor = j.match >= 85 ? '#10b981' : j.match >= 70 ? '#3b82f6' : j.match >= 55 ? '#f59e0b' : '#94a3b8';
-    const matchLabel = j.match >= 85 ? 'EXCELLENT MATCH' : j.match >= 70 ? 'STRONG MATCH' : j.match >= 55 ? 'GOOD MATCH' : 'PARTIAL MATCH';
+    const tierColor = match >= 85 ? '#10b981' : match >= 70 ? '#3b82f6' : match >= 55 ? '#f59e0b' : '#94a3b8';
+    const matchLabel = match >= 85 ? 'EXCELLENT MATCH' : match >= 70 ? 'STRONG MATCH' : match >= 55 ? 'GOOD MATCH' : 'PARTIAL MATCH';
 
     // Company logo
-    const logoHtml = j.thumbnail
-      ? `<img src="${j.thumbnail}" alt="" style="width:44px;height:44px;object-fit:contain;border-radius:7px;" onerror="this.outerHTML='<span class=\\'material-symbols-outlined\\' style=\\'font-size:22px;color:#94a3b8;\\'>business</span>'">`
+    const safeThumbnail = _safeHTTPURL(j.thumbnail);
+    const logoHtml = safeThumbnail
+      ? `<img data-job-thumbnail src="${_escapeAttr(safeThumbnail)}" alt="" style="width:44px;height:44px;object-fit:contain;border-radius:7px;">`
       : `<span class="material-symbols-outlined" style="font-size:22px;color:#94a3b8;">business</span>`;
 
     // Circular SVG ring for expanded hover state
     const r = 38, circ = (2 * Math.PI * r).toFixed(1);
-    const offset = (2 * Math.PI * r * (1 - j.match / 100)).toFixed(1);
+    const offset = (2 * Math.PI * r * (1 - match / 100)).toFixed(1);
     const ringHtml = `<div class="jc-ring-wrap">
       <svg width="88" height="88" viewBox="0 0 88 88">
         <circle cx="44" cy="44" r="${r}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="7"/>
@@ -3099,16 +4244,16 @@ function renderJobs(jobs) {
           stroke-dasharray="${circ}" stroke-dashoffset="${offset}"
           stroke-linecap="round" transform="rotate(-90 44 44)"/>
       </svg>
-      <div class="jc-ring-pct">${j.match}%</div>
+      <div class="jc-ring-pct">${match}%</div>
     </div>`;
 
     // Checkmarks for expanded state (from scores or generic positives)
     const checks = [];
     if(j.aiScored) checks.push(['#3b82f6', 'Brain AI Scored']);
-    if(j.career_dna_score >= 70) checks.push(['#10b981', 'Career DNA Aligned']);
-    if(j.industry_score >= 70)   checks.push(['#3b82f6', 'Industry Fit Confirmed']);
-    if(j.salary_score >= 70)     checks.push(['#10b981', 'Salary Aligned']);
-    if(j.growth_score >= 70)     checks.push(['#f59e0b', 'Strong Growth Potential']);
+    if(careerEvidence.available && careerEvidence.score >= 70) checks.push(['#10b981', 'Career DNA Aligned']);
+    if(industryEvidence.available && industryEvidence.score >= 70) checks.push(['#3b82f6', 'Industry Fit Confirmed']);
+    if(salaryEvidence.available && salaryEvidence.score >= 70) checks.push(['#10b981', 'Salary Aligned']);
+    if(growthEvidence.available && growthEvidence.score >= 70) checks.push(['#f59e0b', 'Strong Growth Potential']);
     const checksHtml = checks.length ? `<div class="jc-checks">${checks.map(([c,t])=>`
       <div class="jc-check">
         <div class="jc-check-icon" style="background:${c};">✓</div>
@@ -3116,33 +4261,34 @@ function renderJobs(jobs) {
       </div>`).join('')}</div>` : '';
 
     // WHY THIS FITS panel content
-    const hasScores = j.aiScored || j.career_dna_score > 0 || j.industry_score > 0 || j.salary_score > 0;
+    const hasScores = j.aiScored || careerEvidence.available || industryEvidence.available || salaryEvidence.available;
     const coachText = (j.top_reasons||'').split('\n').filter(Boolean)[0] || j.match_reasons || '';
+    const salaryText = salaryEvidence.available
+      ? `${salaryEvidence.score >= 70 ? 'Strong' : salaryEvidence.score >= 50 ? 'Moderate' : 'Limited'} evidence of salary alignment${j.sal ? ` — Company range: ${_escapeHTML(j.sal)}` : ''} | Match score: ${salaryEvidence.score}%`
+      : `Evidence unavailable${j.sal ? ` — Company range: ${_escapeHTML(j.sal)}` : ''}.`;
     const whyHtml = hasScores ? `
       <div class="jc-why-title">${j.aiScored ? 'Brain AI Match' : 'Why This Opportunity Fits You'}</div>
       <div class="jc-why-sub">${j.aiScored ? '11-dimension analysis against your Career DNA' : 'Based on your profile and career goals'}</div>
       <div class="jc-align-grid">
         <div class="jc-align-box">
           <div class="jc-align-label blue">CAREER DNA ALIGNMENT</div>
-          <div class="jc-align-text">${j.career_dna_score}% — Your career trajectory strongly aligns with professionals who have succeeded in similar roles.</div>
+          <div class="jc-align-text">${_escapeHTML(_scoreEvidenceText('career', careerEvidence))}</div>
         </div>
         <div class="jc-align-box green">
           <div class="jc-align-label green">INDUSTRY EXPERIENCE ALIGNMENT</div>
-          <div class="jc-align-text">${j.industry_score}% — Your background closely aligns with this company's requirements.</div>
+          <div class="jc-align-text">${_escapeHTML(_scoreEvidenceText('industry', industryEvidence))}</div>
         </div>
       </div>
       <div class="jc-salary-box">
         <div class="jc-align-label gold" style="font-family:'Geist',sans-serif;font-size:10px;font-weight:700;letter-spacing:.06em;margin-bottom:4px;color:#d97706;">SALARY ALIGNMENT</div>
         <div style="font-family:'Inter',sans-serif;font-size:12px;color:#166534;">
-          ${j.salary_score >= 70 ? 'Strong' : j.salary_score >= 50 ? 'Moderate' : 'Below range'}
-          ${j.sal ? ` — Company range: ${j.sal}` : ''}
-          ${j.salary_score > 0 ? ` | Match score: ${j.salary_score}%` : ''}
+          ${salaryText}
         </div>
       </div>
       ${coachText ? `<div class="jc-coach-box">
         <span class="material-symbols-outlined" style="font-size:18px;color:#3b82f6;flex-shrink:0;">psychology</span>
         <div><div class="jc-coach-label">Career Coach Insight</div>
-        <div class="jc-coach-text">${coachText}</div></div>
+        <div class="jc-coach-text">${_escapeHTML(coachText)}</div></div>
       </div>` : ''}
     ` : `
       <div class="jc-analyse-cta">
@@ -3158,12 +4304,13 @@ function renderJobs(jobs) {
     const jid = _jobId(j, idx);
     const isSaved = _savedJobIds.has(jid);
     const isApplied = _appliedJobIds.has(jid);
+    const safeJobURL = _safeHTTPURL(j.url);
     const applyBtn = isApplied
       ? `<button class="jc-btn-primary" onclick="event.stopPropagation();showToast('Application already recorded.')" style="background:#15803d;">Applied</button>`
       : j.isDemo
         ? `<button class="jc-btn-primary" onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')">Quick Apply</button>`
-        : j.url
-          ? `<a href="${j.url}" target="_blank" rel="noopener" class="jc-btn-primary" onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')">Quick Apply</a>`
+        : safeJobURL
+          ? `<a href="${_escapeAttr(safeJobURL)}" target="_blank" rel="noopener noreferrer" class="jc-btn-primary" onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')">Quick Apply</a>`
           : `<button class="jc-btn-primary" onclick="event.stopPropagation();" style="opacity:.5;cursor:default;">Quick Apply</button>`;
 
     return `
@@ -3172,18 +4319,18 @@ function renderJobs(jobs) {
         <div class="jc-header">
           <div class="jc-logo">${logoHtml}</div>
           <div class="jc-info">
-            <div class="jc-title">${j.title}</div>
+            <div class="jc-title">${_escapeHTML(j.title)}</div>
             <div class="jc-meta">
-              <span class="jc-company">${j.company}</span>
-              ${j.loc ? `<span class="jc-dot">·</span><span class="material-symbols-outlined" style="font-size:13px;vertical-align:-2px;color:#94a3b8;">location_on</span><span>${j.loc}</span>` : ''}
-              ${j.sal ? `<span class="jc-dot">·</span><span class="material-symbols-outlined" style="font-size:13px;vertical-align:-2px;color:#0f766e;">payments</span><span class="jc-sal">${j.sal}</span>` : ''}
+              <span class="jc-company">${_escapeHTML(j.company)}</span>
+              ${j.loc ? `<span class="jc-dot">·</span><span class="material-symbols-outlined" style="font-size:13px;vertical-align:-2px;color:#94a3b8;">location_on</span><span>${_escapeHTML(j.loc)}</span>` : ''}
+              ${j.sal ? `<span class="jc-dot">·</span><span class="material-symbols-outlined" style="font-size:13px;vertical-align:-2px;color:#0f766e;">payments</span><span class="jc-sal">${_escapeHTML(j.sal)}</span>` : ''}
             </div>
           </div>
         </div>
         <div class="jc-tags">
-          ${j.type ? `<span class="jc-tag">${j.type.toUpperCase()}</span>` : ''}
-          ${j.posted ? `<span class="jc-tag">POSTED ${j.posted.toUpperCase()}</span>` : ''}
-          ${j.via ? `<span class="jc-tag">VIA ${j.via.toUpperCase()}</span>` : ''}
+          ${j.type ? `<span class="jc-tag">${_escapeHTML(String(j.type).toUpperCase())}</span>` : ''}
+          ${j.posted ? `<span class="jc-tag">POSTED ${_escapeHTML(String(j.posted).toUpperCase())}</span>` : ''}
+          ${j.via ? `<span class="jc-tag">VIA ${_escapeHTML(String(j.via).toUpperCase())}</span>` : ''}
           ${j.aiScored ? `<span class="jc-tag">BRAIN AI</span>` : ''}
           ${j.isAI ? `<span class="jc-tag jc-tag-warn">⚠ AI SAMPLE</span>` : ''}
         </div>
@@ -3205,9 +4352,9 @@ function renderJobs(jobs) {
       </div>
       <div class="jc-match">
         <div class="jc-match-compact">
-          <div class="jc-mpct">${j.match}%</div>
+          <div class="jc-mpct">${match}%</div>
           <div class="jc-mtier">${matchLabel}</div>
-          <div class="jc-mbar-wrap"><div class="jc-mbar" style="width:${j.match}%;background:${tierColor};"></div></div>
+          <div class="jc-mbar-wrap"><div class="jc-mbar" style="width:${match}%;background:${tierColor};"></div></div>
         </div>
         <div class="jc-match-expanded">
           ${ringHtml}
@@ -3217,31 +4364,48 @@ function renderJobs(jobs) {
       </div>
     </div>`;
   }).join('');
+  list.querySelectorAll('img[data-job-thumbnail]').forEach(img => {
+    img.addEventListener('error', () => {
+      const fallback = document.createElement('span');
+      fallback.className = 'material-symbols-outlined';
+      fallback.style.cssText = 'font-size:22px;color:#94a3b8;';
+      fallback.textContent = 'business';
+      img.replaceWith(fallback);
+    }, {once:true});
+  });
   renderSavedJobs();
 }
 
 function openJobDetail(idx) {
   const j = _renderedJobs[idx] || _discoveredJobs[idx];
   if(!j) return;
-  const matchColor = j.match >= 85 ? '#15803d' : j.match >= 70 ? '#1d4ed8' : j.match >= 55 ? '#b45309' : '#6b7280';
-  const matchLabel = j.match >= 85 ? 'Excellent Match' : j.match >= 70 ? 'Strong Match' : j.match >= 55 ? 'Good Match' : 'Partial Match';
+  const match = Math.round(_finiteNumber(j.match, 0, 0, 100));
+  const matchColor = match >= 85 ? '#15803d' : match >= 70 ? '#1d4ed8' : match >= 55 ? '#b45309' : '#6b7280';
+  const matchLabel = match >= 85 ? 'Excellent Match' : match >= 70 ? 'Strong Match' : match >= 55 ? 'Good Match' : 'Partial Match';
+  const safeJobURL = _safeHTTPURL(j.url);
+  const evidenceRows = [
+    ['Career DNA', _jobEvidence(j, 'career_dna', 'career_dna_score'), '#0058be'],
+    ['Industry Fit', _jobEvidence(j, 'industry', 'industry_score'), '#7c3aed'],
+    ['Salary Match', _jobEvidence(j, 'salary', 'salary_score'), '#15803d'],
+    ['Growth Potential', _jobEvidence(j, 'growth', 'growth_score'), '#d97706'],
+  ];
 
   const overlay = document.createElement('div');
   overlay.id = 'job-detail-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.45);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:24px 16px;';
 
-  const descParas = (j.description || '').split(/\.\s+/).filter(s=>s.trim().length>20).slice(0,5);
+  const descParas = String(j.description || '').split(/\.\s+/).filter(s=>s.trim().length>20).slice(0,5);
 
-  const topReasonLines = (j.top_reasons || '').split('\n').filter(Boolean).slice(0,3);
+  const topReasonLines = String(j.top_reasons || '').split('\n').filter(Boolean).slice(0,3);
   const detailApplyTop = j.isDemo
     ? `<button onclick="event.stopPropagation();_recordJobInteraction(${idx},'applied')" style="display:inline-flex;align-items:center;gap:6px;background:#0058be;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:14px;font-weight:600;border:none;cursor:pointer;">Apply Now</button>`
-    : j.url
-      ? `<a href="${j.url}" target="_blank" rel="noopener" onclick="_recordJobInteraction(${idx},'applied')" style="display:inline-flex;align-items:center;gap:6px;background:#0058be;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:14px;font-weight:600;">Apply Now <span class="material-symbols-outlined" style="font-size:15px;">open_in_new</span></a>`
+    : safeJobURL
+      ? `<a href="${_escapeAttr(safeJobURL)}" target="_blank" rel="noopener noreferrer" onclick="_recordJobInteraction(${idx},'applied')" style="display:inline-flex;align-items:center;gap:6px;background:#0058be;color:#fff;text-decoration:none;padding:10px 20px;border-radius:10px;font-size:14px;font-weight:600;">Apply Now <span class="material-symbols-outlined" style="font-size:15px;">open_in_new</span></a>`
       : '';
   const detailApplyBottom = j.isDemo
     ? `<button onclick="_recordJobInteraction(${idx},'applied')" style="display:block;width:100%;text-align:center;background:#0058be;color:#fff;text-decoration:none;padding:10px;border-radius:10px;font-size:13px;font-weight:600;border:none;cursor:pointer;">Apply Now</button>`
-    : j.url
-      ? `<a href="${j.url}" target="_blank" rel="noopener" onclick="_recordJobInteraction(${idx},'applied')" style="display:block;text-align:center;background:#0058be;color:#fff;text-decoration:none;padding:10px;border-radius:10px;font-size:13px;font-weight:600;">Apply Now</a>`
+    : safeJobURL
+      ? `<a href="${_escapeAttr(safeJobURL)}" target="_blank" rel="noopener noreferrer" onclick="_recordJobInteraction(${idx},'applied')" style="display:block;text-align:center;background:#0058be;color:#fff;text-decoration:none;padding:10px;border-radius:10px;font-size:13px;font-weight:600;">Apply Now</a>`
       : '';
 
   overlay.innerHTML = `
@@ -3256,12 +4420,12 @@ function openJobDetail(idx) {
             <span class="material-symbols-outlined" style="font-size:26px;color:#8b8e9e;">business</span>
           </div>
           <div style="flex:1;">
-            <h2 style="font-family:'Geist',sans-serif;font-size:22px;font-weight:800;margin:0 0 4px;color:#131b2e;">${j.title}</h2>
-            <div style="font-size:15px;color:#45464d;margin-bottom:10px;">${j.company}${j.loc ? ' · '+j.loc : ''}</div>
+            <h2 style="font-family:'Geist',sans-serif;font-size:22px;font-weight:800;margin:0 0 4px;color:#131b2e;">${_escapeHTML(j.title)}</h2>
+            <div style="font-size:15px;color:#45464d;margin-bottom:10px;">${_escapeHTML(j.company)}${j.loc ? ' · '+_escapeHTML(j.loc) : ''}</div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-              ${j.sal ? `<span style="font-size:14px;font-weight:700;color:#15803d;background:#dcfce7;padding:4px 10px;border-radius:20px;">${j.sal}</span>` : ''}
-              ${j.type ? `<span style="font-size:12px;font-weight:600;background:#f3f4f6;color:#45464d;padding:4px 10px;border-radius:20px;">${j.type}</span>` : ''}
-              ${j.posted ? `<span style="font-size:12px;color:#76777d;">Posted ${j.posted}</span>` : ''}
+              ${j.sal ? `<span style="font-size:14px;font-weight:700;color:#15803d;background:#dcfce7;padding:4px 10px;border-radius:20px;">${_escapeHTML(j.sal)}</span>` : ''}
+              ${j.type ? `<span style="font-size:12px;font-weight:600;background:#f3f4f6;color:#45464d;padding:4px 10px;border-radius:20px;">${_escapeHTML(j.type)}</span>` : ''}
+              ${j.posted ? `<span style="font-size:12px;color:#76777d;">Posted ${_escapeHTML(j.posted)}</span>` : ''}
             </div>
           </div>
           <div>
@@ -3277,19 +4441,19 @@ function openJobDetail(idx) {
           ${descParas.length ? `
           <h4 style="font-size:13px;font-weight:700;color:#76777d;letter-spacing:.06em;margin:0 0 12px;">JOB DESCRIPTION</h4>
           <div style="font-size:14px;color:#22232a;line-height:1.7;margin-bottom:24px;">
-            ${descParas.map(s=>`<p style="margin:0 0 8px;">${s.trim()}.</p>`).join('')}
+            ${descParas.map(s=>`<p style="margin:0 0 8px;">${_escapeHTML(s.trim())}.</p>`).join('')}
           </div>` : ''}
 
           ${topReasonLines.length ? `
           <h4 style="font-size:13px;font-weight:700;color:#76777d;letter-spacing:.06em;margin:0 0 12px;">WHY THIS ROLE FITS YOU</h4>
           <ul style="margin:0 0 24px;padding-left:0;list-style:none;">
-            ${topReasonLines.map(r=>`<li style="display:flex;gap:8px;font-size:14px;color:#22232a;margin-bottom:8px;line-height:1.5;"><span style="color:#15803d;font-size:18px;line-height:1;">✓</span>${r}</li>`).join('')}
+            ${topReasonLines.map(r=>`<li style="display:flex;gap:8px;font-size:14px;color:#22232a;margin-bottom:8px;line-height:1.5;"><span style="color:#15803d;font-size:18px;line-height:1;">✓</span>${_escapeHTML(r)}</li>`).join('')}
           </ul>` : ''}
 
           ${j.red_flags && j.red_flags !== 'None' ? `
           <h4 style="font-size:13px;font-weight:700;color:#76777d;letter-spacing:.06em;margin:0 0 12px;">THINGS TO CONSIDER</h4>
           <div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:10px;padding:12px 16px;font-size:13px;color:#92400e;margin-bottom:24px;">
-            ⚠ ${j.red_flags}
+            ⚠ ${_escapeHTML(j.red_flags)}
           </div>` : ''}
 
         </div>
@@ -3298,29 +4462,22 @@ function openJobDetail(idx) {
         <div style="padding:28px 24px;">
           <div style="text-align:center;margin-bottom:24px;">
             <div style="width:100px;height:100px;border-radius:50%;border:6px solid ${matchColor};display:flex;flex-direction:column;align-items:center;justify-content:center;margin:0 auto 10px;">
-              <div style="font-size:28px;font-weight:800;color:${matchColor};line-height:1;">${j.match}</div>
+              <div style="font-size:28px;font-weight:800;color:${matchColor};line-height:1;">${match}</div>
               <div style="font-size:11px;color:${matchColor};font-weight:600;">%</div>
             </div>
             <div style="font-size:14px;font-weight:700;color:${matchColor};">${matchLabel}</div>
           </div>
 
-          ${(j.career_dna_score > 0 || j.industry_score > 0) ? `
+          ${(j.aiScored || evidenceRows.some(([,e])=>e.available)) ? `
           <div style="margin-bottom:20px;">
             <div style="font-size:11px;font-weight:700;color:#76777d;letter-spacing:.06em;margin-bottom:12px;">ALIGNMENT BREAKDOWN</div>
-            ${[
-              ['Career DNA', j.career_dna_score, '#0058be'],
-              ['Industry Fit', j.industry_score, '#7c3aed'],
-              ['Salary Match', j.salary_score, '#15803d'],
-              ['Growth Potential', j.growth_score, '#d97706'],
-            ].filter(([,v])=>v>0).map(([lbl,val,clr])=>`
+            ${evidenceRows.map(([lbl,evidence,clr])=>`
               <div style="margin-bottom:10px;">
                 <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
                   <span style="color:#45464d;">${lbl}</span>
-                  <span style="font-weight:700;color:${clr};">${val}%</span>
+                  <span style="font-weight:700;color:${clr};">${evidence.available ? `${evidence.score}%` : 'Evidence unavailable'}</span>
                 </div>
-                <div style="height:5px;background:#f3f4f6;border-radius:3px;overflow:hidden;">
-                  <div style="height:100%;width:${val}%;background:${clr};border-radius:3px;"></div>
-                </div>
+                ${evidence.available ? `<div style="height:5px;background:#f3f4f6;border-radius:3px;overflow:hidden;"><div style="height:100%;width:${evidence.score}%;background:${clr};border-radius:3px;"></div></div>` : ''}
               </div>`).join('')}
           </div>` : ''}
 
@@ -3343,7 +4500,7 @@ function requestReferral(idx) {
   showToast(`Referral request noted for ${j.company}.`);
   openModal(`
     <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Referral Request</h2>
-    <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">We'll keep ${j.title} at ${j.company} in your follow-up list. A referral workflow can be connected here when coach or network data is available.</p>
+    <p style="font-size:14px;color:#45464d;line-height:1.6;margin-bottom:18px;">We'll keep ${_escapeHTML(j.title)} at ${_escapeHTML(j.company)} in your follow-up list. A referral workflow can be connected here when coach or network data is available.</p>
     <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>
   `);
 }
@@ -3352,8 +4509,8 @@ function openJobActions(idx) {
   const j = _renderedJobs[idx] || _discoveredJobs[idx];
   if(!j) return;
   openModal(`
-    <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:4px;">${j.title}</h2>
-    <p style="font-size:14px;color:#64748b;margin-bottom:18px;">${j.company}${j.loc ? ' · '+j.loc : ''}</p>
+    <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:4px;">${_escapeHTML(j.title)}</h2>
+    <p style="font-size:14px;color:#64748b;margin-bottom:18px;">${_escapeHTML(j.company)}${j.loc ? ' · '+_escapeHTML(j.loc) : ''}</p>
     <div class="flex flex-col gap-3">
       <button class="btn-outline w-full" style="justify-content:center;" onclick="_recordJobInteraction(${idx},'saved');closeModal();">
         <span class="material-symbols-outlined" style="font-size:16px;">bookmark</span> Save Job
@@ -3421,7 +4578,6 @@ async function _runJobMatch(idx) {
   }
 
   const prefs = JSON.parse(localStorage.getItem('jg_prefs') || '{}');
-  const skills = (prefs.skills || []).join(', ') || 'Not specified';
   const fns    = (prefs.jobFunctions || []).join(', ') || 'Not specified';
 
   try {
@@ -3433,11 +4589,15 @@ async function _runJobMatch(idx) {
         surface: 'web_app',
         brain: 'candidate',
         request_type: 'job_match',
+        max_latency_ms: 20000,
         payload: {
           job_title: j.title,
           company: j.company,
           job_description: j.description,
-          career_dna_summary: `Job functions: ${fns}. Skills: ${skills}. Location preference: ${(prefs.locations||[]).join(', ')}.`,
+          career_dna_summary: _careerDnaPromptFromPrefs(prefs),
+          goals: fns,
+          constraints: (prefs.locations || []).join(', '),
+          salary_floor: prefs.salary || prefs.salary_expectation || '',
         },
       }),
     });
@@ -3449,25 +4609,7 @@ async function _runJobMatch(idx) {
     const dimensionError = _validateBrainMatchDimensions(dims);
     if (dimensionError) throw new Error(dimensionError);
 
-    const avg = (...keys) => {
-      const vals = keys.map(k => dims[k]?.score || 0).filter(v => v > 0);
-      return vals.length ? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length) : 0;
-    };
-
-    // Update the job in _discoveredJobs
-    j.match             = match.overall_score || j.match;
-    j.quality           = match.tier || j.quality;
-    j.aiScored          = true;
-    j.match_source      = 'brain';
-    j.match_reasons     = (match.top_3_reasons_to_apply || []).slice(0,2).join(' · ');
-    j.match_trace_id    = data.trace_id || match.trace_id || j.match_trace_id || '';
-    j.analysis_mode     = match.analysis_mode || 'ai_semantic';
-    j.ai_semantic_used  = match.ai_semantic_used !== false;
-    j.fallback_used     = Boolean(match.fallback_used);
-    j.career_dna_score  = avg('skill_alignment','experience_relevance','career_narrative_fit');
-    j.industry_score    = avg('behavioral_fit','motivational_alignment','cultural_fit');
-    j.salary_score      = avg('financial_alignment');
-    j.growth_score      = avg('growth_trajectory');
+    _applyBrainMatchToJob(j, match, data);
 
     // Re-render to show updated scores
     renderJobs(_discoveredJobs);
@@ -3491,11 +4633,17 @@ async function deepMatchJob(job) {
         surface: 'web_app',
         brain: 'candidate',
         request_type: 'job_match',
+        max_latency_ms: 20000,
         payload: {
           job_title: job.title,
           company: job.company,
           job_description: job.description,
-          career_dna_summary: `Job functions: ${(prefs.jobFunctions||prefs.jf||[]).join(', ')}. Locations: ${(prefs.locations||prefs.loc||[]).join(', ')}.`,
+          career_dna_summary: _careerDnaPromptFromPrefs(prefs),
+          goals: (prefs.jobFunctions || prefs.jf || []).join(', '),
+          motivators: (prefs.motivators || []).join(', '),
+          work_style: prefs.workStyle || prefs.work_style || '',
+          constraints: (prefs.locations || prefs.loc || []).join(', '),
+          salary_floor: prefs.salary || prefs.salary_expectation || '',
         },
       }),
     });
@@ -3506,6 +4654,8 @@ async function deepMatchJob(job) {
     const dimensionError = _validateBrainMatchDimensions(r.dimensions || {});
     if(dimensionError) throw new Error(dimensionError);
     r.trace_id = result.trace_id || r.trace_id || '';
+    _applyBrainMatchToJob(job, r, result);
+    renderJobs(_discoveredJobs);
     showMatchModal(job, r);
   } catch(e) {
     showMatchModal(job, null, e.message);
@@ -3513,14 +4663,26 @@ async function deepMatchJob(job) {
 }
 
 function showMatchModal(job, brainResult, errorMessage='') {
-  const reasons = brainResult?.top_3_reasons_to_apply || (job.top_reasons || job.match_reasons || '').split(/\n| · /).filter(Boolean).slice(0,3);
-  const risks = brainResult?.top_3_risks || (job.red_flags && job.red_flags !== 'None' ? [job.red_flags] : []);
-  const score = brainResult?.overall_score ?? job.match ?? 0;
-  const tier = brainResult?.tier || job.quality || 'Local Match';
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const reasonSource = brainResult?.top_3_reasons_to_apply;
+  const reasons = (Array.isArray(reasonSource) ? reasonSource : String(job.top_reasons || job.match_reasons || '').split(/\n| · /)).filter(Boolean).slice(0,3);
+  const riskSource = brainResult?.top_3_risks;
+  const risks = (Array.isArray(riskSource) ? riskSource : (job.red_flags && job.red_flags !== 'None' ? [job.red_flags] : [])).filter(Boolean).slice(0,3);
+  const score = Math.round(_finiteNumber(brainResult?.overall_score ?? job.match, 0, 0, 100));
+  const tier = String(brainResult?.tier || job.quality || 'Local Match');
+  const hasSavedBrainScore = !brainResult && job.match_source === 'brain';
+  const coverage = brainResult?.evidence_coverage || (hasSavedBrainScore ? job.evidence_coverage : null);
+  const coveragePct = Math.round(_finiteNumber(coverage?.percentage, 0, 0, 100));
+  const unknownCount = Array.isArray(coverage?.unknown_dimensions) ? coverage.unknown_dimensions.length : 0;
+  const evidenceSummary = coverage
+    ? `${coveragePct}% weighted evidence coverage${unknownCount ? ` · ${unknownCount} dimensions need more evidence` : ' · all dimensions supported'}`
+    : hasSavedBrainScore
+      ? 'Saved Brain AI score; evidence coverage was not recorded for this match.'
+      : 'Local pre-rank; run Brain analysis for weighted evidence coverage.';
   const cleanError = _friendlyAIError(errorMessage, 'Brain AI analysis is unavailable right now').replace(/[. ]+$/, '');
   const unavailable = errorMessage ? `
     <div style="background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;margin-bottom:16px;">
-      ${cleanError}. Showing the local Career DNA score instead.
+      ${_escapeHTML(cleanError)}. Showing the ${hasSavedBrainScore ? 'saved Brain AI score' : 'local Career DNA score'} instead.
     </div>` : '';
   openModal(`
     <div>
@@ -3528,21 +4690,21 @@ function showMatchModal(job, brainResult, errorMessage='') {
         <span class="material-symbols-outlined" style="font-size:28px;color:#0058be;">psychology</span>
         <div>
           <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin:0;">Career DNA Match</h2>
-          <p style="font-size:13px;color:#64748b;margin-top:2px;">${job.title} · ${job.company}</p>
+          <p style="font-size:13px;color:#64748b;margin-top:2px;">${_escapeHTML(job.title)} · ${_escapeHTML(job.company)}</p>
         </div>
       </div>
       ${unavailable}
       <div style="display:flex;align-items:center;gap:16px;margin-bottom:18px;">
         <div style="width:76px;height:76px;border-radius:50%;border:6px solid #3b82f6;display:flex;align-items:center;justify-content:center;font-family:'Geist',sans-serif;font-size:22px;font-weight:800;color:#1d4ed8;">${score}%</div>
         <div>
-          <div style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;color:#0f172a;">${tier}</div>
-          <div style="font-size:13px;color:#64748b;margin-top:3px;">Based on title, skills, experience, location, and salary fit.</div>
+          <div style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;color:#0f172a;">${_escapeHTML(tier)}</div>
+          <div id="match-evidence-coverage" style="font-size:13px;color:#64748b;margin-top:3px;">${_escapeHTML(evidenceSummary)}</div>
         </div>
       </div>
       ${reasons.length ? `<h3 style="font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:8px;">Top Reasons</h3>
-        <ul style="list-style:none;padding:0;margin:0 0 16px;">${reasons.map(r=>`<li style="display:flex;gap:8px;font-size:13px;line-height:1.5;margin-bottom:7px;"><span style="color:#15803d;">✓</span><span>${r}</span></li>`).join('')}</ul>` : ''}
+        <ul style="list-style:none;padding:0;margin:0 0 16px;">${reasons.map(r=>`<li style="display:flex;gap:8px;font-size:13px;line-height:1.5;margin-bottom:7px;"><span style="color:#15803d;">✓</span><span>${_escapeHTML(r)}</span></li>`).join('')}</ul>` : ''}
       ${risks.length ? `<h3 style="font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:8px;">Risks</h3>
-        <ul style="list-style:none;padding:0;margin:0 0 16px;">${risks.map(r=>`<li style="display:flex;gap:8px;font-size:13px;line-height:1.5;margin-bottom:7px;"><span style="color:#b45309;">!</span><span>${r}</span></li>`).join('')}</ul>` : ''}
+        <ul style="list-style:none;padding:0;margin:0 0 16px;">${risks.map(r=>`<li style="display:flex;gap:8px;font-size:13px;line-height:1.5;margin-bottom:7px;"><span style="color:#b45309;">!</span><span>${_escapeHTML(r)}</span></li>`).join('')}</ul>` : ''}
       <button class="btn-primary w-full" style="justify-content:center;" onclick="closeModal()">Done</button>
     </div>`);
 }
@@ -3561,10 +4723,10 @@ const _STAGE_MAP = {
 let _trackerCards = [];   // populated from API
 
 async function loadTracker() {
-  const pid = _user?.email?.replace(/[@.]/g,'_') || null;
+  const pid = _personId();
   if (!pid) return;
   try {
-    const res = await fetch(`${DAPI}/career-dna/applications/${pid}`);
+    const res = await fetch(`${DAPI}/career-dna/applications/${encodeURIComponent(pid)}`);
     if (res.ok) {
       const data = await res.json();
       _trackerCards = (data.applications || []).map(a => ({
@@ -3594,15 +4756,15 @@ function renderTracker() {
       </div>
       ${cards.length ? cards.map(c=>`
         <div class="card-sm mb-2">
-          <div style="font-weight:700;font-size:14px;">${c.name}</div>
-          <div style="font-size:12px;color:#45464d;">${c.role}</div>
-          ${c.date ? `<div style="font-size:11px;color:#76777d;margin-top:4px;">${c.date}</div>` : ''}
+          <div style="font-weight:700;font-size:14px;">${_escapeHTML(c.name)}</div>
+          <div style="font-size:12px;color:#45464d;">${_escapeHTML(c.role)}</div>
+          ${c.date ? `<div style="font-size:11px;color:#76777d;margin-top:4px;">${_escapeHTML(c.date)}</div>` : ''}
           <div class="flex gap-1 mt-2 flex-wrap">
-            ${col!=='Offer'?`<button class="btn-sm" style="font-size:10px;padding:3px 7px;" onclick="advanceStage('${c.id}','${c.name}','${c.role}','${col}')">→ Next</button>`:''}
-            ${col==='Applied'?`<button class="btn-sm" style="font-size:10px;padding:3px 7px;" onclick="markStage('${c.id}','${c.name}','${c.role}','ghosted')">Ghosted</button>`:''}
+            ${col!=='Offer'?`<button class="btn-sm" style="font-size:10px;padding:3px 7px;" onclick="advanceStage(${_escapeJSArg(c.id)},${_escapeJSArg(c.name)},${_escapeJSArg(c.role)},${_escapeJSArg(col)})">→ Next</button>`:''}
+            ${col==='Applied'?`<button class="btn-sm" style="font-size:10px;padding:3px 7px;" onclick="markStage(${_escapeJSArg(c.id)},${_escapeJSArg(c.name)},${_escapeJSArg(c.role)},'ghosted')">Ghosted</button>`:''}
           </div>
         </div>`).join('') : `<div style="font-size:12px;color:#c6c6cd;text-align:center;padding:12px 0;">No applications</div>`}
-      <button class="btn-ghost w-full mt-2" style="font-size:12px;justify-content:center;" onclick="openAddApplication('${col}')">+ Add</button>
+      <button class="btn-ghost w-full mt-2" style="font-size:12px;justify-content:center;" onclick="openAddApplication(${_escapeJSArg(col)})">+ Add</button>
     </div>`;
   }).join('');
 }
@@ -3623,7 +4785,7 @@ async function markStage(appId, company, role, status) {
   renderTracker();
 }
 async function _recordOutcome(appId, company, role, outcomeType, metadata={}) {
-  const pid = _user?.email?.replace(/[@.]/g,'_') || null;
+  const pid = _personId();
   try {
     await fetch(`${DAPI}/career-dna/outcomes`, {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -3637,7 +4799,7 @@ function openAddApplication(defaultStage) {
     <div class="flex flex-col gap-4">
       <div><label>Company name *</label><input type="text" id="tracker-company" placeholder="e.g. SignalWorks"/></div>
       <div><label>Job title / role</label><input type="text" id="tracker-role" placeholder="e.g. Product Manager"/></div>
-      <button class="btn-primary w-full" style="justify-content:center;" onclick="saveManualApplication('${defaultStage}')">Add to ${defaultStage}</button>
+      <button class="btn-primary w-full" style="justify-content:center;" onclick="saveManualApplication(${_escapeJSArg(defaultStage)})">Add to ${_escapeHTML(defaultStage)}</button>
     </div>`);
 }
 
@@ -3671,7 +4833,7 @@ function renderCoaches() {
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2 flex-wrap">
             <span style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;">${c.name}</span>
-            <span class="badge badge-green" style="font-size:10px;padding:2px 7px;">✓ Verified</span>
+            <span class="badge badge-gray" style="font-size:10px;padding:2px 7px;">Sample profile</span>
           </div>
           <div style="font-size:12px;color:#45464d;margin-top:2px;">${c.title}</div>
           <div class="flex items-center gap-2 mt-1">
@@ -3708,7 +4870,7 @@ function openCoachDetails(id) {
     <div class="flex items-center gap-4 mb-5">
       <div class="w-16 h-16 rounded-full flex items-center justify-center" style="background:${coachColor(c.id)};font-family:'Geist',sans-serif;font-size:22px;font-weight:700;color:${coachTextColor(c.id)};">${coachInitials(c.name)}</div>
       <div>
-        <div style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;">${c.name} <span class="badge badge-green" style="font-size:10px;">✓ Verified</span></div>
+        <div style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;">${c.name} <span class="badge badge-gray" style="font-size:10px;">Sample profile</span></div>
         <div style="font-size:13px;color:#45464d;">${c.title}</div>
         <div class="flex items-center gap-2 mt-1"><span style="color:#f59e0b;">★</span><span style="font-weight:600;">${c.rating}</span><span style="color:#76777d;font-size:12px;">${c.sessions.toLocaleString()} Sessions</span></div>
       </div>
@@ -3751,8 +4913,8 @@ function bookingStep1HTML(c) {
     <div class="booking-contact-section mb-5">
       <h4 style="font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:12px;">Contact Information</h4>
       <div class="flex flex-col gap-3">
-        <div><label>Full Name</label><input type="text" id="book-name" value="${name}" placeholder="Your name"/></div>
-        <div><label>Email</label><input type="email" id="book-email" value="${email}" placeholder="you@example.com"/></div>
+        <div><label>Full Name</label><input type="text" id="book-name" value="${_escapeAttr(name)}" placeholder="Your name"/></div>
+        <div><label>Email</label><input type="email" id="book-email" value="${_escapeAttr(email)}" placeholder="you@example.com"/></div>
         <div><label>Phone</label><input type="text" id="book-phone" placeholder="+91-9876543210"/></div>
         <div><label>LinkedIn URL (optional)</label><input type="text" id="book-linkedin" placeholder="https://linkedin.com/in/..."/></div>
       </div>
@@ -3763,7 +4925,7 @@ function bookingStep1HTML(c) {
         <div class="flex items-center gap-3">
           <span class="material-symbols-outlined" style="color:#0058be;">description</span>
           <div>
-            <div style="font-weight:600;font-size:13px;">${_prefs.resume || 'resume.pdf'}</div>
+            <div style="font-weight:600;font-size:13px;">${_escapeHTML(_prefs.resume || 'resume.pdf')}</div>
             <span class="badge badge-blue" style="font-size:10px;margin-top:2px;">★ PRIMARY</span>
           </div>
         </div>
@@ -3875,8 +5037,8 @@ function openPaymentModal() {
       <div style="font-family:'Geist',sans-serif;font-size:14px;font-weight:700;margin-bottom:10px;">Booking Summary</div>
       <div class="flex flex-col gap-2">
         <div class="flex justify-between"><span style="color:#45464d;font-size:13px;">Coach</span><span style="font-weight:600;font-size:13px;">${c.name}</span></div>
-        <div class="flex justify-between"><span style="color:#45464d;font-size:13px;">Date</span><span style="font-weight:600;font-size:13px;">${dateStr}</span></div>
-        <div class="flex justify-between"><span style="color:#45464d;font-size:13px;">Time</span><span style="font-weight:600;font-size:13px;">${_selectedSlot}</span></div>
+        <div class="flex justify-between"><span style="color:#45464d;font-size:13px;">Date</span><span style="font-weight:600;font-size:13px;">${_escapeHTML(dateStr)}</span></div>
+        <div class="flex justify-between"><span style="color:#45464d;font-size:13px;">Time</span><span style="font-weight:600;font-size:13px;">${_escapeHTML(_selectedSlot)}</span></div>
         <div class="flex justify-between"><span style="color:#45464d;font-size:13px;">Duration</span><span style="font-weight:600;font-size:13px;">${c.duration} mins</span></div>
         <div style="border-top:1px solid #e4e2e4;margin-top:4px;padding-top:8px;" class="flex justify-between"><span style="font-weight:700;font-size:14px;">Total</span><span style="font-weight:700;font-size:16px;color:#15803d;">${fmtPrice(c.price)}</span></div>
       </div>
@@ -3934,7 +5096,7 @@ function confirmPayment() {
       <div class="text-center py-6">
         <div style="font-size:64px;margin-bottom:12px;">🎉</div>
         <h2 style="font-family:'Geist',sans-serif;font-size:24px;font-weight:700;margin-bottom:8px;color:#15803d;">Booking Confirmed!</h2>
-        <p style="color:#45464d;font-size:14px;line-height:1.7;margin-bottom:20px;">Your session with <strong>${c?c.name:'the coach'}</strong> has been booked for <strong>${_selectedDateLabel || 'your selected date'} at ${_selectedSlot}</strong>. A confirmation will be sent to your email.</p>
+        <p style="color:#45464d;font-size:14px;line-height:1.7;margin-bottom:20px;">Your session with <strong>${_escapeHTML(c?c.name:'the coach')}</strong> has been booked for <strong>${_escapeHTML(_selectedDateLabel || 'your selected date')} at ${_escapeHTML(_selectedSlot)}</strong>. A confirmation will be sent to your email.</p>
         <div class="p-4 rounded-xl mb-6" style="background:#dcfce7;border:1px solid #86efac;">
           <div style="font-size:13px;color:#15803d;font-weight:600;">✓ Payment of ${c?fmtPrice(c.price):''} received</div>
           <div style="font-size:12px;color:#45464d;margin-top:4px;">Booking ID: ${bookingId}</div>
@@ -3978,10 +5140,6 @@ function _loadingBubble(chat) {
   return div;
 }
 
-function _escapeHTML(value) {
-  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-}
-
 function _friendlyAIError(error, fallback='Brain AI is unavailable right now. Try again shortly.') {
   const msg = typeof error === 'string' ? error : JSON.stringify(error || '');
   const compact = msg.replace(/\s+/g, ' ').trim();
@@ -3989,6 +5147,7 @@ function _friendlyAIError(error, fallback='Brain AI is unavailable right now. Tr
   if (!compact) return fallback;
   if (/^\s*[\[{]/.test(compact)) return fallback;
   if (compact.length > 180) return fallback;
+  if (/^(agent|provider|model|tool|orchestrator|brain)_[a-z0-9_]+$/i.test(compact)) return fallback;
   if (lower.includes('anthropic') || lower.includes('api_key') || lower.includes('api key') || lower.includes('credential') || lower.includes('credits') || lower.includes('llm') || lower.includes('openai')) {
     return fallback;
   }
@@ -4012,7 +5171,26 @@ function _brainResultText(result) {
   if (!result) return '';
   if (typeof result === 'string') return _friendlyAIError(result, result);
   if (result.error) return _friendlyAIError(result.message || result.error);
-  for (const key of ['answer','advice','summary','content','response','message','session_brief']) {
+  if (result.market_data && typeof result.market_data === 'object') {
+    const market = result.market_data;
+    const negotiation = result.negotiation_strategy || {};
+    return [
+      market.p50_median ? `Market median: ${market.p50_median}` : '',
+      market.p25 && market.p75 ? `Typical range: ${market.p25} to ${market.p75}` : '',
+      negotiation.target ? `Negotiation target: ${negotiation.target}` : '',
+      market.data_source ? `Basis: ${market.data_source}` : ''
+    ].filter(Boolean).join('\n');
+  }
+  if (Array.isArray(result.alternate_paths) && result.alternate_paths.length) {
+    const paths = result.alternate_paths.slice(0, 3).map(path => {
+      const name = path.path_name || path.title || 'Adjacent path';
+      const move = path.first_move ? ` First move: ${path.first_move}` : '';
+      return `${name}: ${path.description || path.why_this_candidate || ''}${move}`.trim();
+    });
+    if (result.recommended_path) paths.unshift(`Recommended: ${result.recommended_path}`);
+    return paths.join('\n\n');
+  }
+  for (const key of ['feedback','highest_leverage_move','answer','advice','summary','content','response','message','session_brief']) {
     if (typeof result[key] === 'string' && result[key].trim()) return _friendlyAIError(result[key], result[key]);
   }
   const formatted = Object.entries(result)
@@ -4025,6 +5203,49 @@ function _brainResultText(result) {
     })
     .join('\n\n');
   return formatted || 'Brain completed the request, but did not return displayable guidance.';
+}
+
+function _salaryDataQualityText(result) {
+  const quality = result?.data_quality;
+  if(!quality || typeof quality !== 'object') return '';
+  const lines = [];
+  if(quality.status) lines.push(`Data quality: ${String(quality.status).replace(/_/g, ' ')}.`);
+  if(quality.verification_required === true) lines.push('Verification required: Yes. Confirm these estimates with current, role-specific market sources before making a compensation decision.');
+  if(quality.disclaimer) lines.push(`Disclaimer: ${quality.disclaimer}`);
+  return lines.join('\n');
+}
+
+function _brainSessionKey() {
+  return `jg_brain_session_${_personId() || 'candidate_unknown'}`;
+}
+
+function _loadBrainSession() {
+  const key = _brainSessionKey();
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    if (saved.id && Array.isArray(saved.turns)) return saved;
+  } catch(e) {}
+  const randomId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  return {id: `coach_${_personId() || 'candidate'}_${randomId}`, turns: []};
+}
+
+function _saveBrainSession(session) {
+  const safe = {
+    id: session.id,
+    turns: (session.turns || []).slice(-20),
+  };
+  localStorage.setItem(_brainSessionKey(), JSON.stringify(safe));
+}
+
+function renderBrainConversation() {
+  const chat = document.getElementById('brain-chat');
+  if (!chat) return;
+  const session = _loadBrainSession();
+  if (!session.turns.length) return;
+  chat.innerHTML = '';
+  session.turns.forEach(turn => {
+    _bubble(chat, turn.role === 'assistant' ? 'bubble-brain' : 'bubble-user', turn.content || '');
+  });
 }
 
 function _localInterviewQuestions(role) {
@@ -4044,6 +5265,7 @@ async function sendBrain() {
   _bubble(chat, 'bubble-user', val);           // textContent — safe from XSS
   input.value = '';
   const loader = _loadingBubble(chat);
+  const session = _loadBrainSession();
   try {
     const res = await fetch(`${BAPI}/brain/invoke`, {
       method:'POST',
@@ -4053,12 +5275,15 @@ async function sendBrain() {
         surface: 'web_app',
         brain: 'candidate',
         request_type: 'mentor_session',
+        max_latency_ms: 60000,
+        session_id: session.id,
         payload: {
           message: val,
           current_role: _prefs.currentTitle || '',
           target_role: _prefs.targetRole || '',
           skills: _prefs.skills || [],
           salary_expectation: _prefs.salaryExpectation || '',
+          conversation_history: session.turns,
         },
       }),
     });
@@ -4067,6 +5292,11 @@ async function sendBrain() {
     const resp = _brainResultText(data.result);
     loader.remove();
     _bubble(chat, 'bubble-brain', resp || 'Brain completed the request, but did not return displayable guidance.');
+    session.turns.push(
+      {role: 'user', content: val},
+      {role: 'assistant', content: resp || 'Brain completed the request, but did not return displayable guidance.'}
+    );
+    _saveBrainSession(session);
   } catch(e) {
     loader.remove();
     _bubble(chat, 'bubble-brain', _friendlyAIError(e.message, 'Brain AI is unavailable right now. Try again shortly.'));
@@ -4079,6 +5309,7 @@ let _ipRole = '';
 let _ipQuestions = [];
 async function startInterviewPrep() {
   _ipRole = document.getElementById('ip-role').value;
+  const interviewType = document.getElementById('ip-type').value;
   _ipQIdx = 0;
   const chat = document.getElementById('ip-chat');
   chat.innerHTML = '<div class="loading-row"><div class="spinner"></div><span style="font-size:13px;color:#45464d;">Brain is preparing interview focus areas...</span></div>';
@@ -4090,6 +5321,7 @@ async function startInterviewPrep() {
         person_id: _personId() || 'candidate_unknown',
         job_title: _ipRole,
         company: 'Target Company',
+        interview_type: interviewType,
         job_description: `${_ipRole} interview practice for ${_prefs.currentTitle || 'candidate'}`,
       }),
     });
@@ -4126,7 +5358,14 @@ async function sendIPAnswer() {
         surface: 'web_app',
         brain: 'candidate',
         request_type: 'interview_prep',
-        payload: { job_title: _ipRole, question, answer: val, mode: 'mock_feedback' },
+        max_latency_ms: 45000,
+        payload: {
+          job_title: _ipRole,
+          interview_type: document.getElementById('ip-type').value,
+          question,
+          answer: val,
+          mode: 'mock_feedback'
+        },
       }),
     });
     if (!res.ok) throw new Error(await _readAPIError(res));
@@ -4176,12 +5415,28 @@ async function generateRoadmap() {
     if (!res.ok) throw new Error(await _readAPIError(res));
     const data = await res.json();
     if (data.career_map?.error) throw new Error(data.career_map.error);
-    const result = data.career_map || {};
-    const text = _brainResultText(result);
-    document.getElementById('roadmap-content').innerHTML = `
-      <div class="card-sm">
-        <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;margin-bottom:8px;">${_escapeHTML(currentRole)} to ${_escapeHTML(targetRole)}</div>
+    const analyses = [
+      ['Career Path', data.career_map],
+      ['Salary Intelligence', data.salary_intelligence],
+      ['Alternate Paths', data.alternate_paths],
+    ];
+    const sections = analyses.map(([title, result]) => {
+      let text = result?.error
+        ? 'This analysis is temporarily unavailable.'
+        : _brainResultText(result || {});
+      if(title === 'Salary Intelligence' && !result?.error) {
+        const qualityText = _salaryDataQualityText(result);
+        if(qualityText) text = `${text}\n\n${qualityText}`;
+      }
+      return `<section style="padding:14px 0;border-top:1px solid #e4e2e4;">
+        <div style="font-family:'Geist',sans-serif;font-size:13px;font-weight:700;margin-bottom:6px;">${_escapeHTML(title)}</div>
         <pre style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:#45464d;">${_escapeHTML(text)}</pre>
+      </section>`;
+    }).join('');
+    document.getElementById('roadmap-content').innerHTML = `
+      <div>
+        <div style="font-family:'Geist',sans-serif;font-size:15px;font-weight:700;margin-bottom:8px;">${_escapeHTML(currentRole)} to ${_escapeHTML(targetRole)}</div>
+        ${sections}
       </div>`;
   } catch(e) {
     document.getElementById('roadmap-content').innerHTML = `
@@ -4197,20 +5452,158 @@ async function generateRoadmap() {
 }
 
 // ─── PROFILE SAVE ─────────────────────────────────────────────────────────────
+function _setDeleteDataStatus(kind, message) {
+  const el = document.getElementById('delete-data-status');
+  if(!el) return;
+  el.style.display = 'flex';
+  el.className = `request-state ${kind}`;
+  el.style.marginBottom = '0';
+  const icon = kind === 'ok' ? 'check_circle' : kind === 'error' ? 'error' : 'sync';
+  el.innerHTML = `<span class="material-symbols-outlined" style="font-size:18px;">${icon}</span><span>${_escapeHTML(message)}</span>`;
+}
+
+function openDeleteDataConfirmation() {
+  const personId = _personId();
+  if(!personId) {
+    _setDeleteDataStatus('error', 'No active person profile is available to delete.');
+    return;
+  }
+  openModal(`
+    <div id="delete-data-confirmation-view">
+      <div class="flex items-center gap-3 mb-4">
+        <span class="material-symbols-outlined" style="font-size:28px;color:#b91c1c;">delete_forever</span>
+        <div>
+          <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;color:#991b1b;margin:0;">Delete My Data</h2>
+          <p style="font-size:12px;color:#64748b;margin-top:3px;">Permanent erasure request</p>
+        </div>
+      </div>
+      <p style="font-size:14px;color:#45464d;line-height:1.65;margin-bottom:16px;">This sends a deletion request for your Career DNA and person-scoped records, then clears Job Genie data stored in this browser. This cannot be undone.</p>
+      <label for="delete-data-confirmation-input">Type DELETE to confirm</label>
+      <input id="delete-data-confirmation-input" type="text" autocomplete="off" oninput="updateDeleteConfirmationState()"/>
+      <div id="delete-confirmation-status" class="request-state error" role="status" aria-live="polite" style="display:none;margin:12px 0 0;"></div>
+      <div class="flex gap-3 mt-5 flex-wrap">
+        <button class="btn-ghost" style="flex:1;justify-content:center;" onclick="closeModal()">Cancel</button>
+        <button id="confirm-delete-data-button" class="btn-danger" style="flex:1;justify-content:center;" onclick="confirmDeleteMyData()" disabled><span class="material-symbols-outlined" style="font-size:18px;">delete_forever</span> Delete permanently</button>
+      </div>
+    </div>`);
+}
+
+function updateDeleteConfirmationState() {
+  const input = document.getElementById('delete-data-confirmation-input');
+  const button = document.getElementById('confirm-delete-data-button');
+  if(button) button.disabled = input?.value.trim() !== 'DELETE';
+}
+
+function _setDeleteConfirmationError(message) {
+  const el = document.getElementById('delete-confirmation-status');
+  if(!el) return;
+  el.style.display = 'flex';
+  el.innerHTML = `<span class="material-symbols-outlined" style="font-size:18px;">error</span><span>${_escapeHTML(message)}</span>`;
+}
+
+function _clearLocalCareerData() {
+  const localKeys = [];
+  for(let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    if(key && key.startsWith('jg_')) localKeys.push(key);
+  }
+  localKeys.forEach(key => localStorage.removeItem(key));
+  const sessionKeys = [];
+  for(let index = 0; index < sessionStorage.length; index++) {
+    const key = sessionStorage.key(index);
+    if(key && key.startsWith('jg_')) sessionKeys.push(key);
+  }
+  sessionKeys.forEach(key => sessionStorage.removeItem(key));
+}
+
+function _resetDeletedSeekerState() {
+  _invalidateResumeUploadSession();
+  _clearLocalCareerData();
+  _user = null;
+  _prefs = {};
+  _discoveredJobs = [];
+  _renderedJobs = [];
+  _trackerCards = [];
+  _savedJobIds.clear();
+  _appliedJobIds.clear();
+  _dismissedJobIds.clear();
+  ['auth-name', 'auth-email', 'auth-pass'].forEach(id => {
+    const input = document.getElementById(id);
+    if(input) input.value = '';
+  });
+}
+
+async function confirmDeleteMyData() {
+  const input = document.getElementById('delete-data-confirmation-input');
+  const button = document.getElementById('confirm-delete-data-button');
+  if(input?.value.trim() !== 'DELETE' || !button) return;
+  const personId = _personId();
+  if(!personId) {
+    _setDeleteConfirmationError('No active person profile is available to delete.');
+    return;
+  }
+
+  button.disabled = true;
+  button.innerHTML = '<span class="spinner" style="width:16px;height:16px;border-top-color:#b91c1c;"></span> Deleting...';
+  try {
+    const response = await fetch(`${DAPI}/career-dna/${encodeURIComponent(personId)}`, {method:'DELETE'});
+    const body = await response.json().catch(() => ({}));
+    if(!response.ok || body?.status !== 'deleted') {
+      throw new Error(response.status === 503
+        ? 'Deletion did not complete in every data store. Please retry.'
+        : 'Deletion could not be completed. Please retry.');
+    }
+
+    _setDeleteDataStatus('ok', 'Your Career DNA and person-scoped data were deleted. Local Job Genie data was cleared.');
+    _resetDeletedSeekerState();
+    _pendingRole = 'seeker';
+    _showRoleLogin('seeker');
+    openModal(`
+      <div id="delete-data-success-view" role="status" aria-live="polite" style="text-align:center;">
+        <span class="material-symbols-outlined" style="font-size:44px;color:#15803d;">check_circle</span>
+        <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin:10px 0 8px;">Your data has been deleted</h2>
+        <p style="font-size:14px;color:#45464d;line-height:1.65;">The deletion API completed successfully and this browser's local Job Genie data was cleared.</p>
+        <button class="btn-primary w-full mt-5" style="justify-content:center;" onclick="closeModal()">Done</button>
+      </div>`);
+  } catch(error) {
+    const message = _friendlyAIError(error?.message, 'Deletion could not be completed. Please retry.');
+    _setDeleteDataStatus('error', message);
+    _setDeleteConfirmationError(message);
+    button.disabled = false;
+    button.innerHTML = '<span class="material-symbols-outlined" style="font-size:18px;">delete_forever</span> Retry deletion';
+  }
+}
+
+function renderSeekerProfile() {
+  const values = {
+    'prof-name': _user?.name || '',
+    'prof-email': _user?.email || '',
+    'prof-title': _prefs.currentTitle || '',
+    'prof-exp': _prefs.experienceYears || '',
+    'prof-skills': (_prefs.skills || []).join(', '),
+  };
+  Object.entries(values).forEach(([id, value]) => {
+    const input = document.getElementById(id);
+    if(input) input.value = value;
+  });
+}
+
 function saveProfile() {
   const name = document.getElementById('prof-name')?.value.trim();
   const email = document.getElementById('prof-email')?.value.trim();
+  const experienceYears = document.getElementById('prof-exp')?.value.trim() || _prefs.experienceYears || '';
   _prefs = {
     ..._prefs,
     currentTitle: document.getElementById('prof-title')?.value.trim() || _prefs.currentTitle || '',
-    experienceYears: document.getElementById('prof-exp')?.value.trim() || _prefs.experienceYears || '',
+    experienceYears,
+    experienceSource: experienceYears ? 'manual' : '',
     skills: (document.getElementById('prof-skills')?.value || '').split(',').map(s=>s.trim()).filter(Boolean),
   };
   localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
   if(_user && name) {
     _user.name = name;
     if (email) _user.email = email;
-    localStorage.setItem('jg_user',JSON.stringify(_user));
+    _storeLocalDemoUser();
     document.getElementById('app-name').textContent = name;
     document.getElementById('app-avatar').textContent = name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase();
   }

@@ -1,0 +1,52 @@
+{
+  "01-senior-backend-engineer": {
+    "expected_signals": [
+      "Senior Backend Engineer",
+      "Python",
+      "FastAPI",
+      "PostgreSQL",
+      "Improved API latency by 38%",
+      "AWS Certified Solutions Architect"
+    ],
+    "quality_scenario": "strong_backend_platform_evidence"
+  },
+  "02-growth-product-manager": {
+    "expected_signals": [
+      "Principal Product Manager",
+      "A/B testing",
+      "SQL",
+      "Improved activation by 24%",
+      "MBA in Marketing"
+    ],
+    "quality_scenario": "strong_product_growth_evidence"
+  },
+  "03-data-analyst": {
+    "expected_signals": [
+      "Data Analyst",
+      "SQL",
+      "Python",
+      "Tableau",
+      "saved analysts 12 hours per week"
+    ],
+    "quality_scenario": "analytics_with_measured_outcomes"
+  },
+  "04-career-switcher": {
+    "expected_signals": [
+      "Customer Support Specialist",
+      "SQL basics",
+      "Personal SQL Practice Project",
+      "Reduced repeat escalations by 14%"
+    ],
+    "quality_scenario": "career_switch_with_partial_target_role_evidence"
+  },
+  "05-ai-generalist-unmapped-evidence": {
+    "expected_signals": [
+      "AI Operations Generalist",
+      "Signal Garden",
+      "PromptOps Field Notes",
+      "Hosted 8 community sessions",
+      "Clay"
+    ],
+    "quality_scenario": "unusual_portfolio_and_miscellaneous_evidence"
+  }
+}

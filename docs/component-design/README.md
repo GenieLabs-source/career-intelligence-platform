@@ -22,6 +22,9 @@ flowchart TD
     coordinator --> career_context["career_context.merge_career_dna_summary"]
     agents --> auditor["Auditor"]
     auditor --> synth["SynthesisEngine"]
+    agents --> ai_gateway["ai_gateway<br/>task routing and provider adapters"]
+    auditor --> ai_gateway
+    synth --> ai_gateway
 
     dna_api --> resume["ingestion/resume_pipeline.py"]
     dna_api --> file_parser["ingestion/file_parser.py"]
@@ -30,6 +33,10 @@ flowchart TD
     job_api --> run_scrape["job_scraper/run_scrape.py"]
     run_scrape --> scraper["scraper.py / parser.py / scorer.py"]
     run_scrape --> job_storage["job_scraper/storage.py"]
+    resume --> ai_gateway
+    ai_gateway --> ai_provider["Configured generation provider"]
+    dna_api --> embedding_gateway["Embedding gateway"]
+    embedding_gateway --> embedding_provider["Configured embedding provider"]
 
     resume --> neo4j["Neo4j graph"]
     graph_queries --> neo4j
@@ -87,9 +94,11 @@ This document describes component internals at the file/module level. For the hi
 | Resume upload | `setResumeFile`, `_uploadResumeBackground`, `obSubmitResume` | Sends multipart upload to Career DNA, refreshes profile summary when available |
 | Job cards | `loadJobs`, `renderJobs`, `openJobDetail`, `_runJobMatch`, `_recordJobInteraction` | Lists discovered jobs, opens modal, calls Brain for AI match, logs actions |
 | Recruiter portal | `loadRecruiterData`, `renderJDs`, `brainShortlist`, `brainRewriteJD`, approval functions | Manages JD creation, approval, AI rewrite, shortlist generation |
-| Brain chat/interview | `sendBrain`, `startInterviewPrep`, `sendIPAnswer`, `generateRoadmap` | Candidate AI interactions through Brain API with local fallbacks where needed |
+| Brain chat | `sendBrain`, `renderBrainConversation` | Multi-turn Mentor sessions retain a stable session ID and the last 20 user/assistant turns per person |
+| Interview coaching | `startInterviewPrep`, `sendIPAnswer` | Sends role, interview type, Career DNA, exact question, and exact answer to audited AI paths |
+| Career roadmap | `generateRoadmap` | Displays AI career path, salary intelligence, and alternate paths instead of discarding paid results |
 
-The UI is intentionally framework-free: HTML, CSS, and vanilla JavaScript in one file. That keeps the demo easy to serve from nginx or `ui/serve.py`, but it also means UI state is mostly localStorage, globals, and DOM state.
+The UI is intentionally framework-free: HTML, CSS, and vanilla JavaScript in one file. That keeps the demo easy to serve from nginx or `ui/serve.py`, but it also means UI state is mostly localStorage, globals, and DOM state. Its sign-in flow is a demo identity mechanism; authenticated subject-to-person binding must be added before production use.
 
 ### Brain API
 
@@ -97,7 +106,7 @@ Primary file: `brain_api/main.py`
 
 | Endpoint group | Methods | Responsibility |
 | --- | --- | --- |
-| Health | `GET /health` | Reports service status and whether the LLM provider is configured |
+| Health | `GET /health` | Reports service status, active provider, configuration state, and non-secret model IDs |
 | Brain invoke | `POST /brain/invoke` | Unified AI orchestration contract for candidate and recruiter surfaces |
 | Workspaces | `/brain/workspace/*` | Creates and advances guided career workspaces |
 | Recruiter Brain | `/recruiter/brain/invoke`, `/recruiter/jd/*` | JD analysis, candidate evaluation, shortlist, interview questions, approval flow |
@@ -154,7 +163,7 @@ Primary file: `career_dna_service/main.py`
 | Health | `GET /health` | Service readiness |
 | Profile | `GET /career-dna/{person_id}`, `/profile`, `/narrative` | Graph-backed profile and AI-ready narrative |
 | Graph intelligence | `/trajectory`, `/skill-gap`, `/tracker` | Career paths, skill gaps, application tracker |
-| Resume ingestion | `/career-dna/ingest/resume`, `/upload` | Text and file-based resume ingestion |
+| Resume ingestion | `/career-dna/ingest/resume`, `/reserve`, `/upload` | Ordered text and file-based resume ingestion |
 | Discovery chat | `/career-dna/discovery/*` | Career discovery session lifecycle |
 | Outcomes and proof | `/outcomes`, `/proof/*`, `/platforms/*` | Application outcomes and proof-of-work ingestion |
 | Referrals | `/referrals/*` | Candidate discovery and referral recording |
@@ -165,16 +174,22 @@ Primary file: `career_dna_service/main.py`
 
 Primary files: `career_dna_service/ingestion/resume_pipeline.py`, `file_parser.py`, `canonicalizer.py`
 
-1. Upload endpoint validates file size and MIME type.
-2. `file_parser` extracts text from PDF, DOCX, or TXT.
-3. `resume_pipeline.ingest_resume` calls Claude with a strict JSON extraction schema.
-4. The pipeline strips code fences and parses JSON.
-5. Work history becomes `Person`, `Role`, and `Employer` graph data.
-6. Achievements become graph nodes linked to roles.
-7. Education becomes degree/institution graph data.
-8. Skills are canonicalized and written with proficiency/confidence metadata.
-9. Low-confidence roles or skills are skipped or added to a review queue.
-10. Cache is invalidated and embeddings are generated in the background.
+1. The UI obtains a server-issued, person-scoped upload order when a file is selected; the same-tab reservation queue and server order also coordinate other tabs and devices.
+2. Upload endpoint validates file size and MIME type.
+3. `file_parser` extracts text from PDF, DOCX, or TXT.
+4. `resume_pipeline.ingest_resume` asks the shared AI gateway for the configured extraction model using a strict JSON schema.
+5. The gateway normalizes the provider response and extracts JSON from plain text, code fences, or surrounding prose.
+6. Person-owned resume records use stable source identities and are upserted, so a changed upload updates matching roles, achievements, degrees, and evidence instead of versioning the whole subgraph by file fingerprint.
+7. Skills, employers, institutions, and certifications remain shared taxonomy nodes; person-to-taxonomy resume relationships are updated in place.
+8. The same Neo4j transaction records the accepted upload order and fingerprint, then prunes stale resume-owned records and old `ResumeSource` snapshots.
+9. Snapshot reuse is decided while holding the person ingestion guard; a queued repeat cannot act on a snapshot that another upload has already replaced.
+10. Markerless UUID-shaped v1 Role/Degree/Achievement records and certification-only v1 associations are identified during upgrade and removed by the same atomic stale-fact cleanup, while shared taxonomy nodes and other owners remain intact.
+11. The commit path rechecks both upload order and same-fingerprint snapshots under the cross-process person guard. A lower order or an equal order with different content cannot overwrite the current graph.
+12. Browser file selections are bound to the selecting account and queued for upload, while profile and Insights refreshes run independently with account, request-generation, cancellation, and timeout protection. Pending and committed filenames are stored separately; committed filename updates only advance by server upload order, and successful commits notify other open tabs for the same person to refresh the winning profile and filename.
+13. The full file fingerprint remains on current nodes and relationships for provenance and exact replay detection, not as their graph identity.
+14. An identical re-upload reuses the validated extraction, advances its accepted order, performs stale-data cleanup, and does not call the extraction model again.
+15. Low-confidence or unmapped facts remain preserved in additional evidence or the review queue; cache invalidation and embedding refresh follow only a committed graph update.
+16. A changed snapshot clears mutable person and role vectors in its graph transaction. After the provider returns, replacement embedding writes acquire the same cross-process person guard, recheck the committed fingerprint and upload order, and store all vectors before releasing the guard.
 
 #### Graph Query Layer
 
@@ -251,7 +266,7 @@ The memory modules normalize `postgresql+asyncpg://` DSNs to `postgresql://` for
 | Component | Degraded behavior |
 | --- | --- |
 | Brain agent | Catches exceptions and returns `agent_failed` with warnings and zero confidence |
-| Brain auditor | Blocks unsafe or unsupported output with HTTP `422` |
+| Brain auditor | Blocks unsafe output; provider outages produce an explicit `annotate` verdict rather than a false pass |
 | Resume ingestion | Returns `422` for extraction errors or missing AI provider |
 | File upload | Returns `413` for oversized files, `415` for unsupported formats, `422` for invalid extracted text |
 | Graph reads | Return `503` when Neo4j is unavailable |
@@ -266,8 +281,11 @@ The memory modules normalize `postgresql+asyncpg://` DSNs to `postgresql://` for
 | --- | --- |
 | `pytest` / `tests/test_synthetic_validation.py` | DSN normalization, query builder, fallback behavior, memory write contract, parser behavior |
 | `tests/test_discovery_pipeline.py` | Job discovery pipeline units |
+| `tests/test_ai_gateway.py`, `tests/test_settings.py` | Provider adapters, task routing, JSON parsing, errors, costs, and embedding dimensions |
+| `tests/test_ai_gateway_integration.py`, `tests/test_ai_service_integration.py` | Real local HTTP transport through generation, resume, discovery, jobs, and embedding paths |
+| `tests/test_brain_ai_integration.py`, `test_support/container_smoke.py` | Brain match, research, audit, and synthesis under the Python 3.12 service runtime |
 | `scripts/smoke_api.py` | End-to-end API availability across Brain, Career DNA, jobs, recruiter, candidate, graph-adjacent endpoints |
-| Browser E2E with Playwright | User-facing SPA flow across onboarding, resume upload, job cards, recruiter flows |
+| `tests/test_profile_browser.py`, `tests/test_full_stack_browser.py` | Mock-isolated UI coverage plus a real UI/API resume upload and Career DNA match |
 | `git diff --check` | Whitespace and patch hygiene |
 
 ### Extension Points
@@ -279,3 +297,4 @@ The memory modules normalize `postgresql+asyncpg://` DSNs to `postgresql://` for
 | Add a job source | Extend `job_scraper/scraper.py`, normalize in `parser.py`, keep persistence in `storage.py` |
 | Add memory facts | Add fact type/key usage in `memory/semantic.py` and callers; preserve confidence semantics |
 | Add UI workflow | Extend `ui/index.html` with explicit API boundary and local fallback for provider-unavailable states |
+| Add a non-compatible AI provider | Implement the gateway provider contract and register it with `register_provider`; application code stays unchanged |

@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from .base import BaseAgent
+from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 _DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
@@ -88,8 +89,8 @@ class PredictionAgent(BaseAgent):
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=1024)
 
         try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
+            parsed = parse_json_object(text)
+        except ValueError:
             parsed = {
                 "prediction_type": "general",
                 "prediction": {"probability": 0.5, "confidence_interval": [0.35, 0.65], "timeline": None, "base_rate": "unknown"},
@@ -113,7 +114,7 @@ class PredictionAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=citations,
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 

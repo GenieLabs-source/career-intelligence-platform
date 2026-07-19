@@ -1,0 +1,30 @@
+Rohan Iyer
+Customer Support Specialist transitioning to Junior Data Analyst
+Hyderabad, India | rohan.iyer@example.test
+
+SUMMARY
+Customer Support Specialist with 4 years of customer operations experience and recent self-directed training in SQL, Excel, Python basics, and dashboarding. Looking to move into a junior data analyst role and build deeper evidence through applied analytics projects.
+
+EXPERIENCE
+Customer Support Specialist | ShopKart | Hyderabad | Aug 2020 - Present
+- Resolved customer order, refund, and delivery issues across chat and email queues.
+- Created weekly Excel reports to summarize top complaint categories and escalation reasons.
+- Reduced repeat escalations by 14% by documenting common support workflows.
+
+Support Associate | CallBee Services | Hyderabad | May 2018 - Jul 2020
+- Managed inbound customer tickets and quality checklists.
+- Helped team leads monitor daily ticket volume and response times.
+
+PROJECTS
+Personal SQL Practice Project | 2025
+- Built a small SQLite database using sample ecommerce orders.
+- Wrote SQL queries for revenue by category, monthly customer count, and repeat purchase rate.
+
+SKILLS
+Customer Support, Excel, SQL basics, Python basics, Communication, Ticket Analysis, Documentation
+
+EDUCATION
+B.Com. | Osmania University | 2018
+
+CAREER INTERESTS
+Junior Data Analyst, Operations Analyst, Support Operations Analyst

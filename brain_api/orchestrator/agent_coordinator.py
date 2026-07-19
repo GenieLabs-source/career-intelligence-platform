@@ -1,14 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import time
 from typing import Any
 
 import httpx
 
 from ..models.agent import AgentBudget, AgentInput, AgentOutput, MemoryHandle, TokenUsage
 from ..agents.registry import AGENT_REGISTRY
-from ..career_context import merge_career_dna_summary
+from ..agents.base import BaseAgent, CostBudgetExceeded
+from ..career_context import (
+    CAREER_DNA_PROFILE_CATEGORIES,
+    CAREER_DNA_PROVENANCE_KEY,
+    NO_CAREER_DNA_SUMMARY,
+    graph_career_dna_provenance,
+    merge_career_dna_context,
+)
 
 _DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
 
@@ -29,6 +38,89 @@ COST_CEILING_BY_TIER = {
     "reasoning": 0.003,
     "frontier":  0.03,
 }
+DEFAULT_INVOCATION_COST_CEILING_USD = 0.05
+
+
+class OrchestrationLimitExceeded(RuntimeError):
+    """Carries the observable usage accumulated before an invocation is stopped."""
+
+    def __init__(
+        self,
+        *,
+        kind: str,
+        stage: str,
+        cost_usd: float,
+        tokens: TokenUsage,
+        agents_invoked: list[str],
+    ):
+        super().__init__(f"Invocation {kind} limit exceeded during {stage}")
+        self.kind = kind
+        self.stage = stage
+        self.cost_usd = cost_usd
+        self.tokens = tokens
+        self.agents_invoked = agents_invoked
+
+
+def _profile_to_context(person_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    roles = data.get("roles", [])
+    skills = data.get("skills", [])
+    achievements = data.get("achievements", [])
+    additional = data.get("additional_evidence", [])
+
+    role_lines = []
+    for role in roles:
+        current = " (current)" if role.get("is_current") else ""
+        role_lines.append(
+            f"  - {role.get('title', '?')} at {role.get('employer', '?')}, "
+            f"{role.get('seniority', '?')}{current}"
+        )
+    top_skills = [
+        str(
+            skill.get("name")
+            or skill.get("display_name")
+            or skill.get("skill_id", "").replace("skill:", "")
+        )
+        for skill in skills
+        if skill.get("name") or skill.get("display_name") or skill.get("skill_id")
+    ]
+    achievement_lines = [
+        str(item.get("description") or item.get("text") or "")
+        for item in achievements
+        if item.get("description") or item.get("text")
+    ]
+    additional_lines = [
+        str(item.get("text") or item.get("data") or "")
+        for item in additional
+        if item.get("text") or item.get("data")
+    ]
+    lines = [
+        f"Career DNA for {person_id}:",
+        f"Roles ({len(roles)} total):",
+        *role_lines,
+        f"Skills: {', '.join(filter(None, top_skills)) or 'none ingested yet'}",
+    ]
+    if achievement_lines:
+        lines.append("Achievements: " + "; ".join(achievement_lines))
+    if additional_lines:
+        lines.append("Additional evidence: " + "; ".join(additional_lines))
+
+    context = {
+        field: data.get(field, [])
+        for field in CAREER_DNA_PROFILE_CATEGORIES
+    }
+    context.update({
+        "career_dna_summary": "\n".join(lines),
+        "career_dna_profile": json.dumps(
+            data,
+            default=str,
+            separators=(",", ":"),
+        ),
+    })
+    context[CAREER_DNA_PROVENANCE_KEY] = graph_career_dna_provenance(
+        person_id,
+        context,
+    )
+    return context
 
 
 class AgentCoordinator:
@@ -48,67 +140,176 @@ class AgentCoordinator:
         budget: dict,
     ) -> dict[str, Any]:
 
-        # Fetch Career DNA context once, but keep any caller-supplied persona
-        # context. Batch matching and synthetic validation often pass a fresh
-        # summary before the graph has been populated.
-        fetched_summary = await self._fetch_career_dna_summary(person_id)
-        career_dna_summary = merge_career_dna_summary(
-            payload.get("career_dna_summary"),
-            fetched_summary,
-        )
-        enriched_payload = {**payload, "career_dna_summary": career_dna_summary}
+        try:
+            max_cost_usd = max(
+                float(
+                    budget.get(
+                        "max_cost_usd",
+                        DEFAULT_INVOCATION_COST_CEILING_USD,
+                    )
+                ),
+                0.0,
+            )
+        except (TypeError, ValueError):
+            max_cost_usd = 0.0
+        try:
+            max_latency_ms = max(int(budget.get("max_latency_ms", 5000)), 1)
+        except (TypeError, ValueError):
+            max_latency_ms = 5000
+        deadline = time.monotonic() + (max_latency_ms / 1000)
 
-        memory_handle = MemoryHandle(person_id=person_id, session_id=session_id)
         outputs: list[AgentOutput] = []
         agents_invoked: list[str] = []
         total_cost = 0.0
         total_tokens = TokenUsage()
 
+        def limit(kind: str, stage: str) -> OrchestrationLimitExceeded:
+            return OrchestrationLimitExceeded(
+                kind=kind,
+                stage=stage,
+                cost_usd=total_cost,
+                tokens=TokenUsage(input=total_tokens.input, output=total_tokens.output),
+                agents_invoked=list(agents_invoked),
+            )
+
+        def ensure_cost(stage: str) -> None:
+            if total_cost > max_cost_usd + 1e-12:
+                raise limit("cost", stage)
+
+        async def within_deadline(awaitable: Any, stage: str) -> Any:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if hasattr(awaitable, "cancel"):
+                    awaitable.cancel()
+                elif hasattr(awaitable, "close"):
+                    awaitable.close()
+                raise limit("latency", stage)
+            try:
+                return await asyncio.wait_for(awaitable, timeout=remaining)
+            except asyncio.TimeoutError as exc:
+                raise limit("latency", stage) from exc
+
+        def record(name: str, output: AgentOutput) -> None:
+            nonlocal total_cost
+            outputs.append(output)
+            agents_invoked.append(name)
+            usage = output.tokens or TokenUsage()
+            total_cost += max(float(output.cost_usd or 0.0), 0.0)
+            total_tokens.input += max(int(usage.input or 0), 0)
+            total_tokens.output += max(int(usage.output or 0), 0)
+
+        def agent_budget(available_cost: float) -> dict[str, Any]:
+            remaining_ms = max(int((deadline - time.monotonic()) * 1000), 1)
+            return {
+                **budget,
+                "max_cost_usd": max(available_cost, 0.0),
+                "max_latency_ms": min(max_latency_ms, remaining_ms),
+            }
+
+        async def call_agent(
+            agent_name: str,
+            available_cost: float,
+            context: list[AgentOutput],
+        ) -> AgentOutput:
+            if available_cost <= 1e-12:
+                raise limit("cost", agent_name)
+            try:
+                return await self._run_agent(
+                    agent_name,
+                    goal,
+                    enriched_payload,
+                    memory_handle,
+                    agent_budget(available_cost),
+                    context=context,
+                )
+            except CostBudgetExceeded as exc:
+                raise limit("cost", agent_name) from exc
+
+        async def gather_workers(awaitables: list[Any]) -> list[AgentOutput]:
+            tasks = [asyncio.create_task(awaitable) for awaitable in awaitables]
+            try:
+                return await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
+
+        # Fetch Career DNA once and merge it across an explicit trust boundary.
+        # Caller profile fields are fallback-only when no graph profile exists.
+        fetched_context = await within_deadline(
+            self._fetch_career_dna_context(person_id),
+            "career_dna",
+        )
+        enriched_payload = merge_career_dna_context(
+            payload,
+            fetched_context,
+            person_id=person_id,
+        )
+
+        memory_handle = MemoryHandle(person_id=person_id, session_id=session_id)
         if strategy == "shallow":
             for agent_name in agents:
-                output = await self._run_agent(
-                    agent_name, goal, enriched_payload, memory_handle, budget, context=outputs
+                if total_cost >= max_cost_usd:
+                    raise limit("cost", agent_name)
+                output = await within_deadline(
+                    call_agent(
+                        agent_name,
+                        max_cost_usd - total_cost,
+                        context=outputs,
+                    ),
+                    agent_name,
                 )
-                outputs.append(output)
-                agents_invoked.append(agent_name)
-                total_cost += output.cost_usd
-                total_tokens.input += output.tokens.input
-                total_tokens.output += output.tokens.output
+                record(agent_name, output)
+                ensure_cost(agent_name)
 
         else:
             # Deep: planner first → parallel workers → critic
             if "planner" in agents:
-                planner_out = await self._run_agent(
-                    "planner", goal, enriched_payload, memory_handle, budget, context=[]
+                if total_cost >= max_cost_usd:
+                    raise limit("cost", "planner")
+                planner_out = await within_deadline(
+                    call_agent(
+                        "planner",
+                        max_cost_usd - total_cost,
+                        context=[],
+                    ),
+                    "planner",
                 )
-                outputs.append(planner_out)
-                agents_invoked.append("planner")
-                total_cost += planner_out.cost_usd
-                total_tokens.input += planner_out.tokens.input
-                total_tokens.output += planner_out.tokens.output
+                record("planner", planner_out)
+                ensure_cost("planner")
 
             worker_agents = [a for a in agents if a not in ("planner", "critic")]
             if worker_agents:
-                worker_outputs = await asyncio.gather(*[
-                    self._run_agent(a, goal, enriched_payload, memory_handle, budget, context=outputs)
-                    for a in worker_agents
-                ])
+                remaining_cost = max_cost_usd - total_cost
+                if remaining_cost <= 0:
+                    raise limit("cost", "workers")
+                per_worker_cost = remaining_cost / len(worker_agents)
+                worker_outputs = await within_deadline(
+                    gather_workers([
+                        call_agent(a, per_worker_cost, context=outputs)
+                        for a in worker_agents
+                    ]),
+                    "workers",
+                )
                 for name, out in zip(worker_agents, worker_outputs):
-                    outputs.append(out)
-                    agents_invoked.append(name)
-                    total_cost += out.cost_usd
-                    total_tokens.input += out.tokens.input
-                    total_tokens.output += out.tokens.output
+                    record(name, out)
+                ensure_cost("workers")
 
             if "critic" in agents:
-                critic_out = await self._run_agent(
-                    "critic", goal, enriched_payload, memory_handle, budget, context=outputs
+                if total_cost >= max_cost_usd:
+                    raise limit("cost", "critic")
+                critic_out = await within_deadline(
+                    call_agent(
+                        "critic",
+                        max_cost_usd - total_cost,
+                        context=outputs,
+                    ),
+                    "critic",
                 )
-                outputs.append(critic_out)
-                agents_invoked.append("critic")
-                total_cost += critic_out.cost_usd
-                total_tokens.input += critic_out.tokens.input
-                total_tokens.output += critic_out.tokens.output
+                record("critic", critic_out)
+                ensure_cost("critic")
 
         final = outputs[-1] if outputs else None
         return {
@@ -139,8 +340,15 @@ class AgentCoordinator:
             agent = agent_class()
 
         tier = MODEL_TIER_BY_AGENT.get(agent_name, "reasoning")
+        try:
+            caller_cost_ceiling = max(
+                float(budget.get("max_cost_usd", COST_CEILING_BY_TIER[tier])),
+                0.0,
+            )
+        except (TypeError, ValueError):
+            caller_cost_ceiling = 0.0
         agent_budget = AgentBudget(
-            max_cost_usd=COST_CEILING_BY_TIER[tier],
+            max_cost_usd=caller_cost_ceiling,
             max_latency_ms=budget.get("max_latency_ms", 5000),
             model_tier=tier,
         )
@@ -151,12 +359,26 @@ class AgentCoordinator:
             tools=[],
             budget=agent_budget,
         )
+        if isinstance(agent, BaseAgent):
+            agent.set_cost_budget(caller_cost_ceiling)
         try:
             return await agent.execute(agent_input, {"prior_outputs": context})
+        except CostBudgetExceeded:
+            raise
         except Exception as exc:
             from ..models.agent import Step
 
             message = f"Agent '{agent_name}' failed: {exc}"
+            failed_cost = 0.0
+            failed_tokens = TokenUsage()
+            if isinstance(agent, BaseAgent):
+                failed_cost = agent._cost_budget.spent_usd
+                tracked = getattr(agent, "_tracked_tokens", None)
+                if tracked is not None:
+                    failed_tokens = TokenUsage(
+                        input=tracked.input,
+                        output=tracked.output,
+                    )
             return AgentOutput(
                 result={
                     "error": "agent_failed",
@@ -170,36 +392,24 @@ class AgentCoordinator:
                     confidence=0.0,
                 )],
                 citations=[],
-                cost_usd=0.0,
-                tokens=TokenUsage(),
+                cost_usd=failed_cost,
+                tokens=failed_tokens,
                 warnings=[message],
             )
 
-    async def _fetch_career_dna_summary(self, person_id: str) -> str:
+    async def _fetch_career_dna_context(self, person_id: str) -> dict[str, Any]:
         try:
             async with httpx.AsyncClient(timeout=5) as client:
-                resp = await client.get(f"{_DNA_URL}/career-dna/{person_id}")
+                resp = await client.get(f"{_DNA_URL}/career-dna/profile/{person_id}")
+                if resp.status_code == 404:
+                    resp = await client.get(f"{_DNA_URL}/career-dna/{person_id}")
                 if resp.status_code != 200:
-                    return "No Career DNA available yet."
-                data = resp.json()
-
-                roles = data.get("roles", [])
-                skills = data.get("skills", [])
-
-                role_lines = []
-                for r in roles[:4]:
-                    current = " (current)" if r.get("is_current") else ""
-                    role_lines.append(f"  - {r.get('title', '?')} at {r.get('employer', '?')}, {r.get('seniority', '?')}{current}")
-
-                top_skills = [s.get("skill_id", "").replace("skill:", "") for s in skills if s.get("is_primary")][:8]
-
-                lines = [
-                    f"Career DNA for {person_id}:",
-                    f"Roles ({len(roles)} total):",
-                    *role_lines,
-                    f"Primary skills: {', '.join(top_skills) or 'none ingested yet'}",
-                ]
-                return "\n".join(lines)
+                    return {"career_dna_summary": NO_CAREER_DNA_SUMMARY}
+                return _profile_to_context(person_id, resp.json())
 
         except Exception:
-            return "No Career DNA available yet."
+            return {"career_dna_summary": NO_CAREER_DNA_SUMMARY}
+
+    async def _fetch_career_dna_summary(self, person_id: str) -> str:
+        context = await self._fetch_career_dna_context(person_id)
+        return str(context.get("career_dna_summary") or NO_CAREER_DNA_SUMMARY)

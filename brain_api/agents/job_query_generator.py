@@ -8,11 +8,10 @@ Called BEFORE the scraper runs. The scraper executes whatever queries this agent
 No hardcoded queries anywhere in the pipeline.
 """
 
-import json
 from typing import Any
 
 from .base import BaseAgent
-from .utils import strip_json_fences as _strip
+from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step
 
 SYSTEM = """You are the Job Search Intelligence Engine for Job Genie.
@@ -54,15 +53,10 @@ class JobQueryGeneratorAgent(BaseAgent):
         params = input.parameters
         user_prompt = _build_prompt(params)
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=1500)
-        raw = _strip(text)
-
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            # Fallback: extract any JSON object
-            import re
-            m = re.search(r'\{.*\}', raw, re.DOTALL)
-            parsed = json.loads(m.group(0)) if m else {"queries": [], "inferred_title": "Professional"}
+            parsed = parse_json_object(text)
+        except ValueError:
+            parsed = {"queries": [], "inferred_title": "Professional"}
 
         queries = parsed.get("queries", [])
         # Ensure we always have at least something
@@ -84,7 +78,7 @@ class JobQueryGeneratorAgent(BaseAgent):
                 confidence=0.9,
             )],
             citations=[],
-            cost_usd=tokens.total * 0.0000008,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 

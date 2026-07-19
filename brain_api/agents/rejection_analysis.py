@@ -9,11 +9,10 @@ Requires Pipeline 4 data (rejection records) for full analysis.
 Falls back to LLM reasoning only if no outcome data available.
 """
 
-import json
 from typing import Any
 
 from .base import BaseAgent
-from .utils import strip_json_fences as _strip_fences
+from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step
 
 SYSTEM = """You are a career intelligence analyst specialising in rejection pattern analysis.
@@ -88,11 +87,9 @@ class RejectionAnalysisAgent(BaseAgent):
         user_prompt = _build_prompt(params, mentor_perspective)
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=3500)
 
-        raw = _strip_fences(text)
-
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
+            parsed = parse_json_object(text)
+        except ValueError:
             parsed = {"error": "parse_failed", "raw": text[:400]}
 
         confidence = parsed.get("rejection_summary", {}).get("confidence", 0.6)
@@ -110,7 +107,7 @@ class RejectionAnalysisAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=[],
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 

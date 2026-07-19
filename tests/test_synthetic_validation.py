@@ -7,6 +7,7 @@ import pytest
 import career_dna_service.job_scraper.run_scrape as run_scrape
 import career_dna_service.job_scraper.scraper as scraper
 import career_dna_service.job_scraper.storage as storage
+import career_dna_service.ingestion.resume_pipeline as resume_pipeline
 from brain_api.job_matching import job_match_response
 from brain_api.career_context import merge_career_dna_summary
 from career_dna_service.ingestion.file_parser import extract_text_from_bytes
@@ -96,16 +97,13 @@ def test_memory_dsn_normalization_accepts_compose_asyncpg_url():
     assert behavioral._normalize_dsn(dsn) == "postgresql://brain:brainsecret@postgres:5432/brain"
 
 
-def test_agent_coordinator_preserves_explicit_career_dna_summary():
+def test_career_dna_summary_uses_caller_only_as_no_graph_fallback():
     explicit = "Backend engineer with Python, FastAPI, PostgreSQL and platform ownership."
     fetched = "No Career DNA available yet."
     assert merge_career_dna_summary(explicit, fetched) == explicit
 
     graph = "Career DNA for person: Roles: Senior Backend Engineer. Primary skills: python, sql"
-    merged = merge_career_dna_summary(explicit, graph)
-    assert explicit in merged
-    assert "Graph Career DNA" in merged
-    assert graph in merged
+    assert merge_career_dna_summary(explicit, graph) == graph
 
 
 def test_job_match_response_exposes_agent_failure_instead_of_fake_weak_score():
@@ -137,6 +135,12 @@ def test_job_match_response_marks_successful_brain_match_as_ai_semantic():
                 "overall_score": 82,
                 "tier": "Strong",
                 "dimensions": _complete_dimensions(82),
+                "evidence_coverage": {
+                    "percentage": 90,
+                    "supported_weight": 0.9,
+                    "supported_dimensions": JOB_MATCH_DIMENSIONS[:-1],
+                    "unknown_dimensions": ["retention_probability"],
+                },
                 "top_3_reasons_to_apply": ["Strong Python/FastAPI background"],
                 "top_3_risks": [],
             },
@@ -146,6 +150,10 @@ def test_job_match_response_marks_successful_brain_match_as_ai_semantic():
     )
 
     assert response["overall_score"] == 82
+    assert response["evidence_coverage"]["percentage"] == 90
+    assert response["evidence_coverage"]["unknown_dimensions"] == [
+        "retention_probability"
+    ]
     assert response["match_source"] == "brain"
     assert response["analysis_mode"] == "ai_semantic"
     assert response["ai_semantic_used"] is True
@@ -183,6 +191,8 @@ def test_job_match_response_rejects_partial_dimension_payload_as_fallback_requir
 
 @pytest.mark.asyncio
 async def test_brain_score_jobs_carries_ai_trace_metadata(monkeypatch):
+    observed_request = {}
+
     class FakeResponse:
         def raise_for_status(self):
             return None
@@ -203,6 +213,10 @@ async def test_brain_score_jobs_carries_ai_trace_metadata(monkeypatch):
                         "analysis_mode": "ai_semantic",
                         "ai_semantic_used": True,
                         "fallback_used": False,
+                        "evidence_coverage": {
+                            "percentage": 73,
+                            "unknown_dimensions": ["cultural_fit"],
+                        },
                     }
                 ]
             }
@@ -218,6 +232,7 @@ async def test_brain_score_jobs_carries_ai_trace_metadata(monkeypatch):
             return None
 
         async def post(self, url, json):
+            observed_request.update(json)
             return FakeResponse()
 
     monkeypatch.setattr(run_scrape.httpx, "AsyncClient", FakeClient)
@@ -246,7 +261,14 @@ async def test_brain_score_jobs_carries_ai_trace_metadata(monkeypatch):
     assert scored[0]["analysis_mode"] == "ai_semantic"
     assert scored[0]["ai_semantic_used"] is True
     assert scored[0]["fallback_used"] is False
+    assert scored[0]["evidence_coverage"] == {
+        "percentage": 73,
+        "unknown_dimensions": ["cultural_fit"],
+    }
     assert scored[0]["match_scored_at"] is not None
+    assert "Target title" not in observed_request["career_dna_summary"]
+    assert "Backend Engineer" in observed_request["goals"]
+    assert "Skills: Python, FastAPI" in observed_request["career_dna_summary"]
 
 
 @pytest.mark.asyncio
@@ -257,11 +279,19 @@ async def test_discovered_job_storage_persists_lightweight_trace_metadata(monkey
             self.args = ()
 
         async def fetchval(self, sql, *args):
-            return None
-
-        async def execute(self, sql, *args):
             self.sql = sql
             self.args = args
+            return True
+
+        def transaction(self):
+            return Transaction()
+
+    class Transaction:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
 
     class Acquire:
         def __init__(self, conn):
@@ -288,6 +318,7 @@ async def test_discovered_job_storage_persists_lightweight_trace_metadata(monkey
     monkeypatch.setattr(storage, "get_pool", fake_get_pool)
 
     inserted = await storage.upsert_job({
+        "person_id": "trace-person",
         "job_key": "acme-backend",
         "title": "Backend Engineer",
         "company": "Acme",
@@ -298,14 +329,23 @@ async def test_discovered_job_storage_persists_lightweight_trace_metadata(monkey
         "analysis_mode": "ai_semantic",
         "ai_semantic_used": True,
         "fallback_used": False,
+        "evidence_coverage": {
+            "percentage": 73,
+            "unknown_dimensions": ["cultural_fit"],
+        },
     })
 
     assert inserted is True
     assert "match_trace_id" in conn.sql
     assert "analysis_mode" in conn.sql
     assert "ai_semantic_used" in conn.sql
+    assert "evidence_coverage" in conn.sql
+    assert "ON CONFLICT (person_id, job_key)" in conn.sql
+    assert "COALESCE(discovered_jobs.match_source" in conn.sql
+    assert conn.args[0] == "trace-person"
     assert "trace-store-1" in conn.args
     assert "ai_semantic" in conn.args
+    assert '{"percentage": 73, "unknown_dimensions": ["cultural_fit"]}' in conn.args
 
 
 @pytest.mark.asyncio
@@ -316,11 +356,19 @@ async def test_discovered_job_storage_updates_existing_rows_with_trace_metadata(
             self.args = ()
 
         async def fetchval(self, sql, *args):
-            return 42
-
-        async def execute(self, sql, *args):
             self.sql = sql
             self.args = args
+            return False
+
+        def transaction(self):
+            return Transaction()
+
+    class Transaction:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
 
     class Acquire:
         def __init__(self, conn):
@@ -347,6 +395,7 @@ async def test_discovered_job_storage_updates_existing_rows_with_trace_metadata(
     monkeypatch.setattr(storage, "get_pool", fake_get_pool)
 
     inserted = await storage.upsert_job({
+        "person_id": "trace-person",
         "job_key": "acme-backend",
         "title": "Backend Engineer",
         "company": "Acme",
@@ -361,8 +410,51 @@ async def test_discovered_job_storage_updates_existing_rows_with_trace_metadata(
 
     assert inserted is False
     assert "ON CONFLICT" in conn.sql
-    assert "match_trace_id   = EXCLUDED.match_trace_id" in conn.sql
+    assert "match_trace_id" in conn.sql
+    assert "description       = EXCLUDED.description" in conn.sql
     assert "trace-existing-row" in conn.args
+
+
+@pytest.mark.asyncio
+async def test_discovered_job_reads_are_scoped_to_person(monkeypatch):
+    class FakeConn:
+        def __init__(self):
+            self.sql = ""
+            self.args = ()
+
+        async def fetch(self, sql, *args):
+            self.sql = sql
+            self.args = args
+            return []
+
+    class Acquire:
+        def __init__(self, conn):
+            self.conn = conn
+
+        async def __aenter__(self):
+            return self.conn
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    class FakePool:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def acquire(self):
+            return Acquire(self.conn)
+
+    conn = FakeConn()
+
+    async def fake_get_pool():
+        return FakePool(conn)
+
+    monkeypatch.setattr(storage, "get_pool", fake_get_pool)
+
+    await storage.get_jobs(person_id="person-a", min_score=40, limit=10)
+
+    assert "person_id = $2" in conn.sql
+    assert conn.args == (40, "person-a", 10, 0)
 
 
 def test_default_job_search_configs_exist_for_clean_database_seed():
@@ -396,21 +488,22 @@ async def test_generic_scrape_uses_configured_queries(monkeypatch):
     async def fake_ai_generate_jobs(queries, career_dna, count=15):
         return []
 
-    async def fake_upsert(job_data):
-        inserted.append(job_data)
-        return True
+    async def fake_upsert(job_batch):
+        inserted.extend(job_batch)
+        return len(job_batch)
 
     monkeypatch.setattr(run_scrape, "init_tables", fake_init_tables)
     monkeypatch.setattr(run_scrape, "get_search_configs", fake_configs)
     monkeypatch.setattr(run_scrape, "search_jobs_multi_window", fake_search)
     monkeypatch.setattr(run_scrape, "ai_generate_jobs", fake_ai_generate_jobs)
-    monkeypatch.setattr(run_scrape, "upsert_job", fake_upsert)
+    monkeypatch.setattr(run_scrape, "upsert_jobs", fake_upsert)
 
     result = await run_scrape.run_pipeline()
 
     assert queries_seen == ["configured backend engineer remote"]
     assert result == {"searched": 1, "found": 1, "new": 1}
     assert inserted[0]["title"] == "Backend Engineer"
+    assert inserted[0]["person_id"] == "global"
 
 
 @pytest.mark.asyncio
@@ -445,16 +538,16 @@ async def test_scrape_refreshes_existing_job_rows_with_new_match_metadata(monkey
             job["fallback_used"] = False
         return scored_jobs
 
-    async def fake_upsert(job_data):
-        refreshed.append(job_data)
-        return False
+    async def fake_upsert(job_batch):
+        refreshed.extend(job_batch)
+        return 0
 
     monkeypatch.setattr(run_scrape, "init_tables", fake_init_tables)
     monkeypatch.setattr(run_scrape, "get_search_configs", fake_configs)
     monkeypatch.setattr(run_scrape, "search_jobs_multi_window", fake_search)
     monkeypatch.setattr(run_scrape, "ai_generate_jobs", fake_ai_generate_jobs)
     monkeypatch.setattr(run_scrape, "_brain_score_jobs", fake_brain_score_jobs)
-    monkeypatch.setattr(run_scrape, "upsert_job", fake_upsert)
+    monkeypatch.setattr(run_scrape, "upsert_jobs", fake_upsert)
 
     result = await run_scrape.run_pipeline()
 
@@ -507,7 +600,7 @@ async def test_episodic_write_event_persists_source_argument(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_resume_ingest_returns_clear_error_without_anthropic_key(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setattr(resume_pipeline.gateway, "is_configured", lambda: False)
     result = await ingest_resume("synthetic-no-key", BACKEND_ENGINEER_RESUME)
     assert result["status"] == "error"
     assert result["reason"] == "missing_anthropic_api_key"
@@ -523,7 +616,7 @@ async def test_demo_jobs_are_available_only_when_explicitly_enabled(monkeypatch)
         "job_types": ["Remote"],
     }
 
-    monkeypatch.setattr(scraper, "ANTHROPIC_API_KEY", "")
+    monkeypatch.setattr(scraper.gateway, "is_configured", lambda: False)
     monkeypatch.delenv("ENABLE_DEMO_JOBS", raising=False)
     assert await ai_generate_jobs(["backend engineer remote"], career_dna, count=2) == []
 
@@ -535,6 +628,31 @@ async def test_demo_jobs_are_available_only_when_explicitly_enabled(monkeypatch)
     assert jobs[0].via == "Local Demo"
     assert "Backend Engineer" in jobs[0].title
     assert "Python" in jobs[0].description
+
+
+@pytest.mark.asyncio
+async def test_demo_jobs_do_not_duplicate_seniority(monkeypatch):
+    monkeypatch.setattr(scraper.gateway, "is_configured", lambda: False)
+    monkeypatch.setenv("ENABLE_DEMO_JOBS", "true")
+
+    jobs = await ai_generate_jobs(
+        ["senior backend engineer remote"],
+        {
+            "target_title": "Senior Backend Engineer",
+            "skills": ["Python", "FastAPI"],
+            "preferred_locations": ["Remote"],
+        },
+        count=6,
+    )
+
+    assert [job.title for job in jobs] == [
+        "Senior Backend Engineer",
+        "Senior Backend Engineer, Growth",
+        "Lead Backend Engineer",
+        "Senior Backend Engineer - Platform",
+        "Associate Backend Engineer",
+        "Staff Backend Engineer",
+    ]
 
 
 def test_txt_parser_handles_realistic_backend_resume_text():
