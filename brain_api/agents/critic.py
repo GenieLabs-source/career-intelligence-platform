@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from .base import BaseAgent
+from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 SYSTEM = """You are the Critic Agent for Job Genie's Brain.
@@ -72,8 +73,8 @@ class CriticAgent(BaseAgent):
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=1024)
 
         try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
+            parsed = parse_json_object(text)
+        except ValueError:
             parsed = {
                 "verdict": "flag",
                 "quality_score": 0.6,
@@ -94,6 +95,6 @@ class CriticAgent(BaseAgent):
                 confidence=adjusted_conf,
             )],
             citations=[],
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )

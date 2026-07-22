@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from .base import BaseAgent
-from .utils import strip_json_fences as _strip_fences
+from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 # ── System prompts per deliverable type ──────────────────────────────────────
@@ -153,17 +152,9 @@ class ExecutionAgent(BaseAgent):
         user_prompt = self._build_prompt(input, research_findings, deliverable_type)
         text, tokens = await self._llm(system, user_prompt, max_tokens=3000)
 
-        # Strip markdown fences if present
-        raw = text.strip()
-        if raw.startswith("```"):
-            raw = raw.split("```", 2)[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-            raw = raw.rsplit("```", 1)[0].strip()
-
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
+            parsed = parse_json_object(text)
+        except ValueError:
             parsed = {
                 "deliverable_type": deliverable_type,
                 "content": text,
@@ -190,7 +181,7 @@ class ExecutionAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=citations,
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 

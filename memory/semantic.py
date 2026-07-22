@@ -11,21 +11,126 @@ Fact types used across the product:
   constraint      — must_avoid, hard_requirements
 """
 
+import hashlib
 import json
 import os
+from contextlib import asynccontextmanager
 from typing import Any
 
 import asyncpg
 
-_DSN = os.environ.get(
+
+def _normalize_dsn(dsn: str) -> str:
+    return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+_DSN = _normalize_dsn(os.environ.get(
     "POSTGRES_DSN",
     f"postgresql://{os.environ.get('POSTGRES_USER','brain')}:{os.environ.get('POSTGRES_PASSWORD','brainsecret')}"
-    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:5432/{os.environ.get('POSTGRES_DB','brain')}",
-)
+    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:{os.environ.get('POSTGRES_PORT','5432')}"
+    f"/{os.environ.get('POSTGRES_DB','brain')}",
+))
+
+
+_CREATE_ERASURE_TOMBSTONES_SQL = """
+    CREATE TABLE IF NOT EXISTS privacy_erasure_tombstones (
+        subject_id_hash TEXT PRIMARY KEY,
+        erased_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+"""
+
+_SEMANTIC_ERASURE_LOCK_SQL = """
+    SELECT pg_advisory_xact_lock(
+        hashtextextended('privacy-erasure-semantic:' || $1, 0)
+    )
+"""
+
+
+class PersonErasedError(RuntimeError):
+    """A durable privacy tombstone forbids new writes for this identity."""
+
+
+def person_erasure_hash(person_id: str) -> str:
+    return hashlib.sha256(person_id.encode()).hexdigest()
+
+
+def person_erasure_lock_id(person_id: str) -> int:
+    digest = hashlib.sha256(f"privacy-erasure:{person_id}".encode()).digest()[:8]
+    return int.from_bytes(digest, byteorder="big", signed=True)
 
 
 async def _conn() -> asyncpg.Connection:
-    return await asyncpg.connect(_DSN)
+    connection = await asyncpg.connect(_DSN)
+    try:
+        await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
+    except BaseException:
+        await connection.close()
+        raise
+    return connection
+
+
+@asynccontextmanager
+async def person_ingestion_guard(person_id: str):
+    """Serialize cross-store ingestion and reject identities already erased."""
+
+    connection = await _conn()
+    try:
+        async with connection.transaction():
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock($1)",
+                person_erasure_lock_id(person_id),
+            )
+            erased = await connection.fetchval(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM privacy_erasure_tombstones
+                    WHERE subject_id_hash = $1
+                )
+                """,
+                person_erasure_hash(person_id),
+            )
+            if erased:
+                raise PersonErasedError("person has a durable erasure tombstone")
+            yield
+    finally:
+        await connection.close()
+
+
+_UPSERT_FACT_SQL = """
+    INSERT INTO semantic_memory
+      (person_id, fact_type, fact_key, fact_value, confidence, source)
+    SELECT $1, $2, $3, $4::jsonb, $5, $6
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM privacy_erasure_tombstones
+        WHERE subject_id_hash = $7
+    )
+    ON CONFLICT (person_id, fact_type, fact_key)
+    DO UPDATE SET
+      fact_value = CASE
+        WHEN EXCLUDED.confidence >= semantic_memory.confidence
+        THEN EXCLUDED.fact_value
+        ELSE semantic_memory.fact_value END,
+      confidence = GREATEST(EXCLUDED.confidence, semantic_memory.confidence),
+      source = CASE
+        WHEN EXCLUDED.confidence >= semantic_memory.confidence
+        THEN EXCLUDED.source
+        ELSE semantic_memory.source END,
+      updated_at = NOW()
+"""
+
+_REPLACE_SOURCE_SQL = """
+    WITH erasure_lock AS MATERIALIZED (
+      SELECT pg_advisory_xact_lock(
+        hashtextextended('privacy-erasure-semantic:' || $1, 0)
+      )
+    )
+    DELETE FROM semantic_memory
+    USING erasure_lock
+    WHERE semantic_memory.person_id = $1
+      AND semantic_memory.source = $2
+"""
 
 
 async def upsert_fact(
@@ -41,43 +146,57 @@ async def upsert_fact(
     """
     conn = await _conn()
     try:
-        await conn.execute(
-            """
-            INSERT INTO semantic_memory
-              (person_id, fact_type, fact_key, fact_value, confidence, source)
-            VALUES ($1, $2, $3, $4::jsonb, $5, $6)
-            ON CONFLICT (person_id, fact_type, fact_key)
-            DO UPDATE SET
-              fact_value = CASE
-                WHEN EXCLUDED.confidence >= semantic_memory.confidence
-                THEN EXCLUDED.fact_value
-                ELSE semantic_memory.fact_value END,
-              confidence = GREATEST(EXCLUDED.confidence, semantic_memory.confidence),
-              source     = EXCLUDED.source,
-              updated_at = NOW()
-            """,
-            person_id,
-            fact_type,
-            fact_key,
-            json.dumps(fact_value),
-            confidence,
-            source,
-        )
+        async with conn.transaction():
+            await conn.execute(_SEMANTIC_ERASURE_LOCK_SQL, person_id)
+            await conn.execute(
+                _UPSERT_FACT_SQL,
+                person_id,
+                fact_type,
+                fact_key,
+                json.dumps(fact_value),
+                confidence,
+                source,
+                person_erasure_hash(person_id),
+            )
     finally:
         await conn.close()
 
 
-async def upsert_many(person_id: str, facts: list[dict], source: str) -> None:
-    """Bulk upsert. Each dict must have: fact_type, fact_key, fact_value, confidence (opt)."""
-    for f in facts:
-        await upsert_fact(
-            person_id=person_id,
-            fact_type=f["fact_type"],
-            fact_key=f["fact_key"],
-            fact_value=f["fact_value"],
-            confidence=f.get("confidence", 1.0),
-            source=source,
+async def upsert_many(
+    person_id: str,
+    facts: list[dict],
+    source: str,
+    *,
+    replace_source: bool = False,
+) -> None:
+    """Atomically upsert facts, optionally replacing the source's current snapshot."""
+    records = [
+        (
+            person_id,
+            fact["fact_type"],
+            fact["fact_key"],
+            json.dumps(fact["fact_value"]),
+            fact.get("confidence", 1.0),
+            source,
+            person_erasure_hash(person_id),
         )
+        for fact in facts
+    ]
+    conn = await _conn()
+    try:
+        async with conn.transaction():
+            if replace_source:
+                await conn.execute(
+                    _REPLACE_SOURCE_SQL,
+                    person_id,
+                    source,
+                )
+            elif records:
+                await conn.execute(_SEMANTIC_ERASURE_LOCK_SQL, person_id)
+            if records:
+                await conn.executemany(_UPSERT_FACT_SQL, records)
+    finally:
+        await conn.close()
 
 
 async def get_facts(

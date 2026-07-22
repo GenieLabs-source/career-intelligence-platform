@@ -1,0 +1,446 @@
+from __future__ import annotations
+
+import json
+import math
+import os
+from dataclasses import dataclass, field
+from typing import Mapping
+
+
+_BUILT_IN_MODEL_PRICING: dict[str, tuple[float, float]] = {
+    "claude-haiku-4-5-20251001": (1.0, 5.0),
+    "claude-sonnet-4-6": (3.0, 15.0),
+    "claude-opus-4-8": (5.0, 25.0),
+}
+_DEFAULT_EMBEDDING_INPUT_COST_PER_MILLION = 0.13
+
+
+def _read_env(environ: Mapping[str, str], name: str, default: str) -> str:
+    value = environ.get(name, "").strip()
+    return value or default
+
+
+def _read_optional_env(environ: Mapping[str, str], name: str) -> str:
+    return environ.get(name, "").strip()
+
+
+def _read_float(
+    environ: Mapping[str, str],
+    name: str,
+    default: float,
+    minimum: float,
+) -> float:
+    raw = environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(value):
+        return default
+    return max(value, minimum)
+
+
+def _read_bounded_int(
+    environ: Mapping[str, str],
+    name: str,
+    default: int,
+    minimum: int,
+    maximum: int,
+) -> int:
+    raw = environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return min(max(value, minimum), maximum)
+
+
+def _read_bounded_float(
+    environ: Mapping[str, str],
+    name: str,
+    default: float,
+    minimum: float,
+    maximum: float,
+) -> float:
+    return min(_read_float(environ, name, default, minimum), maximum)
+
+
+def _as_non_negative_rate(value: object, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite, non-negative number")
+    try:
+        rate = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"{name} must be a finite, non-negative number"
+        ) from exc
+    if not math.isfinite(rate) or rate < 0.0:
+        raise ValueError(f"{name} must be a finite, non-negative number")
+    return rate
+
+
+def _read_rate(
+    environ: Mapping[str, str],
+    name: str,
+    default: float,
+) -> float:
+    raw = environ.get(name, "").strip()
+    return default if not raw else _as_non_negative_rate(raw, name)
+
+
+def _read_optional_int(
+    environ: Mapping[str, str],
+    name: str,
+    default: int | None,
+) -> int | None:
+    raw = environ.get(name, "").strip()
+    if not raw:
+        return default
+    if raw.lower() in {"none", "null", "auto"}:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def _read_model_choices(
+    environ: Mapping[str, str],
+    name: str,
+    default: str,
+    choices: set[str],
+) -> tuple[str, dict[str, str]]:
+    """Read a legacy scalar or a JSON default/per-model choice map."""
+    raw = environ.get(name, "").strip()
+    if not raw:
+        return default, {}
+
+    scalar = raw.lower()
+    if scalar in choices:
+        return scalar, {}
+
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return default, {}
+    if not isinstance(payload, dict):
+        return default, {}
+
+    configured_default = payload.get("default", default)
+    if isinstance(configured_default, str):
+        configured_default = configured_default.strip().lower()
+    if configured_default not in choices:
+        configured_default = default
+
+    overrides: dict[str, str] = {}
+    for model, choice in payload.items():
+        if (
+            model == "default"
+            or not isinstance(model, str)
+            or not isinstance(choice, str)
+        ):
+            continue
+        normalized_model = model.strip()
+        normalized_choice = choice.strip().lower()
+        if normalized_model and normalized_choice in choices:
+            overrides[normalized_model] = normalized_choice
+    return configured_default, overrides
+
+
+def _read_model_pricing(environ: Mapping[str, str]) -> dict[str, tuple[float, float]]:
+    raw = environ.get("AI_MODEL_PRICING_JSON", "").strip()
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ValueError("AI_MODEL_PRICING_JSON must be valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("AI_MODEL_PRICING_JSON must be a JSON object")
+
+    pricing: dict[str, tuple[float, float]] = {}
+    for model, rates in payload.items():
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError(
+                "AI_MODEL_PRICING_JSON model names must be non-empty strings"
+            )
+        if not isinstance(rates, dict) or "input" not in rates or "output" not in rates:
+            raise ValueError(
+                f"AI_MODEL_PRICING_JSON pricing for {model!r} must contain input and output"
+            )
+        normalized_model = model.strip()
+        pricing[normalized_model] = (
+            _as_non_negative_rate(
+                rates["input"],
+                f"AI_MODEL_PRICING_JSON[{normalized_model!r}].input",
+            ),
+            _as_non_negative_rate(
+                rates["output"],
+                f"AI_MODEL_PRICING_JSON[{normalized_model!r}].output",
+            ),
+        )
+    return pricing
+
+
+def _provider_key(environ: Mapping[str, str], provider: str, generic_name: str) -> str:
+    generic = _read_optional_env(environ, generic_name)
+    if generic:
+        return generic
+    if provider == "anthropic":
+        return _read_optional_env(environ, "ANTHROPIC_API_KEY")
+    if provider == "openai":
+        return _read_optional_env(environ, "OPENAI_API_KEY")
+    return ""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Environment-backed provider, model, and transport configuration.
+
+    Built-in wire adapters cover Anthropic Messages and OpenAI Chat Completions.
+    Other wire schemas require a provider registered through ``register_provider``.
+    """
+
+    ai_provider: str
+    ai_api_key: str = field(repr=False)
+    ai_base_url: str = field(repr=False)
+    ai_timeout_seconds: float
+    ai_max_retries: int
+    ai_retry_base_seconds: float
+    ai_retry_max_seconds: float
+    ai_max_tokens_field: str
+    ai_instruction_role: str
+    ai_model_max_tokens_fields: Mapping[str, str]
+    ai_model_instruction_roles: Mapping[str, str]
+    ai_input_cost_per_million: float
+    ai_output_cost_per_million: float
+    ai_model_pricing: Mapping[str, tuple[float, float]]
+    ai_max_invocation_cost_usd: float
+    ai_model_default: str
+    ai_model_triage: str
+    ai_model_reasoning: str
+    ai_model_frontier: str
+    ai_model_extraction: str
+    ai_model_matching: str
+    ai_model_synthesis: str
+    ai_model_audit: str
+    ai_model_recruiter: str
+    ai_model_discovery: str
+    ai_model_behavioral: str
+    ai_model_job_generation: str
+    embedding_provider: str
+    embedding_api_key: str = field(repr=False)
+    embedding_base_url: str = field(repr=False)
+    embedding_model: str
+    embedding_dimensions: int | None
+    embedding_timeout_seconds: float
+    embedding_input_cost_per_million: float
+    neo4j_vector_dimensions: int
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
+        source = os.environ if environ is None else environ
+        provider = _read_env(source, "AI_PROVIDER", "anthropic").lower()
+        embedding_provider = _read_env(source, "EMBEDDING_PROVIDER", "openai").lower()
+        configured_default_model = _read_optional_env(source, "AI_MODEL_DEFAULT")
+        configured_reasoning_model = _read_optional_env(source, "AI_MODEL_REASONING")
+        configured_triage_model = _read_optional_env(source, "AI_MODEL_TRIAGE")
+        reasoning_model = (
+            configured_reasoning_model
+            or configured_default_model
+            or "claude-sonnet-4-6"
+        )
+        triage_model = (
+            configured_triage_model
+            or configured_default_model
+            or "claude-haiku-4-5-20251001"
+        )
+        configured_model_tiers = any((
+            configured_default_model,
+            configured_reasoning_model,
+            configured_triage_model,
+        ))
+        frontier_model = _read_env(
+            source,
+            "AI_MODEL_FRONTIER",
+            reasoning_model if configured_model_tiers else "claude-opus-4-8",
+        )
+        max_tokens_field, model_max_tokens_fields = _read_model_choices(
+            source,
+            "AI_MAX_TOKENS_FIELD",
+            "max_completion_tokens" if provider == "openai" else "max_tokens",
+            {"max_tokens", "max_completion_tokens"},
+        )
+        instruction_role, model_instruction_roles = _read_model_choices(
+            source,
+            "AI_INSTRUCTION_ROLE",
+            "developer" if provider == "openai" else "system",
+            {"system", "developer"},
+        )
+        model_pricing = {
+            **_BUILT_IN_MODEL_PRICING,
+            **_read_model_pricing(source),
+        }
+
+        return cls(
+            ai_provider=provider,
+            ai_api_key=_provider_key(source, provider, "AI_API_KEY"),
+            ai_base_url=_read_optional_env(source, "AI_BASE_URL"),
+            ai_timeout_seconds=_read_float(source, "AI_TIMEOUT_SECONDS", 60.0, 1.0),
+            ai_max_retries=_read_bounded_int(
+                source,
+                "AI_MAX_RETRIES",
+                2,
+                0,
+                10,
+            ),
+            ai_retry_base_seconds=_read_bounded_float(
+                source,
+                "AI_RETRY_BASE_SECONDS",
+                0.25,
+                0.0,
+                60.0,
+            ),
+            ai_retry_max_seconds=_read_bounded_float(
+                source,
+                "AI_RETRY_MAX_SECONDS",
+                2.0,
+                0.0,
+                60.0,
+            ),
+            ai_max_tokens_field=max_tokens_field,
+            ai_instruction_role=instruction_role,
+            ai_model_max_tokens_fields=model_max_tokens_fields,
+            ai_model_instruction_roles=model_instruction_roles,
+            ai_input_cost_per_million=_read_rate(
+                source,
+                "AI_INPUT_COST_PER_MILLION",
+                3.0,
+            ),
+            ai_output_cost_per_million=_read_rate(
+                source,
+                "AI_OUTPUT_COST_PER_MILLION",
+                3.0,
+            ),
+            ai_model_pricing=model_pricing,
+            ai_max_invocation_cost_usd=_read_bounded_float(
+                source,
+                "AI_MAX_INVOCATION_COST_USD",
+                1.0,
+                0.000001,
+                100.0,
+            ),
+            ai_model_default=configured_default_model or reasoning_model,
+            ai_model_triage=triage_model,
+            ai_model_reasoning=reasoning_model,
+            ai_model_frontier=frontier_model,
+            ai_model_extraction=_read_env(source, "AI_MODEL_EXTRACTION", triage_model),
+            ai_model_matching=_read_env(source, "AI_MODEL_MATCHING", reasoning_model),
+            ai_model_synthesis=_read_env(source, "AI_MODEL_SYNTHESIS", reasoning_model),
+            ai_model_audit=_read_env(source, "AI_MODEL_AUDIT", triage_model),
+            ai_model_recruiter=_read_env(source, "AI_MODEL_RECRUITER", reasoning_model),
+            ai_model_discovery=_read_env(source, "AI_MODEL_DISCOVERY", frontier_model),
+            ai_model_behavioral=_read_env(source, "AI_MODEL_BEHAVIORAL", triage_model),
+            ai_model_job_generation=_read_env(source, "AI_MODEL_JOB_GENERATION", triage_model),
+            embedding_provider=embedding_provider,
+            embedding_api_key=_provider_key(
+                source,
+                embedding_provider,
+                "EMBEDDING_API_KEY",
+            ),
+            embedding_base_url=_read_optional_env(source, "EMBEDDING_BASE_URL"),
+            embedding_model=_read_env(
+                source,
+                "EMBEDDING_MODEL",
+                "text-embedding-3-large",
+            ),
+            embedding_dimensions=_read_optional_int(
+                source,
+                "EMBEDDING_DIMENSIONS",
+                1536,
+            ),
+            embedding_timeout_seconds=_read_float(
+                source,
+                "EMBEDDING_TIMEOUT_SECONDS",
+                15.0,
+                1.0,
+            ),
+            embedding_input_cost_per_million=_read_rate(
+                source,
+                "EMBEDDING_INPUT_COST_PER_MILLION",
+                _DEFAULT_EMBEDDING_INPUT_COST_PER_MILLION,
+            ),
+            neo4j_vector_dimensions=(
+                _read_optional_int(source, "NEO4J_VECTOR_DIMENSIONS", 1536) or 1536
+            ),
+        )
+
+    def model_for(self, task: str) -> str:
+        normalized = task.strip().lower().replace("-", "_")
+        models = {
+            "default": self.ai_model_default,
+            "triage": self.ai_model_triage,
+            "reasoning": self.ai_model_reasoning,
+            "frontier": self.ai_model_frontier,
+            "extraction": self.ai_model_extraction,
+            "matching": self.ai_model_matching,
+            "job_match": self.ai_model_matching,
+            "synthesis": self.ai_model_synthesis,
+            "audit": self.ai_model_audit,
+            "recruiter": self.ai_model_recruiter,
+            "discovery": self.ai_model_discovery,
+            "behavioral": self.ai_model_behavioral,
+            "job_generation": self.ai_model_job_generation,
+        }
+        return models.get(normalized, self.ai_model_default)
+
+    def max_tokens_field_for(self, model: str) -> str:
+        return self.ai_model_max_tokens_fields.get(
+            model.strip(),
+            self.ai_max_tokens_field,
+        )
+
+    def instruction_role_for(self, model: str) -> str:
+        return self.ai_model_instruction_roles.get(
+            model.strip(),
+            self.ai_instruction_role,
+        )
+
+    def estimate_cost(self, input_tokens: int, output_tokens: int, model: str) -> float:
+        input_rate, output_rate = self.ai_model_pricing.get(
+            model,
+            (self.ai_input_cost_per_million, self.ai_output_cost_per_million),
+        )
+        return (
+            max(input_tokens, 0) * input_rate
+            + max(output_tokens, 0) * output_rate
+        ) / 1_000_000
+
+    def estimate_embedding_cost(self, input_tokens: int) -> float:
+        return (
+            max(input_tokens, 0) * self.embedding_input_cost_per_million
+        ) / 1_000_000
+
+    @property
+    def ai_wire_protocol(self) -> str:
+        if self.ai_provider == "anthropic":
+            return "anthropic_messages"
+        if self.ai_provider in {"openai", "openai_compatible", "ollama", "local"}:
+            return "openai_chat_completions"
+        return "custom_adapter"
+
+    @property
+    def ai_adapter_source(self) -> str:
+        return (
+            "built_in"
+            if self.ai_wire_protocol != "custom_adapter"
+            else "custom_registration_required"
+        )
+
+
+settings = Settings.from_env()

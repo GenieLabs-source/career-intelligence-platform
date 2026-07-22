@@ -14,11 +14,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
-from anthropic import AsyncAnthropic
+from ai_gateway import gateway
 
 from ..privacy.mediator import consent_check, ConsentDenied
-
-_client = AsyncAnthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
 
 # Attributes we track — each is a float 0–1 or a label
 _BEHAVIORAL_SCHEMA = {
@@ -32,9 +30,13 @@ _BEHAVIORAL_SCHEMA = {
 
 
 def _dsn() -> str:
+    dsn = os.environ.get("POSTGRES_DSN")
+    if dsn:
+        return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
     return (
         f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
-        f"@postgres:5432/{os.environ['POSTGRES_DB']}"
+        f"@{os.environ.get('POSTGRES_HOST', 'postgres')}:{os.environ.get('POSTGRES_PORT', '5432')}"
+        f"/{os.environ['POSTGRES_DB']}"
     )
 
 
@@ -61,31 +63,38 @@ async def ingest_behavioral_signal(
     written = []
     conn = await asyncpg.connect(_dsn())
     try:
-        for attr_key, attr_value in inferred.items():
-            confidence = attr_value.get("confidence", 0.0)
-            if confidence < 0.6:
-                continue  # Below write threshold
-
-            await conn.execute(
-                """
-                INSERT INTO behavioral_memory
-                  (person_id, attribute_key, attribute_value, confidence, source, observed_at)
-                VALUES ($1, $2, $3, $4, $5, now())
-                ON CONFLICT (person_id, attribute_key)
-                DO UPDATE SET
-                  attribute_value = EXCLUDED.attribute_value,
-                  confidence = EXCLUDED.confidence,
-                  source = EXCLUDED.source,
-                  observed_at = now()
-                WHERE EXCLUDED.confidence >= behavioral_memory.confidence
-                """,
+        async with conn.transaction():
+            await consent_check(
                 person_id,
-                attr_key,
-                json.dumps(attr_value.get("value")),
-                confidence,
-                source,
+                purpose="behavioral_profile",
+                connection=conn,
+                lock=True,
             )
-            written.append(attr_key)
+            for attr_key, attr_value in inferred.items():
+                confidence = attr_value.get("confidence", 0.0)
+                if confidence < 0.6:
+                    continue  # Below write threshold
+
+                await conn.execute(
+                    """
+                    INSERT INTO behavioral_memory
+                      (person_id, attribute_key, attribute_value, confidence, source, observed_at)
+                    VALUES ($1, $2, $3, $4, $5, now())
+                    ON CONFLICT (person_id, attribute_key)
+                    DO UPDATE SET
+                      attribute_value = EXCLUDED.attribute_value,
+                      confidence = EXCLUDED.confidence,
+                      source = EXCLUDED.source,
+                      observed_at = now()
+                    WHERE EXCLUDED.confidence >= behavioral_memory.confidence
+                    """,
+                    person_id,
+                    attr_key,
+                    json.dumps(attr_value.get("value")),
+                    confidence,
+                    source,
+                )
+                written.append(attr_key)
     finally:
         await conn.close()
 
@@ -151,24 +160,17 @@ async def _infer_attributes(
     )
 
     try:
-        msg = await _client.messages.create(
-            model="claude-haiku-4-5-20251001",
+        inferred, _ = await gateway.generate_json(
+            task="behavioral",
             max_tokens=400,
             system=system,
-            messages=[{
-                "role": "user",
-                "content": (
-                    f"Signal type: {signal_type}\n"
-                    f"Signal data: {json.dumps(signal_data, default=str)[:800]}"
-                ),
-            }],
+            user=(
+                f"Signal type: {signal_type}\n"
+                f"Signal data: {json.dumps(signal_data, default=str)[:800]}"
+            ),
         )
-        text = msg.content[0].text.strip()
-        # Extract JSON from response
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        if start >= 0 and end > start:
-            return json.loads(text[start:end])
+        if isinstance(inferred, dict):
+            return inferred
     except Exception:
         pass
 

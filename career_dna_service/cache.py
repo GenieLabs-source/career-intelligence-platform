@@ -3,14 +3,24 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import Any
 
 import redis.asyncio as aioredis
 
 _REDIS_URL = os.environ.get("REDIS_URL", "redis://redis:6379/0")
 _TTL_TRAJECTORY = 86400
-_TTL_SKILL_GAP  = 3600
+_TTL_SKILL_GAP = 3600
 _TTL_CAREER_DNA = 300
+_TTL_PERSON_KEY_INDEX = max(_TTL_SKILL_GAP, _TTL_CAREER_DNA) * 2
+
+_PERSON_CACHE_WRITE_SCRIPT = """
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  return 0
+end
+redis.call('SETEX', KEYS[2], ARGV[1], ARGV[2])
+redis.call('SADD', KEYS[3], KEYS[2])
+redis.call('EXPIRE', KEYS[3], ARGV[3])
+return 1
+"""
 
 _pool: aioredis.Redis | None = None
 
@@ -28,20 +38,118 @@ def _key(namespace: str, **params) -> str:
     return f"brain:{namespace}:{h}"
 
 
-async def get_trajectory(current_role: str, target_role: str, seniority: str, max_years: int) -> dict | None:
+def _person_token(person_id: str) -> str:
+    return hashlib.sha256(person_id.encode()).hexdigest()[:16]
+
+
+def _person_erasure_key(person_id: str) -> str:
+    return f"brain:person_erased:{_person_token(person_id)}"
+
+
+def _person_key_index(person_id: str) -> str:
+    return f"brain:person_keys:{_person_token(person_id)}"
+
+
+def _skill_gap_key(candidate_id: str, target_role: str) -> str:
+    legacy_hash = _key("skill_gap", cid=candidate_id, tr=target_role).rsplit(":", 1)[1]
+    return f"brain:skill_gap:{_person_token(candidate_id)}:{legacy_hash}"
+
+
+def _legacy_skill_gap_key(candidate_id: str, target_role: str) -> str:
+    return _key("skill_gap", cid=candidate_id, tr=target_role)
+
+
+async def _set_person_cache(
+    person_id: str,
+    cache_key: str,
+    ttl: int,
+    data: dict | list,
+) -> bool:
+    r = _get_redis()
+    result = await r.eval(
+        _PERSON_CACHE_WRITE_SCRIPT,
+        3,
+        _person_erasure_key(person_id),
+        cache_key,
+        _person_key_index(person_id),
+        ttl,
+        json.dumps(data, default=str),
+        _TTL_PERSON_KEY_INDEX,
+    )
+    return bool(result)
+
+
+async def _delete_person_cache_keys(person_id: str) -> int:
+    r = _get_redis()
+    index_key = _person_key_index(person_id)
+    keys = {
+        _key("career_dna", pid=person_id),
+        index_key,
+    }
+    keys.update(await r.smembers(index_key))
+
+    async for cache_key in r.scan_iter(
+        match=f"brain:skill_gap:{_person_token(person_id)}:*",
+        count=100,
+    ):
+        keys.add(cache_key)
+
+    # Pre-index skill-gap keys hid the candidate ID inside one hash. They cannot
+    # be attributed safely, so clear that legacy key shape during migration.
+    async for cache_key in r.scan_iter(match="brain:skill_gap:*", count=100):
+        key_text = cache_key.decode() if isinstance(cache_key, bytes) else cache_key
+        if key_text.count(":") == 2:
+            keys.add(cache_key)
+
+    deleted = 0
+    key_list = list(keys)
+    for offset in range(0, len(key_list), 500):
+        deleted += await r.delete(*key_list[offset:offset + 500])
+    return deleted
+
+
+async def get_trajectory(
+    current_role: str,
+    target_role: str,
+    seniority: str,
+    max_years: int,
+) -> dict | None:
     try:
         r = _get_redis()
-        val = await r.get(_key("trajectory", cr=current_role, tr=target_role, s=seniority, y=max_years))
+        val = await r.get(
+            _key(
+                "trajectory",
+                cr=current_role,
+                tr=target_role,
+                s=seniority,
+                y=max_years,
+            )
+        )
         return json.loads(val) if val else None
     except Exception:
         return None
 
 
-async def set_trajectory(current_role: str, target_role: str, seniority: str, max_years: int, data: dict) -> None:
+async def set_trajectory(
+    current_role: str,
+    target_role: str,
+    seniority: str,
+    max_years: int,
+    data: dict,
+) -> None:
     try:
         r = _get_redis()
-        await r.setex(_key("trajectory", cr=current_role, tr=target_role, s=seniority, y=max_years),
-                      _TTL_TRAJECTORY, json.dumps(data, default=str))
+        await r.setex(
+            _key(
+                "trajectory",
+                cr=current_role,
+                tr=target_role,
+                s=seniority,
+                y=max_years,
+            ),
+            _TTL_TRAJECTORY,
+            json.dumps(data, default=str),
+        )
     except Exception:
         pass
 
@@ -49,7 +157,14 @@ async def set_trajectory(current_role: str, target_role: str, seniority: str, ma
 async def get_skill_gap(candidate_id: str, target_role: str) -> list | None:
     try:
         r = _get_redis()
-        val = await r.get(_key("skill_gap", cid=candidate_id, tr=target_role))
+        erased, val, legacy_val = await r.mget(
+            _person_erasure_key(candidate_id),
+            _skill_gap_key(candidate_id, target_role),
+            _legacy_skill_gap_key(candidate_id, target_role),
+        )
+        if erased:
+            return None
+        val = val or legacy_val
         return json.loads(val) if val else None
     except Exception:
         return None
@@ -57,9 +172,12 @@ async def get_skill_gap(candidate_id: str, target_role: str) -> list | None:
 
 async def set_skill_gap(candidate_id: str, target_role: str, data: list) -> None:
     try:
-        r = _get_redis()
-        await r.setex(_key("skill_gap", cid=candidate_id, tr=target_role),
-                      _TTL_SKILL_GAP, json.dumps(data, default=str))
+        await _set_person_cache(
+            candidate_id,
+            _skill_gap_key(candidate_id, target_role),
+            _TTL_SKILL_GAP,
+            data,
+        )
     except Exception:
         pass
 
@@ -67,7 +185,12 @@ async def set_skill_gap(candidate_id: str, target_role: str, data: list) -> None
 async def get_career_dna(person_id: str) -> dict | None:
     try:
         r = _get_redis()
-        val = await r.get(_key("career_dna", pid=person_id))
+        erased, val = await r.mget(
+            _person_erasure_key(person_id),
+            _key("career_dna", pid=person_id),
+        )
+        if erased:
+            return None
         return json.loads(val) if val else None
     except Exception:
         return None
@@ -75,16 +198,26 @@ async def get_career_dna(person_id: str) -> dict | None:
 
 async def set_career_dna(person_id: str, data: dict) -> None:
     try:
-        r = _get_redis()
-        await r.setex(_key("career_dna", pid=person_id), _TTL_CAREER_DNA,
-                      json.dumps(data, default=str))
+        await _set_person_cache(
+            person_id,
+            _key("career_dna", pid=person_id),
+            _TTL_CAREER_DNA,
+            data,
+        )
     except Exception:
         pass
 
 
 async def invalidate_person(person_id: str) -> None:
+    """Best-effort refresh invalidation used by normal ingestion paths."""
     try:
-        r = _get_redis()
-        await r.delete(_key("career_dna", pid=person_id))
+        await _delete_person_cache_keys(person_id)
     except Exception:
         pass
+
+
+async def erase_person(person_id: str) -> int:
+    """Strictly invalidate all person cache data and permanently block rewrites."""
+    r = _get_redis()
+    await r.set(_person_erasure_key(person_id), "1")
+    return await _delete_person_cache_keys(person_id)

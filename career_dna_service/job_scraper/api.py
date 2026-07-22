@@ -3,7 +3,7 @@ from __future__ import annotations
 """FastAPI router for job discovery endpoints."""
 
 from typing import Optional
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Query
 from pydantic import BaseModel
 
 from .storage import get_jobs, get_job_stats, add_search_config, get_search_configs, init_tables
@@ -24,16 +24,20 @@ class TriggerScrapeRequest(BaseModel):
 
 @router.get("/discovered")
 async def list_discovered_jobs(
+    person_id: str = Query(..., min_length=1),
     min_score: int = 0,
     source: Optional[str] = None,
     quality: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
 ):
-    """List discovered jobs with optional filters."""
+    """List one person's discovered jobs with optional filters."""
+    if not person_id.strip():
+        raise HTTPException(status_code=422, detail="person_id must not be blank")
     try:
         await init_tables()
         jobs = await get_jobs(
+            person_id=person_id,
             min_score=min_score,
             source=source,
             quality=quality,

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 Pipeline 2 — Discovery Chat
 AI-driven conversation that enriches Career DNA beyond what the resume contains.
@@ -11,16 +9,16 @@ Flow:
   3. POST /career-dna/discovery/complete → closes session, writes all to Neo4j + Postgres
 """
 
-import json
-import os
+from __future__ import annotations
+
+import asyncio
+import math
 import uuid
 from typing import Any
 
-from anthropic import AsyncAnthropic
+from ai_gateway import ProviderResponseError, extract_json, gateway
 
-from ..graph.neo4j_client import run_write
-
-_client = AsyncAnthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
+from ..graph.neo4j_client import run_write_batch
 
 # ── Conversation config ───────────────────────────────────────────────────────
 
@@ -97,6 +95,9 @@ Schema:
 # ── Session state (in-memory for now, Redis-backed in production) ─────────────
 
 _sessions: dict[str, dict] = {}
+_session_locks: dict[str, asyncio.Lock] = {}
+_message_tasks: dict[tuple[str, str], asyncio.Task] = {}
+_completion_tasks: dict[str, asyncio.Task] = {}
 
 
 def _get_session(session_id: str) -> dict | None:
@@ -105,6 +106,24 @@ def _get_session(session_id: str) -> dict | None:
 
 def _set_session(session_id: str, data: dict) -> None:
     _sessions[session_id] = data
+
+
+def _get_session_lock(session_id: str) -> asyncio.Lock:
+    lock = _session_locks.get(session_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _session_locks[session_id] = lock
+    return lock
+
+
+def _discard_message_task(key: tuple[str, str], task: asyncio.Task) -> None:
+    if _message_tasks.get(key) is task:
+        _message_tasks.pop(key, None)
+
+
+def _discard_completion_task(session_id: str, task: asyncio.Task) -> None:
+    if _completion_tasks.get(session_id) is task:
+        _completion_tasks.pop(session_id, None)
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -119,19 +138,15 @@ async def start_discovery(person_id: str, career_dna_summary: str = "") -> dict[
 
     system = DISCOVERY_SYSTEM + context
 
-    response = await _client.messages.create(
-        model="claude-opus-4-8",
+    response = await gateway.generate(
+        task="discovery",
         max_tokens=512,
         system=system,
-        messages=[
-            {
-                "role": "user",
-                "content": "Hi, I'm ready to start my career discovery session.",
-            }
-        ],
+        user="Hi, I'm ready to start my career discovery session.",
     )
 
-    first_message = response.content[0].text.strip()
+    first_message = response.text.strip()
+    call_usage = _response_usage(response, stage="discovery")
 
     _set_session(session_id, {
         "person_id": person_id,
@@ -143,6 +158,7 @@ async def start_discovery(person_id: str, career_dna_summary: str = "") -> dict[
         "turn_count": 1,
         "extraction_ready": False,
         "status": "active",
+        "ai_usage": [call_usage],
     })
 
     return {
@@ -152,119 +168,209 @@ async def start_discovery(person_id: str, career_dna_summary: str = "") -> dict[
         "turn": 1,
         "max_turns": MAX_TURNS,
         "status": "active",
+        "tokens_used": call_usage["total_tokens"],
+        "estimated_cost_usd": call_usage["estimated_cost_usd"],
+        "ai_usage": {
+            "current": call_usage,
+            "cumulative": _summarize_usage([call_usage]),
+        },
     }
 
 
 async def send_message(session_id: str, user_message: str) -> dict[str, Any]:
-    """Process user's answer, return Brain's next question or signal ready-to-complete."""
-    session = _get_session(session_id)
-    if not session:
-        raise ValueError(f"Session {session_id} not found or expired")
-    if session["status"] != "active":
-        raise ValueError(f"Session {session_id} is {session['status']}")
+    """Coalesce concurrent retries and process one session mutation at a time."""
+    request_key = (session_id, user_message)
+    task = _message_tasks.get(request_key)
+    if task is None:
+        task = asyncio.create_task(_send_message_once(session_id, user_message))
+        _message_tasks[request_key] = task
+        task.add_done_callback(
+            lambda completed, key=request_key: _discard_message_task(key, completed)
+        )
+    try:
+        return await asyncio.shield(task)
+    finally:
+        if task.done():
+            _discard_message_task(request_key, task)
 
-    session["messages"].append({"role": "user", "content": user_message})
 
-    response = await _client.messages.create(
-        model="claude-opus-4-8",
-        max_tokens=512,
-        system=session["system"],
-        messages=session["messages"],
-    )
+async def _send_message_once(session_id: str, user_message: str) -> dict[str, Any]:
+    async with _get_session_lock(session_id):
+        session = _get_session(session_id)
+        if not session:
+            raise ValueError(f"Session {session_id} not found or expired")
+        if session["status"] != "active":
+            raise ValueError(f"Session {session_id} is {session['status']}")
 
-    assistant_message = response.content[0].text.strip()
-    session["turn_count"] += 1
+        pending_messages = [
+            *session["messages"],
+            {"role": "user", "content": user_message},
+        ]
 
-    # Check if Brain signalled extraction ready
-    extraction_ready = False
-    display_message = assistant_message
+        response = await gateway.generate(
+            task="discovery",
+            max_tokens=512,
+            system=session["system"],
+            messages=pending_messages,
+        )
 
-    if '{"extraction_ready": true}' in assistant_message:
-        extraction_ready = True
-        display_message = assistant_message.replace('{"extraction_ready": true}', "").strip()
-        session["extraction_ready"] = True
+        assistant_message = response.text.strip()
+        call_usage = _response_usage(response, stage="discovery")
+        session.setdefault("ai_usage", []).append(call_usage)
+        session["turn_count"] += 1
 
-    # Auto-complete at max turns
-    if session["turn_count"] >= MAX_TURNS:
-        extraction_ready = True
-        session["extraction_ready"] = True
+        # Check if Brain signalled extraction ready
+        extraction_ready = False
+        display_message = assistant_message
 
-    session["messages"].append({"role": "assistant", "content": assistant_message})
-    _set_session(session_id, session)
+        if '{"extraction_ready": true}' in assistant_message:
+            extraction_ready = True
+            display_message = assistant_message.replace(
+                '{"extraction_ready": true}', ""
+            ).strip()
+            session["extraction_ready"] = True
 
-    can_complete = session["turn_count"] >= MIN_TURNS
+        # Auto-complete at max turns
+        if session["turn_count"] >= MAX_TURNS:
+            extraction_ready = True
+            session["extraction_ready"] = True
 
-    return {
-        "session_id": session_id,
-        "message": display_message,
-        "turn": session["turn_count"],
-        "max_turns": MAX_TURNS,
-        "extraction_ready": extraction_ready,
-        "can_complete": can_complete,
-        "status": "ready_to_complete" if extraction_ready else "active",
-    }
+        session["messages"] = [
+            *pending_messages,
+            {"role": "assistant", "content": assistant_message},
+        ]
+        _set_session(session_id, session)
+
+        can_complete = session["turn_count"] >= MIN_TURNS
+
+        return {
+            "session_id": session_id,
+            "message": display_message,
+            "turn": session["turn_count"],
+            "max_turns": MAX_TURNS,
+            "extraction_ready": extraction_ready,
+            "can_complete": can_complete,
+            "status": "ready_to_complete" if extraction_ready else "active",
+            "tokens_used": call_usage["total_tokens"],
+            "estimated_cost_usd": call_usage["estimated_cost_usd"],
+            "ai_usage": {
+                "current": call_usage,
+                "cumulative": _summarize_usage(session["ai_usage"]),
+            },
+        }
 
 
 async def complete_discovery(session_id: str) -> dict[str, Any]:
-    """Extract structured data from conversation and write to Career DNA graph."""
-    session = _get_session(session_id)
-    if not session:
-        raise ValueError(f"Session {session_id} not found")
-    if session["turn_count"] < MIN_TURNS:
-        raise ValueError(f"Too few turns ({session['turn_count']}). Minimum is {MIN_TURNS}.")
-
-    person_id = session["person_id"]
-
-    # Build conversation transcript for extraction
-    transcript = "\n".join(
-        f"{m['role'].upper()}: {m['content']}"
-        for m in session["messages"]
-        if m["role"] in ("user", "assistant")
-    )
-
-    # Extract structured intelligence from conversation
-    extraction_response = await _client.messages.create(
-        model="claude-haiku-4-5-20251001",
-        max_tokens=2048,
-        system=EXTRACTION_SYSTEM,
-        messages=[{"role": "user", "content": f"Discovery conversation:\n\n{transcript}"}],
-    )
-
-    raw = extraction_response.content[0].text.strip()
-
-    # Strip markdown fences if present
-    if raw.startswith("```"):
-        raw = raw.split("```", 2)[1]
-        if raw.startswith("json"):
-            raw = raw[4:]
-        raw = raw.rsplit("```", 1)[0].strip()
-
+    """Coalesce concurrent completion retries for a discovery session."""
+    task = _completion_tasks.get(session_id)
+    if task is None:
+        task = asyncio.create_task(_complete_discovery_once(session_id))
+        _completion_tasks[session_id] = task
+        task.add_done_callback(
+            lambda completed, sid=session_id: _discard_completion_task(sid, completed)
+        )
     try:
-        extracted = json.loads(raw)
-    except json.JSONDecodeError:
-        return {
-            "status": "error",
-            "reason": "extraction_parse_failed",
+        return await asyncio.shield(task)
+    finally:
+        if task.done():
+            _discard_completion_task(session_id, task)
+
+
+async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
+    async with _get_session_lock(session_id):
+        session = _get_session(session_id)
+        if not session:
+            raise ValueError(f"Session {session_id} not found")
+        if session.get("completion_result") is not None:
+            return session["completion_result"]
+        if session["turn_count"] < MIN_TURNS:
+            raise ValueError(
+                f"Too few turns ({session['turn_count']}). Minimum is {MIN_TURNS}."
+            )
+
+        person_id = session["person_id"]
+
+        if session.get("completion_extraction") is None:
+            transcript = "\n".join(
+                f"{m['role'].upper()}: {m['content']}"
+                for m in session["messages"]
+                if m["role"] in ("user", "assistant")
+            )
+            extraction_response = await gateway.generate(
+                task="extraction",
+                max_tokens=2048,
+                system=EXTRACTION_SYSTEM,
+                user=f"Discovery conversation:\n\n{transcript}",
+            )
+
+            raw = extraction_response.text.strip()
+            extraction_usage = _response_usage(extraction_response, stage="extraction")
+            session.setdefault("ai_usage", []).append(extraction_usage)
+            usage_result = _completed_usage(session["ai_usage"], extraction_usage)
+
+            try:
+                extracted = extract_json(raw)
+                if not isinstance(extracted, dict):
+                    raise ProviderResponseError(
+                        "Discovery extraction must be a JSON object"
+                    )
+            except ProviderResponseError:
+                result = _extraction_error_result(
+                    session_id=session_id,
+                    raw=raw,
+                    usage_result=usage_result,
+                    reason="extraction_parse_failed",
+                )
+                session["completion_result"] = result
+                _set_session(session_id, session)
+                return result
+
+            try:
+                extracted = _validate_discovery_extraction(extracted)
+            except ProviderResponseError as exc:
+                result = _extraction_error_result(
+                    session_id=session_id,
+                    raw=raw,
+                    usage_result=usage_result,
+                    reason="extraction_validation_failed",
+                    detail=str(exc),
+                )
+                session["completion_result"] = result
+                _set_session(session_id, session)
+                return result
+
+            session["completion_extraction"] = extracted
+            session["completion_extraction_usage"] = extraction_usage
+            _set_session(session_id, session)
+        else:
+            extracted = session["completion_extraction"]
+            extraction_usage = session["completion_extraction_usage"]
+            usage_result = _completed_usage(
+                session.get("ai_usage", []), extraction_usage
+            )
+
+        # Write to Neo4j Career DNA graph
+        await _write_discovery_to_graph(person_id, extracted, session_id)
+
+        # Mark session complete
+        session["status"] = "completed"
+        session["extracted"] = extracted
+        _set_session(session_id, session)
+
+        result = {
+            "status": "completed",
             "session_id": session_id,
-            "raw": raw[:300],
+            "person_id": person_id,
+            "turns_completed": session["turn_count"],
+            "extracted": extracted,
+            "confidence": extracted.get("confidence", 0.0),
+            "tokens_used": usage_result["total"]["total_tokens"],
+            "estimated_cost_usd": usage_result["total"]["estimated_cost_usd"],
+            "ai_usage": usage_result,
         }
-
-    # Write to Neo4j Career DNA graph
-    await _write_discovery_to_graph(person_id, extracted, session_id)
-
-    # Mark session complete
-    session["status"] = "completed"
-    session["extracted"] = extracted
-    _set_session(session_id, session)
-
-    return {
-        "status": "completed",
-        "session_id": session_id,
-        "person_id": person_id,
-        "turns_completed": session["turn_count"],
-        "extracted": extracted,
-        "confidence": extracted.get("confidence", 0.0),
-    }
+        session["completion_result"] = result
+        _set_session(session_id, session)
+        return result
 
 
 async def get_session_status(session_id: str) -> dict[str, Any]:
@@ -284,173 +390,446 @@ async def get_session_status(session_id: str) -> dict[str, Any]:
 
 # ── Graph writes ──────────────────────────────────────────────────────────────
 
-async def _write_discovery_to_graph(person_id: str, data: dict, session_id: str) -> None:
-    """Write all extracted discovery data to Career DNA graph."""
+def _response_usage(response: Any, *, stage: str) -> dict[str, Any]:
+    metadata = response.metadata or {}
+    return {
+        "stage": stage,
+        "provider": response.provider,
+        "model": response.model,
+        "input_tokens": response.input_tokens,
+        "output_tokens": response.output_tokens,
+        "total_tokens": response.total_tokens,
+        "estimated_cost_usd": float(metadata.get("estimated_cost_usd") or 0.0),
+        "usage_source": metadata.get("usage_source", "provider"),
+        "usage_estimated": bool(metadata.get("usage_estimated", False)),
+    }
 
-    goals = data.get("goals", {})
-    motivators = data.get("motivators", {})
-    work_style = data.get("work_style", {})
-    constraints = data.get("constraints", {})
-    confidence = data.get("confidence", 0.7)
 
-    # 1. Goals node
-    if goals.get("target_role"):
-        await run_write(
-            """
-            MERGE (p:Person {id: $person_id})
-            MERGE (g:Goal {person_id: $person_id})
-            SET g.target_role           = $target_role,
-                g.target_timeline_months= $timeline,
-                g.target_industries     = $industries,
-                g.target_locations      = $locations,
-                g.salary_floor_inr      = $salary_inr,
-                g.salary_floor_usd      = $salary_usd,
-                g.source                = 'discovery_chat',
-                g.session_id            = $session_id,
-                g.confidence            = $confidence,
-                g.updated_at            = datetime(),
-                g.schema_version        = 1
-            MERGE (p)-[:HAS_GOAL]->(g)
-            """,
-            {
-                "person_id": person_id,
-                "target_role": goals.get("target_role", ""),
-                "timeline": goals.get("target_timeline_months"),
-                "industries": goals.get("target_industries", []),
-                "locations": goals.get("target_locations", []),
-                "salary_inr": goals.get("salary_floor_inr"),
-                "salary_usd": goals.get("salary_floor_usd"),
-                "session_id": session_id,
-                "confidence": confidence,
-            },
+def _summarize_usage(records: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "providers": sorted({str(record["provider"]) for record in records}),
+        "models": sorted({str(record["model"]) for record in records}),
+        "calls": len(records),
+        "input_tokens": sum(int(record["input_tokens"]) for record in records),
+        "output_tokens": sum(int(record["output_tokens"]) for record in records),
+        "total_tokens": sum(int(record["total_tokens"]) for record in records),
+        "estimated_cost_usd": round(
+            sum(float(record["estimated_cost_usd"]) for record in records), 10
+        ),
+        "usage_estimated": any(bool(record["usage_estimated"]) for record in records),
+    }
+
+
+def _completed_usage(
+    records: list[dict[str, Any]], extraction_usage: dict[str, Any]
+) -> dict[str, Any]:
+    discovery_records = [record for record in records if record["stage"] == "discovery"]
+    return {
+        "discovery": _summarize_usage(discovery_records),
+        "extraction": extraction_usage,
+        "total": _summarize_usage(records),
+    }
+
+
+def _extraction_error_result(
+    *,
+    session_id: str,
+    raw: str,
+    usage_result: dict[str, Any],
+    reason: str,
+    detail: str | None = None,
+) -> dict[str, Any]:
+    result = {
+        "status": "error",
+        "reason": reason,
+        "session_id": session_id,
+        "raw": raw[:300],
+        "tokens_used": usage_result["total"]["total_tokens"],
+        "estimated_cost_usd": usage_result["total"]["estimated_cost_usd"],
+        "ai_usage": usage_result,
+    }
+    if detail:
+        result["detail"] = detail[:300]
+    return result
+
+
+_DISCOVERY_OBJECT_SCHEMAS: dict[str, dict[str, tuple[str, set[str] | None]]] = {
+    "goals": {
+        "target_role": ("string", None),
+        "target_timeline_months": ("nonnegative_integer_or_null", None),
+        "target_industries": ("string_list", None),
+        "target_companies": ("string_list", None),
+        "target_locations": ("string_list", None),
+        "salary_floor_inr": ("nonnegative_integer_or_null", None),
+        "salary_floor_usd": ("nonnegative_integer_or_null", None),
+    },
+    "motivators": {
+        "primary": ("string_list", None),
+        "drains": ("string_list", None),
+        "mission_driven": ("boolean", None),
+        "growth_vs_stability": (
+            "enum",
+            {"growth", "stability", "balanced"},
+        ),
+    },
+    "work_style": {
+        "collaboration": (
+            "enum",
+            {"solo", "small_team", "large_team", "mixed"},
+        ),
+        "structure": ("enum", {"high_structure", "ambiguous", "mixed"}),
+        "pace": ("enum", {"fast", "steady", "flexible"}),
+        "leadership_appetite": (
+            "enum",
+            {"ic", "manager", "executive", "flexible"},
+        ),
+        "remote_preference": (
+            "enum",
+            {"remote", "hybrid", "onsite", "flexible"},
+        ),
+    },
+    "constraints": {
+        "location_locked": ("boolean", None),
+        "locations": ("string_list", None),
+        "open_to_relocation": ("boolean", None),
+        "notice_period_days": ("nonnegative_integer_or_null", None),
+        "industry_exclusions": ("string_list", None),
+    },
+}
+
+_DISCOVERY_TOP_LEVEL_FIELDS = {
+    *_DISCOVERY_OBJECT_SCHEMAS,
+    "risk_tolerance",
+    "hidden_strengths",
+    "defining_story",
+    "confidence",
+}
+
+
+def _validate_discovery_extraction(data: dict[str, Any]) -> dict[str, Any]:
+    unexpected = sorted(set(data) - _DISCOVERY_TOP_LEVEL_FIELDS)
+    if unexpected:
+        raise ProviderResponseError(
+            f"Discovery extraction has unexpected fields: {', '.join(unexpected)}"
         )
 
-    # 2. Motivators node
-    await run_write(
-        """
-        MERGE (p:Person {id: $person_id})
-        MERGE (m:Motivator {person_id: $person_id})
-        SET m.primary_drivers       = $primary,
-            m.drains                = $drains,
-            m.mission_driven        = $mission_driven,
-            m.growth_vs_stability   = $growth_vs_stability,
-            m.source                = 'discovery_chat',
-            m.session_id            = $session_id,
-            m.confidence            = $confidence,
-            m.updated_at            = datetime(),
-            m.schema_version        = 1
-        MERGE (p)-[:HAS_MOTIVATOR]->(m)
-        """,
+    validated: dict[str, Any] = {}
+    for field, schema in _DISCOVERY_OBJECT_SCHEMAS.items():
+        if field not in data:
+            continue
+        value = data[field]
+        if not isinstance(value, dict):
+            raise ProviderResponseError(f"{field} must be a JSON object")
+        extra_fields = sorted(set(value) - set(schema))
+        if extra_fields:
+            raise ProviderResponseError(
+                f"{field} has unexpected fields: {', '.join(extra_fields)}"
+            )
+        validated[field] = {
+            key: _validate_discovery_value(
+                nested_value,
+                kind=kind,
+                choices=choices,
+                path=f"{field}.{key}",
+            )
+            for key, nested_value in value.items()
+            for kind, choices in [schema[key]]
+        }
+
+    if "risk_tolerance" in data:
+        validated["risk_tolerance"] = _validate_discovery_value(
+            data["risk_tolerance"],
+            kind="enum",
+            choices={"low", "medium", "high"},
+            path="risk_tolerance",
+        )
+    if "hidden_strengths" in data:
+        validated["hidden_strengths"] = _validate_discovery_value(
+            data["hidden_strengths"],
+            kind="string_list",
+            choices=None,
+            path="hidden_strengths",
+        )
+    if "defining_story" in data:
+        validated["defining_story"] = _validate_discovery_value(
+            data["defining_story"],
+            kind="string",
+            choices=None,
+            path="defining_story",
+        )
+    if "confidence" in data:
+        validated["confidence"] = _validate_discovery_value(
+            data["confidence"],
+            kind="confidence",
+            choices=None,
+            path="confidence",
+        )
+
+    has_career_data = any(
+        _contains_discovery_information(value)
+        for key, value in validated.items()
+        if key != "confidence"
+    )
+    if not has_career_data:
+        raise ProviderResponseError(
+            "Discovery extraction must contain at least one career intelligence field"
+        )
+    return validated
+
+
+def _contains_discovery_information(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(_contains_discovery_information(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_discovery_information(item) for item in value)
+    return True
+
+
+def _validate_discovery_value(
+    value: Any,
+    *,
+    kind: str,
+    choices: set[str] | None,
+    path: str,
+) -> Any:
+    if kind == "string":
+        if not isinstance(value, str):
+            raise ProviderResponseError(f"{path} must be a string")
+        return value.strip()
+    if kind == "string_list":
+        if not isinstance(value, list):
+            raise ProviderResponseError(f"{path} must be a list of strings")
+        normalized = []
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise ProviderResponseError(
+                    f"{path} must contain only non-empty strings"
+                )
+            normalized.append(item.strip())
+        return normalized
+    if kind == "boolean":
+        if type(value) is not bool:
+            raise ProviderResponseError(f"{path} must be a boolean")
+        return value
+    if kind == "nonnegative_integer_or_null":
+        if value is None:
+            return None
+        if type(value) is not int or value < 0:
+            raise ProviderResponseError(
+                f"{path} must be a non-negative integer or null"
+            )
+        return value
+    if kind == "enum":
+        if not isinstance(value, str) or choices is None or value not in choices:
+            allowed = ", ".join(sorted(choices or set()))
+            raise ProviderResponseError(f"{path} must be one of: {allowed}")
+        return value
+    if kind == "confidence":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ProviderResponseError("confidence must be a finite number from 0 to 1")
+        normalized = float(value)
+        if not math.isfinite(normalized) or normalized < 0 or normalized > 1:
+            raise ProviderResponseError("confidence must be a finite number from 0 to 1")
+        return normalized
+    raise ProviderResponseError(f"Unsupported discovery schema type for {path}")
+
+
+async def _write_discovery_to_graph(person_id: str, data: dict, session_id: str) -> None:
+    """Upsert discovery facts without manufacturing values for unanswered fields."""
+
+    data = _validate_discovery_extraction(data)
+    confidence = data.get("confidence")
+    graph_statements: list[tuple[str, dict[str, Any] | None]] = []
+    goals = data.get("goals") if isinstance(data.get("goals"), dict) else {}
+    motivators = data.get("motivators") if isinstance(data.get("motivators"), dict) else {}
+    work_style = data.get("work_style") if isinstance(data.get("work_style"), dict) else {}
+    constraints = data.get("constraints") if isinstance(data.get("constraints"), dict) else {}
+
+    goal_properties = _mapped_properties(
+        goals,
         {
-            "person_id": person_id,
-            "primary": motivators.get("primary", []),
-            "drains": motivators.get("drains", []),
-            "mission_driven": motivators.get("mission_driven", False),
-            "growth_vs_stability": motivators.get("growth_vs_stability", "balanced"),
-            "session_id": session_id,
-            "confidence": confidence,
+            "target_role": "target_role",
+            "target_timeline_months": "target_timeline_months",
+            "target_industries": "target_industries",
+            "target_companies": "target_companies",
+            "target_locations": "target_locations",
+            "salary_floor_inr": "salary_floor_inr",
+            "salary_floor_usd": "salary_floor_usd",
         },
     )
+    if _has_information(goal_properties):
+        _append_discovery_singleton(
+            graph_statements,
+            label="Goal",
+            relationship="HAS_GOAL",
+            variable="g",
+            person_id=person_id,
+            session_id=session_id,
+            confidence=confidence,
+            properties=goal_properties,
+        )
 
-    # 3. Work style node
-    await run_write(
-        """
-        MERGE (p:Person {id: $person_id})
-        MERGE (ws:WorkStyle {person_id: $person_id})
-        SET ws.collaboration        = $collaboration,
-            ws.structure            = $structure,
-            ws.pace                 = $pace,
-            ws.leadership_appetite  = $leadership,
-            ws.remote_preference    = $remote,
-            ws.risk_tolerance       = $risk,
-            ws.source               = 'discovery_chat',
-            ws.session_id           = $session_id,
-            ws.confidence           = $confidence,
-            ws.updated_at           = datetime(),
-            ws.schema_version       = 1
-        MERGE (p)-[:HAS_WORK_STYLE]->(ws)
-        """,
+    motivator_properties = _mapped_properties(
+        motivators,
         {
-            "person_id": person_id,
-            "collaboration": work_style.get("collaboration", "mixed"),
-            "structure": work_style.get("structure", "mixed"),
-            "pace": work_style.get("pace", "flexible"),
-            "leadership": work_style.get("leadership_appetite", "flexible"),
-            "remote": work_style.get("remote_preference", "flexible"),
-            "risk": data.get("risk_tolerance", "medium"),
-            "session_id": session_id,
-            "confidence": confidence,
+            "primary": "primary_drivers",
+            "drains": "drains",
+            "mission_driven": "mission_driven",
+            "growth_vs_stability": "growth_vs_stability",
         },
     )
+    if _has_information(motivator_properties):
+        _append_discovery_singleton(
+            graph_statements,
+            label="Motivator",
+            relationship="HAS_MOTIVATOR",
+            variable="m",
+            person_id=person_id,
+            session_id=session_id,
+            confidence=confidence,
+            properties=motivator_properties,
+        )
 
-    # 4. Constraints node
-    await run_write(
-        """
-        MERGE (p:Person {id: $person_id})
-        MERGE (c:Constraint {person_id: $person_id})
-        SET c.location_locked       = $location_locked,
-            c.locations             = $locations,
-            c.open_to_relocation    = $relocation,
-            c.notice_period_days    = $notice,
-            c.industry_exclusions   = $exclusions,
-            c.source                = 'discovery_chat',
-            c.session_id            = $session_id,
-            c.confidence            = $confidence,
-            c.updated_at            = datetime(),
-            c.schema_version        = 1
-        MERGE (p)-[:HAS_CONSTRAINT]->(c)
-        """,
+    work_style_properties = _mapped_properties(
+        work_style,
         {
-            "person_id": person_id,
-            "location_locked": constraints.get("location_locked", False),
-            "locations": constraints.get("locations", []),
-            "relocation": constraints.get("open_to_relocation", True),
-            "notice": constraints.get("notice_period_days"),
-            "exclusions": constraints.get("industry_exclusions", []),
-            "session_id": session_id,
-            "confidence": confidence,
+            "collaboration": "collaboration",
+            "structure": "structure",
+            "pace": "pace",
+            "leadership_appetite": "leadership_appetite",
+            "remote_preference": "remote_preference",
         },
     )
+    if "risk_tolerance" in data and data["risk_tolerance"] is not None:
+        work_style_properties["risk_tolerance"] = data["risk_tolerance"]
+    if _has_information(work_style_properties):
+        _append_discovery_singleton(
+            graph_statements,
+            label="WorkStyle",
+            relationship="HAS_WORK_STYLE",
+            variable="ws",
+            person_id=person_id,
+            session_id=session_id,
+            confidence=confidence,
+            properties=work_style_properties,
+        )
 
-    # 5. Hidden strengths as individual nodes
-    for strength in data.get("hidden_strengths", []):
-        await run_write(
+    constraint_properties = _mapped_properties(
+        constraints,
+        {
+            "location_locked": "location_locked",
+            "locations": "locations",
+            "open_to_relocation": "open_to_relocation",
+            "notice_period_days": "notice_period_days",
+            "industry_exclusions": "industry_exclusions",
+        },
+    )
+    if _has_information(constraint_properties):
+        _append_discovery_singleton(
+            graph_statements,
+            label="Constraint",
+            relationship="HAS_CONSTRAINT",
+            variable="c",
+            person_id=person_id,
+            session_id=session_id,
+            confidence=confidence,
+            properties=constraint_properties,
+        )
+
+    for strength in data.get("hidden_strengths") or []:
+        if not isinstance(strength, str) or not strength.strip():
+            continue
+        properties = {
+            "person_id": person_id,
+            "description": strength,
+            **_discovery_metadata(session_id, confidence),
+        }
+        graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
             MERGE (hs:HiddenStrength {person_id: $person_id, description: $description})
-            SET hs.source        = 'discovery_chat',
-                hs.session_id   = $session_id,
-                hs.confidence   = $confidence,
-                hs.updated_at   = datetime(),
-                hs.schema_version = 1
+            SET hs = $properties,
+                hs.updated_at = datetime()
             MERGE (p)-[:HAS_HIDDEN_STRENGTH]->(hs)
             """,
             {
                 "person_id": person_id,
                 "description": strength,
-                "session_id": session_id,
-                "confidence": confidence,
+                "properties": properties,
             },
-        )
+        ))
 
-    # 6. Defining story
-    if data.get("defining_story"):
-        await run_write(
+    defining_story = data.get("defining_story")
+    if isinstance(defining_story, str) and defining_story.strip():
+        properties = {
+            "person_id": person_id,
+            "story": defining_story,
+            **_discovery_metadata(session_id, confidence),
+        }
+        graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
             MERGE (ds:DefiningStory {person_id: $person_id})
-            SET ds.story        = $story,
-                ds.source       = 'discovery_chat',
-                ds.session_id   = $session_id,
-                ds.confidence   = $confidence,
-                ds.updated_at   = datetime(),
-                ds.schema_version = 1
+            SET ds = $properties,
+                ds.updated_at = datetime()
             MERGE (p)-[:HAS_DEFINING_STORY]->(ds)
             """,
-            {
-                "person_id": person_id,
-                "story": data["defining_story"],
-                "session_id": session_id,
-                "confidence": confidence,
-            },
-        )
+            {"person_id": person_id, "properties": properties},
+        ))
+
+    await run_write_batch(graph_statements)
+
+
+def _mapped_properties(source: dict[str, Any], mapping: dict[str, str]) -> dict[str, Any]:
+    return {
+        destination: source[source_key]
+        for source_key, destination in mapping.items()
+        if source_key in source and source[source_key] is not None
+    }
+
+
+def _has_information(properties: dict[str, Any]) -> bool:
+    return any(value not in (None, "", [], {}) for value in properties.values())
+
+
+def _discovery_metadata(session_id: str, confidence: Any) -> dict[str, Any]:
+    metadata: dict[str, Any] = {
+        "source": "discovery_chat",
+        "session_id": session_id,
+        "schema_version": 2,
+    }
+    if confidence is not None:
+        metadata["confidence"] = confidence
+    return metadata
+
+
+def _append_discovery_singleton(
+    graph_statements: list[tuple[str, dict[str, Any] | None]],
+    *,
+    label: str,
+    relationship: str,
+    variable: str,
+    person_id: str,
+    session_id: str,
+    confidence: Any,
+    properties: dict[str, Any],
+) -> None:
+    node_properties = {
+        "person_id": person_id,
+        **properties,
+        **_discovery_metadata(session_id, confidence),
+    }
+    graph_statements.append((
+        f"""
+        MERGE (p:Person {{id: $person_id}})
+        MERGE ({variable}:{label} {{person_id: $person_id}})
+        SET {variable} = $properties,
+            {variable}.updated_at = datetime()
+        MERGE (p)-[:{relationship}]->({variable})
+        """,
+        {"person_id": person_id, "properties": node_properties},
+    ))

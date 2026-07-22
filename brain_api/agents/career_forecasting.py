@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from .base import BaseAgent
+from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 _DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
@@ -76,6 +77,8 @@ class CareerForecastingAgent(BaseAgent):
             f"Goal: {input.goal}\n"
             f"Person ID: {person_id}\n\n"
             f"Career DNA:\n{params.get('career_dna_summary', 'not available')}\n\n"
+            f"Structured Career DNA:\n{str(params.get('career_dna_profile') or '')[:3500]}\n\n"
+            f"Goals and constraints:\n{json.dumps({'goals': params.get('goals', []), 'motivators': params.get('motivators', []), 'work_style': params.get('work_style', []), 'constraints': params.get('constraints', []), 'hidden_strengths': params.get('hidden_strengths', [])}, default=str)[:2000]}\n\n"
             f"Target role: {params.get('target_role', 'not specified')}\n\n"
             f"Career trajectory data from Career DNA graph:\n{json.dumps(trajectory_data, default=str)[:1200]}\n\n"
             f"Research context: {research_context[:600] or 'none'}\n\n"
@@ -86,17 +89,29 @@ class CareerForecastingAgent(BaseAgent):
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=2048)
 
         try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
+            parsed = parse_json_object(text)
+            paths = parsed.get("forecast_paths")
+            leverage = parsed.get("highest_leverage_move")
+            if not isinstance(paths, list) or not paths:
+                raise ValueError("Career forecast must include at least one path")
+            if not isinstance(leverage, str) or not leverage.strip():
+                raise ValueError("Career forecast must include a highest-leverage move")
+        except ValueError as exc:
             parsed = {
+                "error": "invalid_ai_response",
+                "message": "The AI career forecast did not match the required contract.",
                 "current_state": {},
                 "forecast_paths": [],
-                "highest_leverage_move": text[:300],
-                "data_confidence": 0.4,
+                "highest_leverage_move": "",
+                "data_confidence": 0.0,
                 "comparable_trajectories": "unknown",
+                "parse_error": str(exc),
             }
 
-        confidence = float(parsed.get("data_confidence", 0.5))
+        try:
+            confidence = min(max(float(parsed.get("data_confidence", 0.5)), 0.0), 1.0)
+        except (TypeError, ValueError):
+            confidence = 0.0
         citations = []
         if trajectory_data.get("total_cases", 0) > 0:
             citations.append(Citation(
@@ -114,7 +129,7 @@ class CareerForecastingAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=citations,
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 

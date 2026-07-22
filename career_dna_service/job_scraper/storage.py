@@ -7,6 +7,7 @@ Tables:
   - job_search_configs — search queries (replaces Google Sheet "Search Strings_*")
 """
 
+import json
 import os
 from datetime import datetime
 from typing import Any, Optional
@@ -17,7 +18,8 @@ _user = os.getenv("POSTGRES_USER", "brain")
 _pass = os.getenv("POSTGRES_PASSWORD", "brainsecret")
 _db   = os.getenv("POSTGRES_DB", "brain")
 _host = os.getenv("POSTGRES_HOST", "brain_postgres")
-DSN = os.getenv("DATABASE_URL", f"postgresql://{_user}:{_pass}@{_host}:5432/{_db}")
+_port = os.getenv("POSTGRES_PORT", "5432")
+DSN = os.getenv("DATABASE_URL", f"postgresql://{_user}:{_pass}@{_host}:{_port}/{_db}")
 
 _pool: asyncpg.Pool | None = None
 
@@ -44,6 +46,7 @@ async def init_tables() -> None:
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS discovered_jobs (
                 id              SERIAL PRIMARY KEY,
+                person_id       TEXT NOT NULL DEFAULT 'global',
                 job_key         TEXT NOT NULL,
                 title           TEXT,
                 company         TEXT,
@@ -66,12 +69,36 @@ async def init_tables() -> None:
                 salary_score     INT DEFAULT 0,
                 growth_score     INT DEFAULT 0,
                 top_reasons      TEXT,
+                match_source     TEXT DEFAULT 'local',
+                match_trace_id   TEXT,
+                analysis_mode    TEXT,
+                ai_semantic_used BOOLEAN DEFAULT FALSE,
+                fallback_used    BOOLEAN DEFAULT FALSE,
+                evidence_coverage JSONB,
+                match_scored_at  TIMESTAMPTZ,
                 contact_email   TEXT,
                 recruiter_name  TEXT,
                 recruiter_title TEXT,
                 discovered_at   TIMESTAMPTZ DEFAULT NOW(),
-                UNIQUE(job_key)
+                UNIQUE(person_id, job_key)
             )
+        """)
+        await conn.execute(
+            "ALTER TABLE discovered_jobs ADD COLUMN IF NOT EXISTS "
+            "person_id TEXT NOT NULL DEFAULT 'global'"
+        )
+        # Older databases keyed jobs globally. Scope uniqueness by person so
+        # one user's discovery results can never be returned to another user.
+        await conn.execute("""
+            DO $$
+            BEGIN
+                ALTER TABLE discovered_jobs
+                    DROP CONSTRAINT IF EXISTS discovered_jobs_job_key_key;
+            END $$
+        """)
+        await conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS discovered_jobs_person_job_key_uidx
+            ON discovered_jobs (person_id, job_key)
         """)
         # Migrate existing tables — add new columns if not present
         for col, definition in [
@@ -82,13 +109,19 @@ async def init_tables() -> None:
             ("salary_score",    "INT DEFAULT 0"),
             ("growth_score",    "INT DEFAULT 0"),
             ("top_reasons",     "TEXT"),
+            ("match_source",    "TEXT DEFAULT 'local'"),
+            ("match_trace_id",  "TEXT"),
+            ("analysis_mode",   "TEXT"),
+            ("ai_semantic_used","BOOLEAN DEFAULT FALSE"),
+            ("fallback_used",   "BOOLEAN DEFAULT FALSE"),
+            ("evidence_coverage", "JSONB"),
+            ("match_scored_at", "TIMESTAMPTZ"),
             ("via",             "TEXT"),
             ("thumbnail",       "TEXT"),
         ]:
-            try:
-                await conn.execute(f"ALTER TABLE discovered_jobs ADD COLUMN IF NOT EXISTS {col} {definition}")
-            except Exception:
-                pass
+            await conn.execute(
+                f"ALTER TABLE discovered_jobs ADD COLUMN IF NOT EXISTS {col} {definition}"
+            )
         # Insert default search configs if table is empty
         count = await conn.fetchval("SELECT COUNT(*) FROM job_search_configs")
         if count == 0:
@@ -111,87 +144,147 @@ async def get_search_configs(source: Optional[str] = None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def get_existing_keys() -> set[str]:
+async def get_existing_keys(person_id: str = "global") -> set[str]:
     pool = await get_pool()
     async with pool.acquire() as conn:
-        rows = await conn.fetch("SELECT job_key FROM discovered_jobs")
+        rows = await conn.fetch(
+            "SELECT job_key FROM discovered_jobs WHERE person_id=$1",
+            person_id,
+        )
     return {r["job_key"] for r in rows}
 
 
-async def upsert_job(job_data: dict) -> bool:
-    """Insert job if not duplicate. Returns True if inserted."""
+_UPSERT_JOB_SQL = """
+    INSERT INTO discovered_jobs (
+        person_id, job_key, title, company, role, url, description, location,
+        salary, date_posted, experience_years, job_type, required_skills, source,
+        match_score, match_quality, match_reasons, red_flags,
+        career_dna_score, industry_score, salary_score, growth_score, top_reasons, match_source,
+        match_trace_id, analysis_mode, ai_semantic_used, fallback_used, evidence_coverage, match_scored_at,
+        via, thumbnail, contact_email, recruiter_name, recruiter_title
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29::jsonb,$30,$31,$32,$33,$34,$35)
+    ON CONFLICT (person_id, job_key) DO UPDATE SET
+        title             = EXCLUDED.title,
+        company           = EXCLUDED.company,
+        role              = EXCLUDED.role,
+        url               = EXCLUDED.url,
+        description       = EXCLUDED.description,
+        location          = EXCLUDED.location,
+        salary            = EXCLUDED.salary,
+        date_posted       = EXCLUDED.date_posted,
+        experience_years  = EXCLUDED.experience_years,
+        job_type          = EXCLUDED.job_type,
+        required_skills   = EXCLUDED.required_skills,
+        source            = EXCLUDED.source,
+        match_score       = EXCLUDED.match_score,
+        match_quality     = EXCLUDED.match_quality,
+        match_reasons     = EXCLUDED.match_reasons,
+        red_flags         = EXCLUDED.red_flags,
+        career_dna_score  = EXCLUDED.career_dna_score,
+        industry_score    = EXCLUDED.industry_score,
+        salary_score      = EXCLUDED.salary_score,
+        growth_score      = EXCLUDED.growth_score,
+        top_reasons       = EXCLUDED.top_reasons,
+        match_source      = EXCLUDED.match_source,
+        match_trace_id    = EXCLUDED.match_trace_id,
+        analysis_mode     = EXCLUDED.analysis_mode,
+        ai_semantic_used  = EXCLUDED.ai_semantic_used,
+        fallback_used     = EXCLUDED.fallback_used,
+        evidence_coverage = EXCLUDED.evidence_coverage,
+        match_scored_at   = EXCLUDED.match_scored_at,
+        via               = EXCLUDED.via,
+        thumbnail         = EXCLUDED.thumbnail,
+        contact_email     = EXCLUDED.contact_email,
+        recruiter_name    = EXCLUDED.recruiter_name,
+        recruiter_title   = EXCLUDED.recruiter_title
+    WHERE NOT (
+        LOWER(COALESCE(discovered_jobs.match_source, '')) = 'brain'
+        AND LOWER(COALESCE(EXCLUDED.match_source, 'local')) <> 'brain'
+    )
+    RETURNING (xmax = 0) AS inserted
+"""
+
+
+def _job_values(job_data: dict) -> tuple[Any, ...]:
+    return (
+        job_data.get("person_id", "global"),
+        job_data.get("job_key", ""),
+        job_data.get("title", ""),
+        job_data.get("company", ""),
+        job_data.get("role", ""),
+        job_data.get("url", ""),
+        job_data.get("description", ""),
+        job_data.get("location", ""),
+        job_data.get("salary", ""),
+        job_data.get("date_posted", ""),
+        job_data.get("experience_years", ""),
+        job_data.get("job_type", ""),
+        job_data.get("required_skills", ""),
+        job_data.get("source", ""),
+        job_data.get("match_score", 0),
+        job_data.get("match_quality", "Low"),
+        job_data.get("match_reasons", ""),
+        job_data.get("red_flags", "None"),
+        job_data.get("career_dna_score", 0),
+        job_data.get("industry_score", 0),
+        job_data.get("salary_score", 0),
+        job_data.get("growth_score", 0),
+        job_data.get("top_reasons", ""),
+        job_data.get("match_source", "local"),
+        job_data.get("match_trace_id"),
+        job_data.get("analysis_mode"),
+        bool(job_data.get("ai_semantic_used", False)),
+        bool(job_data.get("fallback_used", False)),
+        json.dumps(job_data["evidence_coverage"])
+        if job_data.get("evidence_coverage") is not None
+        else None,
+        job_data.get("match_scored_at"),
+        job_data.get("via", ""),
+        job_data.get("thumbnail", ""),
+        job_data.get("contact_email"),
+        job_data.get("recruiter_name"),
+        job_data.get("recruiter_title"),
+    )
+
+
+async def _upsert_job(conn: asyncpg.Connection, job_data: dict) -> bool:
+    inserted = await conn.fetchval(_UPSERT_JOB_SQL, *_job_values(job_data))
+    return bool(inserted)
+
+
+async def upsert_jobs(job_batch: list[dict]) -> int:
+    """Persist a discovery batch atomically and return its inserted row count."""
+    if not job_batch:
+        return 0
+
     pool = await get_pool()
     async with pool.acquire() as conn:
-        existing = await conn.fetchval(
-            "SELECT id FROM discovered_jobs WHERE job_key=$1", job_data["job_key"]
-        )
-        if existing:
-            return False
-        await conn.execute("""
-            INSERT INTO discovered_jobs (
-                job_key, title, company, role, url, description, location,
-                salary, date_posted, experience_years, job_type, required_skills, source,
-                match_score, match_quality, match_reasons, red_flags,
-                career_dna_score, industry_score, salary_score, growth_score, top_reasons,
-                via, thumbnail,
-                contact_email, recruiter_name, recruiter_title
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
-            ON CONFLICT (job_key) DO UPDATE SET
-                match_score      = EXCLUDED.match_score,
-                match_quality    = EXCLUDED.match_quality,
-                match_reasons    = EXCLUDED.match_reasons,
-                red_flags        = EXCLUDED.red_flags,
-                career_dna_score = EXCLUDED.career_dna_score,
-                industry_score   = EXCLUDED.industry_score,
-                salary_score     = EXCLUDED.salary_score,
-                salary           = CASE WHEN EXCLUDED.salary != '' THEN EXCLUDED.salary ELSE discovered_jobs.salary END,
-                growth_score     = EXCLUDED.growth_score,
-                top_reasons      = EXCLUDED.top_reasons,
-                via              = EXCLUDED.via,
-                thumbnail        = EXCLUDED.thumbnail
-        """,
-            job_data.get("job_key", ""),
-            job_data.get("title", ""),
-            job_data.get("company", ""),
-            job_data.get("role", ""),
-            job_data.get("url", ""),
-            job_data.get("description", ""),
-            job_data.get("location", ""),
-            job_data.get("salary", ""),
-            job_data.get("date_posted", ""),
-            job_data.get("experience_years", ""),
-            job_data.get("job_type", ""),
-            job_data.get("required_skills", ""),
-            job_data.get("source", ""),
-            job_data.get("match_score", 0),
-            job_data.get("match_quality", "Low"),
-            job_data.get("match_reasons", ""),
-            job_data.get("red_flags", "None"),
-            job_data.get("career_dna_score", 0),
-            job_data.get("industry_score", 0),
-            job_data.get("salary_score", 0),
-            job_data.get("growth_score", 0),
-            job_data.get("top_reasons", ""),
-            job_data.get("via", ""),
-            job_data.get("thumbnail", ""),
-            job_data.get("contact_email"),
-            job_data.get("recruiter_name"),
-            job_data.get("recruiter_title"),
-        )
-    return True
+        async with conn.transaction():
+            inserted = [await _upsert_job(conn, job_data) for job_data in job_batch]
+    return sum(inserted)
+
+
+async def upsert_job(job_data: dict) -> bool:
+    """Persist one job through the same transactional conflict policy as a batch."""
+    return bool(await upsert_jobs([job_data]))
 
 
 async def get_jobs(
+    person_id: str,
     min_score: int = 0,
     source: Optional[str] = None,
     quality: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
-    pool = await get_pool()
+    if not person_id.strip():
+        raise ValueError("person_id must not be blank")
     filters = ["match_score >= $1"]
     args: list[Any] = [min_score]
     idx = 2
+    filters.append(f"person_id = ${idx}")
+    args.append(person_id)
+    idx += 1
     if source:
         filters.append(f"source = ${idx}")
         args.append(source)
@@ -210,7 +303,15 @@ async def get_jobs(
                 LIMIT ${idx} OFFSET ${idx+1}""",
             *args,
         )
-    return [dict(r) for r in rows]
+    jobs = [dict(r) for r in rows]
+    for job in jobs:
+        coverage = job.get("evidence_coverage")
+        if isinstance(coverage, str):
+            try:
+                job["evidence_coverage"] = json.loads(coverage)
+            except json.JSONDecodeError:
+                job["evidence_coverage"] = None
+    return jobs
 
 
 async def add_search_config(query: str, source: str = "general") -> dict:

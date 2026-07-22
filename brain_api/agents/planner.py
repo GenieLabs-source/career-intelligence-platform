@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from .base import BaseAgent
+from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 
@@ -26,10 +27,10 @@ class PlannerAgent(BaseAgent):
         text, tokens = await self._llm(system, user, max_tokens=512)
 
         try:
-            parsed = json.loads(text)
+            parsed = parse_json_object(text)
             steps = parsed.get("steps", [])
             confidence = float(parsed.get("confidence", 0.7))
-        except (json.JSONDecodeError, ValueError):
+        except ValueError:
             steps = [{"step": 1, "action": text, "rationale": "raw response"}]
             confidence = 0.5
 
@@ -42,7 +43,7 @@ class PlannerAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=[],
-            cost_usd=tokens.total * 0.00000025,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 

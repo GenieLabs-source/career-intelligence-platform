@@ -1,0 +1,2 @@
+{"detail":{"status":"error","reason":"missing_anthropic_api_key","message":"Set ANTHROPIC_API_KEY to enable resume extraction."}}
+HTTP_STATUS:422

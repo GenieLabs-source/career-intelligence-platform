@@ -18,30 +18,49 @@ Attribute keys:
 
 import json
 import os
+from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
 
-_DSN = os.environ.get(
+def _normalize_dsn(dsn: str) -> str:
+    return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+_DSN = _normalize_dsn(os.environ.get(
     "POSTGRES_DSN",
     f"postgresql://{os.environ.get('POSTGRES_USER','brain')}:{os.environ.get('POSTGRES_PASSWORD','brainsecret')}"
-    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:5432/{os.environ.get('POSTGRES_DB','brain')}",
-)
+    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:{os.environ.get('POSTGRES_PORT','5432')}"
+    f"/{os.environ.get('POSTGRES_DB','brain')}",
+))
 
 
 async def _conn() -> asyncpg.Connection:
     return await asyncpg.connect(_DSN)
 
 
-async def _require_consent(conn: asyncpg.Connection, person_id: str) -> None:
-    granted = await conn.fetchval(
-        """
-        SELECT granted FROM consent_records
+async def _require_consent(
+    conn: asyncpg.Connection,
+    person_id: str,
+    *,
+    lock: bool = False,
+) -> None:
+    lock_clause = "FOR UPDATE" if lock else ""
+    row = await conn.fetchrow(
+        f"""
+        SELECT granted, expires_at, revoked_at
+        FROM consent_records
         WHERE person_id = $1 AND purpose = 'behavioral_profile'
+        {lock_clause}
         """,
         person_id,
     )
-    if not granted:
+    if (
+        not row
+        or not row["granted"]
+        or row["revoked_at"] is not None
+        or (row["expires_at"] and row["expires_at"] < datetime.now(timezone.utc))
+    ):
         raise PermissionError(
             f"behavioral_profile consent not granted for person {person_id!r}"
         )
@@ -60,28 +79,27 @@ async def upsert_attribute(
     """
     conn = await _conn()
     try:
-        await _require_consent(conn, person_id)
-        await conn.execute(
-            """
-            INSERT INTO behavioral_memory
-              (person_id, attribute_key, attribute_value, confidence, source)
-            VALUES ($1, $2, $3::jsonb, $4, $5)
-            ON CONFLICT (person_id, attribute_key)
-            DO UPDATE SET
-              attribute_value = CASE
-                WHEN EXCLUDED.confidence >= behavioral_memory.confidence
-                THEN EXCLUDED.attribute_value
-                ELSE behavioral_memory.attribute_value END,
-              confidence  = GREATEST(EXCLUDED.confidence, behavioral_memory.confidence),
-              source      = EXCLUDED.source,
-              observed_at = NOW()
-            """,
-            person_id,
-            attribute_key,
-            json.dumps(value),
-            confidence,
-            source,
-        )
+        async with conn.transaction():
+            await _require_consent(conn, person_id, lock=True)
+            await conn.execute(
+                """
+                INSERT INTO behavioral_memory
+                  (person_id, attribute_key, attribute_value, confidence, source)
+                VALUES ($1, $2, $3::jsonb, $4, $5)
+                ON CONFLICT (person_id, attribute_key)
+                DO UPDATE SET
+                  attribute_value = EXCLUDED.attribute_value,
+                  confidence      = EXCLUDED.confidence,
+                  source          = EXCLUDED.source,
+                  observed_at     = NOW()
+                WHERE EXCLUDED.confidence >= behavioral_memory.confidence
+                """,
+                person_id,
+                attribute_key,
+                json.dumps(value),
+                confidence,
+                source,
+            )
     finally:
         await conn.close()
 
@@ -144,7 +162,7 @@ async def get_attribute(person_id: str, attribute_key: str) -> dict[str, Any] | 
 
 
 async def grant_consent(person_id: str, source: str = "onboarding") -> None:
-    """Grant behavioral_profile consent. Called on resume upload / onboarding."""
+    """Grant behavioral_profile consent from an explicit user-facing flow."""
     conn = await _conn()
     try:
         await conn.execute(
@@ -152,11 +170,12 @@ async def grant_consent(person_id: str, source: str = "onboarding") -> None:
             INSERT INTO consent_records (person_id, purpose, granted, granted_at, source)
             VALUES ($1, 'behavioral_profile', TRUE, NOW(), $2)
             ON CONFLICT (person_id, purpose)
-            DO UPDATE SET
-              granted    = TRUE,
-              granted_at = NOW(),
-              revoked_at = NULL,
-              source     = EXCLUDED.source
+              DO UPDATE SET
+                granted    = TRUE,
+                granted_at = NOW(),
+                revoked_at = NULL,
+                expires_at = NULL,
+                source     = EXCLUDED.source
             """,
             person_id,
             source,
@@ -183,10 +202,22 @@ async def revoke_consent(person_id: str) -> None:
 async def get_consent_status(person_id: str) -> bool:
     conn = await _conn()
     try:
-        granted = await conn.fetchval(
-            "SELECT granted FROM consent_records WHERE person_id = $1 AND purpose = 'behavioral_profile'",
+        row = await conn.fetchrow(
+            """
+            SELECT granted, expires_at, revoked_at
+            FROM consent_records
+            WHERE person_id = $1 AND purpose = 'behavioral_profile'
+            """,
             person_id,
         )
     finally:
         await conn.close()
-    return bool(granted)
+    return bool(
+        row
+        and row["granted"]
+        and row["revoked_at"] is None
+        and (
+            row["expires_at"] is None
+            or row["expires_at"] >= datetime.now(timezone.utc)
+        )
+    )

@@ -239,7 +239,8 @@ async def link_jd_to_company(company_id: str, jd_id: str, jd_data: dict) -> None
 async def create_shortlist_entry(jd_id: str, person_id: str, data: dict) -> dict:
     """Add a candidate to the shortlist for a JD."""
     await run_query("""
-        MATCH (jd:JobDescription {id: $jd_id})
+        MERGE (jd:JobDescription {id: $jd_id})
+        ON CREATE SET jd.created_at = datetime()
         MATCH (p:Person {id: $pid})
         MERGE (jd)-[sl:SHORTLISTED]->(p)
         SET sl.match_score    = $score,

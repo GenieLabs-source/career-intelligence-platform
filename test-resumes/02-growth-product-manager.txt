@@ -1,0 +1,32 @@
+Kabir Mehta
+Principal Product Manager
+Mumbai, India | kabir.mehta@example.test
+
+SUMMARY
+Principal Product Manager with 9 years of experience in growth, experimentation, onboarding, and marketplace products. Strong in roadmap planning, SQL analysis, customer discovery, metrics design, and cross-functional execution.
+
+EXPERIENCE
+Principal Product Manager | HealthLoop | Mumbai / Remote | Mar 2020 - Present
+- Owned growth roadmap for patient onboarding, engagement, and retention.
+- Led A/B testing and experimentation across onboarding flows, nudges, and referral prompts.
+- Improved activation by 24% by redesigning first-week patient onboarding and simplifying eligibility checks.
+- Defined north-star metrics and weekly operating dashboards for product, marketing, and clinical operations teams.
+- Partnered with engineering, design, data, compliance, and sales teams to launch regulated healthcare features.
+
+Product Manager | FitStack | Bengaluru | Jun 2016 - Feb 2020
+- Launched subscription and nutrition coaching features for consumer fitness users.
+- Used SQL, Mixpanel, and user interviews to identify drop-off points in paid conversion.
+- Increased trial-to-paid conversion by 17% through pricing experiments and lifecycle messaging.
+
+SKILLS
+Product Management, Product Strategy, Roadmap Planning, Growth, A/B Testing, SQL, User Research, Funnel Analysis, Metrics & KPIs, Stakeholder Management
+
+EDUCATION
+MBA in Marketing | Indian School of Business | 2016
+B.E. in Information Technology | Mumbai University | 2012
+
+CERTIFICATIONS
+Certified Scrum Product Owner | Scrum Alliance | 2019
+
+CAREER INTERESTS
+Senior Product Manager Growth, Principal Product Manager, Growth Product Lead

@@ -13,12 +13,11 @@ Takes a single resume bullet (or a list) and rewrites each one to:
 This is called by the Brain when request_type = 'bullet_improve'.
 """
 
-import json
 from typing import Any
 
 from .base import BaseAgent
-from .utils import strip_json_fences as _strip_fences
-from ..models.agent import AgentInput, AgentOutput, Step, Citation
+from .utils import parse_json_object
+from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 SYSTEM = """You are an expert resume coach specialising in bullet point rewriting.
 
@@ -81,17 +80,15 @@ class BulletImproverAgent(BaseAgent):
                 reasoning_trace=[],
                 citations=[],
                 cost_usd=0,
-                tokens=None,
+                tokens=TokenUsage(),
             )
 
         user_prompt = _build_prompt(bullets, target_role, seniority)
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=2000)
 
-        raw = _strip_fences(text)
-
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
+            parsed = parse_json_object(text)
+        except ValueError:
             parsed = {"bullets": [], "raw": text, "confidence": 0.5}
 
         avg_confidence = (
@@ -112,7 +109,7 @@ class BulletImproverAgent(BaseAgent):
                 confidence=avg_confidence,
             )],
             citations=[],
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 

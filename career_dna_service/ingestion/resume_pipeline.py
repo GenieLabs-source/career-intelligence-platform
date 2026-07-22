@@ -1,20 +1,29 @@
 from __future__ import annotations
 
+import hashlib
 import json
-import os
-import uuid
+import logging
+import math
+from datetime import date
 from typing import Any
 
-from anthropic import AsyncAnthropic
+from ai_gateway import ProviderResponseError, extract_json, gateway
+from memory import semantic as semantic_memory
 
-from ..graph.neo4j_client import run_query, run_write
+from ..graph.neo4j_client import run_query, run_write, run_write_batch
+from ..validation.cv_correlation import (
+    RUNTIME_EXTRACTION_CONTRACT,
+    correlate_extraction_to_cv,
+)
 from .canonicalizer import canonicalize_batch
 
-_client = AsyncAnthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
+
+logger = logging.getLogger("resume_pipeline")
 
 EXTRACTION_SYSTEM = """You are a structured résumé extraction agent.
 Extract all information and return valid JSON conforming to this schema:
 {
+  "contract_version": "resume_extraction.v2",
   "work_history": [
     {
       "title_raw": "string",
@@ -28,7 +37,8 @@ Extract all information and return valid JSON conforming to this schema:
       "is_current": boolean,
       "employment_type": "full_time|part_time|contract|freelance",
       "location_raw": "string",
-      "description": "string"
+      "description": "string",
+      "source_evidence": ["exact excerpt copied from the resume"]
     }
   ],
   "education": [
@@ -40,7 +50,8 @@ Extract all information and return valid JSON conforming to this schema:
       "start_year": integer or null,
       "end_year": integer or null,
       "gpa": float or null,
-      "honors": "string or null"
+      "honors": "string or null",
+      "source_evidence": ["exact excerpt copied from the resume"]
     }
   ],
   "skills": [
@@ -50,7 +61,8 @@ Extract all information and return valid JSON conforming to this schema:
       "proficiency_inferred": 0.0-1.0,
       "proficiency_confidence": 0.0-1.0,
       "years_mentioned": float or null,
-      "context_snippets": ["string"]
+      "context_snippets": ["string"],
+      "source_evidence": ["exact excerpt copied from the resume"]
     }
   ],
   "achievements": [
@@ -60,121 +72,338 @@ Extract all information and return valid JSON conforming to this schema:
       "metric_value": float or null,
       "metric_unit": "string or null",
       "context": "string",
-      "in_role_sequence": integer
+      "in_role_sequence": integer,
+      "source_evidence": ["exact excerpt copied from the resume"]
     }
   ],
   "certifications": [
     {
       "name": "string",
       "issuer": "string",
-      "year": integer or null
+      "year": integer or null,
+      "source_evidence": ["exact excerpt copied from the resume"]
+    }
+  ],
+  "additional_evidence": [
+    {
+      "category": "project|publication|award|volunteering|language|interest|other",
+      "text": "verbatim source detail",
+      "details": {"any_relevant_source_fields": "preserved values"},
+      "source_evidence": ["exact excerpt copied from the resume"]
     }
   ]
 }
 Rules:
 - title_canonical: normalize to standard job title (e.g. "Sr. SWE" → "Senior Software Engineer")
+- canonical employer, institution, and title values are AI-derived normalization metadata,
+  not source quotations; they must preserve the exact identity in the corresponding raw field
+- never replace a raw employer, institution, or title with a different canonical identity
 - all confidence values: 0.0-1.0 floats
-- if unknown, omit the field
+- extract every substantive fact present in the résumé
+- if a fact does not fit work history, education, skills, achievements, or certifications, preserve it in additional_evidence
+- do not discard projects, publications, awards, volunteering, languages, interests, portfolio links, or unusual domain experience
+- if a canonical value is unknown, omit that value without omitting the source fact
+- contract_version must be "resume_extraction.v2"
+- every extracted record must include one or more source_evidence excerpts copied exactly from the resume
+- source_evidence must directly support every material value in that record, including dates, metrics, GPA, locations, descriptions, and every value in additional_evidence.details
+- copy free-text descriptions, contexts, and additional evidence text from the resume rather than paraphrasing them
+- arbitrary source facts may use additional_evidence.details, but every preserved value must occur in source_evidence
+- never attach an unrelated excerpt
+- when a field is not present in the résumé, omit it rather than inventing a value
 - in_role_sequence: 1 = most recent role"""
 
 
-async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
+async def ingest_resume(
+    person_id: str,
+    resume_text: str,
+    upload_order: int | None = None,
+) -> dict[str, Any]:
     """
     Full resume ingestion pipeline.
     Phase 2: writes work history, education, achievements, skills (with real canonicalization).
     """
+    if not gateway.is_configured():
+        anthropic_default = gateway.config.ai_provider == "anthropic"
+        return {
+            "status": "error",
+            "reason": (
+                "missing_anthropic_api_key"
+                if anthropic_default
+                else "llm_provider_not_configured"
+            ),
+            "message": (
+                "Set ANTHROPIC_API_KEY to enable resume extraction."
+                if anthropic_default
+                else "Configure the selected AI provider to enable resume extraction."
+            ),
+        }
+
+    resume_fingerprint = _resume_fingerprint(resume_text)
+    existing_snapshot: dict[str, Any] | None = None
+    try:
+        async with semantic_memory.person_ingestion_guard(person_id):
+            if await _graph_person_is_tombstoned(person_id):
+                raise semantic_memory.PersonErasedError(
+                    "person has a graph erasure tombstone"
+                )
+            upload_state = await _current_resume_upload_state(person_id)
+            conflict_reason = _resume_upload_conflict_reason(
+                upload_order=upload_order,
+                resume_fingerprint=resume_fingerprint,
+                state=upload_state,
+            )
+            if conflict_reason is not None:
+                return _superseded_resume_response(
+                    person_id=person_id,
+                    resume_fingerprint=resume_fingerprint,
+                    upload_order=upload_order,
+                    current_upload_order=upload_state.get(
+                        "current_resume_upload_order"
+                    ),
+                    current_resume_fingerprint=upload_state.get(
+                        "current_resume_fingerprint"
+                    ),
+                    reason=conflict_reason,
+                )
+            existing_snapshot = await _load_resume_snapshot(
+                person_id,
+                resume_fingerprint,
+            )
+            if existing_snapshot is not None:
+                reused = await _reuse_resume_snapshot(
+                    person_id=person_id,
+                    resume_text=resume_text,
+                    resume_fingerprint=resume_fingerprint,
+                    snapshot=existing_snapshot,
+                    upload_order=upload_order,
+                )
+                return reused
+    except semantic_memory.PersonErasedError:
+        return _erased_resume_response(
+            person_id=person_id,
+            resume_fingerprint=resume_fingerprint,
+            reused_snapshot=existing_snapshot is not None,
+        )
 
     # ── Step 1: LLM extraction ──────────────────────────────────────────────
-    response = await _client.messages.create(
-        model="claude-haiku-4-5-20251001",
+    response = await gateway.generate(
+        task="extraction",
         max_tokens=4096,
         system=EXTRACTION_SYSTEM,
-        messages=[{"role": "user", "content": f"Résumé text:\n\n{resume_text}"}],
+        user=f"Résumé text:\n\n{resume_text}",
     )
-    raw = response.content[0].text.strip()
-    tokens_used = response.usage.input_tokens + response.usage.output_tokens
-
-    # Strip markdown code fences the model sometimes wraps around JSON
-    if raw.startswith("```"):
-        raw = raw.split("```", 2)[1]          # drop opening fence + language tag line
-        if raw.startswith("json"):
-            raw = raw[4:]
-        raw = raw.rsplit("```", 1)[0].strip()  # drop closing fence
+    raw = response.text.strip()
+    tokens_used = response.total_tokens
+    extraction_usage = _response_usage(response)
 
     try:
-        extraction = json.loads(raw)
-    except json.JSONDecodeError:
-        return {"status": "error", "reason": "extraction_parse_failed", "raw": raw[:300]}
+        extraction = extract_json(raw)
+        if not isinstance(extraction, dict):
+            raise ProviderResponseError("Resume extraction must be a JSON object")
+    except ProviderResponseError:
+        return {
+            "status": "error",
+            "reason": "extraction_parse_failed",
+            "raw": raw[:300],
+            "tokens_used": tokens_used,
+            "estimated_cost_usd": extraction_usage["estimated_cost_usd"],
+            "ai_usage": _resume_ai_usage(extraction_usage),
+        }
+
+    contract_validation = validate_extraction_contract(
+        extraction,
+        allow_legacy_import=False,
+    )
+    if not contract_validation["passed"]:
+        validation = _runtime_validation(
+            contract_validation,
+            {
+                "gate": "cv_source_provenance",
+                "status": "not_run",
+                "passed": False,
+                "reason": "extraction_contract_failed",
+            },
+        )
+        return _quality_failure_response(
+            reason="extraction_contract_failed",
+            message="Resume extraction failed the nested data contract.",
+            person_id=person_id,
+            resume_text=resume_text,
+            resume_fingerprint=resume_fingerprint,
+            raw_extraction=raw,
+            extraction=extraction,
+            extraction_usage=extraction_usage,
+            validation=validation,
+        )
+
+    correlation = correlate_extraction_to_cv(
+        resume_text,
+        extraction,
+        allow_legacy_import=False,
+    )
+    validation = _runtime_validation(contract_validation, correlation)
+    if not correlation["passed"]:
+        return _quality_failure_response(
+            reason=(
+                "unsupported_resume_claims"
+                if correlation.get("claims_unsupported", 0)
+                else "incomplete_resume_extraction"
+            ),
+            message=(
+                "Resume extraction contains material claims without verified CV provenance."
+                if correlation.get("claims_unsupported", 0)
+                else "Resume extraction omitted a material portion of the submitted resume."
+            ),
+            person_id=person_id,
+            resume_text=resume_text,
+            resume_fingerprint=resume_fingerprint,
+            raw_extraction=raw,
+            extraction=extraction,
+            extraction_usage=extraction_usage,
+            validation=validation,
+        )
 
     stats = {"nodes_created": 0, "edges_created": 0, "skipped": 0, "review_queue": []}
+    canonicalization_usage = _empty_canonicalization_usage()
+    additional_evidence = _collect_unmapped_extraction_fields(extraction)
+    skills_written = 0
+    written_achievement_indexes: set[int] = set()
+    graph_statements: list[tuple[str, dict[str, Any] | None]] = []
+    role_identity_counts: dict[tuple[str, ...], int] = {}
+    achievement_identity_counts: dict[tuple[str, ...], int] = {}
+    degree_identity_counts: dict[tuple[str, ...], int] = {}
 
     # ── Step 2: Work history ────────────────────────────────────────────────
     for i, role in enumerate(extraction.get("work_history", []), start=1):
         if role.get("title_confidence", 0) < 0.5:
             stats["skipped"] += 1
-            stats["review_queue"].append({"type": "role", "reason": "low_title_confidence", "data": role.get("title_raw")})
+            review_item = {"type": "role", "reason": "low_title_confidence", "data": role.get("title_raw")}
+            stats["review_queue"].append(review_item)
+            _add_additional_evidence(
+                additional_evidence,
+                category="role",
+                reason="low_title_confidence",
+                data=role,
+                text=role.get("title_raw") or role.get("description") or "",
+            )
             continue
 
-        role_id = str(uuid.uuid4())
-        employer_id = _canonical_id("employer", role.get("employer_canonical", "unknown"))
+        role_id = _resume_owned_record_id(
+            "role",
+            person_id,
+            (
+                role.get("title_raw"),
+                role.get("employer_raw"),
+                role.get("start_date"),
+            ),
+            role_identity_counts,
+        )
+        employer_id = _source_entity_id(
+            "employer",
+            raw=role.get("employer_raw"),
+        )
 
-        await run_write(
+        graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
-            MERGE (e:Employer {canonical_id: $employer_id})
-              ON CREATE SET e.name_canonical = $employer_name,
-                            e.name_raw = $employer_raw,
-                            e.schema_version = 1
-            CREATE (r:Role {
-              id: $role_id,
-              title_raw: $title_raw,
-              title_canonical: $title_canonical,
-              seniority_band: $seniority,
-              function_canonical: $function,
-              start_date: date($start_date),
-              is_current: $is_current,
-              employment_type: $employment_type,
-              description: $description,
-              schema_version: 1
-            })
-            MERGE (p)-[:HELD_ROLE {sequence: $sequence}]->(r)
-            MERGE (r)-[:AT_EMPLOYER]->(e)
+            MERGE (r:Role {id: $role_id})
+            SET r.title_raw          = $title_raw,
+                r.title_canonical    = $title_canonical,
+                r.title_raw_provenance = 'resume_text',
+                r.title_canonical_provenance = CASE
+                  WHEN $title_canonical IS NULL THEN null
+                  ELSE 'ai_derived_normalization' END,
+                r.title_confidence   = $title_confidence,
+                r.seniority_band     = $seniority,
+                r.function_canonical = $function,
+                r.start_date_raw     = $start_date_raw,
+                r.end_date_raw       = $end_date_raw,
+                r.start_date         = CASE WHEN $start_date IS NULL THEN null ELSE date($start_date) END,
+                r.end_date           = CASE WHEN $end_date IS NULL THEN null ELSE date($end_date) END,
+                r.is_current         = $is_current,
+                r.employment_type    = $employment_type,
+                r.location_raw       = $location_raw,
+                r.description        = $description,
+                r.source             = 'resume',
+                r.resume_fingerprint = $resume_fingerprint,
+                r.title_embedding    = null,
+                r.schema_version     = 2
+            MERGE (p)-[held:HELD_ROLE]->(r)
+            SET held.sequence = $sequence,
+                held.source = 'resume',
+                held.resume_fingerprint = $resume_fingerprint
+            WITH r
+            OPTIONAL MATCH (r)-[old_rel:AT_EMPLOYER]->(old_e:Employer)
+            WHERE $employer_id IS NULL OR old_e.canonical_id <> $employer_id
+            WITH r, collect(old_rel) AS old_rels
+            FOREACH (rel IN old_rels | DELETE rel)
+            WITH r
+            FOREACH (_ IN CASE WHEN $employer_id IS NULL THEN [] ELSE [1] END |
+              MERGE (e:Employer {canonical_id: $employer_id})
+              SET e.name_canonical = $employer_name,
+                  e.name_raw = $employer_raw,
+                  e.identity_source = 'resume_text',
+                  e.name_raw_provenance = 'resume_text',
+                  e.name_canonical_provenance = CASE
+                    WHEN $employer_name IS NULL THEN null
+                    ELSE 'ai_derived_normalization' END,
+                  e.source = 'resume',
+                  e.schema_version = 2
+              MERGE (r)-[at:AT_EMPLOYER]->(e)
+              SET at.confidence = $employer_confidence,
+                  at.source = 'resume',
+                  at.raw_name = $employer_raw
+            )
             """,
             {
                 "person_id": person_id,
                 "employer_id": employer_id,
-                "employer_name": role.get("employer_canonical", ""),
+                "employer_name": _meaningful_text(role.get("employer_canonical")),
                 "employer_raw": role.get("employer_raw", ""),
+                "employer_confidence": role.get("employer_confidence"),
                 "role_id": role_id,
                 "title_raw": role.get("title_raw", ""),
-                "title_canonical": role.get("title_canonical", ""),
+                "title_canonical": _meaningful_text(role.get("title_canonical")),
+                "title_confidence": role.get("title_confidence"),
                 "seniority": _infer_seniority(role.get("title_canonical", "")),
                 "function": _infer_function(role.get("title_canonical", "")),
-                "start_date": _normalize_date(role.get("start_date", "2020")),
+                "start_date_raw": role.get("start_date"),
+                "end_date_raw": role.get("end_date"),
+                "start_date": _normalize_optional_date(role.get("start_date")),
+                "end_date": _normalize_optional_date(role.get("end_date"), present_as_none=True),
                 "is_current": role.get("is_current", False),
-                "employment_type": role.get("employment_type", "full_time"),
+                "employment_type": role.get("employment_type"),
+                "location_raw": role.get("location_raw"),
                 "description": role.get("description", ""),
                 "sequence": i,
+                "resume_fingerprint": resume_fingerprint,
             },
-        )
-        stats["nodes_created"] += 2
-        stats["edges_created"] += 2
+        ))
+        stats["nodes_created"] += 1 + int(employer_id is not None)
+        stats["edges_created"] += 1 + int(employer_id is not None)
 
         # Achievements for this role
-        for ach in extraction.get("achievements", []):
+        for ach_index, ach in enumerate(extraction.get("achievements", []), start=1):
             if ach.get("in_role_sequence") == i:
-                ach_id = str(uuid.uuid4())
-                await run_write(
+                ach_id = _resume_owned_record_id(
+                    "achievement",
+                    person_id,
+                    (role_id, ach.get("description")),
+                    achievement_identity_counts,
+                )
+                graph_statements.append((
                     """
                     MATCH (r:Role {id: $role_id})
-                    CREATE (a:Achievement {
-                      id: $ach_id,
-                      description: $description,
-                      metric_type: $metric_type,
-                      metric_value: $metric_value,
-                      metric_unit: $metric_unit,
-                      schema_version: 1
-                    })
+                    MERGE (a:Achievement {id: $ach_id})
+                    SET a.description = $description,
+                        a.metric_type = $metric_type,
+                        a.metric_value = $metric_value,
+                        a.metric_unit = $metric_unit,
+                        a.context = $context,
+                        a.in_role_sequence = $in_role_sequence,
+                        a.source = 'resume',
+                        a.resume_fingerprint = $resume_fingerprint,
+                        a.schema_version = 2
                     MERGE (r)-[:HAS_ACHIEVEMENT]->(a)
                     """,
                     {
@@ -184,49 +413,103 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
                         "metric_type": ach.get("metric_type", "qualitative"),
                         "metric_value": ach.get("metric_value"),
                         "metric_unit": ach.get("metric_unit"),
+                        "context": ach.get("context", ""),
+                        "in_role_sequence": ach.get("in_role_sequence"),
+                        "resume_fingerprint": resume_fingerprint,
                     },
-                )
+                ))
                 stats["nodes_created"] += 1
                 stats["edges_created"] += 1
+                written_achievement_indexes.add(ach_index)
+
+    _preserve_unlinked_achievements(
+        additional_evidence,
+        extraction.get("achievements", []),
+        written_achievement_indexes,
+    )
 
     # ── Step 3: Education ───────────────────────────────────────────────────
-    for edu in extraction.get("education", []):
-        edu_id = str(uuid.uuid4())
-        inst_id = _canonical_id("inst", edu.get("institution_canonical") or edu.get("institution_raw", "unknown"))
+    for edu_index, edu in enumerate(extraction.get("education", []), start=1):
+        edu_id = _resume_owned_record_id(
+            "degree",
+            person_id,
+            (
+                edu.get("institution_raw"),
+                edu.get("degree_type"),
+                edu.get("field"),
+                edu.get("end_year"),
+            ),
+            degree_identity_counts,
+        )
+        inst_id = _source_entity_id(
+            "inst",
+            raw=edu.get("institution_raw"),
+        )
 
-        await run_write(
+        graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
-            MERGE (inst:Institution {canonical_id: $inst_id})
-              ON CREATE SET inst.name = $inst_name, inst.schema_version = 1
-            CREATE (d:Degree {
-              id: $edu_id,
-              degree_type: $degree_type,
-              field: $field,
-              start_year: $start_year,
-              end_year: $end_year,
-              gpa: $gpa,
-              honors: $honors,
-              schema_version: 1
-            })
-            MERGE (p)-[:EARNED_DEGREE]->(d)
-            MERGE (d)-[:FROM_INSTITUTION]->(inst)
+            MERGE (d:Degree {id: $edu_id})
+            SET d.degree_type = $degree_type,
+                d.field = $field,
+                d.start_year = $start_year,
+                d.end_year = $end_year,
+                d.gpa = $gpa,
+                d.honors = $honors,
+                d.institution_raw = $institution_raw,
+                d.institution_canonical = $institution_canonical,
+                d.institution_raw_provenance = 'resume_text',
+                d.institution_canonical_provenance = CASE
+                  WHEN $institution_canonical IS NULL THEN null
+                  ELSE 'ai_derived_normalization' END,
+                d.source = 'resume',
+                d.resume_fingerprint = $resume_fingerprint,
+                d.schema_version = 2
+            MERGE (p)-[earned:EARNED_DEGREE]->(d)
+            SET earned.source = 'resume',
+                earned.resume_fingerprint = $resume_fingerprint
+            WITH d
+            OPTIONAL MATCH (d)-[old_rel:FROM_INSTITUTION]->(old_inst:Institution)
+            WHERE $inst_id IS NULL OR old_inst.canonical_id <> $inst_id
+            WITH d, collect(old_rel) AS old_rels
+            FOREACH (rel IN old_rels | DELETE rel)
+            WITH d
+            FOREACH (_ IN CASE WHEN $inst_id IS NULL THEN [] ELSE [1] END |
+              MERGE (inst:Institution {canonical_id: $inst_id})
+              SET inst.name = $inst_name,
+                  inst.name_raw = $institution_raw,
+                  inst.name_canonical = $institution_canonical,
+                  inst.identity_source = 'resume_text',
+                  inst.name_raw_provenance = 'resume_text',
+                  inst.name_canonical_provenance = CASE
+                    WHEN $institution_canonical IS NULL THEN null
+                    ELSE 'ai_derived_normalization' END,
+                  inst.source = 'resume',
+                  inst.schema_version = 2
+              MERGE (d)-[from_inst:FROM_INSTITUTION]->(inst)
+              SET from_inst.source = 'resume'
+            )
             """,
             {
                 "person_id": person_id,
                 "inst_id": inst_id,
-                "inst_name": edu.get("institution_canonical") or edu.get("institution_raw", ""),
+                "inst_name": edu.get("institution_raw", ""),
+                "institution_raw": edu.get("institution_raw"),
+                "institution_canonical": _meaningful_text(
+                    edu.get("institution_canonical")
+                ),
                 "edu_id": edu_id,
-                "degree_type": edu.get("degree_type", "other"),
+                "degree_type": edu.get("degree_type"),
                 "field": edu.get("field", ""),
                 "start_year": edu.get("start_year"),
                 "end_year": edu.get("end_year"),
                 "gpa": edu.get("gpa"),
                 "honors": edu.get("honors"),
+                "resume_fingerprint": resume_fingerprint,
             },
-        )
-        stats["nodes_created"] += 2
-        stats["edges_created"] += 2
+        ))
+        stats["nodes_created"] += 1 + int(inst_id is not None)
+        stats["edges_created"] += 1 + int(inst_id is not None)
 
     # ── Step 4: Skills with real canonicalization ────────────────────────────
     raw_skills = extraction.get("skills", [])
@@ -234,157 +517,1986 @@ async def ingest_resume(person_id: str, resume_text: str) -> dict[str, Any]:
 
     if raw_skill_names:
         canonical_results = await canonicalize_batch(raw_skill_names)
+        canonicalization_usage = _canonicalization_usage(canonical_results)
+        seen_skill_ids: set[str] = set()
 
-        for skill_data, (canonical_id, canon_conf) in zip(raw_skills, canonical_results):
+        for skill_index, skill_data in enumerate(raw_skills, start=1):
+            if skill_index <= len(canonical_results):
+                canonical_id, canon_conf = canonical_results[skill_index - 1]
+            else:
+                canonical_id, canon_conf = None, 0.0
             if canonical_id is None or canon_conf < 0.80:
-                stats["review_queue"].append({
+                review_item = {
                     "type": "skill",
                     "reason": "low_canonical_confidence",
                     "raw": skill_data.get("skill_raw"),
                     "confidence": canon_conf,
-                })
+                }
+                stats["review_queue"].append(review_item)
+                _add_additional_evidence(
+                    additional_evidence,
+                    category="skill",
+                    reason="low_canonical_confidence",
+                    data={**skill_data, "canonical_confidence": canon_conf},
+                    text=skill_data.get("skill_raw") or "",
+                )
                 continue
 
-            await run_write(
+            if canonical_id in seen_skill_ids:
+                _add_additional_evidence(
+                    additional_evidence,
+                    category="skill",
+                    reason="duplicate_canonical_skill_entry",
+                    data={"index": skill_index, **skill_data},
+                    text=skill_data.get("skill_raw") or "",
+                )
+                continue
+            seen_skill_ids.add(canonical_id)
+
+            graph_statements.append((
                 """
-                MATCH (p:Person {id: $person_id})
+                MERGE (p:Person {id: $person_id})
                 MERGE (s:Skill {canonical_id: $skill_id})
                   ON CREATE SET s.name = $skill_name, s.schema_version = 1
-                MERGE (p)-[hs:HAS_SKILL]->(s)
-                ON CREATE SET
-                  hs.proficiency       = $proficiency,
-                  hs.years_of_use      = $years,
-                  hs.confidence        = $confidence,
-                  hs.canonical_conf    = $canon_conf,
-                  hs.source            = 'resume',
-                  hs.is_primary        = $is_primary
-                ON MATCH SET
-                  hs.proficiency = CASE
-                    WHEN $confidence > hs.confidence THEN $proficiency
-                    ELSE hs.proficiency END,
-                  hs.confidence     = CASE WHEN $confidence > hs.confidence THEN $confidence ELSE hs.confidence END,
-                  hs.canonical_conf = CASE WHEN $canon_conf > hs.canonical_conf THEN $canon_conf ELSE hs.canonical_conf END
+                MERGE (p)-[hs:HAS_SKILL {source: 'resume'}]->(s)
+                SET hs.skill_raw = $skill_name,
+                    hs.proficiency = $proficiency,
+                    hs.years_of_use = $years,
+                    hs.confidence = $confidence,
+                    hs.canonical_conf = $canon_conf,
+                    hs.extraction_canonical_confidence = $extraction_canon_conf,
+                    hs.source = 'resume',
+                    hs.is_primary = $is_primary,
+                    hs.context_snippets_json = $context_snippets_json,
+                    hs.resume_fingerprint = $resume_fingerprint
                 """,
                 {
                     "person_id": person_id,
                     "skill_id": canonical_id,
                     "skill_name": skill_data.get("skill_raw", ""),
-                    "proficiency": skill_data.get("proficiency_inferred", 0.5),
+                    "proficiency": skill_data.get("proficiency_inferred"),
                     "years": skill_data.get("years_mentioned"),
-                    "confidence": skill_data.get("proficiency_confidence", 0.5),
+                    "confidence": skill_data.get("proficiency_confidence"),
                     "canon_conf": canon_conf,
-                    "is_primary": skill_data.get("proficiency_inferred", 0) >= 0.7,
+                    "extraction_canon_conf": skill_data.get("canonical_confidence"),
+                    "is_primary": (
+                        skill_data.get("proficiency_inferred") >= 0.7
+                        if isinstance(skill_data.get("proficiency_inferred"), (int, float))
+                        else None
+                    ),
+                    "context_snippets_json": json.dumps(skill_data.get("context_snippets") or [], default=str),
+                    "resume_fingerprint": resume_fingerprint,
                 },
-            )
+            ))
             stats["nodes_created"] += 1
             stats["edges_created"] += 1
+            skills_written += 1
 
     # ── Step 5: Certifications ───────────────────────────────────────────────
-    for cert in extraction.get("certifications", []):
-        await run_write(
+    for cert_index, cert in enumerate(extraction.get("certifications", []), start=1):
+        if not _meaningful_text(cert.get("name")) and not _meaningful_text(cert.get("issuer")):
+            _add_additional_evidence(
+                additional_evidence,
+                category="certification",
+                reason="certification_without_identity",
+                data={"index": cert_index, **cert},
+                text=_evidence_text(cert),
+            )
+            continue
+
+        cert_id = _stable_id(
+            "certification",
+            str(cert.get("name") or "").casefold(),
+            str(cert.get("issuer") or "").casefold(),
+        )
+        graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
-            MERGE (c:Certification {name: $name, issuer: $issuer})
-              ON CREATE SET c.schema_version = 1
-            MERGE (p)-[:HAS_CERTIFICATION {year: $year}]->(c)
+            MERGE (c:Certification {id: $cert_id})
+            SET c.name = $name,
+                c.issuer = $issuer,
+                c.source = 'resume',
+                c.schema_version = 2
+            MERGE (p)-[hc:HAS_CERTIFICATION {source: 'resume'}]->(c)
+            SET hc.year = $year,
+                hc.source = 'resume',
+                hc.resume_fingerprint = $resume_fingerprint
             """,
             {
                 "person_id": person_id,
+                "cert_id": cert_id,
                 "name": cert.get("name", ""),
                 "issuer": cert.get("issuer", ""),
                 "year": cert.get("year"),
+                "resume_fingerprint": resume_fingerprint,
             },
-        )
+        ))
+        stats["nodes_created"] += 1
         stats["edges_created"] += 1
 
-    # ── Write to semantic memory so scoring/query builder always has latest data ──
-    try:
-        from memory import semantic, episodic, behavioral
-
-        # Current title and experience
-        work_history = extraction.get("work_history", [])
-        current_role = next((r for r in work_history if r.get("is_current")), work_history[0] if work_history else {})
-        current_title = current_role.get("title_canonical") or current_role.get("title_raw", "")
-
-        # Experience years from date span
-        exp_years = 0
-        for r in work_history:
-            try:
-                start = int(str(r.get("start_date", "0"))[:4])
-                end_raw = str(r.get("end_date", "2026"))
-                end = 2026 if "present" in end_raw.lower() else int(end_raw[:4])
-                exp_years += max(0, end - start)
-            except Exception:
-                pass
-
-        # Skills list
-        skill_names = [s.get("skill_raw", "") for s in raw_skills if s.get("skill_raw")]
-
-        semantic_facts = [
-            {"fact_type": "career_intent", "fact_key": "current_title",    "fact_value": current_title,    "confidence": 0.95},
-            {"fact_type": "career_intent", "fact_key": "experience_years",  "fact_value": str(exp_years),   "confidence": 0.9},
-            {"fact_type": "career_intent", "fact_key": "resume_ingested",   "fact_value": True,             "confidence": 1.0},
-        ]
-        for skill in skill_names[:30]:
-            if skill:
-                semantic_facts.append({"fact_type": "skills", "fact_key": skill.lower(), "fact_value": skill, "confidence": 0.85})
-
-        await semantic.upsert_many(person_id, semantic_facts, source="resume_pipeline")
-
-        # Grant behavioral consent — uploading resume implies consent
-        await behavioral.grant_consent(person_id, source="resume_upload")
-
-        # Log the event
-        await episodic.write_event(
-            person_id=person_id,
-            turn_type="resume_uploaded",
-            content={
-                "current_title": current_title,
-                "experience_years": exp_years,
-                "skills_count": len(skill_names),
-                "work_history_entries": len(work_history),
-            },
-            source="resume_pipeline",
+    # ── Step 6: Preserve unmapped / low-confidence evidence ──────────────────
+    for evidence in additional_evidence:
+        data_json = json.dumps(evidence.get("data", {}), default=str, sort_keys=True)
+        evidence_text = evidence.get("text", "")
+        data_hash = _evidence_hash(
+            evidence["category"], evidence["reason"], evidence_text, data_json
         )
-    except Exception as mem_exc:
-        # Memory write is best-effort — never block resume ingestion
-        import logging
-        logging.getLogger("resume_pipeline").warning("Memory write failed (non-fatal): %s", mem_exc)
+        evidence_id = _stable_id(
+            "additional-evidence", person_id, data_hash
+        )
+        graph_statements.append((
+            """
+            MERGE (p:Person {id: $person_id})
+            MERGE (ae:AdditionalEvidence {id: $evidence_id})
+              ON CREATE SET ae.created_at = datetime()
+            SET ae.person_id = $person_id,
+                ae.category = $category,
+                ae.reason = $reason,
+                ae.text = $text,
+                ae.data_json = $data_json,
+                ae.data_hash = $data_hash,
+                ae.source = 'resume_pipeline',
+                ae.resume_fingerprint = $resume_fingerprint,
+                ae.schema_version = 2,
+                ae.updated_at = datetime()
+            MERGE (p)-[has_evidence:HAS_ADDITIONAL_EVIDENCE]->(ae)
+            SET has_evidence.source = 'resume',
+                has_evidence.resume_fingerprint = $resume_fingerprint
+            """,
+            {
+                "person_id": person_id,
+                "evidence_id": evidence_id,
+                "category": evidence["category"],
+                "reason": evidence["reason"],
+                "text": evidence_text,
+                "data_json": data_json,
+                "data_hash": data_hash,
+                "resume_fingerprint": resume_fingerprint,
+            },
+        ))
+        stats["nodes_created"] += 1
+        stats["edges_created"] += 1
 
-    return {
-        "status": "ok",
-        "person_id": person_id,
+    ai_usage = _resume_ai_usage(extraction_usage, canonicalization_usage)
+    ingestion_summary = {
         "nodes_created": stats["nodes_created"],
         "edges_created": stats["edges_created"],
         "work_history_entries": len(extraction.get("work_history", [])),
         "education_entries": len(extraction.get("education", [])),
         "skills_extracted": len(raw_skills),
-        "skills_written": stats["nodes_created"] - (len(extraction.get("work_history", [])) * 2),
+        "skills_written": skills_written,
         "certifications": len(extraction.get("certifications", [])),
+        "additional_evidence": len(additional_evidence),
         "skipped": stats["skipped"],
         "review_queue_size": len(stats["review_queue"]),
-        "tokens_used": tokens_used,
+        "validation_status": validation["status"],
+        "provenance_mode": correlation["mode"],
+    }
+    source_id = _stable_id("resume-source", person_id)
+    graph_statements.append((
+        """
+        MERGE (p:Person {id: $person_id})
+        MERGE (source:ResumeSource {id: $source_id})
+          ON CREATE SET source.created_at = datetime()
+        SET source.person_id = $person_id,
+            source.resume_fingerprint = $resume_fingerprint,
+            source.resume_text = $resume_text,
+            source.content_sha256 = $resume_fingerprint,
+            source.content_characters = $content_characters,
+            source.content_bytes = $content_bytes,
+            source.extraction_json = $extraction_json,
+            source.ingestion_summary_json = $ingestion_summary_json,
+            source.validation_json = $validation_json,
+            source.extraction_provider = $extraction_provider,
+            source.extraction_model = $extraction_model,
+            source.upload_order = $upload_order,
+            source.ingestion_status = 'graph_committed',
+            source.memory_sync_status = 'pending',
+            source.schema_version = 1,
+            source.updated_at = datetime()
+        MERGE (p)-[has_source:HAS_RESUME_SOURCE]->(source)
+        SET has_source.resume_fingerprint = $resume_fingerprint,
+            has_source.upload_order = $upload_order,
+            has_source.is_current = false
+        """,
+        {
+            "person_id": person_id,
+            "source_id": source_id,
+            "resume_fingerprint": resume_fingerprint,
+            "resume_text": resume_text,
+            "content_characters": len(resume_text),
+            "content_bytes": len(resume_text.encode("utf-8")),
+            "extraction_json": json.dumps(extraction, default=str, sort_keys=True),
+            "ingestion_summary_json": json.dumps(
+                ingestion_summary, default=str, sort_keys=True
+            ),
+            "validation_json": json.dumps(validation, sort_keys=True),
+            "extraction_provider": response.provider,
+            "extraction_model": response.model,
+            "upload_order": upload_order,
+        },
+    ))
+    graph_statements.append((
+        """
+        MERGE (p:Person {id: $person_id})
+        WITH p
+        OPTIONAL MATCH (p)-[source_rel:HAS_RESUME_SOURCE]->(source:ResumeSource)
+        SET source_rel.is_current = CASE
+              WHEN source.id = $source_id THEN true ELSE false END
+        WITH DISTINCT p
+        SET p.current_resume_fingerprint = $resume_fingerprint,
+            p.current_resume_upload_order = CASE
+              WHEN $upload_order IS NULL THEN p.current_resume_upload_order
+              ELSE $upload_order END,
+            p.embedding = null,
+            p.resume_snapshot_updated_at = datetime()
+        """,
+        {
+            "person_id": person_id,
+            "source_id": source_id,
+            "resume_fingerprint": resume_fingerprint,
+            "upload_order": upload_order,
+        },
+    ))
+    graph_statements.extend(
+        _resume_graph_prune_statements(
+            person_id=person_id,
+            resume_fingerprint=resume_fingerprint,
+            source_id=source_id,
+        )
+    )
+    try:
+        status, memory_sync, concurrent_reuse = await _commit_resume_snapshot(
+            person_id=person_id,
+            source_id=source_id,
+            extraction=extraction,
+            graph_statements=graph_statements,
+            resume_text=resume_text,
+            resume_fingerprint=resume_fingerprint,
+            upload_order=upload_order,
+        )
+    except ResumeUploadSuperseded as exc:
+        return _superseded_resume_response(
+            person_id=person_id,
+            resume_fingerprint=resume_fingerprint,
+            upload_order=upload_order,
+            current_upload_order=exc.current_upload_order,
+            current_resume_fingerprint=exc.current_resume_fingerprint,
+            reason=exc.reason,
+            extraction_usage=extraction_usage,
+            canonicalization_usage=canonicalization_usage,
+            validation=validation,
+        )
+    except semantic_memory.PersonErasedError:
+        return _erased_resume_response(
+            person_id=person_id,
+            resume_fingerprint=resume_fingerprint,
+            extraction_usage=extraction_usage,
+            canonicalization_usage=canonicalization_usage,
+            reused_snapshot=False,
+        )
+
+    if concurrent_reuse is not None:
+        return {
+            **concurrent_reuse,
+            "tokens_used": tokens_used + canonicalization_usage["total_tokens"],
+            "estimated_cost_usd": round(
+                extraction_usage["estimated_cost_usd"]
+                + canonicalization_usage["estimated_cost_usd"],
+                10,
+            ),
+            "ai_usage": ai_usage,
+            "concurrent_reuse": True,
+        }
+
+    return {
+        "status": status,
+        "person_id": person_id,
+        "resume_fingerprint": resume_fingerprint,
+        "upload_order": upload_order,
+        "graph_status": "committed",
+        "reused_snapshot": False,
+        "memory_sync": memory_sync,
+        "validation": validation,
+        **ingestion_summary,
+        "tokens_used": tokens_used + canonicalization_usage["total_tokens"],
+        "estimated_cost_usd": round(
+            extraction_usage["estimated_cost_usd"]
+            + canonicalization_usage["estimated_cost_usd"],
+            10,
+        ),
+        "ai_usage": ai_usage,
     }
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
+class ResumeSourceIntegrityError(RuntimeError):
+    """Stored source content cannot be trusted for snapshot reuse."""
+
+
+class ResumeUploadSuperseded(RuntimeError):
+    """This upload cannot replace the current ordered resume snapshot."""
+
+    def __init__(
+        self,
+        *,
+        reason: str,
+        current_upload_order: int | None,
+        current_resume_fingerprint: str | None,
+    ):
+        super().__init__(reason)
+        self.reason = reason
+        self.current_upload_order = current_upload_order
+        self.current_resume_fingerprint = current_resume_fingerprint
+
+
+def _resume_fingerprint(resume_text: str) -> str:
+    return hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
+
+
+def _resume_owned_record_id(
+    kind: str,
+    person_id: str,
+    identity_parts: tuple[Any, ...],
+    occurrences: dict[tuple[str, ...], int],
+) -> str:
+    """Return a stable source identity while preserving repeated equal records."""
+
+    identity = tuple(
+        ("" if part is None else str(part)).strip().casefold()
+        for part in identity_parts
+    )
+    occurrence = occurrences.get(identity, 0) + 1
+    occurrences[identity] = occurrence
+    return _stable_id(kind, person_id, *identity, occurrence)
+
+
+_RESUME_GRAPH_SOURCES = (
+    "resume",
+    "resume_pipeline",
+    "resume_upload",
+    "cv",
+    "cv_import",
+    "legacy",
+    "legacy_import",
+)
+_LEGACY_UUID_PATTERN = (
+    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-"
+    "[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+)
+
+
+def _resume_graph_prune_statements(
+    *,
+    person_id: str,
+    resume_fingerprint: str,
+    source_id: str,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Delete stale person-owned resume facts after current upserts succeed."""
+
+    params = {
+        "person_id": person_id,
+        "resume_fingerprint": resume_fingerprint,
+        "source_id": source_id,
+        "resume_sources": list(_RESUME_GRAPH_SOURCES),
+        "legacy_uuid_pattern": _LEGACY_UUID_PATTERN,
+    }
+    return [
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[cert:HAS_CERTIFICATION]
+                  ->(certification:Certification)
+            WHERE cert.resume_fingerprint IS NULL
+              AND cert.source IS NULL
+              AND certification.id IS NULL
+              AND certification.source IS NULL
+              AND certification.schema_version = 1
+            SET cert.source = 'legacy_import',
+                cert.resume_fingerprint = 'legacy_unversioned',
+                certification.legacy_resume_migration = true
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[held:HELD_ROLE]->(role:Role)
+            WHERE role.resume_fingerprint IS NULL
+              AND held.resume_fingerprint IS NULL
+              AND role.source IS NULL
+              AND held.source IS NULL
+              AND role.schema_version = 1
+              AND held.sequence IS NOT NULL
+              AND toString(role.id) =~ $legacy_uuid_pattern
+            SET role.source = 'legacy_import',
+                role.resume_fingerprint = 'legacy_unversioned',
+                held.source = 'legacy_import',
+                held.resume_fingerprint = 'legacy_unversioned'
+            WITH role
+            OPTIONAL MATCH (role)-[:HAS_ACHIEVEMENT]->(achievement:Achievement)
+            WHERE achievement.resume_fingerprint IS NULL
+              AND achievement.source IS NULL
+            SET achievement.source = 'legacy_import',
+                achievement.resume_fingerprint = 'legacy_unversioned'
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[earned]->(degree:Degree)
+            WHERE type(earned) IN ['EARNED_DEGREE', 'HAS_EDUCATION']
+              AND degree.resume_fingerprint IS NULL
+              AND earned.resume_fingerprint IS NULL
+              AND degree.source IS NULL
+              AND earned.source IS NULL
+              AND degree.schema_version = 1
+              AND toString(degree.id) =~ $legacy_uuid_pattern
+            SET degree.source = 'legacy_import',
+                degree.resume_fingerprint = 'legacy_unversioned',
+                earned.source = 'legacy_import',
+                earned.resume_fingerprint = 'legacy_unversioned'
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[held:HELD_ROLE]->(role:Role)
+            WHERE coalesce(role.resume_fingerprint, held.resume_fingerprint, '')
+                    <> $resume_fingerprint
+              AND (
+                role.resume_fingerprint IS NOT NULL OR
+                held.resume_fingerprint IS NOT NULL OR
+                toLower(coalesce(held.source, role.source, '')) IN $resume_sources
+              )
+            OPTIONAL MATCH (role)-[:HAS_ACHIEVEMENT]->(achievement:Achievement)
+            WITH collect(DISTINCT role) AS stale_roles,
+                 collect(DISTINCT achievement) AS stale_achievements
+            FOREACH (node IN stale_achievements | DETACH DELETE node)
+            FOREACH (node IN stale_roles | DETACH DELETE node)
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[:HELD_ROLE]->(:Role)
+                  -[:HAS_ACHIEVEMENT]->(achievement:Achievement)
+            WHERE coalesce(achievement.resume_fingerprint, '')
+                    <> $resume_fingerprint
+              AND (
+                achievement.resume_fingerprint IS NOT NULL OR
+                toLower(coalesce(achievement.source, '')) IN $resume_sources
+              )
+            WITH collect(DISTINCT achievement) AS stale_achievements
+            FOREACH (node IN stale_achievements | DETACH DELETE node)
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[rel:HAS_ACHIEVEMENT]
+                  ->(achievement:Achievement)
+            WHERE coalesce(achievement.resume_fingerprint, rel.resume_fingerprint, '')
+                    <> $resume_fingerprint
+              AND (
+                achievement.resume_fingerprint IS NOT NULL OR
+                rel.resume_fingerprint IS NOT NULL OR
+                toLower(coalesce(rel.source, achievement.source, '')) IN $resume_sources
+              )
+            WITH collect(DISTINCT achievement) AS stale_achievements
+            FOREACH (node IN stale_achievements | DETACH DELETE node)
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[rel]->(degree)
+            WHERE type(rel) IN ['EARNED_DEGREE', 'HAS_EDUCATION']
+              AND coalesce(degree.resume_fingerprint, rel.resume_fingerprint, '')
+                    <> $resume_fingerprint
+              AND (
+                degree.resume_fingerprint IS NOT NULL OR
+                rel.resume_fingerprint IS NOT NULL OR
+                toLower(coalesce(rel.source, degree.source, '')) IN $resume_sources
+              )
+            WITH collect(DISTINCT degree) AS stale_degrees
+            FOREACH (node IN stale_degrees | DETACH DELETE node)
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[rel:HAS_ADDITIONAL_EVIDENCE]
+                  ->(evidence:AdditionalEvidence)
+            WHERE coalesce(evidence.resume_fingerprint, rel.resume_fingerprint, '')
+                    <> $resume_fingerprint
+              AND (
+                evidence.resume_fingerprint IS NOT NULL OR
+                rel.resume_fingerprint IS NOT NULL OR
+                toLower(coalesce(rel.source, evidence.source, '')) IN $resume_sources
+              )
+            WITH collect(DISTINCT evidence) AS stale_evidence
+            FOREACH (node IN stale_evidence | DETACH DELETE node)
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[rel]->()
+            WHERE type(rel) IN ['HAS_SKILL', 'HAS_CERTIFICATION']
+              AND coalesce(rel.resume_fingerprint, '') <> $resume_fingerprint
+              AND (
+                rel.resume_fingerprint IS NOT NULL OR
+                toLower(coalesce(rel.source, '')) IN $resume_sources
+              )
+            DELETE rel
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (certification:Certification {legacy_resume_migration: true})
+            WHERE NOT ()-[:HAS_CERTIFICATION]->(certification)
+            DETACH DELETE certification
+            """,
+            params,
+        ),
+        (
+            """
+            MATCH (p:Person {id: $person_id})-[rel:HAS_RESUME_SOURCE]
+                  ->(source:ResumeSource)
+            WHERE source.id <> $source_id
+            DELETE rel
+            WITH source
+            OPTIONAL MATCH ()-[other:HAS_RESUME_SOURCE]->(source)
+            WITH source, count(other) AS remaining_owners
+            WHERE remaining_owners = 0
+            DETACH DELETE source
+            """,
+            params,
+        ),
+    ]
+
+
+async def _load_resume_snapshot(
+    person_id: str,
+    resume_fingerprint: str,
+) -> dict[str, Any] | None:
+    source_id = _stable_id("resume-source", person_id)
+    rows = await run_query(
+        """
+        MATCH (p:Person {id: $person_id})
+        OPTIONAL MATCH (p)-[:HAS_RESUME_SOURCE]->(source:ResumeSource {id: $source_id})
+        WHERE p.current_resume_fingerprint = $resume_fingerprint
+          AND source.content_sha256 = $resume_fingerprint
+        RETURN p.current_resume_fingerprint AS current_resume_fingerprint,
+               source.id AS source_id,
+               source.resume_text AS resume_text,
+               source.content_sha256 AS content_sha256,
+               source.extraction_json AS extraction_json,
+               source.ingestion_summary_json AS ingestion_summary_json,
+               source.memory_sync_status AS memory_sync_status
+        """,
+        {
+            "person_id": person_id,
+            "source_id": source_id,
+            "resume_fingerprint": resume_fingerprint,
+        },
+    )
+    if not rows or not rows[0].get("source_id"):
+        return None
+    return rows[0]
+
+
+async def _current_resume_upload_state(person_id: str) -> dict[str, Any]:
+    rows = await run_query(
+        """
+        MATCH (p:Person {id: $person_id})
+        RETURN p.current_resume_upload_order AS current_resume_upload_order,
+               p.current_resume_fingerprint AS current_resume_fingerprint,
+               p.latest_resume_upload_order AS latest_resume_upload_order
+        """,
+        {"person_id": person_id},
+    )
+    if not rows:
+        return {
+            "current_resume_upload_order": None,
+            "current_resume_fingerprint": None,
+            "latest_resume_upload_order": None,
+        }
+    return rows[0]
+
+
+def _resume_upload_conflict_reason(
+    *,
+    upload_order: int | None,
+    resume_fingerprint: str,
+    state: dict[str, Any],
+) -> str | None:
+    current_order = state.get("current_resume_upload_order")
+    current_fingerprint = state.get("current_resume_fingerprint")
+    latest_order = state.get("latest_resume_upload_order")
+    if upload_order is None:
+        return "missing_resume_upload_order" if type(current_order) is int else None
+    if type(upload_order) is not int or upload_order < 1:
+        return "invalid_resume_upload_order"
+    if type(latest_order) is int and upload_order > latest_order:
+        return "unreserved_resume_upload_order"
+    if type(current_order) is not int:
+        return None
+    if upload_order < current_order:
+        return "newer_resume_upload_committed"
+    if upload_order == current_order and resume_fingerprint != current_fingerprint:
+        return "resume_upload_order_conflict"
+    return None
+
+
+def _record_resume_upload_order_statement(
+    *,
+    person_id: str,
+    source_id: str,
+    upload_order: int,
+) -> tuple[str, dict[str, Any]]:
+    return (
+        """
+        MATCH (p:Person {id: $person_id})
+              -[has_source:HAS_RESUME_SOURCE]->(source:ResumeSource {id: $source_id})
+        SET p.current_resume_upload_order = $upload_order,
+            source.upload_order = $upload_order,
+            has_source.upload_order = $upload_order
+        """,
+        {
+            "person_id": person_id,
+            "source_id": source_id,
+            "upload_order": upload_order,
+        },
+    )
+
+
+async def reserve_resume_upload_order(person_id: str) -> int:
+    """Issue a person-scoped order before UI extraction starts."""
+
+    async with semantic_memory.person_ingestion_guard(person_id):
+        if await _graph_person_is_tombstoned(person_id):
+            raise semantic_memory.PersonErasedError(
+                "person has a graph erasure tombstone"
+            )
+        rows = await run_write(
+            """
+            MERGE (p:Person {id: $person_id})
+            SET p.latest_resume_upload_order = CASE
+                  WHEN coalesce(p.latest_resume_upload_order, 0)
+                       >= coalesce(p.current_resume_upload_order, 0)
+                  THEN coalesce(p.latest_resume_upload_order, 0) + 1
+                  ELSE coalesce(p.current_resume_upload_order, 0) + 1
+                END,
+                p.resume_upload_reserved_at = datetime()
+            RETURN p.latest_resume_upload_order AS upload_order
+            """,
+            {"person_id": person_id},
+        )
+        if not rows or type(rows[0].get("upload_order")) is not int:
+            raise RuntimeError("resume upload reservation did not return an order")
+        return rows[0]["upload_order"]
+
+
+async def _reuse_resume_snapshot(
+    *,
+    person_id: str,
+    resume_text: str,
+    resume_fingerprint: str,
+    snapshot: dict[str, Any],
+    upload_order: int | None = None,
+) -> dict[str, Any]:
+    stored_text = snapshot.get("resume_text")
+    if (
+        not isinstance(stored_text, str)
+        or snapshot.get("content_sha256") != resume_fingerprint
+        or _resume_fingerprint(stored_text) != resume_fingerprint
+        or stored_text != resume_text
+    ):
+        raise ResumeSourceIntegrityError(
+            "Stored resume source failed its integrity check"
+        )
+
+    try:
+        extraction = json.loads(str(snapshot.get("extraction_json") or ""))
+    except (TypeError, ValueError) as exc:
+        raise ResumeSourceIntegrityError(
+            "Stored resume extraction is not valid JSON"
+        ) from exc
+    if not isinstance(extraction, dict):
+        raise ResumeSourceIntegrityError(
+            "Stored resume extraction must be a JSON object"
+        )
+
+    contract_validation = validate_extraction_contract(
+        extraction,
+        allow_legacy_import=True,
+    )
+    correlation = (
+        correlate_extraction_to_cv(
+            resume_text,
+            extraction,
+            allow_legacy_import=True,
+        )
+        if contract_validation["passed"]
+        else {
+            "gate": "cv_source_provenance",
+            "status": "not_run",
+            "passed": False,
+            "reason": "extraction_contract_failed",
+        }
+    )
+    validation = _runtime_validation(contract_validation, correlation)
+    if not validation["passed"]:
+        reused_usage = _reused_snapshot_ai_usage()["extraction"]
+        return _quality_failure_response(
+            reason="stored_extraction_quality_failed",
+            message="Stored resume extraction failed the runtime quality gate.",
+            person_id=person_id,
+            resume_text=resume_text,
+            resume_fingerprint=resume_fingerprint,
+            raw_extraction=str(snapshot.get("extraction_json") or ""),
+            extraction=extraction,
+            extraction_usage=reused_usage,
+            validation=validation,
+            reused_snapshot=True,
+        )
+
+    summary = {
+        **_snapshot_summary(snapshot, extraction),
+        "nodes_created": 0,
+        "edges_created": 0,
+    }
+    is_current = snapshot.get("current_resume_fingerprint") == resume_fingerprint
+    graph_status = "unchanged" if is_current else "reactivated"
+    if not is_current:
+        await _activate_resume_snapshot(person_id, resume_fingerprint, snapshot["source_id"])
+    cleanup_statements = _resume_graph_prune_statements(
+        person_id=person_id,
+        resume_fingerprint=resume_fingerprint,
+        source_id=snapshot["source_id"],
+    )
+    if upload_order is not None:
+        cleanup_statements.append(
+            _record_resume_upload_order_statement(
+                person_id=person_id,
+                source_id=snapshot["source_id"],
+                upload_order=upload_order,
+            )
+        )
+    await run_write_batch(cleanup_statements)
+
+    memory_sync: dict[str, Any]
+    status = "ok"
+    if is_current and snapshot.get("memory_sync_status") == "synced":
+        memory_sync = {"status": "synced", "operation": "unchanged"}
+    else:
+        try:
+            await _sync_resume_memory(person_id, extraction)
+            memory_sync = {"status": "synced", "operation": "replayed"}
+        except Exception as mem_exc:
+            logger.warning(
+                "Resume memory replay failed; error_type=%s",
+                type(mem_exc).__name__,
+            )
+            status = "partial"
+            memory_sync = {
+                "status": "failed",
+                "graph_status": graph_status,
+                "retryable": True,
+                "message": (
+                    "Career graph snapshot is available, but semantic memory "
+                    "synchronization did not complete. Re-upload the same resume to retry."
+                ),
+            }
+
+        try:
+            await _record_memory_sync_status(snapshot["source_id"], memory_sync["status"])
+        except Exception as marker_exc:
+            logger.warning(
+                "Resume memory replay status could not be recorded; error_type=%s",
+                type(marker_exc).__name__,
+            )
+            status = "partial"
+            memory_sync["tracking_status"] = "unconfirmed"
+
+    return {
+        "status": status,
+        "person_id": person_id,
+        "resume_fingerprint": resume_fingerprint,
+        "upload_order": upload_order,
+        "graph_status": graph_status,
+        "reused_snapshot": True,
+        "memory_sync": memory_sync,
+        "validation": validation,
+        **summary,
+        "tokens_used": 0,
+        "estimated_cost_usd": 0.0,
+        "ai_usage": _reused_snapshot_ai_usage(),
+    }
+
+
+def _snapshot_summary(
+    snapshot: dict[str, Any], extraction: dict[str, Any]
+) -> dict[str, Any]:
+    try:
+        summary = json.loads(str(snapshot.get("ingestion_summary_json") or ""))
+    except (TypeError, ValueError):
+        summary = None
+    if isinstance(summary, dict):
+        return summary
+    return {
+        "nodes_created": 0,
+        "edges_created": 0,
+        "work_history_entries": len(extraction.get("work_history", [])),
+        "education_entries": len(extraction.get("education", [])),
+        "skills_extracted": len(extraction.get("skills", [])),
+        "skills_written": 0,
+        "certifications": len(extraction.get("certifications", [])),
+        "additional_evidence": len(extraction.get("additional_evidence", [])),
+        "skipped": 0,
+        "review_queue_size": 0,
+    }
+
+
+async def _activate_resume_snapshot(
+    person_id: str, resume_fingerprint: str, source_id: str
+) -> None:
+    await run_write_batch([(
+        """
+        MATCH (p:Person {id: $person_id})
+              -[:HAS_RESUME_SOURCE]->(selected:ResumeSource {id: $source_id})
+        OPTIONAL MATCH (p)-[source_rel:HAS_RESUME_SOURCE]->(source:ResumeSource)
+        SET source_rel.is_current = CASE
+              WHEN source.id = selected.id THEN true ELSE false END
+        WITH DISTINCT p, selected
+        SET p.current_resume_fingerprint = $resume_fingerprint,
+            p.resume_snapshot_updated_at = datetime(),
+            selected.memory_sync_status = 'pending',
+            selected.updated_at = datetime()
+        """,
+        {
+            "person_id": person_id,
+            "resume_fingerprint": resume_fingerprint,
+            "source_id": source_id,
+        },
+    )])
+
+
+async def _sync_resume_memory(person_id: str, extraction: dict[str, Any]) -> None:
+    from memory import episodic, semantic
+
+    work_history = extraction.get("work_history", [])
+    if not isinstance(work_history, list):
+        work_history = []
+    current_role = next(
+        (role for role in work_history if role.get("is_current")),
+        work_history[0] if work_history else {},
+    )
+    # Semantic memory stores the source fact. The AI-normalized title remains graph
+    # metadata with explicit derived provenance.
+    current_title = (
+        current_role.get("title_raw")
+        or current_role.get("title_canonical", "")
+    )
+
+    experience_years = 0
+    current_year = date.today().year
+    for role in work_history:
+        try:
+            start = int(str(role.get("start_date", "0"))[:4])
+            end_raw = str(role.get("end_date", current_year))
+            end = (
+                current_year
+                if "present" in end_raw.lower()
+                else int(end_raw[:4])
+            )
+            experience_years += max(0, end - start)
+        except (TypeError, ValueError):
+            continue
+
+    raw_skills = extraction.get("skills", [])
+    if not isinstance(raw_skills, list):
+        raw_skills = []
+    skill_names = [
+        skill.get("skill_raw", "")
+        for skill in raw_skills
+        if isinstance(skill, dict) and skill.get("skill_raw")
+    ]
+    semantic_facts = [
+        {
+            "fact_type": "career_intent",
+            "fact_key": "current_title",
+            "fact_value": current_title,
+            "confidence": 0.95,
+        },
+        {
+            "fact_type": "career_intent",
+            "fact_key": "experience_years",
+            "fact_value": str(experience_years),
+            "confidence": 0.9,
+        },
+        {
+            "fact_type": "career_intent",
+            "fact_key": "resume_ingested",
+            "fact_value": True,
+            "confidence": 1.0,
+        },
+    ]
+    semantic_facts.extend(
+        {
+            "fact_type": "skills",
+            "fact_key": skill.lower(),
+            "fact_value": skill,
+            "confidence": 0.85,
+        }
+        for skill in skill_names
+    )
+    await semantic.upsert_many(
+        person_id,
+        semantic_facts,
+        source="resume_pipeline",
+        replace_source=True,
+    )
+    await episodic.write_event(
+        person_id=person_id,
+        turn_type="resume_uploaded",
+        content={
+            "current_title": current_title,
+            "experience_years": experience_years,
+            "skills_count": len(skill_names),
+            "work_history_entries": len(work_history),
+        },
+        source="resume_pipeline",
+    )
+
+
+async def _record_memory_sync_status(source_id: str, status: str) -> None:
+    await run_write_batch([(
+        """
+        MATCH (source:ResumeSource {id: $source_id})
+        SET source.memory_sync_status = $status,
+            source.memory_sync_attempted_at = datetime(),
+            source.memory_synced_at = CASE
+              WHEN $status = 'synced' THEN datetime() ELSE source.memory_synced_at END,
+            source.updated_at = datetime()
+        """,
+        {"source_id": source_id, "status": status},
+    )])
+
+
+async def _commit_resume_snapshot(
+    *,
+    person_id: str,
+    source_id: str,
+    extraction: dict[str, Any],
+    graph_statements: list[tuple[str, dict[str, Any] | None]],
+    resume_text: str | None = None,
+    resume_fingerprint: str | None = None,
+    upload_order: int | None = None,
+) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    """Commit graph and memory work while deletion is serialized for this person."""
+
+    async with semantic_memory.person_ingestion_guard(person_id):
+        if await _graph_person_is_tombstoned(person_id):
+            raise semantic_memory.PersonErasedError(
+                "person has a graph erasure tombstone"
+            )
+
+        upload_state = await _current_resume_upload_state(person_id)
+        conflict_reason = _resume_upload_conflict_reason(
+            upload_order=upload_order,
+            resume_fingerprint=resume_fingerprint or "",
+            state=upload_state,
+        )
+        if conflict_reason is not None:
+            raise ResumeUploadSuperseded(
+                reason=conflict_reason,
+                current_upload_order=upload_state.get(
+                    "current_resume_upload_order"
+                ),
+                current_resume_fingerprint=upload_state.get(
+                    "current_resume_fingerprint"
+                ),
+            )
+
+        if resume_text is not None and resume_fingerprint is not None:
+            existing_snapshot = await _load_resume_snapshot(
+                person_id,
+                resume_fingerprint,
+            )
+            if existing_snapshot is not None:
+                reused = await _reuse_resume_snapshot(
+                    person_id=person_id,
+                    resume_text=resume_text,
+                    resume_fingerprint=resume_fingerprint,
+                    snapshot=existing_snapshot,
+                    upload_order=upload_order,
+                )
+                return reused["status"], reused["memory_sync"], reused
+
+        await run_write_batch(graph_statements)
+
+        status = "ok"
+        try:
+            await _sync_resume_memory(person_id, extraction)
+            memory_sync: dict[str, Any] = {"status": "synced"}
+        except semantic_memory.PersonErasedError:
+            raise
+        except Exception as mem_exc:
+            logger.warning(
+                "Resume memory synchronization failed; error_type=%s",
+                type(mem_exc).__name__,
+            )
+            status = "partial"
+            memory_sync = {
+                "status": "failed",
+                "graph_status": "committed",
+                "retryable": True,
+                "message": (
+                    "Career graph snapshot committed, but semantic memory synchronization "
+                    "did not complete. Re-upload the same resume to retry without another "
+                    "AI extraction."
+                ),
+            }
+
+        try:
+            await _record_memory_sync_status(source_id, memory_sync["status"])
+        except Exception as marker_exc:
+            logger.warning(
+                "Resume memory synchronization status could not be recorded; error_type=%s",
+                type(marker_exc).__name__,
+            )
+            status = "partial"
+            memory_sync["tracking_status"] = "unconfirmed"
+
+        return status, memory_sync, None
+
+
+async def _graph_person_is_tombstoned(person_id: str) -> bool:
+    rows = await run_query(
+        """
+        MATCH (p:Person {id: $person_id})
+        WHERE p.deleted_at IS NOT NULL
+        RETURN true AS erased
+        LIMIT 1
+        """,
+        {"person_id": person_id},
+    )
+    return any(row.get("erased") is True for row in rows)
+
+
+def _erased_resume_response(
+    *,
+    person_id: str,
+    resume_fingerprint: str,
+    reused_snapshot: bool,
+    extraction_usage: dict[str, Any] | None = None,
+    canonicalization_usage: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if extraction_usage is None:
+        return {
+            "status": "error",
+            "reason": "person_erased",
+            "message": "Resume ingestion is disabled because this identity was erased.",
+            "person_id": person_id,
+            "resume_fingerprint": resume_fingerprint,
+            "graph_status": "not_written",
+            "reused_snapshot": reused_snapshot,
+            "retryable": False,
+            "tokens_used": 0,
+            "estimated_cost_usd": 0.0,
+            "ai_usage": _reused_snapshot_ai_usage(),
+        }
+
+    canonicalization = canonicalization_usage or _empty_canonicalization_usage()
+    return {
+        "status": "error",
+        "reason": "person_erased",
+        "message": "Resume ingestion is disabled because this identity was erased.",
+        "person_id": person_id,
+        "resume_fingerprint": resume_fingerprint,
+        "graph_status": "not_written",
+        "reused_snapshot": reused_snapshot,
+        "retryable": False,
+        "tokens_used": (
+            int(extraction_usage["total_tokens"])
+            + int(canonicalization["total_tokens"])
+        ),
+        "estimated_cost_usd": round(
+            float(extraction_usage["estimated_cost_usd"])
+            + float(canonicalization["estimated_cost_usd"]),
+            10,
+        ),
+        "ai_usage": _resume_ai_usage(extraction_usage, canonicalization),
+    }
+
+
+def _superseded_resume_response(
+    *,
+    person_id: str,
+    resume_fingerprint: str,
+    upload_order: int | None,
+    current_upload_order: int | None,
+    current_resume_fingerprint: str | None,
+    reason: str,
+    extraction_usage: dict[str, Any] | None = None,
+    canonicalization_usage: dict[str, Any] | None = None,
+    validation: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    canonicalization = canonicalization_usage or _empty_canonicalization_usage(
+        reason="resume upload was superseded"
+    )
+    if extraction_usage is None:
+        ai_usage = _reused_snapshot_ai_usage()
+        ai_usage["extraction"]["usage_source"] = "not_attempted_superseded"
+        ai_usage["canonicalization"]["reason"] = "resume upload was superseded"
+        tokens_used = 0
+        estimated_cost = 0.0
+    else:
+        ai_usage = _resume_ai_usage(extraction_usage, canonicalization)
+        tokens_used = int(extraction_usage["total_tokens"]) + int(
+            canonicalization["total_tokens"]
+        )
+        estimated_cost = round(
+            float(extraction_usage["estimated_cost_usd"])
+            + float(canonicalization["estimated_cost_usd"]),
+            10,
+        )
+
+    response = {
+        "status": "superseded",
+        "reason": reason,
+        "message": (
+            "A newer resume upload was kept; this older selection was not written."
+            if reason == "newer_resume_upload_committed"
+            else "This resume upload order is no longer eligible to replace the current snapshot."
+        ),
+        "person_id": person_id,
+        "resume_fingerprint": resume_fingerprint,
+        "upload_order": upload_order,
+        "current_upload_order": current_upload_order,
+        "current_resume_fingerprint": current_resume_fingerprint,
+        "graph_status": "unchanged",
+        "reused_snapshot": False,
+        "nodes_created": 0,
+        "edges_created": 0,
+        "retryable": False,
+        "tokens_used": tokens_used,
+        "estimated_cost_usd": estimated_cost,
+        "ai_usage": ai_usage,
+    }
+    if validation is not None:
+        response["validation"] = validation
+    return response
+
+
+def _reused_snapshot_ai_usage() -> dict[str, Any]:
+    return {
+        "extraction": {
+            "provider": None,
+            "model": None,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "estimated_cost_usd": 0.0,
+            "usage_source": "snapshot_reuse",
+            "usage_estimated": False,
+        },
+        "canonicalization": _empty_canonicalization_usage(
+            reason="stored snapshot reused"
+        ),
+        "total": {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "estimated_cost_usd": 0.0,
+        },
+    }
+
+
+def _response_usage(response: Any) -> dict[str, Any]:
+    metadata = response.metadata or {}
+    return {
+        "provider": response.provider,
+        "model": response.model,
+        "input_tokens": response.input_tokens,
+        "output_tokens": response.output_tokens,
+        "total_tokens": response.total_tokens,
+        "estimated_cost_usd": float(metadata.get("estimated_cost_usd") or 0.0),
+        "usage_source": metadata.get("usage_source", "provider"),
+        "usage_estimated": bool(metadata.get("usage_estimated", False)),
+    }
+
+
+def _resume_ai_usage(
+    extraction_usage: dict[str, Any],
+    canonicalization_usage: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    canonicalization = canonicalization_usage or _empty_canonicalization_usage()
+    return {
+        "extraction": extraction_usage,
+        "canonicalization": canonicalization,
+        "total": {
+            "input_tokens": (
+                int(extraction_usage["input_tokens"])
+                + int(canonicalization["input_tokens"])
+            ),
+            "output_tokens": (
+                int(extraction_usage["output_tokens"])
+                + int(canonicalization["output_tokens"])
+            ),
+            "total_tokens": (
+                int(extraction_usage["total_tokens"])
+                + int(canonicalization["total_tokens"])
+            ),
+            "estimated_cost_usd": round(
+                float(extraction_usage["estimated_cost_usd"])
+                + float(canonicalization["estimated_cost_usd"]),
+                10,
+            ),
+        },
+    }
+
+
+def _runtime_validation(
+    contract: dict[str, Any],
+    correlation: dict[str, Any],
+) -> dict[str, Any]:
+    passed = bool(contract.get("passed")) and bool(correlation.get("passed"))
+    correlation_status = correlation.get("status")
+    if not passed:
+        status = "failed"
+        disposition = "reject"
+    elif correlation_status == "legacy_unverified":
+        status = "passed_legacy_unverified"
+        disposition = "accept_legacy"
+    else:
+        status = "passed"
+        disposition = "accept"
+    return {
+        "gate": "resume_runtime_quality",
+        "version": 1,
+        "status": status,
+        "passed": passed,
+        "disposition": disposition,
+        "contract": contract,
+        "correlation": correlation,
+    }
+
+
+def _quality_failure_response(
+    *,
+    reason: str,
+    message: str,
+    person_id: str,
+    resume_text: str,
+    resume_fingerprint: str,
+    raw_extraction: str,
+    extraction: Any,
+    extraction_usage: dict[str, Any],
+    validation: dict[str, Any],
+    reused_snapshot: bool = False,
+) -> dict[str, Any]:
+    """Return a billed, serializable rejection without mutating the career graph."""
+
+    return {
+        "status": "error",
+        "reason": reason,
+        "message": message,
+        "person_id": person_id,
+        "resume_fingerprint": resume_fingerprint,
+        "graph_status": "not_written",
+        "reused_snapshot": reused_snapshot,
+        "validation": validation,
+        "diagnostics": {
+            "retained_in_response": True,
+            "resume_text": resume_text,
+            "raw_extraction": raw_extraction,
+            "parsed_extraction": _json_safe(extraction),
+        },
+        "raw": raw_extraction[:300],
+        "tokens_used": int(extraction_usage["total_tokens"]),
+        "estimated_cost_usd": float(extraction_usage["estimated_cost_usd"]),
+        "ai_usage": _resume_ai_usage(extraction_usage),
+    }
+
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, bool)) or type(value) is int:
+        return value
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        if math.isnan(value):
+            return {"nonfinite_number": "NaN"}
+        return {"nonfinite_number": "Infinity" if value > 0 else "-Infinity"}
+    if isinstance(value, list):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    return {"unsupported_type": type(value).__name__, "representation": str(value)}
+
+
+def _canonicalization_usage(results: Any) -> dict[str, Any]:
+    usage = getattr(results, "ai_usage", None)
+    if isinstance(usage, dict):
+        return usage
+    return _empty_canonicalization_usage(
+        reason="canonicalize_batch did not expose provider usage metadata"
+    )
+
+
+def _empty_canonicalization_usage(*, reason: str = "no provider calls") -> dict[str, Any]:
+    return {
+        "included": False,
+        "reason": reason,
+        "calls": 0,
+        "providers": [],
+        "models": [],
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "estimated_cost_usd": 0.0,
+        "usage_estimated": False,
+        "outcomes": {},
+        "responses": [],
+    }
+
 def _canonical_id(prefix: str, name: str) -> str:
-    return f"{prefix}:{name.lower().replace(' ', '-').replace(',', '').replace('.', '')[:60]}"
+    normalized = str(name).strip().casefold().replace(" ", "-").replace(",", "").replace(".", "")
+    if len(normalized) <= 60:
+        return f"{prefix}:{normalized}"
+    digest = hashlib.sha256(str(name).encode("utf-8")).hexdigest()[:12]
+    return f"{prefix}:{normalized[:47]}-{digest}"
 
 
-def _normalize_date(raw: str) -> str:
-    if not raw or raw.lower() in ("present", "current", "now"):
-        return "2026-01-01"
-    if len(raw) == 4:
-        return f"{raw}-01-01"
-    if len(raw) == 7:
-        return f"{raw}-01"
-    return raw[:10]
+def _stable_id(prefix: str, *parts: Any) -> str:
+    payload = json.dumps(parts, default=str, ensure_ascii=False, separators=(",", ":"))
+    return f"{prefix}:{hashlib.sha256(payload.encode('utf-8')).hexdigest()}"
+
+
+def _meaningful_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.casefold() in {"unknown", "n/a", "na", "none", "not specified"}:
+        return None
+    return text
+
+
+def _source_entity_id(prefix: str, *, raw: Any) -> str | None:
+    """Build identity from the source-backed raw name, never AI canonical metadata."""
+
+    raw_name = _meaningful_text(raw)
+    if raw_name:
+        return _canonical_id(prefix, raw_name)
+    return None
+
+
+_CONTRACT_SECTION_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
+    "work_history": {
+        "title_raw": {"kind": "string"},
+        "title_canonical": {"kind": "string"},
+        "title_confidence": {"kind": "confidence"},
+        "employer_raw": {"kind": "string"},
+        "employer_canonical": {"kind": "string"},
+        "employer_confidence": {"kind": "confidence"},
+        "start_date": {"kind": "date"},
+        "end_date": {"kind": "date", "allow_present": True},
+        "is_current": {"kind": "boolean"},
+        "employment_type": {
+            "kind": "enum",
+            "values": {"full_time", "part_time", "contract", "freelance"},
+        },
+        "location_raw": {"kind": "string"},
+        "description": {"kind": "string"},
+        "source_evidence": {"kind": "source_evidence"},
+    },
+    "education": {
+        "institution_raw": {"kind": "string"},
+        "institution_canonical": {"kind": "string"},
+        "degree_type": {
+            "kind": "enum",
+            "values": {"bachelor", "master", "phd", "diploma", "certificate", "other"},
+        },
+        "field": {"kind": "string"},
+        "start_year": {"kind": "integer", "nullable": True},
+        "end_year": {"kind": "integer", "nullable": True},
+        "gpa": {"kind": "number", "nullable": True},
+        "honors": {"kind": "string", "nullable": True},
+        "source_evidence": {"kind": "source_evidence"},
+    },
+    "skills": {
+        "skill_raw": {"kind": "string"},
+        "canonical_confidence": {"kind": "confidence"},
+        "proficiency_inferred": {"kind": "confidence"},
+        "proficiency_confidence": {"kind": "confidence"},
+        "years_mentioned": {"kind": "non_negative_number", "nullable": True},
+        "context_snippets": {"kind": "string_list"},
+        "source_evidence": {"kind": "source_evidence"},
+    },
+    "achievements": {
+        "description": {"kind": "string"},
+        "metric_type": {
+            "kind": "enum",
+            "values": {"percentage", "absolute", "ratio", "time", "qualitative"},
+        },
+        "metric_value": {"kind": "number", "nullable": True},
+        "metric_unit": {"kind": "string", "nullable": True},
+        "context": {"kind": "string"},
+        "in_role_sequence": {"kind": "positive_integer"},
+        "source_evidence": {"kind": "source_evidence"},
+    },
+    "certifications": {
+        "name": {"kind": "string"},
+        "issuer": {"kind": "string"},
+        "year": {"kind": "integer", "nullable": True},
+        "source_evidence": {"kind": "source_evidence"},
+    },
+    "additional_evidence": {
+        "category": {
+            "kind": "enum",
+            "values": {
+                "project", "publication", "award", "volunteering", "language",
+                "interest", "other",
+            },
+        },
+        "text": {"kind": "string"},
+        "details": {"kind": "object"},
+        "source_evidence": {"kind": "source_evidence"},
+    },
+}
+
+_REQUIRED_V2_FIELDS = {
+    "work_history": {"title_raw", "source_evidence"},
+    "education": {"institution_raw", "source_evidence"},
+    "skills": {"skill_raw", "source_evidence"},
+    "achievements": {"description", "source_evidence"},
+    "certifications": {"name", "source_evidence"},
+    "additional_evidence": {"category", "text", "details", "source_evidence"},
+}
+
+
+def validate_extraction_contract(
+    extraction: Any,
+    *,
+    allow_legacy_import: bool = False,
+) -> dict[str, Any]:
+    """Validate nested extraction values, requiring v2 unless legacy is explicit."""
+
+    errors: list[dict[str, Any]] = []
+    unknown_fields: list[dict[str, str]] = []
+    if not isinstance(extraction, dict):
+        _contract_error(
+            errors,
+            path="$",
+            code="invalid_type",
+            expected="object",
+            value=extraction,
+        )
+        return _contract_validation_result(errors, unknown_fields, "unknown")
+
+    contract_version = extraction.get("contract_version")
+    if contract_version is None:
+        if not allow_legacy_import:
+            _contract_error(
+                errors,
+                path="$.contract_version",
+                code="missing_field",
+                expected=RUNTIME_EXTRACTION_CONTRACT,
+                value=None,
+            )
+    else:
+        if not isinstance(contract_version, str):
+            _contract_error(
+                errors,
+                path="$.contract_version",
+                code="invalid_type",
+                expected="string",
+                value=contract_version,
+            )
+        elif contract_version != RUNTIME_EXTRACTION_CONTRACT:
+            _contract_error(
+                errors,
+                path="$.contract_version",
+                code="unsupported_value",
+                expected=RUNTIME_EXTRACTION_CONTRACT,
+                value=contract_version,
+            )
+
+    known_root_fields = {"contract_version", *_CONTRACT_SECTION_FIELDS}
+    for key in extraction:
+        if key not in known_root_fields:
+            unknown_fields.append({
+                "path": f"$.{key}",
+                "field": str(key),
+                "value_type": _value_type(extraction[key]),
+            })
+
+    is_current_contract = contract_version == RUNTIME_EXTRACTION_CONTRACT
+    for section, field_schema in _CONTRACT_SECTION_FIELDS.items():
+        if section not in extraction:
+            if is_current_contract:
+                _contract_error(
+                    errors,
+                    path=f"$.{section}",
+                    code="missing_field",
+                    expected="array",
+                    value=None,
+                )
+            continue
+
+        items = extraction[section]
+        if not isinstance(items, list):
+            _contract_error(
+                errors,
+                path=f"$.{section}",
+                code="invalid_type",
+                expected="array",
+                value=items,
+            )
+            continue
+
+        for index, item in enumerate(items):
+            item_path = f"$.{section}[{index}]"
+            if not isinstance(item, dict):
+                _contract_error(
+                    errors,
+                    path=item_path,
+                    code="invalid_type",
+                    expected="object",
+                    value=item,
+                )
+                continue
+            if is_current_contract:
+                required_fields = _REQUIRED_V2_FIELDS[section]
+                for missing_field in sorted(required_fields - set(item)):
+                    expected = (
+                        "non-empty array of strings"
+                        if missing_field == "source_evidence"
+                        else field_schema[missing_field]["kind"]
+                    )
+                    _contract_error(
+                        errors,
+                        path=f"{item_path}.{missing_field}",
+                        code="missing_field",
+                        expected=expected,
+                        value=None,
+                    )
+            for field, value in item.items():
+                field_path = f"{item_path}.{field}"
+                spec = field_schema.get(field)
+                if spec is None:
+                    unknown_fields.append({
+                        "path": field_path,
+                        "field": str(field),
+                        "value_type": _value_type(value),
+                    })
+                    continue
+                _validate_contract_value(errors, field_path, value, spec)
+
+    _validate_json_values(extraction, "$", errors)
+    return _contract_validation_result(
+        errors,
+        unknown_fields,
+        (
+            contract_version
+            if isinstance(contract_version, str)
+            else ("legacy" if allow_legacy_import else "missing")
+        ),
+    )
+
+
+def _validate_contract_value(
+    errors: list[dict[str, Any]],
+    path: str,
+    value: Any,
+    spec: dict[str, Any],
+) -> None:
+    if value is None and spec.get("nullable"):
+        return
+
+    kind = spec["kind"]
+    if kind == "string":
+        valid = isinstance(value, str)
+        expected = "string"
+    elif kind == "boolean":
+        valid = type(value) is bool
+        expected = "boolean"
+    elif kind == "integer":
+        valid = type(value) is int
+        expected = "integer"
+    elif kind == "positive_integer":
+        valid = type(value) is int and value >= 1
+        expected = "integer >= 1"
+    elif kind in {"number", "non_negative_number", "confidence"}:
+        valid = _is_finite_number(value)
+        expected = "finite number"
+        if valid and kind == "non_negative_number":
+            valid = value >= 0
+            expected = "finite number >= 0"
+        elif valid and kind == "confidence":
+            valid = 0 <= value <= 1
+            expected = "finite number from 0 to 1"
+    elif kind == "enum":
+        valid = isinstance(value, str) and value in spec["values"]
+        expected = "one of: " + ", ".join(sorted(spec["values"]))
+    elif kind == "object":
+        valid = isinstance(value, dict)
+        expected = "object"
+    elif kind in {"string_list", "source_evidence"}:
+        valid = (
+            isinstance(value, list)
+            and all(isinstance(item, str) for item in value)
+            and (kind != "source_evidence" or bool(value))
+            and (kind != "source_evidence" or all(item.strip() for item in value))
+        )
+        expected = (
+            "array of strings"
+            if kind == "string_list"
+            else "non-empty array of non-empty strings"
+        )
+    elif kind == "date":
+        valid = _is_contract_date(value, allow_present=bool(spec.get("allow_present")))
+        expected = "YYYY, YYYY-MM, or present"
+    else:
+        valid = False
+        expected = str(kind)
+
+    if not valid:
+        _contract_error(
+            errors,
+            path=path,
+            code=(
+                "invalid_value"
+                if _contract_base_type_valid(kind, value)
+                else "invalid_type"
+            ),
+            expected=expected,
+            value=value,
+        )
+
+
+def _contract_base_type_valid(kind: str, value: Any) -> bool:
+    if kind in {"string", "enum", "date"}:
+        return isinstance(value, str)
+    if kind == "boolean":
+        return type(value) is bool
+    if kind in {"integer", "positive_integer"}:
+        return type(value) is int
+    if kind in {"number", "non_negative_number", "confidence"}:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "object":
+        return isinstance(value, dict)
+    if kind in {"string_list", "source_evidence"}:
+        return isinstance(value, list)
+    return False
+
+
+def _is_contract_date(value: Any, *, allow_present: bool) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if allow_present and text.casefold() in {"present", "current", "now"}:
+        return True
+    if len(text) == 4 and text.isdigit():
+        return True
+    if len(text) == 7 and text[4] == "-" and text[:4].isdigit() and text[5:].isdigit():
+        return 1 <= int(text[5:]) <= 12
+    return False
+
+
+def _is_finite_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _validate_json_values(
+    value: Any,
+    path: str,
+    errors: list[dict[str, Any]],
+) -> None:
+    if value is None or isinstance(value, (str, bool)) or type(value) is int:
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            _contract_error(
+                errors,
+                path=path,
+                code="nonfinite_number",
+                expected="finite JSON number",
+                value=value,
+            )
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate_json_values(item, f"{path}[{index}]", errors)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                _contract_error(
+                    errors,
+                    path=path,
+                    code="invalid_object_key",
+                    expected="string key",
+                    value=key,
+                )
+            _validate_json_values(item, f"{path}.{key}", errors)
+        return
+    _contract_error(
+        errors,
+        path=path,
+        code="invalid_json_type",
+        expected="JSON-compatible value",
+        value=value,
+    )
+
+
+def _contract_error(
+    errors: list[dict[str, Any]],
+    *,
+    path: str,
+    code: str,
+    expected: str,
+    value: Any,
+) -> None:
+    error = {
+        "path": path,
+        "code": code,
+        "expected": expected,
+        "actual_type": _value_type(value),
+    }
+    if error not in errors:
+        errors.append(error)
+
+
+def _contract_validation_result(
+    errors: list[dict[str, Any]],
+    unknown_fields: list[dict[str, str]],
+    contract_version: str,
+) -> dict[str, Any]:
+    return {
+        "gate": "resume_extraction_contract",
+        "version": 1,
+        "contract_version": contract_version,
+        "mode": "legacy_import" if contract_version == "legacy" else "enforced",
+        "supported_contract": RUNTIME_EXTRACTION_CONTRACT,
+        "status": "passed" if not errors else "failed",
+        "passed": not errors,
+        "error_count": len(errors),
+        "errors": errors,
+        "unknown_field_count": len(unknown_fields),
+        "unknown_fields": unknown_fields,
+    }
+
+
+def _value_type(value: Any) -> str:
+    if value is None:
+        return "null"
+    if type(value) is bool:
+        return "boolean"
+    if type(value) is int:
+        return "integer"
+    if type(value) is float:
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return type(value).__name__
+
+
+def _collect_unmapped_extraction_fields(extraction: dict[str, Any]) -> list[dict[str, Any]]:
+    known_keys = {
+        "contract_version",
+        "work_history",
+        "education",
+        "skills",
+        "achievements",
+        "certifications",
+        "additional_evidence",
+    }
+    additional: list[dict[str, Any]] = []
+    for item in extraction.get("additional_evidence", []):
+        if not isinstance(item, dict):
+            _add_additional_evidence(
+                additional,
+                category="other",
+                reason="model_identified_miscellaneous_evidence",
+                data=item,
+                text=_evidence_text(item),
+            )
+            continue
+        details = item.get("details")
+        data = dict(details) if isinstance(details, dict) else {}
+        if "details" in item:
+            data["details"] = details
+        additional_fields = {
+            key: value
+            for key, value in item.items()
+            if key not in {"category", "text", "details"}
+        }
+        if additional_fields:
+            data["additional_fields"] = additional_fields
+        _add_additional_evidence(
+            additional,
+            category=str(item.get("category") or "other"),
+            reason="model_identified_miscellaneous_evidence",
+            data=data,
+            text=str(item.get("text") or _evidence_text(item)),
+        )
+    for key, value in extraction.items():
+        if key in known_keys:
+            continue
+        _add_additional_evidence(
+            additional,
+            category="unmapped_extraction",
+            reason=f"field_not_in_canonical_model:{key}",
+            data={key: value},
+            text=_evidence_text(value),
+        )
+    additional.extend(_collect_nested_unmapped_extraction_fields(extraction))
+    return additional
+
+
+SECTION_ALLOWED_KEYS = {
+    "work_history": {
+        "title_raw", "title_canonical", "title_confidence", "employer_raw",
+        "employer_canonical", "employer_confidence", "start_date", "end_date",
+        "is_current", "employment_type", "location_raw", "description",
+        "source_evidence",
+    },
+    "education": {
+        "institution_raw", "institution_canonical", "degree_type", "field",
+        "start_year", "end_year", "gpa", "honors", "source_evidence",
+    },
+    "skills": {
+        "skill_raw", "canonical_confidence", "proficiency_inferred",
+        "proficiency_confidence", "years_mentioned", "context_snippets",
+        "source_evidence",
+    },
+    "achievements": {
+        "description", "metric_type", "metric_value", "metric_unit",
+        "context", "in_role_sequence", "source_evidence",
+    },
+    "certifications": {"name", "issuer", "year", "source_evidence"},
+}
+
+
+def _collect_nested_unmapped_extraction_fields(extraction: dict[str, Any]) -> list[dict[str, Any]]:
+    additional: list[dict[str, Any]] = []
+    for section, allowed_keys in SECTION_ALLOWED_KEYS.items():
+        items = extraction.get(section, [])
+        if not isinstance(items, list):
+            continue
+        for index, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                continue
+            for key, value in item.items():
+                if key in allowed_keys:
+                    continue
+                _add_additional_evidence(
+                    additional,
+                    category=f"{section}_extra",
+                    reason=f"field_not_in_canonical_model:{section}.{key}",
+                    data={"index": index, key: value},
+                    text=_evidence_text(value),
+                )
+    return additional
+
+
+def _add_additional_evidence(
+    additional: list[dict[str, Any]],
+    *,
+    category: str,
+    reason: str,
+    data: Any,
+    text: str,
+) -> None:
+    additional.append({
+        "category": category,
+        "reason": reason,
+        "data": data,
+        "text": text if text else "",
+    })
+
+
+def _preserve_unlinked_achievements(
+    additional: list[dict[str, Any]],
+    achievements: list[dict[str, Any]],
+    written_indexes: set[int],
+) -> None:
+    for index, achievement in enumerate(achievements, start=1):
+        if index in written_indexes:
+            continue
+        _add_additional_evidence(
+            additional,
+            category="achievement",
+            reason="achievement_without_written_role",
+            data={"index": index, **achievement},
+            text=achievement.get("description") or achievement.get("context") or "",
+        )
+
+
+def _evidence_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "; ".join(_evidence_text(v) for v in value)
+    if isinstance(value, dict):
+        parts = []
+        for key, item in value.items():
+            if item in (None, "", [], {}):
+                continue
+            parts.append(f"{key}: {_evidence_text(item)}")
+        return "; ".join(parts)
+    return str(value)
+
+
+def _evidence_hash(category: str, reason: str, text: str, data_json: str) -> str:
+    raw = json.dumps(
+        [category, reason, text, data_json],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _normalize_optional_date(raw: Any, *, present_as_none: bool = False) -> str | None:
+    text = _meaningful_text(raw)
+    if text is None:
+        return None
+    if text.casefold() in {"present", "current", "now"}:
+        return None if present_as_none else None
+    if len(text) == 4 and text.isdigit():
+        return f"{text}-01-01"
+    if len(text) == 7 and text[4] == "-" and text[:4].isdigit() and text[5:].isdigit():
+        month = int(text[5:])
+        return f"{text}-01" if 1 <= month <= 12 else None
+    if (
+        len(text) == 10
+        and text[4] == "-"
+        and text[7] == "-"
+        and text[:4].isdigit()
+        and text[5:7].isdigit()
+        and text[8:].isdigit()
+    ):
+        month = int(text[5:7])
+        day = int(text[8:])
+        return text if 1 <= month <= 12 and 1 <= day <= 31 else None
+    return None
 
 
 def _infer_seniority(title: str) -> str:
-    t = title.lower()
+    t = str(title or "").lower()
     if any(x in t for x in ("vp ", "vice president", "director", "head of", "chief", "cto", "ceo", "coo", "cpo")):
         return "exec"
     if any(x in t for x in ("principal", "staff", "distinguished", "fellow")):
@@ -397,7 +2509,7 @@ def _infer_seniority(title: str) -> str:
 
 
 def _infer_function(title: str) -> str:
-    t = title.lower()
+    t = str(title or "").lower()
     if any(x in t for x in ("engineer", "developer", "sde", "backend", "frontend", "fullstack", "devops", "sre", "platform")):
         return "engineering"
     if any(x in t for x in ("product manager", " pm ", "product owner", "product lead", "product director")):

@@ -3,13 +3,15 @@ Integration tests for Pipeline 2 — Discovery Chat
 Tests cover: session start, multi-turn conversation, early-complete guard, extraction, Neo4j writes.
 
 Run with:
-    pytest tests/test_discovery_pipeline.py -v
-    (requires: ANTHROPIC_API_KEY set, Neo4j reachable at bolt://localhost:7687)
+    RUN_PAID_AI_TESTS=1 pytest tests/test_discovery_pipeline.py -v
+    (requires the configured AI provider and Neo4j at bolt://localhost:7687)
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import uuid
 import pytest
 
 # Allow running without an installed package
@@ -24,7 +26,10 @@ from career_dna_service.ingestion.discovery_pipeline import (
     MIN_TURNS,
     MAX_TURNS,
     _sessions,
+    _write_discovery_to_graph,
 )
+from ai_gateway import AIResponse, gateway
+import career_dna_service.ingestion.discovery_pipeline as discovery_pipeline
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -32,28 +37,28 @@ from career_dna_service.ingestion.discovery_pipeline import (
 PERSON_ID = "test-discovery-person-001"
 
 
-def _require_api_key():
-    key = os.environ.get("ANTHROPIC_API_KEY", "")
-    if not key:
-        pytest.skip("ANTHROPIC_API_KEY not set")
+def _require_paid_provider():
+    if os.environ.get("RUN_PAID_AI_TESTS") != "1":
+        pytest.skip("Set RUN_PAID_AI_TESTS=1 to allow paid provider calls")
+    if not gateway.is_configured():
+        pytest.skip("The selected AI provider is not configured")
 
 
 # ── Unit tests (no API calls) ──────────────────────────────────────────────────
 
 class TestSessionManagement:
-    def test_unknown_session_raises(self):
-        async def _run():
-            with pytest.raises(ValueError, match="not found"):
-                await send_message("nonexistent-session-id", "hello")
-        asyncio.get_event_loop().run_until_complete(_run())
+    @pytest.mark.asyncio
+    async def test_unknown_session_raises(self):
+        with pytest.raises(ValueError, match="not found"):
+            await send_message("nonexistent-session-id", "hello")
 
-    def test_status_unknown_session_raises(self):
-        async def _run():
-            with pytest.raises(ValueError, match="not found"):
-                await get_session_status("nonexistent-id")
-        asyncio.get_event_loop().run_until_complete(_run())
+    @pytest.mark.asyncio
+    async def test_status_unknown_session_raises(self):
+        with pytest.raises(ValueError, match="not found"):
+            await get_session_status("nonexistent-id")
 
-    def test_complete_too_early_raises(self):
+    @pytest.mark.asyncio
+    async def test_complete_too_early_raises(self):
         """Inject a fake session with too few turns and verify guard fires."""
         fake_id = "fake-early-complete"
         _sessions[fake_id] = {
@@ -64,38 +69,722 @@ class TestSessionManagement:
             "extraction_ready": False,
             "status": "active",
         }
-        async def _run():
+        try:
             with pytest.raises(ValueError, match="Too few turns"):
                 await complete_discovery(fake_id)
-        asyncio.get_event_loop().run_until_complete(_run())
-        del _sessions[fake_id]
+        finally:
+            _sessions.pop(fake_id, None)
 
-    def test_completed_session_rejects_new_messages(self):
-        """A session already marked completed should reject further messages."""
-        fake_id = "fake-completed"
-        _sessions[fake_id] = {
-            "person_id": PERSON_ID,
-            "system": "sys",
-            "messages": [],
-            "turn_count": 8,
-            "extraction_ready": True,
-            "status": "completed",
+
+@pytest.mark.asyncio
+async def test_send_message_provider_failure_does_not_duplicate_answer(monkeypatch):
+    session_id = "send-message-retry"
+    original_messages = [{"role": "assistant", "content": "First question"}]
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": list(original_messages),
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class FlakyGateway:
+        calls = 0
+
+        async def generate(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("provider unavailable")
+            return AIResponse(
+                text="Thanks. What would you like next?",
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    fake_gateway = FlakyGateway()
+    monkeypatch.setattr(discovery_pipeline, "gateway", fake_gateway)
+
+    try:
+        with pytest.raises(RuntimeError, match="provider unavailable"):
+            await discovery_pipeline.send_message(session_id, "My answer")
+
+        assert _sessions[session_id]["messages"] == original_messages
+        assert _sessions[session_id]["turn_count"] == 1
+
+        result = await discovery_pipeline.send_message(session_id, "My answer")
+
+        user_answers = [
+            message
+            for message in _sessions[session_id]["messages"]
+            if message == {"role": "user", "content": "My answer"}
+        ]
+        assert len(user_answers) == 1
+        assert result["turn"] == 2
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_identical_messages_share_one_provider_call(monkeypatch):
+    session_id = "send-message-concurrent-retry"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "assistant", "content": "First question"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowGateway:
+        calls = 0
+
+        async def generate(self, **kwargs):
+            self.calls += 1
+            started.set()
+            await release.wait()
+            return AIResponse(
+                text="Thanks. What matters most about that?",
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    gateway_double = SlowGateway()
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+
+    try:
+        first = asyncio.create_task(
+            discovery_pipeline.send_message(session_id, "My concurrent answer")
+        )
+        await started.wait()
+        second = asyncio.create_task(
+            discovery_pipeline.send_message(session_id, "My concurrent answer")
+        )
+        await asyncio.sleep(0)
+        release.set()
+        first_result, second_result = await asyncio.gather(first, second)
+
+        assert first_result == second_result
+        assert gateway_double.calls == 1
+        assert _sessions[session_id]["turn_count"] == 2
+        assert _sessions[session_id]["messages"].count(
+            {"role": "user", "content": "My concurrent answer"}
+        ) == 1
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_distinct_messages_are_serialized_without_overwrite(monkeypatch):
+    session_id = "send-message-concurrent-distinct"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "assistant", "content": "First question"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class RecordingGateway:
+        calls: list[list[dict]] = []
+
+        async def generate(self, **kwargs):
+            self.calls.append(list(kwargs["messages"]))
+            await asyncio.sleep(0)
+            answer = kwargs["messages"][-1]["content"]
+            return AIResponse(
+                text=f"Follow-up for {answer}",
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    gateway_double = RecordingGateway()
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+
+    try:
+        await asyncio.gather(
+            discovery_pipeline.send_message(session_id, "Answer A"),
+            discovery_pipeline.send_message(session_id, "Answer B"),
+        )
+
+        assert len(gateway_double.calls) == 2
+        assert gateway_double.calls[1][-3:] == [
+            {"role": "user", "content": "Answer A"},
+            {"role": "assistant", "content": "Follow-up for Answer A"},
+            {"role": "user", "content": "Answer B"},
+        ]
+        assert _sessions[session_id]["turn_count"] == 3
+        assert [
+            message["content"]
+            for message in _sessions[session_id]["messages"]
+            if message["role"] == "user"
+        ] == ["Answer A", "Answer B"]
+    finally:
+        _sessions.pop(session_id, None)
+
+@pytest.mark.asyncio
+async def test_completed_session_rejects_new_messages():
+    """A session already marked completed should reject further messages."""
+    fake_id = "fake-completed"
+    _sessions[fake_id] = {
+        "person_id": PERSON_ID,
+        "system": "sys",
+        "messages": [],
+        "turn_count": 8,
+        "extraction_ready": True,
+        "status": "completed",
+    }
+    try:
+        with pytest.raises(ValueError, match="completed"):
+            await send_message(fake_id, "one more question")
+    finally:
+        _sessions.pop(fake_id, None)
+
+
+@pytest.mark.asyncio
+async def test_discovery_graph_preserves_companies_and_does_not_invent_defaults(monkeypatch):
+    writes: list[tuple[str, dict]] = []
+    batches = []
+
+    async def fake_run_write_batch(statements):
+        batches.append(statements)
+        writes.extend((query, params or {}) for query, params in statements)
+
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", fake_run_write_batch)
+
+    await _write_discovery_to_graph(
+        "discovery-lossless-person",
+        {
+            "goals": {
+                "target_role": "Staff Engineer",
+                "target_companies": ["Climate Works", "Earth Systems"],
+            },
+            "motivators": {"primary": ["mission impact"]},
+            "constraints": {"location_locked": False},
+        },
+        "session-lossless",
+    )
+
+    by_label = {label: params["properties"] for query, params in writes for label in (
+        "Goal", "Motivator", "WorkStyle", "Constraint"
+    ) if f":{label}" in query}
+
+    assert by_label["Goal"]["target_companies"] == ["Climate Works", "Earth Systems"]
+    assert by_label["Goal"]["target_role"] == "Staff Engineer"
+    assert by_label["Goal"]["source"] == "discovery_chat"
+    assert "confidence" not in by_label["Goal"]
+    assert "target_industries" not in by_label["Goal"]
+    assert "target_locations" not in by_label["Goal"]
+
+    assert by_label["Motivator"]["primary_drivers"] == ["mission impact"]
+    assert "mission_driven" not in by_label["Motivator"]
+    assert "growth_vs_stability" not in by_label["Motivator"]
+
+    assert by_label["Constraint"]["location_locked"] is False
+    assert "open_to_relocation" not in by_label["Constraint"]
+    assert "locations" not in by_label["Constraint"]
+    assert "WorkStyle" not in by_label
+    assert len(batches) == 1
+    assert all(" = $properties" in query for query, _ in batches[0])
+
+    await _write_discovery_to_graph(
+        "discovery-lossless-person",
+        {
+            "goals": {"target_role": "Principal Engineer"},
+            "confidence": 0.91,
+        },
+        "session-replacement",
+    )
+
+    replacement_query, replacement_params = batches[1][0]
+    assert "SET g = $properties" in replacement_query
+    assert replacement_params["properties"] == {
+        "person_id": "discovery-lossless-person",
+        "target_role": "Principal Engineer",
+        "source": "discovery_chat",
+        "session_id": "session-replacement",
+        "schema_version": 2,
+        "confidence": 0.91,
+    }
+
+
+@pytest.mark.asyncio
+async def test_complete_discovery_retry_reuses_completed_result(monkeypatch):
+    session_id = "complete-idempotent"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": "answer"}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class CountingGateway:
+        calls = 0
+
+        async def generate(self, **kwargs):
+            self.calls += 1
+            return AIResponse(
+                text=json.dumps({
+                    "goals": {"target_role": "Staff Engineer"},
+                    "confidence": 0.9,
+                }),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    gateway_double = CountingGateway()
+    graph_batches = []
+
+    async def fake_batch(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", fake_batch)
+
+    try:
+        first = await discovery_pipeline.complete_discovery(session_id)
+        second = await discovery_pipeline.complete_discovery(session_id)
+
+        assert first == second
+        assert gateway_double.calls == 1
+        assert len(graph_batches) == 1
+        assert _sessions[session_id]["status"] == "completed"
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_completion_retries_share_extraction_and_graph_write(monkeypatch):
+    session_id = "complete-concurrent-idempotent"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": "answer"}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowGateway:
+        calls = 0
+
+        async def generate(self, **kwargs):
+            self.calls += 1
+            started.set()
+            await release.wait()
+            return AIResponse(
+                text=json.dumps({
+                    "goals": {"target_role": "Staff Engineer"},
+                    "hidden_strengths": ["Systems thinking"],
+                    "confidence": 0.9,
+                }),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    gateway_double = SlowGateway()
+    graph_batches = []
+
+    async def fake_batch(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", fake_batch)
+
+    try:
+        first = asyncio.create_task(
+            discovery_pipeline.complete_discovery(session_id)
+        )
+        await started.wait()
+        second = asyncio.create_task(
+            discovery_pipeline.complete_discovery(session_id)
+        )
+        await asyncio.sleep(0)
+        release.set()
+        first_result, second_result = await asyncio.gather(first, second)
+
+        assert first_result == second_result
+        assert first_result["status"] == "completed"
+        assert gateway_double.calls == 1
+        assert len(graph_batches) == 1
+        hidden_strengths = [
+            params["description"]
+            for query, params in graph_batches[0]
+            if "HiddenStrength" in query
+        ]
+        assert hidden_strengths == ["Systems thinking"]
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        (
+            {
+                "goals": {"target_role": "Staff Engineer"},
+                "hidden_strengths": "Systems thinking",
+                "confidence": 0.8,
+            },
+            "hidden_strengths must be a list of strings",
+        ),
+        (
+            {"goals": {"target_role": "Staff Engineer"}, "confidence": 1.2},
+            "confidence must be a finite number",
+        ),
+        (
+            {
+                "goals": {"target_role": "Staff Engineer"},
+                "work_style": {"pace": "warp_speed"},
+                "confidence": 0.8,
+            },
+            "work_style.pace must be one of",
+        ),
+        (
+            {
+                "goals": {"target_role": "Staff Engineer", "invented": "x"},
+                "confidence": 0.8,
+            },
+            "goals has unexpected fields",
+        ),
+        (
+            {
+                "constraints": {"open_to_relocation": "yes"},
+                "confidence": 0.8,
+            },
+            "constraints.open_to_relocation must be a boolean",
+        ),
+        (
+            {"goals": {"target_role": "  "}, "confidence": 0.8},
+            "must contain at least one career intelligence field",
+        ),
+    ],
+)
+async def test_discovery_extraction_rejects_malformed_shapes_and_ranges(
+    monkeypatch, payload, message
+):
+    session_id = f"invalid-extraction-{uuid.uuid4()}"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": "answer"}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class InvalidGateway:
+        calls = 0
+
+        async def generate(self, **kwargs):
+            self.calls += 1
+            return AIResponse(
+                text=json.dumps(payload),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    gateway_double = InvalidGateway()
+
+    async def unexpected_graph_write(statements):
+        raise AssertionError("invalid extraction must not reach Neo4j")
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+    monkeypatch.setattr(
+        discovery_pipeline, "run_write_batch", unexpected_graph_write
+    )
+
+    try:
+        first = await discovery_pipeline.complete_discovery(session_id)
+        second = await discovery_pipeline.complete_discovery(session_id)
+
+        assert first == second
+        assert first["status"] == "error"
+        assert first["reason"] == "extraction_validation_failed"
+        assert message in first["detail"]
+        assert gateway_double.calls == 1
+        assert _sessions[session_id]["status"] == "active"
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_complete_discovery_graph_failure_retries_without_provider_charge(monkeypatch):
+    session_id = "complete-graph-retry"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": "answer"}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class CountingGateway:
+        calls = 0
+
+        async def generate(self, **kwargs):
+            self.calls += 1
+            return AIResponse(
+                text=json.dumps({
+                    "goals": {"target_role": "Staff Engineer"},
+                    "confidence": 0.9,
+                }),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    gateway_double = CountingGateway()
+    batch_calls = 0
+
+    async def flaky_batch(statements):
+        nonlocal batch_calls
+        batch_calls += 1
+        if batch_calls == 1:
+            raise RuntimeError("graph transaction rolled back")
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", flaky_batch)
+
+    try:
+        with pytest.raises(RuntimeError, match="rolled back"):
+            await discovery_pipeline.complete_discovery(session_id)
+
+        assert _sessions[session_id]["status"] == "active"
+        assert _sessions[session_id]["completion_extraction"]["confidence"] == 0.9
+
+        result = await discovery_pipeline.complete_discovery(session_id)
+
+        assert result["status"] == "completed"
+        assert gateway_double.calls == 1
+        assert batch_calls == 2
+        assert result["ai_usage"]["extraction"]["model"] == "extract-model"
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_discovery_returns_and_aggregates_provider_usage(monkeypatch):
+    class FakeGateway:
+        async def generate(self, **kwargs):
+            if kwargs["task"] == "extraction":
+                return AIResponse(
+                    text=json.dumps({
+                        "goals": {"target_companies": ["Climate Works"]},
+                        "confidence": 0.82,
+                    }),
+                    provider="test-provider",
+                    model="extract-model",
+                    input_tokens=20,
+                    output_tokens=10,
+                    metadata={"estimated_cost_usd": 0.002, "usage_source": "provider"},
+                )
+            return AIResponse(
+                text="Tell me more about the work that energises you.",
+                provider="test-provider",
+                model="discovery-model",
+                input_tokens=10,
+                output_tokens=5,
+                metadata={"estimated_cost_usd": 0.001, "usage_source": "provider"},
+            )
+
+    async def fake_run_write_batch(statements):
+        return None
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", FakeGateway())
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", fake_run_write_batch)
+
+    started = await discovery_pipeline.start_discovery("usage-person")
+    session_id = started["session_id"]
+    try:
+        assert started["tokens_used"] == 15
+        assert started["estimated_cost_usd"] == 0.001
+        assert started["ai_usage"]["current"]["model"] == "discovery-model"
+
+        for turn in range(4):
+            message = await discovery_pipeline.send_message(session_id, f"Answer {turn}")
+        assert message["ai_usage"]["cumulative"]["calls"] == 5
+        assert message["ai_usage"]["cumulative"]["total_tokens"] == 75
+
+        completed = await discovery_pipeline.complete_discovery(session_id)
+        assert completed["status"] == "completed"
+        assert completed["tokens_used"] == 105
+        assert completed["estimated_cost_usd"] == 0.007
+        assert completed["ai_usage"]["discovery"]["calls"] == 5
+        assert completed["ai_usage"]["extraction"]["model"] == "extract-model"
+        assert completed["ai_usage"]["total"]["calls"] == 6
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_discovery_parse_failure_returns_billed_usage(monkeypatch):
+    session_id = "malformed-discovery"
+    _sessions[session_id] = {
+        "person_id": "malformed-person",
+        "system": "system",
+        "messages": [{"role": "user", "content": "answer"}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class MalformedGateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text='{"goals": {"target_role": "truncated"}',
+                provider="test-provider",
+                model="extract-model",
+                input_tokens=40,
+                output_tokens=9,
+                metadata={"estimated_cost_usd": 0.0031, "usage_source": "provider"},
+            )
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", MalformedGateway())
+
+    try:
+        result = await discovery_pipeline.complete_discovery(session_id)
+    finally:
+        _sessions.pop(session_id, None)
+
+    assert result["status"] == "error"
+    assert result["reason"] == "extraction_parse_failed"
+    assert result["tokens_used"] == 49
+    assert result["estimated_cost_usd"] == 0.0031
+    assert result["ai_usage"]["extraction"]["provider"] == "test-provider"
+
+
+@pytest.mark.asyncio
+async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch):
+    if os.environ.get("RUN_NEO4J_INTEGRATION_TESTS") != "1":
+        pytest.skip("Set RUN_NEO4J_INTEGRATION_TESTS=1 to run live Neo4j discovery")
+
+    from career_dna_service.graph.neo4j_client import close_driver, run_write
+    from career_dna_service.graph.queries.profile import get_full_profile
+
+    person_id = f"discovery-integration-{uuid.uuid4().hex}"
+    payload = {
+        "goals": {
+            "target_role": "Staff Platform Engineer",
+            "target_companies": ["Climate Works"],
+        },
+        "motivators": {"primary": ["mission impact"]},
+        "work_style": {"collaboration": "small_team"},
+        "risk_tolerance": "high",
+        "constraints": {"location_locked": False},
+        "confidence": 0.87,
+    }
+
+    try:
+        await _write_discovery_to_graph(person_id, payload, "integration-session")
+        await _write_discovery_to_graph(person_id, payload, "integration-session")
+        profile = await get_full_profile(person_id)
+
+        assert len(profile["goals"]) == 1
+        assert profile["goals"][0]["target_companies"] == ["Climate Works"]
+        assert profile["goals"][0]["source"] == "discovery_chat"
+        assert profile["goals"][0]["confidence"] == 0.87
+        assert len(profile["motivators"]) == 1
+        assert profile["motivators"][0]["primary_drivers"] == ["mission impact"]
+        assert profile["motivators"][0]["mission_driven"] is None
+        assert profile["motivators"][0]["growth_vs_stability"] is None
+        assert len(profile["work_style"]) == 1
+        assert profile["work_style"][0]["collaboration"] == "small_team"
+        assert profile["work_style"][0]["risk_tolerance"] == "high"
+        assert len(profile["constraints"]) == 1
+        assert profile["constraints"][0]["location_locked"] is False
+        assert profile["constraints"][0]["open_to_relocation"] is None
+
+        replacement = {
+            "goals": {"target_role": "Principal Platform Engineer"},
+            "motivators": {"primary": ["technical autonomy"]},
+            "confidence": 0.93,
         }
-        async def _run():
-            with pytest.raises(ValueError, match="completed"):
-                await send_message(fake_id, "one more question")
-        asyncio.get_event_loop().run_until_complete(_run())
-        del _sessions[fake_id]
+        real_run_write_batch = discovery_pipeline.run_write_batch
 
+        async def failing_batch(statements):
+            return await real_run_write_batch([
+                *statements,
+                ("MATCH (", {}),
+            ])
+
+        monkeypatch.setattr(discovery_pipeline, "run_write_batch", failing_batch)
+        with pytest.raises(Exception):
+            await _write_discovery_to_graph(
+                person_id,
+                replacement,
+                "failed-replacement-session",
+            )
+
+        rolled_back = await get_full_profile(person_id)
+        assert rolled_back["goals"][0]["target_companies"] == ["Climate Works"]
+        assert rolled_back["goals"][0]["session_id"] == "integration-session"
+        assert rolled_back["motivators"][0]["primary_drivers"] == ["mission impact"]
+
+        monkeypatch.setattr(
+            discovery_pipeline,
+            "run_write_batch",
+            real_run_write_batch,
+        )
+        await _write_discovery_to_graph(
+            person_id,
+            replacement,
+            "replacement-session",
+        )
+        replaced = await get_full_profile(person_id)
+
+        assert len(replaced["goals"]) == 1
+        assert replaced["goals"][0]["target_role"] == "Principal Platform Engineer"
+        assert replaced["goals"][0]["target_companies"] is None
+        assert replaced["goals"][0]["source"] == "discovery_chat"
+        assert replaced["goals"][0]["session_id"] == "replacement-session"
+        assert replaced["goals"][0]["confidence"] == 0.93
+        assert len(replaced["motivators"]) == 1
+        assert replaced["motivators"][0]["primary_drivers"] == [
+            "technical autonomy"
+        ]
+        assert replaced["motivators"][0]["drains"] is None
+        assert replaced["motivators"][0]["session_id"] == "replacement-session"
+    finally:
+        try:
+            await run_write(
+                """
+                MATCH (p:Person {id: $person_id})
+                OPTIONAL MATCH (p)-[:HAS_GOAL|HAS_MOTIVATOR|HAS_WORK_STYLE|HAS_CONSTRAINT]->(node)
+                WITH p, collect(DISTINCT node) AS owned
+                FOREACH (item IN owned | DETACH DELETE item)
+                DETACH DELETE p
+                """,
+                {"person_id": person_id},
+            )
+        finally:
+            await close_driver()
 
 # ── Integration tests (requires API key + Neo4j) ─────────────────────────────
 
 class TestDiscoveryE2E:
-    """Live tests — skipped automatically when ANTHROPIC_API_KEY is not set."""
+    """Live paid tests, enabled only with an explicit opt-in."""
 
     @pytest.mark.asyncio
     async def test_start_returns_first_question(self):
-        _require_api_key()
+        _require_paid_provider()
         result = await start_discovery(PERSON_ID)
         assert result["session_id"]
         assert result["person_id"] == PERSON_ID
@@ -105,7 +794,7 @@ class TestDiscoveryE2E:
 
     @pytest.mark.asyncio
     async def test_multi_turn_conversation(self):
-        _require_api_key()
+        _require_paid_provider()
 
         # Start
         start = await start_discovery(PERSON_ID, career_dna_summary="Senior engineer at a startup.")
@@ -139,7 +828,7 @@ class TestDiscoveryE2E:
 
     @pytest.mark.asyncio
     async def test_complete_extracts_and_writes(self):
-        _require_api_key()
+        _require_paid_provider()
 
         start = await start_discovery(PERSON_ID)
         sid = start["session_id"]

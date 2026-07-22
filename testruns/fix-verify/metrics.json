@@ -1,0 +1,101 @@
+[
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/01-landing-fixed.png",
+    "active": "page-landing",
+    "activeLeft": 0,
+    "activeRight": 1276,
+    "activeWidth": 1276,
+    "bodyScrollWidth": 1276,
+    "docScrollWidth": 1276,
+    "innerWidth": 1280,
+    "scrollX": 0
+  },
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/02-role-selection-fixed.png",
+    "active": "page-role",
+    "activeLeft": 0,
+    "activeRight": 1280,
+    "activeWidth": 1280,
+    "bodyScrollWidth": 1280,
+    "docScrollWidth": 1280,
+    "innerWidth": 1280,
+    "scrollX": 0
+  },
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/03-recruiter-onboarding-fixed.png",
+    "active": "page-rec-ob",
+    "activeLeft": 0,
+    "activeRight": 1276,
+    "activeWidth": 1276,
+    "bodyScrollWidth": 1276,
+    "docScrollWidth": 1276,
+    "innerWidth": 1280,
+    "scrollX": 0
+  },
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/04-recruiter-dashboard-fixed.png",
+    "active": "page-rec-app",
+    "activeLeft": 0,
+    "activeRight": 1280,
+    "activeWidth": 1280,
+    "bodyScrollWidth": 1280,
+    "docScrollWidth": 1280,
+    "innerWidth": 1280,
+    "scrollX": 0
+  },
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/05-recruiter-approvals-fixed.png",
+    "active": "page-rec-app",
+    "activeLeft": 0,
+    "activeRight": 1280,
+    "activeWidth": 1280,
+    "bodyScrollWidth": 1280,
+    "docScrollWidth": 1280,
+    "innerWidth": 1280,
+    "scrollX": 0
+  },
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/06-role-selection-coach-fixed.png",
+    "active": "page-role",
+    "activeLeft": 0,
+    "activeRight": 1280,
+    "activeWidth": 1280,
+    "bodyScrollWidth": 1280,
+    "docScrollWidth": 1280,
+    "innerWidth": 1280,
+    "scrollX": 0
+  },
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/07-coach-onboarding-step1-fixed.png",
+    "active": "page-coach-ob1",
+    "activeLeft": 0,
+    "activeRight": 1276,
+    "activeWidth": 1276,
+    "bodyScrollWidth": 1276,
+    "docScrollWidth": 1276,
+    "innerWidth": 1280,
+    "scrollX": 0
+  },
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/08-coach-onboarding-step2-fixed.png",
+    "active": "page-coach-ob2",
+    "activeLeft": 0,
+    "activeRight": 1276,
+    "activeWidth": 1276,
+    "bodyScrollWidth": 1276,
+    "docScrollWidth": 1276,
+    "innerWidth": 1280,
+    "scrollX": 0
+  },
+  {
+    "file": "/Users/vishwas/projects/career-intelligence-platform/testruns/fix-verify/09-coach-dashboard-fixed.png",
+    "active": "page-coach-app",
+    "activeLeft": 0,
+    "activeRight": 1280,
+    "activeWidth": 1280,
+    "bodyScrollWidth": 1280,
+    "docScrollWidth": 1280,
+    "innerWidth": 1280,
+    "scrollX": 0
+  }
+]

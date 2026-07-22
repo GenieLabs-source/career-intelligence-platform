@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import os
-from anthropic import AsyncAnthropic
+from ai_gateway import gateway
 
-_client = AsyncAnthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
+from ..agents.base import CostBudget, CostBudgetExceeded
 
 # Maps request_type to (agent_list, strategy, sla_tier)
 REQUEST_REGISTRY: dict[str, dict] = {
@@ -41,6 +40,7 @@ class DecisionEngine:
         request_type: str,
         payload: dict,
         brain: str,
+        max_cost_usd: float | None = None,
     ) -> dict:
         if request_type in REQUEST_REGISTRY:
             entry = REQUEST_REGISTRY[request_type]
@@ -49,25 +49,49 @@ class DecisionEngine:
                 "strategy": entry["strategy"],
                 "sla_tier": entry["sla"],
                 "brain": brain,
+                "tokens_used": {"input": 0, "output": 0},
+                "cost_usd": 0.0,
             }
 
         # Unknown request_type — ask triage model to classify
+        triage_tokens = {"input": 0, "output": 0}
+        triage_cost = 0.0
+        prompt = (
+            f"Classify this Brain request into one of these types: "
+            f"{list(REQUEST_REGISTRY.keys())}.\n"
+            f"Request type: {request_type}\n"
+            f"Payload keys: {list(payload.keys())}\n"
+            f"Respond with just the closest matching type string."
+        )
+        cost_budget = (
+            CostBudget(max_cost_usd, config=getattr(gateway, "config", None))
+            if max_cost_usd is not None
+            else None
+        )
+        reservation = None
+        max_tokens = 200
         try:
-            msg = await _client.messages.create(
-                model="claude-haiku-4-5-20251001",
-                max_tokens=200,
-                messages=[{
-                    "role": "user",
-                    "content": (
-                        f"Classify this Brain request into one of these types: "
-                        f"{list(REQUEST_REGISTRY.keys())}.\n"
-                        f"Request type: {request_type}\n"
-                        f"Payload keys: {list(payload.keys())}\n"
-                        f"Respond with just the closest matching type string."
-                    ),
-                }],
+            if cost_budget is not None:
+                reservation = await cost_budget.reserve(
+                    task="triage",
+                    user=prompt,
+                    max_tokens=max_tokens,
+                    minimum_tokens=1,
+                )
+                max_tokens = reservation.max_tokens
+            response = await gateway.generate(
+                task="triage",
+                max_tokens=max_tokens,
+                user=prompt,
             )
-            classified = msg.content[0].text.strip().lower()
+            triage_tokens = {
+                "input": response.input_tokens,
+                "output": response.output_tokens,
+            }
+            triage_cost = float(response.metadata.get("estimated_cost_usd", 0.0))
+            if cost_budget is not None and reservation is not None:
+                await cost_budget.settle(reservation, triage_cost)
+            classified = response.text.strip().lower()
             if classified in REQUEST_REGISTRY:
                 entry = REQUEST_REGISTRY[classified]
                 return {
@@ -76,9 +100,15 @@ class DecisionEngine:
                     "sla_tier": entry["sla"],
                     "brain": brain,
                     "reclassified_from": request_type,
+                    "tokens_used": triage_tokens,
+                    "cost_usd": triage_cost,
                 }
+        except CostBudgetExceeded:
+            raise
         except Exception:
-            pass
+            if cost_budget is not None and reservation is not None:
+                await cost_budget.consume(reservation)
+                triage_cost = cost_budget.spent_usd
 
         # Hard fallback
         return {
@@ -86,4 +116,6 @@ class DecisionEngine:
             "strategy": "shallow",
             "sla_tier": "interactive",
             "brain": brain,
+            "tokens_used": triage_tokens,
+            "cost_usd": triage_cost,
         }
