@@ -2,16 +2,83 @@
 
 Pluggable cognitive backend. Any surface calls `POST /brain/invoke` and gets back a result, confidence score, and explanation. The internals (Neo4j, agents, Cypher) are invisible to the caller.
 
-## Start
+## Run the Complete App with Docker
+
+Yes. The repository includes the UI, Brain API, Career DNA service, Neo4j,
+PostgreSQL, and Redis in one Docker Compose stack. After the one-time environment
+setup, the complete application starts with one command.
+
+Prerequisites:
+
+- Docker Desktop with Docker Compose v2
+- An Anthropic API key for the default generation models
+- An OpenAI API key for the default embedding model
+
+### 1. Configure the environment
 
 ```bash
-cp .env.example .env   # fill in API keys
-docker-compose up --build
+cp .env.example .env
 ```
 
-`http://localhost:8000` — Brain API  
-`http://localhost:8001` — Career DNA Service  
-`http://localhost:7474` — Neo4j Browser
+Replace the placeholder credentials in `.env`:
+
+```dotenv
+ANTHROPIC_API_KEY=<your-anthropic-key>
+OPENAI_API_KEY=<your-openai-key>
+```
+
+The `.env` file is ignored by Git. The default configuration uses Anthropic for
+generation and OpenAI `text-embedding-3-large` for embeddings. To use another
+model or an OpenAI-compatible provider, follow the configuration in
+[AI Provider Portability](#ai-provider-portability).
+
+### 2. Build and start everything
+
+```bash
+docker compose up --build -d
+```
+
+The first build can take several minutes. Check that the services are running:
+
+```bash
+docker compose ps
+curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8001/health
+```
+
+Both API containers should report healthy before testing AI workflows. Their
+health responses also show whether the configured generation and embedding
+providers are ready, without exposing credentials.
+
+### 3. Open the application
+
+- UI: `http://localhost:3000`
+- Brain API and Swagger: `http://localhost:8000/docs`
+- Career DNA API and Swagger: `http://localhost:8001/docs`
+- Neo4j Browser: `http://localhost:7474`
+- PostgreSQL from the host: `localhost:5435`
+
+Redis is available only inside the Docker network.
+
+### Common commands
+
+```bash
+# Follow application logs
+docker compose logs -f brain_api career_dna_service brain_ui
+
+# Stop the app while preserving database volumes
+docker compose down
+
+# Start it again without rebuilding
+docker compose up -d
+
+# Rebuild after code or dependency changes
+docker compose up --build -d
+```
+
+If an AI feature is unavailable while the containers remain healthy, inspect the
+API health responses and confirm that the relevant provider key and model IDs in
+`.env` are valid.
 
 ## AI Provider Portability
 
