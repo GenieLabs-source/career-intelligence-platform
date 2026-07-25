@@ -292,6 +292,9 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 /* Google button */
 .btn-google{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:12px 24px;background:#fff;color:#1b1b1d;border:1px solid #c6c6cd;border-radius:10px;font-size:15px;font-weight:600;font-family:'Geist',sans-serif;cursor:pointer;transition:all .15s;width:100%;}
 .btn-google:hover{background:#f6f3f5;border-color:#76777d;box-shadow:0 2px 8px rgba(0,0,0,.08);}
+#google-signin-button{display:flex;justify-content:center;min-height:44px;width:100%;}
+#google-signin-button>div{width:100%!important;}
+#google-signin-button iframe{max-width:100%!important;}
 
 /* Auth card */
 .auth-card{background:#fff;border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.15);width:100%;max-width:420px;padding:40px;}
@@ -418,15 +421,11 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
         </div>
         <div id="auth-title" style="font-family:'Geist',sans-serif;font-size:26px;font-weight:700;margin-bottom:6px;">Welcome back</div>
         <div id="auth-sub" style="color:#45464d;font-size:14px;margin-bottom:28px;">Sign in to continue your career journey</div>
-        <!-- Google GSI -->
-        <div id="g_id_onload" data-client_id="YOUR_CLIENT_ID.apps.googleusercontent.com" data-callback="handleGoogleCredential" data-auto_prompt="false"></div>
-        <button class="btn-google" onclick="authWithGoogleFallback()">
-          <svg width="20" height="20" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
-          Continue with Google
-        </button>
-        <div class="or-divider">or</div>
+        <div id="google-signin-button" aria-label="Sign in with Google"></div>
+        <div id="auth-google-status" style="display:none;font-size:12px;color:#76777d;text-align:center;margin-top:8px;"></div>
+        <div id="auth-demo-divider" class="or-divider">or</div>
         <div id="auth-err" class="errc mb-4" style="display:none;"></div>
-        <div class="flex flex-col gap-4">
+        <div id="auth-demo-form" class="flex flex-col gap-4">
           <div id="auth-name-wrap" style="display:none;">
             <label>Full name</label>
             <input type="text" id="auth-name" class="ob-input" placeholder="Priya Sharma"/>
@@ -439,7 +438,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
             <span id="auth-btn-lbl">Sign in</span>
           </button>
         </div>
-        <div class="text-center mt-6" style="font-size:14px;color:#45464d;">
+        <div id="auth-demo-switch" class="text-center mt-6" style="font-size:14px;color:#45464d;">
           <span id="auth-switch-txt">Don't have an account?</span>
           <span style="color:#0058be;font-weight:600;cursor:pointer;margin-left:4px;" id="auth-switch-btn" onclick="toggleAuthMode()">Sign up</span>
         </div>
@@ -1341,10 +1340,14 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     </div>
   </div>
 </div>
+<script src="api-client.js"></script>
 <script>
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
-const BAPI = 'http://localhost:8000';
-const DAPI = 'http://localhost:8001';
+const API = globalThis.JobGenieAPI;
+const _localStandaloneUI = API.localStandalone;
+// Compatibility aliases for diagnostics and existing browser automation only.
+const BAPI = API.baseURLs.brain;
+const DAPI = API.baseURLs.dna;
 
 // ─── SAFE RENDERING ──────────────────────────────────────────────────────────
 function _escapeHTML(value) {
@@ -1427,17 +1430,38 @@ function _ensureLocalDemoPersonId(user, {preserveLegacy=false}={}) {
 }
 
 function _personId() {
+  if(_sessionAuthenticated) {
+    return String(_user?.personId || _user?.person_id || '').trim() || null;
+  }
+  if(_authConfig.auth_required) return null;
   return _ensureLocalDemoPersonId(_user);
 }
 
 function _storeLocalDemoUser({preserveLegacy=false}={}) {
   if(!_user) return;
+  if(_sessionAuthenticated) {
+    const personId = String(_user.personId || _user.person_id || '').trim();
+    if(!personId) return;
+    _user.personId = personId;
+    delete _user.person_id;
+    localStorage.setItem('jg_user', JSON.stringify(_user));
+    return;
+  }
+  if(_authConfig.auth_required) return;
   _ensureLocalDemoPersonId(_user, {preserveLegacy});
   localStorage.setItem('jg_user', JSON.stringify(_user));
 }
 
 let _user = null;
 let _prefs = {};
+let _sessionAuthenticated = false;
+let _authConfig = {
+  google_enabled: false,
+  google_client_id: '',
+  auth_required: false,
+  demo_login_enabled: _localStandaloneUI,
+  csrf_token: '',
+};
 let _coachProfile = {};
 let _authMode = 'signin';
 let _recUC = '';
@@ -1492,23 +1516,147 @@ function showPage(id) {
 // /#coach     → career coach login
 let _pendingRole = null;   // role pre-selected by URL hash
 
-function chk() {
+let _authBootstrapPromise = null;
+let _renderedGoogleClientId = '';
+
+function _authMessage(message) {
+  const status = document.getElementById('auth-google-status');
+  if(!status) return;
+  status.textContent = message || '';
+  status.style.display = message ? 'block' : 'none';
+}
+
+function _configureAuthControls() {
+  const googleButton = document.getElementById('google-signin-button');
+  const demoForm = document.getElementById('auth-demo-form');
+  const demoDivider = document.getElementById('auth-demo-divider');
+  const demoSwitch = document.getElementById('auth-demo-switch');
+  const showGoogle = Boolean(_authConfig.google_enabled);
+  const showDemo = Boolean(_authConfig.demo_login_enabled);
+  if(googleButton) googleButton.style.display = showGoogle ? 'flex' : 'none';
+  if(demoForm) demoForm.style.display = showDemo ? 'flex' : 'none';
+  if(demoDivider) demoDivider.style.display = showGoogle && showDemo ? 'flex' : 'none';
+  if(demoSwitch) demoSwitch.style.display = showDemo ? 'block' : 'none';
+
+  if(showGoogle) {
+    _authMessage('');
+    _renderGoogleSignInButton();
+  } else if(_authConfig.auth_required) {
+    _authMessage('Google sign-in is not configured for this environment.');
+  } else {
+    _authMessage('');
+  }
+}
+
+function _renderGoogleSignInButton(attempt=0) {
+  if(!_authConfig.google_enabled) return;
+  const container = document.getElementById('google-signin-button');
+  if(!container) return;
+  if(!globalThis.google?.accounts?.id) {
+    _authMessage('Loading Google sign-in...');
+    if(attempt < 50) setTimeout(() => _renderGoogleSignInButton(attempt + 1), 100);
+    else _authMessage('Google sign-in could not be loaded. Check your connection and retry.');
+    return;
+  }
+  if(_renderedGoogleClientId !== _authConfig.google_client_id) {
+    google.accounts.id.initialize({
+      client_id: _authConfig.google_client_id,
+      callback: handleGoogleCredential,
+      auto_select: false,
+      cancel_on_tap_outside: true,
+    });
+    _renderedGoogleClientId = _authConfig.google_client_id;
+  }
+  container.replaceChildren();
+  google.accounts.id.renderButton(container, {
+    type: 'standard',
+    theme: 'outline',
+    size: 'large',
+    text: 'continue_with',
+    shape: 'rectangular',
+    width: Math.min(340, Math.max(240, container.clientWidth || 340)),
+  });
+  _authMessage('');
+}
+
+function _savedLocalUser() {
+  try {
+    return JSON.parse(localStorage.getItem('jg_user') || 'null');
+  } catch(e) {
+    return null;
+  }
+}
+
+async function _bootstrapAuthentication() {
+  if(_authBootstrapPromise) return _authBootstrapPromise;
+  _authBootstrapPromise = (async () => {
+    if(_localStandaloneUI) {
+      _configureAuthControls();
+      return false;
+    }
+    try {
+      const configResponse = await API.brain('/auth/config');
+      if(!configResponse.ok) throw new Error('Authentication configuration is unavailable.');
+      _authConfig = {..._authConfig, ...(await configResponse.json())};
+      _configureAuthControls();
+
+      const sessionResponse = await API.brain('/auth/me');
+      if(!sessionResponse.ok) return false;
+      const session = await sessionResponse.json();
+      const serverUser = session?.user || {};
+      const personId = String(serverUser.person_id || '').trim();
+      if(!personId || !serverUser.email) return false;
+      const saved = _savedLocalUser();
+      const savedPersonId = String(saved?.personId || saved?.person_id || '').trim();
+      const sameIdentity = (
+        savedPersonId === personId
+        || String(saved?.email || '').toLowerCase() === String(serverUser.email).toLowerCase()
+      );
+      _sessionAuthenticated = true;
+      API.setCSRFToken(session.csrf_token);
+      _user = {
+        name: serverUser.name || serverUser.email,
+        email: serverUser.email,
+        picture: serverUser.picture || '',
+        personId,
+        role: sameIdentity ? (saved?.role || null) : null,
+      };
+      _storeLocalDemoUser();
+      return true;
+    } catch(error) {
+      _authConfig = {
+        ..._authConfig,
+        auth_required: true,
+        demo_login_enabled: false,
+        google_enabled: false,
+      };
+      _configureAuthControls();
+      _authMessage('Authentication service is unavailable. Please retry shortly.');
+      return false;
+    }
+  })();
+  return _authBootstrapPromise;
+}
+
+async function chk() {
   // Detect role from URL hash first
   const hash = window.location.hash.replace('#','').toLowerCase();
   const hashRole = {jobseeker:'seeker', recruiter:'recruiter', coach:'coach'}[hash] || null;
   if (hashRole) _pendingRole = hashRole;
 
+  const hasServerSession = await _bootstrapAuthentication();
   try {
-    const u = localStorage.getItem('jg_user');
-    if(u) {
-      _user = JSON.parse(u);
-      _storeLocalDemoUser({preserveLegacy:true});
+    if(!hasServerSession && !_authConfig.auth_required && _authConfig.demo_login_enabled) {
+      _user = _savedLocalUser();
+      if(_user) _storeLocalDemoUser({preserveLegacy:true});
+    }
+    if(_user) {
       const pr = localStorage.getItem('jg_prefs');
       if(pr) _prefs = JSON.parse(pr);
       // If hash requests a different role, switch (lets role-specific URLs always work)
       if (hashRole && _user.role !== hashRole) {
         _user.role = null;
-        localStorage.setItem('jg_user', JSON.stringify(_user));
+        _storeLocalDemoUser();
       } else {
         if(_user.role === 'seeker') { enterApp(); return; }
         if(_user.role === 'recruiter') { enterRecApp(); return; }
@@ -1558,12 +1706,19 @@ function _showRoleLogin(role) {
   }
   _authModeState = 'signin';
   showPage('page-auth');
+  _configureAuthControls();
 }
 
 function signOutUser() {
+  const logoutRequest = _sessionAuthenticated
+    ? API.brain('/auth/logout', {method:'POST'}).catch(() => null)
+    : Promise.resolve();
+  if(globalThis.google?.accounts?.id) google.accounts.id.disableAutoSelect();
   _invalidateResumeUploadSession();
   localStorage.removeItem('jg_user');
   localStorage.removeItem('jg_prefs');
+  _sessionAuthenticated = false;
+  API.clearSession();
   _user = null; _prefs = {};
   ['auth-name', 'auth-email', 'auth-pass'].forEach(id => {
     const input = document.getElementById(id);
@@ -1573,6 +1728,9 @@ function signOutUser() {
   const hashRole = {jobseeker:'seeker', recruiter:'recruiter', coach:'coach'}[hash] || null;
   if (hashRole) _showRoleLogin(hashRole);
   else showPage('page-landing');
+  return logoutRequest.finally(() => {
+    _authBootstrapPromise = null;
+  });
 }
 
 // ─── AUTH ──────────────────────────────────────────────────────────────────────
@@ -1588,6 +1746,7 @@ function showAuth(mode) {
   document.getElementById('auth-switch-btn').textContent = mode === 'signin' ? 'Sign up' : 'Sign in';
   document.getElementById('auth-err').style.display = 'none';
   showPage('page-auth');
+  _configureAuthControls();
 }
 function toggleAuthMode() { showAuth(_authModeState === 'signin' ? 'signup' : 'signin'); }
 
@@ -1601,6 +1760,12 @@ function _afterAuth() {
   }
 }
 function authWithEmail() {
+  if(!_authConfig.demo_login_enabled || _authConfig.auth_required) {
+    const errEl = document.getElementById('auth-err');
+    errEl.textContent = 'Use Google to sign in to this environment.';
+    errEl.style.display = 'block';
+    return;
+  }
   const email = document.getElementById('auth-email').value.trim();
   const pass = document.getElementById('auth-pass').value;
   const errEl = document.getElementById('auth-err');
@@ -1611,21 +1776,56 @@ function authWithEmail() {
   _storeLocalDemoUser();
   _afterAuth();
 }
-function authWithGoogleFallback() {
-  const email = 'user@gmail.com';
-  _invalidateResumeUploadSession();
-  _user = { name: 'Demo User', email, role: null };
-  _storeLocalDemoUser();
-  _afterAuth();
-}
-function handleGoogleCredential(response) {
+
+async function handleGoogleCredential(response) {
+  const errEl = document.getElementById('auth-err');
+  errEl.style.display = 'none';
   try {
-    const payload = JSON.parse(atob(response.credential.split('.')[1]));
+    const credential = String(response?.credential || '');
+    if(!credential) throw new Error('Google did not return a sign-in credential.');
+    const loginResponse = await API.brain('/auth/google', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        credential,
+        csrf_token: _authConfig.csrf_token,
+      }),
+    });
+    const result = await loginResponse.json().catch(() => ({}));
+    if(!loginResponse.ok) {
+      const detail = typeof result?.detail === 'string'
+        ? result.detail
+        : 'Google sign-in could not be completed.';
+      throw new Error(detail);
+    }
+    const serverUser = result?.user || {};
+    const personId = String(serverUser.person_id || '').trim();
+    if(!personId || !serverUser.email) {
+      throw new Error('The authenticated account response is incomplete.');
+    }
+    const saved = _savedLocalUser();
+    const savedPersonId = String(saved?.personId || saved?.person_id || '').trim();
+    const sameIdentity = (
+      savedPersonId === personId
+      || String(saved?.email || '').toLowerCase() === String(serverUser.email).toLowerCase()
+    );
     _invalidateResumeUploadSession();
-    _user = { name: payload.name || 'User', email: payload.email, role: null };
+    _sessionAuthenticated = true;
+    API.setCSRFToken(result.csrf_token);
+    _authConfig.csrf_token = '';
+    _user = {
+      name: serverUser.name || serverUser.email,
+      email: serverUser.email,
+      picture: serverUser.picture || '',
+      personId,
+      role: sameIdentity ? (saved?.role || null) : null,
+    };
     _storeLocalDemoUser();
     _afterAuth();
-  } catch(e) { authWithGoogleFallback(); }
+  } catch(error) {
+    errEl.textContent = error?.message || 'Google sign-in could not be completed.';
+    errEl.style.display = 'block';
+  }
 }
 
 // ─── ROLE SELECTION ────────────────────────────────────────────────────────────
@@ -1821,7 +2021,7 @@ async function _reserveResumeUploadOrder(personId, sessionId=_resumeUploadSessio
   const timeoutId = setTimeout(() => controller.abort(), 10000);
   _activeResumeUploadControllers.add(controller);
   try {
-    const response = await fetch(`${DAPI}/career-dna/ingest/resume/reserve`, {
+    const response = await API.dna('/career-dna/ingest/resume/reserve', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({person_id:personId}),
@@ -2089,8 +2289,8 @@ async function loadCareerDNAProfile({force=false}={}) {
   _setCareerDNARequestState('loading', 'Loading Career DNA evidence...');
   const request = (async () => {
     try {
-      const response = await fetch(
-        `${DAPI}/career-dna/profile/${encodeURIComponent(personId)}`,
+      const response = await API.dna(
+        `/career-dna/profile/${encodeURIComponent(personId)}`,
         {signal: controller.signal},
       );
       if(!response.ok) {
@@ -2266,7 +2466,7 @@ async function _uploadResumeBackground(
     fd.append('person_id', personId);
     fd.append('file', file);
     fd.append('upload_order', String(resolvedUploadOrder));
-    const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, { method:'POST', body:fd, signal:ctrl.signal });
+    const res = await API.dna('/career-dna/ingest/resume/upload', { method:'POST', body:fd, signal:ctrl.signal });
     if (res.ok) {
       let result = {};
       try { result = await res.json(); } catch(error) {}
@@ -2355,7 +2555,7 @@ function skipResume() { _triggerPersonScrape(); enterApp(); }
 
 function _triggerPersonScrape() {
   const prefs = JSON.parse(localStorage.getItem('jg_prefs') || '{}');
-  fetch(`${DAPI}/jobs/scrape-for-person`, {
+  API.dna('/jobs/scrape-for-person', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
     body: JSON.stringify({
@@ -2450,8 +2650,8 @@ function _setInsightMetric(valueId, sourceId, value, sourceText) {
   if(sourceEl) sourceEl.textContent = sourceText;
 }
 
-async function _fetchInsightJSON(url, signal=null) {
-  const response = await fetch(url, signal ? {signal} : {});
+async function _fetchInsightJSON(path, signal=null) {
+  const response = await API.dna(path, signal ? {signal} : {});
   if(!response.ok) throw new Error(`Request failed with status ${response.status}`);
   return response.json();
 }
@@ -2569,9 +2769,9 @@ async function loadInsights() {
   _setInsightsRequestState('loading', 'Loading person-scoped jobs, applications, and Career DNA evidence...');
   const encodedPersonId = encodeURIComponent(personId);
   const results = await Promise.allSettled([
-    _fetchInsightJSON(`${DAPI}/jobs/discovered?person_id=${encodedPersonId}&limit=50&min_score=0`, controller.signal),
-    _fetchInsightJSON(`${DAPI}/career-dna/applications/${encodedPersonId}`, controller.signal),
-    _fetchInsightJSON(`${DAPI}/career-dna/profile/${encodedPersonId}`, controller.signal),
+    _fetchInsightJSON(`/jobs/discovered?person_id=${encodedPersonId}&limit=50&min_score=0`, controller.signal),
+    _fetchInsightJSON(`/career-dna/applications/${encodedPersonId}`, controller.signal),
+    _fetchInsightJSON(`/career-dna/profile/${encodedPersonId}`, controller.signal),
   ]);
   clearTimeout(timeoutId);
   if(_insightsController === controller) _insightsController = null;
@@ -2693,7 +2893,7 @@ function _companyId() { const p = JSON.parse(localStorage.getItem('jg_prefs')||'
 async function loadRecruiterData() {
   // Load JDs from Brain API
   try {
-    const res = await fetch(`${BAPI}/recruiter/jds`);
+    const res = await API.brain('/recruiter/jds');
     if (res.ok) {
       const data = await res.json();
       _recJDs = (data.jds || data || []).map(j => ({
@@ -2720,7 +2920,7 @@ async function loadShortlist(jdId) {
   _activeJDId = jdId;
   _shortlistNotice = '';
   try {
-    const res = await fetch(`${DAPI}/jd/${encodeURIComponent(jdId)}/shortlist`);
+    const res = await API.dna(`/jd/${encodeURIComponent(jdId)}/shortlist`);
     if (res.ok) {
       const data = await res.json();
       _recCands = (data.candidates || []).map(c => ({
@@ -2826,7 +3026,7 @@ async function brainShortlist(jdId, jdTitle) {
   const btn = event.target.closest('button');
   if (btn) { btn.disabled = true; btn.textContent = 'Finding…'; }
   try {
-    const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(jdId)}/shortlist/generate`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit: 8}) });
+    const res = await API.brain(`/recruiter/jd/${encodeURIComponent(jdId)}/shortlist/generate`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit: 8}) });
     const data = await res.json().catch(()=>({}));
     if(!res.ok) throw new Error(data.detail || data.error || data.message || `HTTP ${res.status}`);
     if(data.error || data.status === 'ai_unavailable' || data.status === 'graph_unavailable') {
@@ -2864,7 +3064,7 @@ async function brainRewriteJD(jdId) {
   const btn = event.target.closest('button');
   if (btn) { btn.disabled = true; btn.textContent = 'Rewriting…'; }
   try {
-    const res = await fetch(`${BAPI}/recruiter/jd/ai-rewrite`, {
+    const res = await API.brain('/recruiter/jd/ai-rewrite', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -2899,7 +3099,7 @@ async function brainRewriteJD(jdId) {
 
 async function submitJDApproval(jdId) {
   try {
-    const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(jdId)}/submit-approval`, {
+    const res = await API.brain(`/recruiter/jd/${encodeURIComponent(jdId)}/submit-approval`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ submitted_by: _recId() }),
     });
@@ -2949,7 +3149,7 @@ function renderCandidates() {
 async function moveStage(personId, newStage) {
   if (!_activeJDId) return;
   try {
-    await fetch(`${DAPI}/jd/${encodeURIComponent(_activeJDId)}/shortlist/stage`, {
+    await API.dna(`/jd/${encodeURIComponent(_activeJDId)}/shortlist/stage`, {
       method:'PUT', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ person_id: personId, stage: newStage }),
     });
@@ -2998,7 +3198,7 @@ function renderApprovalQueue() {
 }
 
 async function approveJD(id) {
-  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/approve`, {
+  const res = await API.brain(`/recruiter/jd/${encodeURIComponent(id)}/approve`, {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ approver_id: _recId(), approver_name: _user?.name || 'Approver', notes: 'Approved from recruiter portal' }),
@@ -3015,7 +3215,7 @@ async function rejectJD(id) {
 }
 async function confirmRejectJD(id) {
   const reason = document.getElementById('jd-reject-reason')?.value || 'Needs revision before publishing.';
-  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/reject`, {
+  const res = await API.brain(`/recruiter/jd/${encodeURIComponent(id)}/reject`, {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ approver_id: _recId(), approver_name: _user?.name || 'Approver', reason, feedback: reason }),
@@ -3027,7 +3227,7 @@ async function confirmRejectJD(id) {
 }
 
 async function publishJD(id) {
-  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/publish`, { method:'PUT' });
+  const res = await API.brain(`/recruiter/jd/${encodeURIComponent(id)}/publish`, { method:'PUT' });
   if(!res.ok) { showToast(`Publish failed: HTTP ${res.status}`); return; }
   showToast('JD published.');
   await loadRecruiterData();
@@ -3047,7 +3247,7 @@ async function submitJD(status) {
     const wantsApproval = ['pending', 'pending_approval', 'submit'].includes(status);
     const expRange = _parseRange(document.getElementById('jd-exp')?.value || '');
     const salaryRange = _parseRange(document.getElementById('jd-sal')?.value || '');
-    const res = await fetch(`${BAPI}/recruiter/jd/create`, {
+    const res = await API.brain('/recruiter/jd/create', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
         created_by: 'recruiter',
@@ -3352,7 +3552,7 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
 
   try {
     const cp = JSON.parse(localStorage.getItem('jg_coach_profile') || '{}');
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await API.brain('/brain/invoke', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3712,7 +3912,7 @@ async function loadJobInteractions() {
   const pid = _personId();
   if(!pid) return;
   try {
-    const res = await fetch(`${DAPI}/jobs/interactions/${encodeURIComponent(pid)}`);
+    const res = await API.dna(`/jobs/interactions/${encodeURIComponent(pid)}`);
     if(!res.ok) return;
     const data = await res.json();
     _savedJobIds = new Set((data.saved || []).map(String));
@@ -3821,7 +4021,7 @@ async function _fetchDiscoveredJobs() {
   try {
     const personId = _personId();
     if(!personId) return [];
-    const res = await fetch(`${DAPI}/jobs/discovered?person_id=${encodeURIComponent(personId)}&limit=50&min_score=0`);
+    const res = await API.dna(`/jobs/discovered?person_id=${encodeURIComponent(personId)}&limit=50&min_score=0`);
     if(!res.ok) return [];
     const data = await res.json();
     return (data.jobs || []).map(normaliseJob);
@@ -3896,7 +4096,7 @@ async function triggerScrape() {
   };
 
   try {
-    const res = await fetch(`${DAPI}/jobs/scrape`, {
+    const res = await API.dna('/jobs/scrape', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({career_dna: careerDna}),
@@ -3907,7 +4107,7 @@ async function triggerScrape() {
     const poll = setInterval(async () => {
       attempts++;
       try {
-        const r2 = await fetch(`${DAPI}/jobs/discovered?person_id=${encodeURIComponent(_personId())}&limit=50&min_score=0`);
+        const r2 = await API.dna(`/jobs/discovered?person_id=${encodeURIComponent(_personId())}&limit=50&min_score=0`);
         const data = await r2.json();
         if((data.jobs||[]).length > 0 || attempts > 12) {
           clearInterval(poll);
@@ -4077,7 +4277,7 @@ async function _enhanceJobsWithBrain(jobs) {
 
   const prefs = JSON.parse(localStorage.getItem('jg_prefs') || '{}');
   try {
-    const res = await fetch(`${BAPI}/candidate/jobs/match-batch`, {
+    const res = await API.brain('/candidate/jobs/match-batch', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -4540,7 +4740,7 @@ async function _recordJobInteraction(idx, action) {
   renderJobs(_discoveredJobs);
 
   try {
-    const res = await fetch(`${DAPI}/jobs/interaction`, {
+    const res = await API.dna('/jobs/interaction', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -4581,7 +4781,7 @@ async function _runJobMatch(idx) {
   const fns    = (prefs.jobFunctions || []).join(', ') || 'Not specified';
 
   try {
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await API.brain('/brain/invoke', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -4625,7 +4825,7 @@ async function deepMatchJob(job) {
   const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
   showToast(`Running Career DNA match for ${job.title}…`);
   try {
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await API.brain('/brain/invoke', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -4726,7 +4926,7 @@ async function loadTracker() {
   const pid = _personId();
   if (!pid) return;
   try {
-    const res = await fetch(`${DAPI}/career-dna/applications/${encodeURIComponent(pid)}`);
+    const res = await API.dna(`/career-dna/applications/${encodeURIComponent(pid)}`);
     if (res.ok) {
       const data = await res.json();
       _trackerCards = (data.applications || []).map(a => ({
@@ -4787,7 +4987,7 @@ async function markStage(appId, company, role, status) {
 async function _recordOutcome(appId, company, role, outcomeType, metadata={}) {
   const pid = _personId();
   try {
-    await fetch(`${DAPI}/career-dna/outcomes`, {
+    await API.dna('/career-dna/outcomes', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ person_id: pid, application_id: appId, outcome_type: outcomeType, company, job_title: role, metadata }),
     });
@@ -5267,7 +5467,7 @@ async function sendBrain() {
   const loader = _loadingBubble(chat);
   const session = _loadBrainSession();
   try {
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await API.brain('/brain/invoke', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -5314,7 +5514,7 @@ async function startInterviewPrep() {
   const chat = document.getElementById('ip-chat');
   chat.innerHTML = '<div class="loading-row"><div class="spinner"></div><span style="font-size:13px;color:#45464d;">Brain is preparing interview focus areas...</span></div>';
   try {
-    const res = await fetch(`${BAPI}/candidate/interview-focus`, {
+    const res = await API.brain('/candidate/interview-focus', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -5350,7 +5550,7 @@ async function sendIPAnswer() {
   const loader = _loadingBubble(chat);
   let feedback = '';
   try {
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await API.brain('/brain/invoke', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -5401,7 +5601,7 @@ async function generateRoadmap() {
   const currentRole = _prefs.currentTitle || document.getElementById('prof-title')?.value || 'Current Role';
   const targetRole = _prefs.targetRole || _ipRole || 'Target Role';
   try {
-    const res = await fetch(`${BAPI}/candidate/career-intelligence`, {
+    const res = await API.brain('/candidate/career-intelligence', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -5546,7 +5746,7 @@ async function confirmDeleteMyData() {
   button.disabled = true;
   button.innerHTML = '<span class="spinner" style="width:16px;height:16px;border-top-color:#b91c1c;"></span> Deleting...';
   try {
-    const response = await fetch(`${DAPI}/career-dna/${encodeURIComponent(personId)}`, {method:'DELETE'});
+    const response = await API.dna(`/career-dna/${encodeURIComponent(personId)}`, {method:'DELETE'});
     const body = await response.json().catch(() => ({}));
     if(!response.ok || body?.status !== 'deleted') {
       throw new Error(response.status === 503
@@ -5554,6 +5754,12 @@ async function confirmDeleteMyData() {
         : 'Deletion could not be completed. Please retry.');
     }
 
+    if(_sessionAuthenticated) {
+      await API.brain('/auth/logout', {method:'POST'}).catch(() => null);
+      _sessionAuthenticated = false;
+      API.clearSession();
+      _authBootstrapPromise = null;
+    }
     _setDeleteDataStatus('ok', 'Your Career DNA and person-scoped data were deleted. Local Job Genie data was cleared.');
     _resetDeletedSeekerState();
     _pendingRole = 'seeker';
@@ -5584,7 +5790,10 @@ function renderSeekerProfile() {
   };
   Object.entries(values).forEach(([id, value]) => {
     const input = document.getElementById(id);
-    if(input) input.value = value;
+    if(input) {
+      input.value = value;
+      if(id === 'prof-email') input.readOnly = _sessionAuthenticated;
+    }
   });
 }
 
@@ -5602,7 +5811,7 @@ function saveProfile() {
   localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
   if(_user && name) {
     _user.name = name;
-    if (email) _user.email = email;
+    if (email && !_sessionAuthenticated) _user.email = email;
     _storeLocalDemoUser();
     document.getElementById('app-name').textContent = name;
     document.getElementById('app-avatar').textContent = name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase();
@@ -5611,15 +5820,15 @@ function saveProfile() {
 }
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', () => {
-  chk();
+document.addEventListener('DOMContentLoaded', async () => {
+  await chk();
   renderCoaches();
-  loadTracker();   // loads live applications from outcome_pipeline
+  if(_personId()) loadTracker();   // loads live applications from outcome_pipeline
   // Set up job search enter key
   const js = document.getElementById('job-search');
   if(js) js.addEventListener('input', () => renderJobs());
 });
-window.addEventListener('hashchange', chk);
+window.addEventListener('hashchange', () => void chk());
 </script>
 </body>
 </html>

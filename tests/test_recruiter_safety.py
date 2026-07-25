@@ -182,17 +182,17 @@ async def test_recruiter_invalid_analysis_is_not_cached(monkeypatch):
 
 
 def test_career_dna_url_supports_compose_local_and_explicit_hosts(monkeypatch):
-    main_module = importlib.import_module("brain_api.main")
+    internal_api = importlib.import_module("brain_api.internal_api")
     monkeypatch.delenv("CAREER_DNA_SERVICE_URL", raising=False)
 
     monkeypatch.setenv("POSTGRES_HOST", "postgres")
-    assert main_module._career_dna_service_url() == "http://career_dna_service:8001"
+    assert internal_api.career_dna_service_url() == "http://career_dna_service:8001"
 
     monkeypatch.setenv("POSTGRES_HOST", "localhost")
-    assert main_module._career_dna_service_url() == "http://127.0.0.1:8001"
+    assert internal_api.career_dna_service_url() == "http://127.0.0.1:8001"
 
     monkeypatch.setenv("CAREER_DNA_SERVICE_URL", "http://career-api.example:9001/")
-    assert main_module._career_dna_service_url() == "http://career-api.example:9001"
+    assert internal_api.career_dna_service_url() == "http://career-api.example:9001"
 
 
 @pytest.mark.asyncio

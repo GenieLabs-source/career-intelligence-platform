@@ -1,16 +1,12 @@
 from __future__ import annotations
 
 import json
-import os
 from typing import Any
-
-import httpx
 
 from .base import BaseAgent
 from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
-
-_DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
+from ..internal_api import career_dna_api
 
 SYSTEM = """You are the Career Forecasting Agent for Job Genie's Brain — candidate-facing only.
 
@@ -137,13 +133,15 @@ class CareerForecastingAgent(BaseAgent):
         if not current_role or not target_role:
             return {}
         try:
-            async with httpx.AsyncClient(timeout=8) as client:
-                resp = await client.post(f"{_DNA_URL}/career-dna/trajectory", json={
+            resp = await career_dna_api.get_trajectory(
+                {
                     "current_role": current_role,
                     "target_role": target_role,
                     "max_years": 7,
                     "limit": 25,
-                })
-                return resp.json() if resp.status_code == 200 else {}
+                },
+                timeout=8,
+            )
+            return resp.json() if resp.status_code == 200 else {}
         except Exception:
             return {}

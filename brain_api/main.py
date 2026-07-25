@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 import hashlib
 import inspect
@@ -11,13 +12,21 @@ import time
 import uuid
 
 import asyncpg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from ai_gateway import gateway
+from authn import SessionAuthMiddleware, require_person_access
 from settings import settings as app_settings
 
+from .auth import (
+    google_auth_configured,
+    initialize_auth_schema,
+    router as auth_router,
+    session_config as auth_session_config,
+)
 from .models import OrchestratorRequest, OrchestratorResponse, Explanation, AuditReport, TokenUsage
 from .job_matching import job_match_error, job_match_response
+from .internal_api import career_dna_api
 from .orchestrator import DecisionEngine, AgentCoordinator, ConfidenceController
 from .orchestrator.agent_coordinator import OrchestrationLimitExceeded
 from .auditor import Auditor
@@ -34,10 +43,18 @@ from .workspaces import (
     WORKSPACE_CONFIGS,
 )
 
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    await initialize_auth_schema()
+    yield
+
+
 app = FastAPI(
     title="Job Genie — Brain API",
     description="Cognitive substrate for candidate and recruiter intelligence. Single entry point.",
     version="1.0.0",
+    lifespan=_lifespan,
 )
 
 _cors_origins = [
@@ -50,11 +67,26 @@ _cors_origins = [
 ]
 
 app.add_middleware(
+    SessionAuthMiddleware,
+    config=auth_session_config,
+    public_paths={
+        "/health",
+        "/openapi.json",
+        "/auth/config",
+        "/auth/google",
+        "/auth/me",
+        "/auth/logout",
+    },
+    public_prefixes={"/docs", "/redoc"},
+)
+app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(auth_router)
 
 decision_engine      = DecisionEngine()
 agent_coordinator    = AgentCoordinator()
@@ -319,6 +351,8 @@ async def health():
     return {
         "status": "ok",
         "service": "brain_api",
+        "authentication_required": app_settings.auth_required,
+        "google_auth_configured": google_auth_configured(),
         "llm_provider": app_settings.ai_provider,
         "llm_provider_configured": gateway.is_configured(),
         "llm_wire_protocol": app_settings.ai_wire_protocol,
@@ -363,15 +397,6 @@ def _limit_exception(
             "tokens_used": {"input": tokens.input, "output": tokens.output},
         },
     )
-
-
-def _career_dna_service_url() -> str:
-    configured = os.getenv("CAREER_DNA_SERVICE_URL")
-    if configured:
-        return configured.rstrip("/")
-    if os.getenv("POSTGRES_HOST") in {"127.0.0.1", "localhost", "::1"}:
-        return "http://127.0.0.1:8001"
-    return "http://career_dna_service:8001"
 
 
 def _synthesis_budget_messages(
@@ -454,6 +479,18 @@ async def _raise_behavioral_consent_denial(
 
 
 @app.post("/brain/invoke", response_model=OrchestratorResponse)
+async def invoke_endpoint(
+    request: OrchestratorRequest,
+    http_request: Request = None,
+) -> OrchestratorResponse:
+    require_person_access(
+        http_request,
+        request.user_id,
+        auth_session_config,
+    )
+    return await invoke(request)
+
+
 async def invoke(request: OrchestratorRequest) -> OrchestratorResponse:
     """
     The single public interface to the Brain.
@@ -785,22 +822,54 @@ async def list_workspace_types():
 
 
 @app.post("/brain/workspace/create")
-async def workspace_create(req: WorkspaceCreateRequest):
+async def workspace_create(
+    req: WorkspaceCreateRequest,
+    http_request: Request = None,
+):
+    require_person_access(http_request, req.user_id, auth_session_config)
     return await create_workspace(req)
 
 
 @app.post("/brain/workspace/{workspace_id}/advance")
-async def workspace_advance(workspace_id: str, req: WorkspaceAdvanceRequest):
+async def workspace_advance(
+    workspace_id: str,
+    req: WorkspaceAdvanceRequest,
+    http_request: Request = None,
+):
+    workspace = await get_workspace(workspace_id)
+    require_person_access(
+        http_request,
+        workspace["user_id"],
+        auth_session_config,
+    )
     return await advance_workspace(workspace_id, req)
 
 
 @app.get("/brain/workspace/{workspace_id}")
-async def workspace_get(workspace_id: str):
-    return await get_workspace(workspace_id)
+async def workspace_get(
+    workspace_id: str,
+    http_request: Request = None,
+):
+    workspace = await get_workspace(workspace_id)
+    require_person_access(
+        http_request,
+        workspace["user_id"],
+        auth_session_config,
+    )
+    return workspace
 
 
 @app.post("/brain/workspace/{workspace_id}/close")
-async def workspace_close(workspace_id: str):
+async def workspace_close(
+    workspace_id: str,
+    http_request: Request = None,
+):
+    workspace = await get_workspace(workspace_id)
+    require_person_access(
+        http_request,
+        workspace["user_id"],
+        auth_session_config,
+    )
     return await close_workspace(workspace_id)
 
 
@@ -821,20 +890,14 @@ import json as _json_module
 
 async def _fetch_full_career_dna_profile(person_id: str) -> dict:
     """Fetch the lossless profile shape used by candidate and recruiter reasoning."""
-    import httpx as _httpx
-
     try:
-        async with _httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(
-                f"{_career_dna_service_url()}/career-dna/profile/{person_id}"
-            )
-            if response.status_code == 404:
-                response = await client.get(
-                    f"{_career_dna_service_url()}/career-dna/{person_id}"
-                )
-            if response.status_code == 200:
-                profile = response.json()
-                return profile if isinstance(profile, dict) else {}
+        response = await career_dna_api.get_profile(
+            person_id,
+            timeout=10,
+        )
+        if response.status_code == 200:
+            profile = response.json()
+            return profile if isinstance(profile, dict) else {}
     except Exception:
         pass
     return {}
@@ -968,16 +1031,17 @@ async def evaluate_candidate(jd_id: str, person_id: str, candidate_dna: _Optiona
     if not jd:
         raise HTTPException(404, "JD not found")
     # fetch candidate DNA narrative from career_dna_service
-    import httpx as _httpx
     supplied_dna = candidate_dna or ""
     profile = await _fetch_full_career_dna_profile(person_id)
     dna_text = _structured_candidate_dna(person_id, profile, supplied_dna)
     if not dna_text:
         try:
-            async with _httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(f"{_career_dna_service_url()}/career-dna/narrative/{person_id}")
-                if r.status_code == 200:
-                    dna_text = r.json().get("narrative", "")
+            response = await career_dna_api.get_narrative(
+                person_id,
+                timeout=10,
+            )
+            if response.status_code == 200:
+                dna_text = response.json().get("narrative", "")
         except Exception:
             pass
     payload = {**jd, "candidate_dna": dna_text, "person_id": person_id}
@@ -1033,8 +1097,6 @@ async def generate_shortlist(jd_id: str, body: dict = {}):
             },
         )
 
-    import httpx as _httpx
-
     analysis = jd.get("brain_analysis")
     if not analysis or analysis.get("error"):
         analysis = await _run_recruiter_brain("jd_analysis", jd)
@@ -1047,20 +1109,22 @@ async def generate_shortlist(jd_id: str, body: dict = {}):
         return {"jd_id": jd_id, "status": "needs_jd_skills", "generated": 0, "error": "Brain could not infer required skills from this JD."}
 
     try:
-        async with _httpx.AsyncClient(timeout=20) as client:
-            referral_resp = await client.post(
-                f"{_career_dna_service_url()}/referrals/find-candidates",
-                json={
-                    "referrer_person_id": body.get("referrer_person_id", jd.get("created_by_id") or "recruiter"),
-                    "job_title": jd.get("job_title", ""),
-                    "company": jd.get("company_name", ""),
-                    "required_skills": required_skills,
-                    "seniority": analysis.get("seniority_band") or "any",
-                    "location": jd.get("location", ""),
-                },
-            )
-            referral_resp.raise_for_status()
-            candidates = referral_resp.json().get("matched_candidates", [])
+        referral_resp = await career_dna_api.find_referral_candidates(
+            {
+                "referrer_person_id": body.get(
+                    "referrer_person_id",
+                    jd.get("created_by_id") or "recruiter",
+                ),
+                "job_title": jd.get("job_title", ""),
+                "company": jd.get("company_name", ""),
+                "required_skills": required_skills,
+                "seniority": analysis.get("seniority_band") or "any",
+                "location": jd.get("location", ""),
+            },
+            timeout=20,
+        )
+        referral_resp.raise_for_status()
+        candidates = referral_resp.json().get("matched_candidates", [])
     except Exception as exc:
         return {"jd_id": jd_id, "status": "graph_unavailable", "generated": 0, "error": str(exc)}
 
@@ -1099,18 +1163,18 @@ async def generate_shortlist(jd_id: str, body: dict = {}):
         notes = evaluation.get("recommendation") or "; ".join(evaluation.get("top_3_strengths", [])[:2])
 
         try:
-            async with _httpx.AsyncClient(timeout=20) as client:
-                save_resp = await client.post(
-                    f"{_career_dna_service_url()}/jd/{jd_id}/shortlist",
-                    json={
-                        "person_id": person_id,
-                        "match_score": score,
-                        "tier": tier,
-                        "stage": "sourced",
-                        "notes": notes,
-                    },
-                )
-                save_resp.raise_for_status()
+            save_resp = await career_dna_api.save_shortlist_candidate(
+                jd_id,
+                {
+                    "person_id": person_id,
+                    "match_score": score,
+                    "tier": tier,
+                    "stage": "sourced",
+                    "notes": notes,
+                },
+                timeout=20,
+            )
+            save_resp.raise_for_status()
         except Exception as exc:
             errors.append({"person_id": person_id, "error": str(exc)})
             continue
@@ -1135,12 +1199,13 @@ async def generate_interview_questions(jd_id: str, body: dict = {}):
     person_id = body.get("person_id")
     candidate_dna = body.get("candidate_dna", "")
     if person_id and not candidate_dna:
-        import httpx as _httpx
         try:
-            async with _httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(f"{_career_dna_service_url()}/career-dna/narrative/{person_id}")
-                if r.status_code == 200:
-                    candidate_dna = r.json().get("narrative", "")
+            response = await career_dna_api.get_narrative(
+                person_id,
+                timeout=10,
+            )
+            if response.status_code == 200:
+                candidate_dna = response.json().get("narrative", "")
         except Exception:
             pass
     payload = {
@@ -1160,14 +1225,15 @@ async def shortlist_rationale(jd_id: str, body: dict = {}):
     if not jd:
         raise HTTPException(404, "JD not found")
     # fetch shortlist from career_dna_service
-    import httpx as _httpx
     candidates = body.get("candidates", [])
     if not candidates:
         try:
-            async with _httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(f"{_career_dna_service_url()}/jd/{jd_id}/shortlist")
-                if r.status_code == 200:
-                    candidates = r.json().get("candidates", [])
+            response = await career_dna_api.get_shortlist(
+                jd_id,
+                timeout=10,
+            )
+            if response.status_code == 200:
+                candidates = response.json().get("candidates", [])
         except Exception:
             pass
     payload = {
@@ -1199,15 +1265,14 @@ async def offer_strategy(jd_id: str, body: dict = {}):
 @app.get("/recruiter/company/{company_id}/pipeline-insight")
 async def pipeline_insight(company_id: str):
     """Analyse the full hiring pipeline for a company."""
-    import httpx as _httpx
     analytics = {}
     try:
-        async with _httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(
-                f"{_career_dna_service_url()}/company/{company_id}/analytics"
-            )
-            if r.status_code == 200:
-                analytics = r.json()
+        response = await career_dna_api.get_company_analytics(
+            company_id,
+            timeout=10,
+        )
+        if response.status_code == 200:
+            analytics = response.json()
     except Exception:
         pass
     payload = {
@@ -1790,7 +1855,10 @@ class ResumeOptimizeRequest(_BaseModel):
 
 
 @app.post("/candidate/resume/optimize")
-async def resume_optimize(req: ResumeOptimizeRequest):
+async def resume_optimize(
+    req: ResumeOptimizeRequest,
+    http_request: Request = None,
+):
     """
     One-shot Resume Optimizer:
     - ATS score vs the JD
@@ -1798,6 +1866,7 @@ async def resume_optimize(req: ResumeOptimizeRequest):
     - Achievement verification against Career DNA
     Returns all three in parallel.
     """
+    require_person_access(http_request, req.person_id, auth_session_config)
     import asyncio as _asyncio
 
     async def _invoke(request_type: str, payload: dict) -> dict:
@@ -1855,7 +1924,10 @@ class CareerIntelRequest(_BaseModel):
 
 
 @app.post("/candidate/career-intelligence")
-async def career_intelligence(req: CareerIntelRequest):
+async def career_intelligence(
+    req: CareerIntelRequest,
+    http_request: Request = None,
+):
     """
     Career Intelligence dashboard — runs in parallel:
     - Career trajectory map
@@ -1863,6 +1935,7 @@ async def career_intelligence(req: CareerIntelRequest):
     - Alternate paths
     Returns all three results.
     """
+    require_person_access(http_request, req.person_id, auth_session_config)
     import asyncio as _asyncio
 
     async def _invoke(request_type: str, payload: dict) -> dict:
@@ -1985,11 +2058,15 @@ def _job_match_payload(
 
 
 @app.post("/candidate/jobs/match-batch")
-async def match_jobs_batch(req: JobMatchBatchRequest):
+async def match_jobs_batch(
+    req: JobMatchBatchRequest,
+    http_request: Request = None,
+):
     """
     Score a batch of discovered jobs against the candidate's Career DNA
     using the full 11-dimension match engine. Returns scores for each job.
     """
+    require_person_access(http_request, req.person_id, auth_session_config)
     import asyncio as _asyncio
 
     async def _score_one(job: dict) -> dict:
@@ -2034,8 +2111,13 @@ async def match_jobs_batch(req: JobMatchBatchRequest):
 
 # ── Archetype Detection ───────────────────────────────────────────────────────
 @app.get("/candidate/archetype/{person_id}")
-async def get_archetype(person_id: str):
+async def get_archetype(person_id: str, http_request: Request = None):
     """Run behavioral_intelligence agent to detect Career DNA Archetype."""
+    person_id = require_person_access(
+        http_request,
+        person_id,
+        auth_session_config,
+    )
     orch = OrchestratorRequest(
         request_type="behavioral_profile",
         user_id=person_id,
@@ -2076,8 +2158,12 @@ class InterviewFocusRequest(_BaseModel):
 
 
 @app.post("/candidate/interview-focus")
-async def interview_focus(req: InterviewFocusRequest):
+async def interview_focus(
+    req: InterviewFocusRequest,
+    http_request: Request = None,
+):
     """Predict interview focus areas for a specific role using interview_prep agent."""
+    require_person_access(http_request, req.person_id, auth_session_config)
     orch = OrchestratorRequest(
         request_type="interview_prep",
         user_id=req.person_id,
@@ -2151,8 +2237,12 @@ class PeerBenchmarkRequest(_BaseModel):
 
 
 @app.post("/candidate/peer-benchmark")
-async def peer_benchmark(req: PeerBenchmarkRequest):
+async def peer_benchmark(
+    req: PeerBenchmarkRequest,
+    http_request: Request = None,
+):
     """Compare candidate against market peers applying to same/similar roles."""
+    require_person_access(http_request, req.person_id, auth_session_config)
     orch = OrchestratorRequest(
         request_type="salary_intelligence",
         user_id=req.person_id,
@@ -2193,8 +2283,12 @@ class SimilarRolesRequest(_BaseModel):
 
 
 @app.post("/candidate/similar-roles")
-async def find_similar_roles(req: SimilarRolesRequest):
+async def find_similar_roles(
+    req: SimilarRolesRequest,
+    http_request: Request = None,
+):
     """Find similar / adjacent roles the candidate should target after a rejection."""
+    require_person_access(http_request, req.person_id, auth_session_config)
     orch = OrchestratorRequest(
         request_type="alternate_path",
         user_id=req.person_id,

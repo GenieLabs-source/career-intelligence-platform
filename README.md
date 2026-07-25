@@ -13,6 +13,7 @@ Prerequisites:
 - Docker Desktop with Docker Compose v2
 - An Anthropic API key for the default generation models
 - An OpenAI API key for the default embedding model
+- A Google Cloud OAuth 2.0 Web client
 
 ### 1. Configure the environment
 
@@ -25,7 +26,14 @@ Replace the placeholder credentials in `.env`:
 ```dotenv
 ANTHROPIC_API_KEY=<your-anthropic-key>
 OPENAI_API_KEY=<your-openai-key>
+GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com
+AUTH_SESSION_SECRET=<at-least-32-random-bytes>
 ```
+
+Create the session secret locally with `openssl rand -hex 32`. In Google Cloud,
+create an OAuth client with application type **Web application** and add
+`http://localhost:3000` to **Authorized JavaScript origins**. Google Identity
+Services returns the ID token to the page; no local redirect URI is required.
 
 The `.env` file is ignored by Git. The default configuration uses Anthropic for
 generation and OpenAI `text-embedding-3-large` for embeddings. To use another
@@ -48,7 +56,7 @@ curl -fsS http://localhost:8001/health
 
 Both API containers should report healthy before testing AI workflows. Their
 health responses also show whether the configured generation and embedding
-providers are ready, without exposing credentials.
+providers and authentication are ready, without exposing credentials.
 
 ### 3. Open the application
 
@@ -59,6 +67,31 @@ providers are ready, without exposing credentials.
 - PostgreSQL from the host: `localhost:5435`
 
 Redis is available only inside the Docker network.
+
+### Google sign-in behavior
+
+The UI renders the official Google Identity Services button. Brain verifies the
+Google ID token server-side against `GOOGLE_CLIENT_ID`, maps Google's immutable
+`sub` claim to a stable internal `person_id`, and returns an HttpOnly,
+SameSite-signed session cookie. The browser never treats decoded JWT claims,
+email text, or `localStorage` as authentication. Protected mutations also
+require the session CSRF token.
+
+Set `AUTH_ALLOWED_GOOGLE_DOMAINS=example.com,subsidiary.example.com` to restrict
+sign-in to specific Google Workspace hosted domains. Leave it blank to allow
+verified consumer and Workspace Google accounts. For production HTTPS, set
+`AUTH_COOKIE_SECURE=true` and configure the production origin in the same Google
+OAuth client.
+
+`AUTH_ALLOW_DEMO_LOGIN` is off by default and must stay off in real
+environments. It exists only so isolated deterministic browser tests can retain
+their synthetic email flow when `AUTH_REQUIRED=false`.
+
+Google sign-in establishes a verified user identity and candidate data
+ownership. The current job-seeker, recruiter, and coach selector personalizes
+the UI; it is not an organization-membership or RBAC system. Add server-managed
+roles and organization grants before exposing privileged recruiter operations
+to untrusted production users.
 
 ### Common commands
 
@@ -156,6 +189,14 @@ python3 -m pytest -q \
   tests/test_settings.py \
   tests/test_ai_gateway.py \
   tests/test_ai_settings_integration.py
+```
+
+Run the authentication unit and API integration tests:
+
+```bash
+python3 -m pytest -q \
+  tests/test_auth_session.py \
+  tests/test_google_auth.py
 ```
 
 Run the focused AI safety, schema, provenance, and accounting unit tests:
@@ -270,6 +311,7 @@ Run the browser test. This test is skipped by default and requires Playwright:
 python3 -m pip install playwright
 python3 -m playwright install chromium
 RUN_BROWSER_TESTS=1 python3 -m pytest -q \
+  tests/test_google_auth_browser.py \
   tests/test_profile_browser.py \
   tests/test_ui_security.py
 ```
@@ -305,6 +347,8 @@ EMBEDDING_BASE_URL=http://host.docker.internal:8099/v1 \
 EMBEDDING_MODEL=fake-embedding-model \
 EMBEDDING_DIMENSIONS=1536 \
 NEO4J_VECTOR_DIMENSIONS=1536 \
+AUTH_REQUIRED=false \
+AUTH_ALLOW_DEMO_LOGIN=true \
 SERPAPI_KEY= \
 docker compose up -d --build --force-recreate career_dna_service brain_api brain_ui
 
@@ -337,6 +381,8 @@ EMBEDDING_BASE_URL=http://host.docker.internal:8099/v1 \
 EMBEDDING_MODEL=fake-embedding-model \
 EMBEDDING_DIMENSIONS=1536 \
 NEO4J_VECTOR_DIMENSIONS=1536 \
+AUTH_REQUIRED=false \
+AUTH_ALLOW_DEMO_LOGIN=true \
 SERPAPI_KEY= \
 docker compose up -d --no-build --force-recreate career_dna_service brain_api
 

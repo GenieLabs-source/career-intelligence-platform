@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import time
 from typing import Any
-
-import httpx
 
 from ..models.agent import AgentBudget, AgentInput, AgentOutput, MemoryHandle, TokenUsage
 from ..agents.registry import AGENT_REGISTRY
@@ -18,8 +15,7 @@ from ..career_context import (
     graph_career_dna_provenance,
     merge_career_dna_context,
 )
-
-_DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
+from ..internal_api import career_dna_api
 
 MODEL_TIER_BY_AGENT = {
     "mentor":                  "frontier",
@@ -399,13 +395,13 @@ class AgentCoordinator:
 
     async def _fetch_career_dna_context(self, person_id: str) -> dict[str, Any]:
         try:
-            async with httpx.AsyncClient(timeout=5) as client:
-                resp = await client.get(f"{_DNA_URL}/career-dna/profile/{person_id}")
-                if resp.status_code == 404:
-                    resp = await client.get(f"{_DNA_URL}/career-dna/{person_id}")
-                if resp.status_code != 200:
-                    return {"career_dna_summary": NO_CAREER_DNA_SUMMARY}
-                return _profile_to_context(person_id, resp.json())
+            resp = await career_dna_api.get_profile(
+                person_id,
+                timeout=5,
+            )
+            if resp.status_code != 200:
+                return {"career_dna_summary": NO_CAREER_DNA_SUMMARY}
+            return _profile_to_context(person_id, resp.json())
 
         except Exception:
             return {"career_dna_summary": NO_CAREER_DNA_SUMMARY}

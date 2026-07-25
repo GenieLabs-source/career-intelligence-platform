@@ -3,13 +3,17 @@ from __future__ import annotations
 """FastAPI router for job discovery endpoints."""
 
 from typing import Optional
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Query, Request
 from pydantic import BaseModel
+
+from authn import SessionConfig, require_person_access
+from settings import settings as app_settings
 
 from .storage import get_jobs, get_job_stats, add_search_config, get_search_configs, init_tables
 from .run_scrape import run_pipeline
 
 router = APIRouter(prefix="/jobs", tags=["Job Discovery"])
+_auth_session_config = SessionConfig.from_settings(app_settings)
 
 
 class AddSearchConfigRequest(BaseModel):
@@ -30,10 +34,16 @@ async def list_discovered_jobs(
     quality: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
+    http_request: Request = None,
 ):
     """List one person's discovered jobs with optional filters."""
     if not person_id.strip():
         raise HTTPException(status_code=422, detail="person_id must not be blank")
+    person_id = require_person_access(
+        http_request,
+        person_id.strip(),
+        _auth_session_config,
+    )
     try:
         await init_tables()
         jobs = await get_jobs(
@@ -108,16 +118,26 @@ class PersonScrapeRequest(BaseModel):
 
 
 @router.post("/scrape-for-person")
-async def scrape_for_person(req: PersonScrapeRequest, background_tasks: BackgroundTasks):
+async def scrape_for_person(
+    req: PersonScrapeRequest,
+    background_tasks: BackgroundTasks,
+    http_request: Request = None,
+):
     """
     Trigger job discovery for a specific person.
     1. Persists onboarding choices to semantic memory
     2. Merges with resume data already in semantic memory
     3. Builds targeted search queries; Google Jobs fetches results; 5-factor scoring
     """
+    person_id = require_person_access(
+        http_request,
+        req.person_id.strip(),
+        _auth_session_config,
+    )
+
     # Baseline career_dna from the request (onboarding data)
     career_dna = {
-        "person_id":           req.person_id,
+        "person_id":           person_id,
         "role_keywords":       req.job_functions or [],
         "job_functions":       req.job_functions or [],
         "preferred_locations": req.locations or [],
@@ -152,11 +172,11 @@ async def scrape_for_person(req: PersonScrapeRequest, background_tasks: Backgrou
             if req.salary_expectation:
                 facts.append({"fact_type": "salary", "fact_key": "expectation",            "fact_value": req.salary_expectation, "confidence": 1.0})
             if facts:
-                await semantic.upsert_many(req.person_id, facts, source="onboarding")
+                await semantic.upsert_many(person_id, facts, source="onboarding")
 
             # Log onboarding completion
             await episodic.write_event(
-                person_id=req.person_id,
+                person_id=person_id,
                 turn_type="onboarding_completed",
                 content={
                     "target_role": req.target_title,
@@ -167,7 +187,7 @@ async def scrape_for_person(req: PersonScrapeRequest, background_tasks: Backgrou
             )
 
             # 2. Merge with richer resume data already in semantic memory
-            mem_dna = await semantic.get_career_dna(req.person_id)
+            mem_dna = await semantic.get_career_dna(person_id)
             for key, val in mem_dna.items():
                 if val and not career_dna.get(key):
                     career_dna[key] = val
@@ -187,7 +207,7 @@ async def scrape_for_person(req: PersonScrapeRequest, background_tasks: Backgrou
         await run_pipeline(career_dna=career_dna)
 
     background_tasks.add_task(_run)
-    return {"status": "started", "person_id": req.person_id}
+    return {"status": "started", "person_id": person_id}
 
 
 # ── Job Interaction Tracking ──────────────────────────────────────────────────
@@ -201,7 +221,10 @@ class JobInteractionRequest(BaseModel):
 
 
 @router.post("/interaction")
-async def record_job_interaction(req: JobInteractionRequest):
+async def record_job_interaction(
+    req: JobInteractionRequest,
+    http_request: Request = None,
+):
     """
     Record a job seeker action (save, apply, dismiss, view) to episodic memory.
     Called from the UI when user interacts with a job card.
@@ -209,11 +232,16 @@ async def record_job_interaction(req: JobInteractionRequest):
     valid_actions = {"saved", "applied", "dismissed", "viewed"}
     if req.action not in valid_actions:
         raise HTTPException(status_code=400, detail=f"action must be one of {valid_actions}")
+    person_id = require_person_access(
+        http_request,
+        req.person_id.strip(),
+        _auth_session_config,
+    )
 
     try:
         from memory import episodic
         await episodic.write_event(
-            person_id=req.person_id,
+            person_id=person_id,
             turn_type=f"job_{req.action}",
             content={
                 "job_id":    req.job_id,
@@ -231,8 +259,16 @@ async def record_job_interaction(req: JobInteractionRequest):
 
 
 @router.get("/interactions/{person_id}")
-async def get_job_interactions(person_id: str):
+async def get_job_interactions(
+    person_id: str,
+    http_request: Request = None,
+):
     """Return saved/applied/dismissed job IDs for a person."""
+    person_id = require_person_access(
+        http_request,
+        person_id.strip(),
+        _auth_session_config,
+    )
     try:
         from memory import episodic
         return await episodic.get_job_interactions(person_id)

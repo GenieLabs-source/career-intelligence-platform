@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from settings import Settings
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_auth_settings_are_environment_backed_and_bounded():
+    config = Settings.from_env({
+        "GOOGLE_CLIENT_ID": "client.apps.googleusercontent.com",
+        "AUTH_SESSION_SECRET": "s" * 64,
+        "AUTH_SESSION_TTL_SECONDS": "9999999",
+        "AUTH_COOKIE_NAME": "release_session",
+        "AUTH_COOKIE_SECURE": "true",
+        "AUTH_REQUIRED": "yes",
+        "AUTH_ALLOW_DEMO_LOGIN": "false",
+        "AUTH_ALLOWED_GOOGLE_DOMAINS": "Example.com, Subsidiary.Example.com",
+    })
+
+    assert config.google_client_id == "client.apps.googleusercontent.com"
+    assert config.auth_session_secret == "s" * 64
+    assert config.auth_session_ttl_seconds == 604_800
+    assert config.auth_cookie_name == "release_session"
+    assert config.auth_cookie_secure is True
+    assert config.auth_required is True
+    assert config.auth_allow_demo_login is False
+    assert config.auth_allowed_google_domains == (
+        "example.com",
+        "subsidiary.example.com",
+    )
+
+
+def test_compose_shares_session_policy_and_requires_auth_by_default():
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    services = compose["services"]
+    brain = services["brain_api"]["environment"]
+    career = services["career_dna_service"]["environment"]
+
+    for key in (
+        "AUTH_SESSION_SECRET",
+        "AUTH_SESSION_TTL_SECONDS",
+        "AUTH_COOKIE_NAME",
+        "AUTH_COOKIE_SECURE",
+        "AUTH_REQUIRED",
+    ):
+        assert brain[key] == career[key]
+    assert brain["AUTH_REQUIRED"] == "${AUTH_REQUIRED:-true}"
+    assert brain["AUTH_ALLOW_DEMO_LOGIN"] == "${AUTH_ALLOW_DEMO_LOGIN:-false}"
+    assert brain["GOOGLE_CLIENT_ID"] == "${GOOGLE_CLIENT_ID:-}"
+
+
+def test_images_schema_proxy_and_dependency_include_auth_runtime():
+    brain_dockerfile = (ROOT / "brain_api/Dockerfile").read_text()
+    career_dockerfile = (ROOT / "career_dna_service/Dockerfile").read_text()
+    requirements = (ROOT / "brain_api/requirements.txt").read_text()
+    schema = (ROOT / "infra/postgres/init.sql").read_text()
+    nginx = (ROOT / "ui/nginx.conf").read_text()
+
+    assert "COPY authn/ authn/" in brain_dockerfile
+    assert "COPY authn/ authn/" in career_dockerfile
+    assert "google-auth[requests]==" in requirements
+    assert "CREATE TABLE IF NOT EXISTS auth_accounts" in schema
+    assert "location /api/brain/" in nginx
+    assert "location /api/dna/" in nginx
+    assert "proxy_pass http://brain_api:8000/" in nginx
+    assert "proxy_pass http://career_dna_service:8001/" in nginx
+    assert nginx.count('proxy_set_header X-Job-Genie-Service-Token "";') == 2
+
+
+def test_ui_uses_server_verified_google_session_not_decoded_jwt_fallback():
+    ui = (ROOT / "ui/index.html").read_text()
+    api_client = (ROOT / "ui/api-client.js").read_text()
+
+    assert "YOUR_CLIENT_ID" not in ui
+    assert "authWithGoogleFallback" not in ui
+    assert "response.credential.split" not in ui
+    assert "google.accounts.id.renderButton" in ui
+    assert '<script src="api-client.js"></script>' in ui
+    assert "API.brain('/auth/google'" in ui
+    assert "API.brain('/auth/me'" in ui
+    assert "API.brain('/auth/logout'" in ui
+    assert "fetch(" not in ui
+    assert "X-CSRF-Token" in api_client
+    assert "credentials: 'include'" in api_client
+    assert "global.JobGenieAPI" in api_client

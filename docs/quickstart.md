@@ -5,6 +5,7 @@
 - Docker + Docker Compose
 - Credentials for the selected generation provider. Anthropic, OpenAI, and OpenAI-compatible endpoints are supported out of the box; compatible local endpoints may not require a key.
 - Credentials for the selected embedding provider are optional. The stack runs without embeddings; vector-similarity enrichment is skipped.
+- A Google Cloud OAuth 2.0 Web client with `http://localhost:3000` configured as an Authorized JavaScript origin.
 
 ## 1. Configure
 
@@ -27,11 +28,21 @@ EMBEDDING_MODEL=text-embedding-3-large
 EMBEDDING_DIMENSIONS=1536
 EMBEDDING_INPUT_COST_PER_MILLION=0.13
 NEO4J_VECTOR_DIMENSIONS=1536
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+AUTH_SESSION_SECRET=paste-output-from-openssl-rand-hex-32
+AUTH_REQUIRED=true
+AUTH_ALLOW_DEMO_LOGIN=false
 NEO4J_PASSWORD=choose-a-password
 POSTGRES_USER=brain
 POSTGRES_PASSWORD=choose-a-password
 POSTGRES_DB=brain
 BRAIN_ENV=development
+```
+
+Generate the signing secret with:
+
+```bash
+openssl rand -hex 32
 ```
 
 ## 2. Start the stack
@@ -46,6 +57,7 @@ Services start in dependency order:
 3. **Neo4j 5.18** (`localhost:7474` / `localhost:7687`) - runs `infra/neo4j/init.cypher` on first boot
 4. **Career DNA Service** (`:8001`) — waits for Neo4j + Postgres + Redis healthy
 5. **Brain API** (`:8000`) — waits for Career DNA Service healthy
+6. **UI** (`http://localhost:3000`) — same-origin proxy for both APIs and Google sign-in
 
 First boot takes ~60s (Neo4j initialisation). Wait for:
 ```
@@ -62,7 +74,8 @@ curl http://localhost:8001/health
 ```
 
 Both responses include the active provider, whether it is configured, and the
-non-secret model IDs. They never return API keys or base URLs.
+non-secret model IDs plus authentication readiness. They never return API keys,
+session secrets, cookies, or base URLs.
 `status: ok` confirms process liveness; AI workflows require
 `llm_provider_configured: true`. Embeddings remain optional unless vector writes
 are required for the workflow.
@@ -75,12 +88,25 @@ python3 scripts/demo.py
 
 This ingests a sample résumé, fetches the Career DNA graph, then fires three brain invocations: `career_map`, `skill_gap`, and `offer_evaluation`. Prints formatted output including confidence scores, agent list, audit verdict, and synthesised answer.
 
+The trusted local demo script loads `AUTH_SESSION_SECRET` from `.env` and derives
+the same backend-only service credential used by Brain-to-Career-DNA calls.
+
 Estimated cost: ~$0.10 USD.
 
 ## 5. Ingest a résumé manually
 
+Direct API examples require a trusted local service header because normal users
+authenticate through the browser. Derive it without printing the session secret:
+
+```bash
+set -a; source .env; set +a
+SERVICE_TOKEN=$(python3 -c \
+  'from authn import SessionConfig, internal_service_token; from settings import settings; print(internal_service_token(SessionConfig.from_settings(settings)))')
+```
+
 ```bash
 curl -X POST http://localhost:8001/career-dna/ingest/resume \
+  -H "X-Job-Genie-Service-Token: ${SERVICE_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "person_id": "person-001",
@@ -143,7 +169,10 @@ uv run --isolated --python 3.12 \
   tests/test_brain_ai_integration.py
 
 # Browser suite (requires Playwright Chromium)
-RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_profile_browser.py
+RUN_BROWSER_TESTS=1 python3 -m pytest -q \
+  tests/test_google_auth_browser.py \
+  tests/test_profile_browser.py \
+  tests/test_ui_security.py
 
 # Real UI + prepared Docker APIs + local test provider, with no fetch mocking.
 # See the complete provider/Compose preparation commands in the root README.
@@ -186,6 +215,7 @@ provider charges.
 
 ```bash
 curl -X POST http://localhost:8000/brain/invoke \
+  -H "X-Job-Genie-Service-Token: ${SERVICE_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "user_id": "person-001",
@@ -202,6 +232,7 @@ Valid `request_type` values: `career_map`, `skill_gap`, `job_match`, `offer_eval
 
 ```bash
 curl -X POST http://localhost:8001/career-dna/consent \
+  -H "X-Job-Genie-Service-Token: ${SERVICE_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "person_id": "person-001",

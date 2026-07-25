@@ -24,6 +24,29 @@ def _read_optional_env(environ: Mapping[str, str], name: str) -> str:
     return environ.get(name, "").strip()
 
 
+def _read_bool(
+    environ: Mapping[str, str],
+    name: str,
+    default: bool,
+) -> bool:
+    raw = environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def _read_csv(environ: Mapping[str, str], name: str) -> tuple[str, ...]:
+    return tuple(
+        item.strip().lower()
+        for item in environ.get(name, "").split(",")
+        if item.strip()
+    )
+
+
 def _read_float(
     environ: Mapping[str, str],
     name: str,
@@ -241,6 +264,14 @@ class Settings:
     embedding_timeout_seconds: float
     embedding_input_cost_per_million: float
     neo4j_vector_dimensions: int
+    google_client_id: str
+    auth_session_secret: str = field(repr=False)
+    auth_session_ttl_seconds: int
+    auth_cookie_name: str
+    auth_cookie_secure: bool
+    auth_required: bool
+    auth_allow_demo_login: bool
+    auth_allowed_google_domains: tuple[str, ...]
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -377,6 +408,39 @@ class Settings:
             ),
             neo4j_vector_dimensions=(
                 _read_optional_int(source, "NEO4J_VECTOR_DIMENSIONS", 1536) or 1536
+            ),
+            google_client_id=_read_optional_env(source, "GOOGLE_CLIENT_ID"),
+            auth_session_secret=_read_optional_env(source, "AUTH_SESSION_SECRET"),
+            auth_session_ttl_seconds=_read_bounded_int(
+                source,
+                "AUTH_SESSION_TTL_SECONDS",
+                28_800,
+                300,
+                604_800,
+            ),
+            auth_cookie_name=_read_env(
+                source,
+                "AUTH_COOKIE_NAME",
+                "job_genie_session",
+            ),
+            auth_cookie_secure=_read_bool(
+                source,
+                "AUTH_COOKIE_SECURE",
+                False,
+            ),
+            auth_required=_read_bool(
+                source,
+                "AUTH_REQUIRED",
+                False,
+            ),
+            auth_allow_demo_login=_read_bool(
+                source,
+                "AUTH_ALLOW_DEMO_LOGIN",
+                False,
+            ),
+            auth_allowed_google_domains=_read_csv(
+                source,
+                "AUTH_ALLOWED_GOOGLE_DOMAINS",
             ),
         )
 

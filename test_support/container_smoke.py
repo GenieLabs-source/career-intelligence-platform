@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 import threading
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 from ai_gateway import AIGateway, AIResponse, EmbeddingGateway
 from settings import Settings
@@ -116,6 +116,21 @@ async def brain_smoke(config: Settings, requests: list[dict]) -> dict:
             "company": "Acme Cloud",
             "job_description": "Build Python and FastAPI platform services.",
             "career_dna_summary": "Six years of Python backend engineering.",
+            "career_dna_provenance": {
+                "source": "career_dna_graph",
+                "trust": "authoritative",
+                "profile_found": True,
+                "field_sources": {
+                    "career_dna_summary": {
+                        "source": "career_dna_graph",
+                        "trust": "authoritative",
+                        "reference": (
+                            "career_dna.profile:container-smoke-person."
+                            "career_dna_summary"
+                        ),
+                    },
+                },
+            },
         },
         memory_handle=MemoryHandle(person_id="container-smoke-person"),
         tools=[],
@@ -241,7 +256,7 @@ async def brain_smoke(config: Settings, requests: list[dict]) -> dict:
         request_type="job_match",
         person_id="container-smoke-person",
     )
-    assert audit.verdict == "pass"
+    assert audit.verdict == "pass", audit.model_dump(mode="json")
     final, explanation, synthesis_tokens, synthesis_cost = await SynthesisEngine().synthesize(
         result=match.result,
         reasoning_trace=match.reasoning_trace,
@@ -407,11 +422,16 @@ async def career_smoke(config: Settings, requests: list[dict]) -> dict:
     async def noop(*args, **kwargs):
         return None
 
+    @asynccontextmanager
+    async def fake_person_ingestion_guard(person_id: str):
+        yield
+
     resume_pipeline.gateway = gateway
     resume_pipeline.run_query = fake_query
     resume_pipeline.run_write_batch = fake_write_batch
     resume_pipeline.canonicalize_batch = fake_canonicalize
     semantic.upsert_many = noop
+    semantic.person_ingestion_guard = fake_person_ingestion_guard
     behavioral.grant_consent = noop
     episodic.write_event = noop
 

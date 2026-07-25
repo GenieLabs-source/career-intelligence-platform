@@ -6,10 +6,16 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from ai_gateway import EmbeddingGateway, gateway
+from authn import (
+    SessionAuthMiddleware,
+    SessionConfig,
+    clear_session_cookie,
+    require_person_access,
+)
 from settings import settings as app_settings
 
 from .graph.neo4j_client import close_driver, get_driver, initialize_schema
@@ -21,6 +27,7 @@ from .ingestion.discovery_pipeline import (
     send_message,
     complete_discovery,
     get_session_status,
+    get_session_person_id,
 )
 from .ingestion.file_parser import detect_format, extract_text_from_bytes, MAX_BYTES, SUPPORTED_MIME
 from .ingestion.outcome_pipeline import (
@@ -63,6 +70,7 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Career DNA Service", version="1.0.0", lifespan=_lifespan)
+auth_session_config = SessionConfig.from_settings(app_settings)
 _cors_origins = [
     origin.strip()
     for origin in os.getenv(
@@ -72,8 +80,15 @@ _cors_origins = [
     if origin.strip()
 ]
 app.add_middleware(
+    SessionAuthMiddleware,
+    config=auth_session_config,
+    public_paths={"/health", "/openapi.json"},
+    public_prefixes={"/docs", "/redoc"},
+)
+app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -234,6 +249,8 @@ async def health():
     return {
         "status": "ok",
         "service": "career_dna",
+        "authentication_required": app_settings.auth_required,
+        "authentication_configured": auth_session_config.configured,
         "llm_provider": app_settings.ai_provider,
         "llm_provider_configured": gateway.is_configured(),
         "embedding_provider": app_settings.embedding_provider,
@@ -281,11 +298,31 @@ def _normalized_person_id(person_id: str) -> str:
     return normalized
 
 
+def _authorized_person(http_request: Request | None, person_id: str) -> str:
+    return require_person_access(
+        http_request,
+        _normalized_person_id(person_id),
+        auth_session_config,
+    )
+
+
+def _authorize_discovery_session(
+    http_request: Request | None,
+    session_id: str,
+) -> None:
+    person_id = get_session_person_id(session_id)
+    if person_id is not None:
+        _authorized_person(http_request, person_id)
+
+
 @app.post("/career-dna/consent")
-async def grant_behavioral_consent(req: ConsentRequest) -> dict[str, Any]:
+async def grant_behavioral_consent(
+    req: ConsentRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
     try:
         return await grant_consent(
-            _normalized_person_id(req.person_id),
+            _authorized_person(http_request, req.person_id),
             req.purpose,
             _normalized_consent_scope(req.scope),
             req.expires_days,
@@ -300,8 +337,11 @@ async def grant_behavioral_consent(req: ConsentRequest) -> dict[str, Any]:
 
 
 @app.get("/career-dna/consent/{person_id}")
-async def get_behavioral_consent(person_id: str) -> dict[str, Any]:
-    person_id = _normalized_person_id(person_id)
+async def get_behavioral_consent(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    person_id = _authorized_person(http_request, person_id)
     try:
         return {"person_id": person_id, "consents": await list_consent(person_id)}
     except Exception as exc:
@@ -315,8 +355,9 @@ async def get_behavioral_consent(person_id: str) -> dict[str, Any]:
 async def revoke_behavioral_consent(
     person_id: str,
     purpose: ConsentPurpose,
+    http_request: Request = None,
 ) -> dict[str, Any]:
-    person_id = _normalized_person_id(person_id)
+    person_id = _authorized_person(http_request, person_id)
     try:
         return await revoke_consent(person_id, purpose)
     except Exception as exc:
@@ -329,10 +370,14 @@ async def revoke_behavioral_consent(
 # ── Person Profile ──────────────────────────────────────────────────────────
 
 @app.get("/career-dna/{person_id}")
-async def get_career_dna_profile(person_id: str) -> dict[str, Any]:
+async def get_career_dna_profile(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
     from .graph.neo4j_client import run_query
     from . import cache
 
+    person_id = _authorized_person(http_request, person_id)
     await _require_readable_person(person_id)
 
     # Cached profile payloads are safe only while the graph identity is active.
@@ -453,9 +498,14 @@ async def get_trajectory(req: TrajectoryRequest) -> dict[str, Any]:
 # ── Skill Gap Query ──────────────────────────────────────────────────────────
 
 @app.get("/career-dna/skill-gap")
-async def get_skill_gap(candidate_id: str, target_role: str) -> dict[str, Any]:
+async def get_skill_gap(
+    candidate_id: str,
+    target_role: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
     from . import cache
 
+    candidate_id = _authorized_person(http_request, candidate_id)
     await _require_readable_person(candidate_id)
     cached = await cache.get_skill_gap(candidate_id, target_role)
     if cached:
@@ -485,33 +535,39 @@ class ResumeUploadReservationRequest(BaseModel):
 @app.post("/career-dna/ingest/resume/reserve")
 async def reserve_resume_upload(
     req: ResumeUploadReservationRequest,
+    http_request: Request = None,
 ) -> dict[str, Any]:
     from memory.semantic import PersonErasedError
 
+    person_id = _authorized_person(http_request, req.person_id)
     try:
-        upload_order = await reserve_resume_upload_order(req.person_id)
+        upload_order = await reserve_resume_upload_order(person_id)
     except PersonErasedError as exc:
         raise HTTPException(
             status_code=410,
             detail="Resume ingestion is disabled because this identity was erased.",
         ) from exc
-    return {"person_id": req.person_id, "upload_order": upload_order}
+    return {"person_id": person_id, "upload_order": upload_order}
 
 
 @app.post("/career-dna/ingest/resume")
-async def ingest_resume_endpoint(req: ResumeIngestRequest) -> dict[str, Any]:
+async def ingest_resume_endpoint(
+    req: ResumeIngestRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
     from . import cache
     from memory.semantic import PersonErasedError
 
+    person_id = _authorized_person(http_request, req.person_id)
     try:
-        upload_order = await reserve_resume_upload_order(req.person_id)
+        upload_order = await reserve_resume_upload_order(person_id)
     except PersonErasedError as exc:
         raise HTTPException(
             status_code=410,
             detail="Resume ingestion is disabled because this identity was erased.",
         ) from exc
     result = await ingest_resume(
-        person_id=req.person_id,
+        person_id=person_id,
         resume_text=req.resume_text,
         upload_order=upload_order,
     )
@@ -525,10 +581,10 @@ async def ingest_resume_endpoint(req: ResumeIngestRequest) -> dict[str, Any]:
         return result
 
     # Bust person's cache after ingest
-    await cache.invalidate_person(req.person_id)
+    await cache.invalidate_person(person_id)
 
     embedding_usage = await _generate_embeddings(
-        req.person_id,
+        person_id,
         expected_resume_fingerprint=result.get("resume_fingerprint"),
         expected_upload_order=result.get("upload_order"),
     )
@@ -540,6 +596,7 @@ async def upload_resume_file(
     person_id: str = Form(...),
     file: UploadFile = File(...),
     upload_order: int | None = Form(None, ge=0),
+    http_request: Request = None,
 ) -> dict[str, Any]:
     """
     Pipeline 1 (extension) — accept PDF, DOCX, or TXT resume file.
@@ -548,6 +605,7 @@ async def upload_resume_file(
     from . import cache
     from memory.semantic import PersonErasedError
 
+    person_id = _authorized_person(http_request, person_id)
     if upload_order is None:
         try:
             upload_order = await reserve_resume_upload_order(person_id)
@@ -730,10 +788,14 @@ class EventRequest(BaseModel):
 
 
 @app.post("/career-dna/events")
-async def write_event(req: EventRequest) -> dict[str, Any]:
+async def write_event(
+    req: EventRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
     import asyncpg
     import json
 
+    person_id = _authorized_person(http_request, req.person_id)
     conn = await asyncpg.connect(_asyncpg_dsn())
     try:
         row_id = await conn.fetchval(
@@ -744,7 +806,7 @@ async def write_event(req: EventRequest) -> dict[str, Any]:
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
             RETURNING id::text
             """,
-            req.person_id,
+            person_id,
             req.operation,
             req.target_type,
             req.target_id,
@@ -772,10 +834,14 @@ class OutcomeRequest(BaseModel):
 
 
 @app.post("/career-dna/outcomes")
-async def ingest_outcome(req: OutcomeRequest) -> dict[str, Any]:
+async def ingest_outcome(
+    req: OutcomeRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    person_id = _authorized_person(http_request, req.person_id)
     try:
         return await record_outcome(
-            person_id=req.person_id,
+            person_id=person_id,
             application_id=req.application_id,
             outcome_type=req.outcome_type,
             company=req.company,
@@ -789,8 +855,12 @@ async def ingest_outcome(req: OutcomeRequest) -> dict[str, Any]:
 
 
 @app.get("/career-dna/applications/{person_id}")
-async def get_applications(person_id: str) -> dict[str, Any]:
+async def get_applications(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
     """Full application tracker with status counters and timeline."""
+    person_id = _authorized_person(http_request, person_id)
     try:
         return await get_application_tracker(person_id)
     except Exception as exc:
@@ -798,8 +868,12 @@ async def get_applications(person_id: str) -> dict[str, Any]:
 
 
 @app.get("/career-dna/rejections/{person_id}")
-async def get_rejections(person_id: str) -> dict[str, Any]:
+async def get_rejections(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
     """All rejection records for rejection_analysis agent."""
+    person_id = _authorized_person(http_request, person_id)
     try:
         records = await get_rejection_history(person_id)
     except Exception as exc:
@@ -831,9 +905,13 @@ class ManualProofRequest(BaseModel):
 
 
 @app.post("/career-dna/proof/github")
-async def ingest_github_endpoint(req: GitHubIngestRequest) -> dict[str, Any]:
+async def ingest_github_endpoint(
+    req: GitHubIngestRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    person_id = _authorized_person(http_request, req.person_id)
     try:
-        return await ingest_github(req.person_id, req.username, req.token)
+        return await ingest_github(person_id, req.username, req.token)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
@@ -841,10 +919,14 @@ async def ingest_github_endpoint(req: GitHubIngestRequest) -> dict[str, Any]:
 
 
 @app.post("/career-dna/proof/manual")
-async def ingest_manual_endpoint(req: ManualProofRequest) -> dict[str, Any]:
+async def ingest_manual_endpoint(
+    req: ManualProofRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    person_id = _authorized_person(http_request, req.person_id)
     try:
         return await ingest_manual_proof(
-            person_id=req.person_id,
+            person_id=person_id,
             title=req.title,
             description=req.description,
             url=req.url,
@@ -858,7 +940,11 @@ async def ingest_manual_endpoint(req: ManualProofRequest) -> dict[str, Any]:
 
 
 @app.get("/career-dna/proof/{person_id}")
-async def get_proof_endpoint(person_id: str) -> dict[str, Any]:
+async def get_proof_endpoint(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    person_id = _authorized_person(http_request, person_id)
     try:
         return await get_proof_of_work(person_id)
     except Exception as exc:
@@ -866,7 +952,11 @@ async def get_proof_endpoint(person_id: str) -> dict[str, Any]:
 
 
 @app.get("/career-dna/platforms/{person_id}")
-async def get_platforms_endpoint(person_id: str) -> dict[str, Any]:
+async def get_platforms_endpoint(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    person_id = _authorized_person(http_request, person_id)
     try:
         connections = await get_platform_connections(person_id)
     except Exception as exc:
@@ -886,15 +976,24 @@ class DiscoveryMessageRequest(BaseModel):
 
 
 @app.post("/career-dna/discovery/start")
-async def discovery_start(req: DiscoveryStartRequest) -> dict[str, Any]:
+async def discovery_start(
+    req: DiscoveryStartRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    person_id = _authorized_person(http_request, req.person_id)
     try:
-        return await start_discovery(req.person_id, req.career_dna_summary)
+        return await start_discovery(person_id, req.career_dna_summary)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/career-dna/discovery/{session_id}/message")
-async def discovery_message(session_id: str, req: DiscoveryMessageRequest) -> dict[str, Any]:
+async def discovery_message(
+    session_id: str,
+    req: DiscoveryMessageRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    _authorize_discovery_session(http_request, session_id)
     try:
         return await send_message(session_id, req.message)
     except ValueError as exc:
@@ -904,7 +1003,11 @@ async def discovery_message(session_id: str, req: DiscoveryMessageRequest) -> di
 
 
 @app.post("/career-dna/discovery/{session_id}/complete")
-async def discovery_complete(session_id: str) -> dict[str, Any]:
+async def discovery_complete(
+    session_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    _authorize_discovery_session(http_request, session_id)
     try:
         return await complete_discovery(session_id)
     except ValueError as exc:
@@ -914,7 +1017,11 @@ async def discovery_complete(session_id: str) -> dict[str, Any]:
 
 
 @app.get("/career-dna/discovery/{session_id}/status")
-async def discovery_status(session_id: str) -> dict[str, Any]:
+async def discovery_status(
+    session_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
+    _authorize_discovery_session(http_request, session_id)
     try:
         return await get_session_status(session_id)
     except ValueError as exc:
@@ -924,9 +1031,13 @@ async def discovery_status(session_id: str) -> dict[str, Any]:
 # ── Career DNA Full Profile ──────────────────────────────────────────────────
 
 @app.get("/career-dna/profile/{person_id}")
-async def get_full_profile_endpoint(person_id: str) -> dict[str, Any]:
+async def get_full_profile_endpoint(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
     """Full Career DNA profile — all nodes: roles, skills, goals, motivators, proof, etc."""
     from .graph.queries.profile import PersonNotFoundError, get_full_profile
+    person_id = _authorized_person(http_request, person_id)
     try:
         return await get_full_profile(person_id)
     except PersonNotFoundError as exc:
@@ -936,9 +1047,13 @@ async def get_full_profile_endpoint(person_id: str) -> dict[str, Any]:
 
 
 @app.get("/career-dna/narrative/{person_id}")
-async def get_narrative(person_id: str) -> dict[str, Any]:
+async def get_narrative(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
     """AI-ready Career DNA narrative string — for use as LLM context."""
     from .graph.queries.profile import PersonNotFoundError, get_career_narrative
+    person_id = _authorized_person(http_request, person_id)
     try:
         narrative = await get_career_narrative(person_id)
         return {"person_id": person_id, "narrative": narrative}
@@ -951,7 +1066,10 @@ async def get_narrative(person_id: str) -> dict[str, Any]:
 # ── Application Tracker (enhanced) ───────────────────────────────────────────
 
 @app.get("/career-dna/tracker/{person_id}")
-async def get_tracker(person_id: str) -> dict[str, Any]:
+async def get_tracker(
+    person_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
     """
     Enhanced application tracker with:
     - Status counters (applied/screening/interview/offer/rejected/hired)
@@ -959,6 +1077,7 @@ async def get_tracker(person_id: str) -> dict[str, Any]:
     - Funnel stats
     """
     from .graph.queries.application_tracker import get_tracker_summary, get_pipeline_stats
+    person_id = _authorized_person(http_request, person_id)
     try:
         summary = await get_tracker_summary(person_id)
         stats = await get_pipeline_stats(person_id)
@@ -968,10 +1087,15 @@ async def get_tracker(person_id: str) -> dict[str, Any]:
 
 
 @app.get("/career-dna/tracker/{person_id}/application/{application_id}")
-async def get_application_detail_endpoint(person_id: str, application_id: str) -> dict[str, Any]:
+async def get_application_detail_endpoint(
+    person_id: str,
+    application_id: str,
+    http_request: Request = None,
+) -> dict[str, Any]:
     """Full detail for a single application including events, rejection records, salary offers."""
     from .graph.queries.application_tracker import get_application_detail
-    detail = await get_application_detail(application_id)
+    _authorized_person(http_request, person_id)
+    detail = await get_application_detail(person_id, application_id)
     if not detail:
         raise HTTPException(404, f"Application {application_id} not found")
     return detail
@@ -996,12 +1120,16 @@ class RecordReferralRequest(BaseModel):
 
 
 @app.post("/referrals/find-candidates")
-async def find_referral_candidates(req: ReferralJobRequest) -> dict[str, Any]:
+async def find_referral_candidates(
+    req: ReferralJobRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
     """
     Referral matching — user posts a role, Brain returns best-fit anonymised candidates
     from the Career DNA graph, ranked by skill match.
     """
     from .graph.queries.referrals import find_candidates_for_role
+    _authorized_person(http_request, req.referrer_person_id)
     try:
         candidates = await find_candidates_for_role(
             required_skills=req.required_skills,
@@ -1019,12 +1147,19 @@ async def find_referral_candidates(req: ReferralJobRequest) -> dict[str, Any]:
 
 
 @app.post("/referrals/record")
-async def record_referral_endpoint(req: RecordReferralRequest) -> dict[str, Any]:
+async def record_referral_endpoint(
+    req: RecordReferralRequest,
+    http_request: Request = None,
+) -> dict[str, Any]:
     """Record that a user referred a candidate to a role."""
     from .graph.queries.referrals import record_referral
+    referrer_person_id = _authorized_person(
+        http_request,
+        req.referrer_person_id,
+    )
     try:
         return await record_referral(
-            referrer_person_id=req.referrer_person_id,
+            referrer_person_id=referrer_person_id,
             referred_person_id=req.referred_person_id,
             job_title=req.job_title,
             company=req.company,
@@ -1302,11 +1437,16 @@ _DELETE_PERSON_TOMBSTONE_QUERY = """
 """
 
 @app.delete("/career-dna/{person_id}")
-async def tombstone_person(person_id: str) -> dict[str, Any]:
+async def tombstone_person(
+    person_id: str,
+    http_request: Request = None,
+    response: Response = None,
+) -> dict[str, Any]:
     """Establish a durable write barrier, then erase graph and relational data."""
     from .graph.neo4j_client import run_write, run_write_batch
     from . import cache
 
+    person_id = _authorized_person(http_request, person_id)
     persistence = {
         "neo4j_tombstone": "pending",
         "neo4j_person_data": "pending",
@@ -1392,6 +1532,8 @@ async def tombstone_person(person_id: str) -> dict[str, Any]:
             },
         )
 
+    if response is not None:
+        clear_session_cookie(response, auth_session_config)
     return {
         "status": "deleted",
         "person_id": person_id,
