@@ -1,305 +1,286 @@
 from __future__ import annotations
 
-import asyncio
 import hmac
 import os
-import secrets
-import uuid
+from dataclasses import dataclass
 from typing import Any
 
-import asyncpg
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
-from starlette.responses import JSONResponse
-
+from fastapi import HTTPException, Request
 from authn import (
     AuthenticatedUser,
     SessionConfig,
     SessionError,
-    clear_session_cookie,
-    create_session_token,
-    get_authenticated_user,
-    set_session_cookie,
+    decode_session_token,
+    internal_service_token,
+    oidc_person_id,
 )
 from settings import settings as app_settings
 
+# Provider-neutral OIDC configuration. A complete configuration verifies the
+# JWT signature, issuer, and audience before deriving person_id from `sub`.
+AUTH_ISSUER = os.environ.get("AUTH_ISSUER", "").strip()
+AUTH_JWKS_URL = os.environ.get("AUTH_JWKS_URL", "").strip()
+AUTH_AUDIENCE = os.environ.get("AUTH_AUDIENCE", "").strip()
+ENVIRONMENT = os.environ.get("BRAIN_ENV", "development").strip().lower()
+AUTH_REQUIRED = ENVIRONMENT != "development"
+AUTH_ENABLED = all((AUTH_ISSUER, AUTH_JWKS_URL, AUTH_AUDIENCE))
+AUTH_PARTIALLY_CONFIGURED = any((AUTH_ISSUER, AUTH_JWKS_URL, AUTH_AUDIENCE))
+INTERNAL_SHARED_SECRET = os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", "")
+SESSION_CONFIG = SessionConfig.from_settings(app_settings)
 
-router = APIRouter(prefix="/auth", tags=["Authentication"])
-session_config = SessionConfig.from_settings(app_settings)
-
-_LOGIN_CSRF_COOKIE = "job_genie_login_csrf"
-_LOGIN_CSRF_TTL_SECONDS = 600
-_GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
-_ACCOUNT_NAMESPACE = uuid.UUID("8335bb1e-8e8d-4c70-a155-3ffc89289b1d")
-
-_CREATE_AUTH_ACCOUNTS_SQL = """
-    CREATE TABLE IF NOT EXISTS auth_accounts (
-        provider TEXT NOT NULL,
-        provider_subject TEXT NOT NULL,
-        person_id TEXT NOT NULL UNIQUE,
-        email TEXT NOT NULL,
-        display_name TEXT NOT NULL,
-        picture_url TEXT,
-        hosted_domain TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        last_login_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        PRIMARY KEY (provider, provider_subject)
-    )
-"""
-
-_CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL = """
-    CREATE INDEX IF NOT EXISTS auth_accounts_email_idx ON auth_accounts (email)
-"""
-
-_UPSERT_AUTH_ACCOUNT_SQL = """
-    INSERT INTO auth_accounts (
-        provider,
-        provider_subject,
-        person_id,
-        email,
-        display_name,
-        picture_url,
-        hosted_domain
-    )
-    VALUES ('google', $1, $2, $3, $4, $5, $6)
-    ON CONFLICT (provider, provider_subject) DO UPDATE
-    SET email = EXCLUDED.email,
-        display_name = EXCLUDED.display_name,
-        picture_url = EXCLUDED.picture_url,
-        hosted_domain = EXCLUDED.hosted_domain,
-        updated_at = now(),
-        last_login_at = now()
-    RETURNING person_id
-"""
+_jwk_client = None
 
 
-class GoogleCredentialRequest(BaseModel):
-    credential: str = Field(min_length=100, max_length=20_000)
-    csrf_token: str = Field(min_length=32, max_length=200)
+@dataclass(frozen=True)
+class Principal:
+    subject: str
+    roles: frozenset[str]
+    internal: bool = False
 
 
-def _asyncpg_dsn() -> str:
-    dsn = os.environ.get("POSTGRES_DSN")
-    if dsn:
-        return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
-    return (
-        f"postgresql://{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
-        f"@{os.environ.get('POSTGRES_HOST', 'postgres')}:"
-        f"{os.environ.get('POSTGRES_PORT', '5432')}/{os.environ['POSTGRES_DB']}"
-    )
-
-
-def google_auth_configured() -> bool:
-    client_id = app_settings.google_client_id
-    return (
-        session_config.configured
-        and bool(client_id)
+def _google_session_allowed() -> bool:
+    environment = os.environ.get("BRAIN_ENV", "development").strip().lower()
+    if environment not in {"staging", "production"}:
+        return SESSION_CONFIG.configured
+    client_id = str(app_settings.google_client_id or "")
+    return bool(
+        SESSION_CONFIG.configured
+        and SESSION_CONFIG.required
+        and SESSION_CONFIG.secure_cookie
+        and client_id
         and "YOUR_CLIENT_ID" not in client_id
         and client_id.endswith(".apps.googleusercontent.com")
     )
 
 
-def _verify_google_token_sync(credential: str) -> dict[str, Any]:
-    from google.auth.transport import requests as google_requests
-    from google.oauth2 import id_token
+def _client():
+    global _jwk_client
+    if _jwk_client is None:
+        import jwt
 
-    return id_token.verify_oauth2_token(
-        credential,
-        google_requests.Request(),
-        app_settings.google_client_id,
-        clock_skew_in_seconds=10,
+        _jwk_client = jwt.PyJWKClient(AUTH_JWKS_URL)
+    return _jwk_client
+
+
+def _claim_roles(claims: dict[str, Any]) -> frozenset[str]:
+    roles: set[str] = set()
+    for value in (claims.get("roles"), claims.get("groups")):
+        if isinstance(value, str):
+            roles.add(value)
+        elif isinstance(value, list):
+            roles.update(item for item in value if isinstance(item, str))
+
+    realm_access = claims.get("realm_access")
+    if isinstance(realm_access, dict):
+        realm_roles = realm_access.get("roles")
+        if isinstance(realm_roles, list):
+            roles.update(item for item in realm_roles if isinstance(item, str))
+
+    resource_access = claims.get("resource_access")
+    if isinstance(resource_access, dict):
+        for resource in resource_access.values():
+            if not isinstance(resource, dict):
+                continue
+            resource_roles = resource.get("roles")
+            if isinstance(resource_roles, list):
+                roles.update(
+                    item for item in resource_roles if isinstance(item, str)
+                )
+
+    return frozenset(
+        role.strip().lower()
+        for role in roles
+        if role.strip()
     )
 
 
-async def verify_google_credential(credential: str) -> dict[str, Any]:
+async def current_principal(request: Request) -> Principal | None:
+    """
+    Return the verified caller and role claims.
+
+    A complete OIDC configuration verifies bearer JWTs. Only development with
+    no OIDC configuration may use the local X-Person-Id fallback.
+    """
+    bearer_supplied = request.headers.get("authorization", "").startswith("Bearer ")
+    if (
+        not bearer_supplied
+        and getattr(request.state, "auth_internal_service", False) is True
+    ):
+        return Principal(
+            subject="internal",
+            roles=frozenset({"internal"}),
+            internal=True,
+        )
+    if not bearer_supplied:
+        session_user = getattr(request.state, "auth_user", None)
+        if not isinstance(session_user, AuthenticatedUser):
+            session_token = request.cookies.get(SESSION_CONFIG.cookie_name, "")
+            if session_token and SESSION_CONFIG.configured:
+                try:
+                    session_user = decode_session_token(
+                        session_token,
+                        SESSION_CONFIG,
+                    )
+                except SessionError as exc:
+                    raise HTTPException(
+                        status_code=401,
+                        detail="invalid or expired authentication session",
+                    ) from exc
+        if isinstance(session_user, AuthenticatedUser) and _google_session_allowed():
+            return Principal(
+                subject=session_user.person_id,
+                roles=frozenset({"candidate"}),
+            )
+
+    if not AUTH_ENABLED:
+        if AUTH_REQUIRED or AUTH_PARTIALLY_CONFIGURED:
+            raise HTTPException(
+                status_code=503,
+                detail="OIDC authentication is not fully configured",
+            )
+        person_id = request.headers.get("x-person-id", "").strip()
+        if not person_id:
+            return None
+        return Principal(
+            subject=person_id,
+            roles=frozenset({"development"}),
+        )
+
+    header = request.headers.get("authorization", "")
+    if not header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="missing bearer token")
+    import jwt
+
+    token = header[7:]
+    algorithms = [
+        item.strip()
+        for item in os.environ.get("AUTH_JWT_ALGORITHMS", "RS256").split(",")
+        if item.strip()
+    ] or ["RS256"]
     try:
-        claims = await asyncio.to_thread(_verify_google_token_sync, credential)
-    except (ValueError, TypeError) as exc:
+        signing_key = _client().get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=algorithms,
+            issuer=AUTH_ISSUER,
+            audience=AUTH_AUDIENCE,
+        )
+        try:
+            person_id = oidc_person_id(claims)
+        except ValueError:
+            raise HTTPException(status_code=401, detail="token has no subject")
+        return Principal(
+            subject=person_id,
+            roles=_claim_roles(claims),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=401, detail="invalid bearer token") from exc
+
+
+async def current_person(request: Request) -> str | None:
+    principal = await current_principal(request)
+    return principal.subject if principal is not None else None
+
+
+def _valid_internal_request(request: Request) -> bool:
+    if getattr(request.state, "auth_internal_service", False) is True:
+        return True
+    supplied = request.headers.get("x-brain-internal-secret", "")
+    valid_release_secret = bool(
+        INTERNAL_SHARED_SECRET
+        and supplied
+        and hmac.compare_digest(supplied, INTERNAL_SHARED_SECRET)
+    )
+    supplied_legacy_token = request.headers.get(
+        "x-job-genie-service-token",
+        "",
+    )
+    expected_legacy_token = internal_service_token(SESSION_CONFIG)
+    valid_legacy_token = bool(
+        expected_legacy_token
+        and supplied_legacy_token
+        and hmac.compare_digest(
+            supplied_legacy_token,
+            expected_legacy_token,
+        )
+    )
+    return valid_release_secret or valid_legacy_token
+
+
+async def require_authenticated(
+    request: Request,
+    *,
+    allow_internal: bool = False,
+) -> Principal:
+    """Require a verified end-user principal or an explicitly allowed service."""
+    if allow_internal and _valid_internal_request(request):
+        return Principal(
+            subject="internal",
+            roles=frozenset({"internal"}),
+            internal=True,
+        )
+
+    principal = await current_principal(request)
+    if principal is None:
         raise HTTPException(
             status_code=401,
-            detail="Google credential is invalid or expired.",
-        ) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Google identity verification is temporarily unavailable.",
-        ) from exc
-    if not isinstance(claims, dict):
-        raise HTTPException(status_code=401, detail="Google credential is invalid.")
-    if claims.get("iss") not in _GOOGLE_ISSUERS:
-        raise HTTPException(status_code=401, detail="Google token issuer is invalid.")
-    if claims.get("aud") != app_settings.google_client_id:
-        raise HTTPException(status_code=401, detail="Google token audience is invalid.")
-    if claims.get("email_verified") is not True:
-        raise HTTPException(status_code=403, detail="Google email is not verified.")
-    subject = str(claims.get("sub") or "").strip()
-    email = str(claims.get("email") or "").strip().lower()
-    if not subject or len(subject) > 255 or not email or "@" not in email:
-        raise HTTPException(status_code=401, detail="Google identity claims are incomplete.")
-    allowed_domains = app_settings.auth_allowed_google_domains
-    hosted_domain = str(claims.get("hd") or "").strip().lower()
-    if allowed_domains and hosted_domain not in allowed_domains:
-        raise HTTPException(
-            status_code=403,
-            detail="This Google Workspace domain is not allowed.",
+            detail="authenticated principal is required",
         )
-    return claims
+    return principal
 
 
-def _proposed_person_id(subject: str) -> str:
-    return str(uuid.uuid5(_ACCOUNT_NAMESPACE, f"google:{subject}"))
-
-
-async def upsert_auth_account(claims: dict[str, Any]) -> str:
-    subject = str(claims["sub"])
-    connection = await asyncpg.connect(_asyncpg_dsn())
-    try:
-        await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
-        await connection.execute(_CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL)
-        row = await connection.fetchrow(
-            _UPSERT_AUTH_ACCOUNT_SQL,
-            subject,
-            _proposed_person_id(subject),
-            str(claims["email"]).strip().lower(),
-            str(claims.get("name") or claims["email"]).strip()[:200],
-            str(claims.get("picture") or "")[:2048],
-            str(claims.get("hd") or "").strip().lower()[:255],
-        )
-    finally:
-        await connection.close()
-    if row is None or not str(row["person_id"]).strip():
-        raise RuntimeError("Google account mapping did not return a person_id")
-    return str(row["person_id"])
-
-
-async def initialize_auth_schema() -> None:
-    connection = await asyncpg.connect(_asyncpg_dsn())
-    try:
-        await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
-        await connection.execute(_CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL)
-    finally:
-        await connection.close()
-
-
-def _csrf_cookie_options() -> dict[str, Any]:
-    return {
-        "max_age": _LOGIN_CSRF_TTL_SECONDS,
-        "httponly": True,
-        "secure": session_config.secure_cookie,
-        "samesite": "lax",
-        "path": "/",
-    }
-
-
-@router.get("/config")
-async def auth_config() -> JSONResponse:
-    csrf_token = secrets.token_urlsafe(32)
-    response = JSONResponse(
-        {
-            "google_enabled": google_auth_configured(),
-            "google_client_id": (
-                app_settings.google_client_id if google_auth_configured() else ""
-            ),
-            "auth_required": app_settings.auth_required,
-            "demo_login_enabled": app_settings.auth_allow_demo_login,
-            "csrf_token": csrf_token,
-        }
-    )
-    response.set_cookie(
-        key=_LOGIN_CSRF_COOKIE,
-        value=csrf_token,
-        **_csrf_cookie_options(),
-    )
-    return response
-
-
-@router.post("/google")
-async def google_login(
-    payload: GoogleCredentialRequest,
+async def require_owner(
     request: Request,
-) -> JSONResponse:
-    if not google_auth_configured():
-        raise HTTPException(
-            status_code=503,
-            detail="Google authentication is not configured.",
+    person_id: str,
+    *,
+    allow_internal: bool = False,
+) -> str:
+    """Require the authenticated actor to own a person-scoped resource."""
+    if allow_internal and _valid_internal_request(request):
+        return person_id
+
+    principal = await require_authenticated(request)
+    if principal.subject != person_id:
+        raise HTTPException(status_code=403, detail="resource belongs to another user")
+    return principal.subject
+
+
+def _privileged_roles() -> frozenset[str]:
+    configured = (
+        os.environ.get("BRAIN_PRIVILEGED_ROLES", "").strip()
+        or os.environ.get("CAREER_DNA_PRIVILEGED_ROLES", "").strip()
+        or "brain_admin,career_dna_admin,recruiter"
+    )
+    return frozenset(
+        role.strip().lower()
+        for role in configured.split(",")
+        if role.strip()
+    )
+
+
+async def require_recruiter(request: Request) -> Principal:
+    """Require a trusted service or configured recruiter/admin OIDC role."""
+    if _valid_internal_request(request):
+        return Principal(
+            subject="internal",
+            roles=frozenset({"internal"}),
+            internal=True,
         )
-    cookie_csrf = request.cookies.get(_LOGIN_CSRF_COOKIE, "")
-    if not cookie_csrf or not hmac.compare_digest(cookie_csrf, payload.csrf_token):
-        raise HTTPException(status_code=403, detail="Login CSRF validation failed.")
-    claims = await verify_google_credential(payload.credential)
-    try:
-        person_id = await upsert_auth_account(claims)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Account storage is unavailable. Try again shortly.",
-        ) from exc
 
-    user = AuthenticatedUser(
-        subject=str(claims["sub"]),
-        person_id=person_id,
-        email=str(claims["email"]).strip().lower(),
-        name=str(claims.get("name") or claims["email"]).strip()[:200],
-        picture=str(claims.get("picture") or "")[:1024],
-        hosted_domain=str(claims.get("hd") or "").strip().lower()[:255],
-    )
-    try:
-        token, session_user = create_session_token(user, session_config)
-    except SessionError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Authentication session signing is not configured.",
-        ) from exc
-    response = JSONResponse(
-        {
-            "status": "authenticated",
-            "user": session_user.public_dict(),
-            "csrf_token": session_user.csrf_token,
-            "expires_at": session_user.expires_at,
-        }
-    )
-    set_session_cookie(response, token, session_config)
-    response.delete_cookie(
-        key=_LOGIN_CSRF_COOKIE,
-        httponly=True,
-        secure=session_config.secure_cookie,
-        samesite="lax",
-        path="/",
-    )
-    return response
+    principal = await require_authenticated(request)
+    if "development" in principal.roles or principal.roles.intersection(
+        _privileged_roles()
+    ):
+        return principal
+    raise HTTPException(status_code=403, detail="privileged recruiter role required")
 
 
-@router.get("/me")
-async def auth_me(request: Request) -> dict[str, Any]:
-    user = get_authenticated_user(request, session_config, required=False)
-    if user is None:
-        return {"authenticated": False}
-    return {
-        "authenticated": True,
-        "user": user.public_dict(),
-        "csrf_token": user.csrf_token,
-        "expires_at": user.expires_at,
-    }
-
-
-@router.post("/logout")
-async def auth_logout(request: Request) -> JSONResponse:
-    user = get_authenticated_user(request, session_config, required=False)
-    if user is not None:
-        supplied_csrf = request.headers.get("x-csrf-token", "")
-        if not supplied_csrf or not hmac.compare_digest(
-            supplied_csrf,
-            user.csrf_token,
-        ):
-            raise HTTPException(status_code=403, detail="CSRF validation failed.")
-    response = JSONResponse({"status": "signed_out"})
-    clear_session_cookie(response, session_config)
-    response.delete_cookie(
-        key=_LOGIN_CSRF_COOKIE,
-        httponly=True,
-        secure=session_config.secure_cookie,
-        samesite="lax",
-        path="/",
-    )
-    return response
+def require_internal(request: Request) -> None:
+    """Protect scheduler/provider callbacks that have no end-user bearer token."""
+    if _valid_internal_request(request):
+        return
+    if AUTH_REQUIRED or INTERNAL_SHARED_SECRET:
+        raise HTTPException(status_code=401, detail="invalid internal credential")

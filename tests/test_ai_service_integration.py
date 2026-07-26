@@ -70,6 +70,9 @@ async def test_resume_discovery_jobs_and_embeddings_use_real_provider_http(monke
         assert raw_skills == ["Python", "FastAPI"]
         return [("skill:python", 1.0), ("skill:fastapi", 1.0)]
 
+    async def fake_canonical_summary(_person_id: str) -> str:
+        return "Senior Backend Engineer with Python and FastAPI experience."
+
     async def noop(*args, **kwargs):
         return None
 
@@ -106,6 +109,11 @@ async def test_resume_discovery_jobs_and_embeddings_use_real_provider_http(monke
 
         monkeypatch.setattr(discovery, "gateway", generation_gateway)
         monkeypatch.setattr(discovery, "run_write_batch", fake_write_batch)
+        monkeypatch.setattr(
+            discovery,
+            "_load_canonical_summary",
+            fake_canonical_summary,
+        )
         started = await discovery.start_discovery("service-integration-person")
         session = discovery._sessions[started["session_id"]]
         session["turn_count"] = discovery.MIN_TURNS

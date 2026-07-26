@@ -147,6 +147,32 @@ def test_compose_propagates_ai_settings_to_both_api_services():
     assert services["brain_ui"]["build"]["dockerfile"] == "ui/Dockerfile"
 
 
+def test_compose_career_dna_auth_defaults_follow_production_brain_environment():
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Docker CLI is required for the Compose configuration integration test")
+
+    result = subprocess.run(
+        [docker, "compose", "config", "--format", "json"],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "BRAIN_ENV": "production",
+            "CAREER_DNA_ENV": "",
+            "CAREER_DNA_AUTH_POLICY": "",
+        },
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+    environment = json.loads(result.stdout)["services"]["career_dna_service"][
+        "environment"
+    ]
+    assert environment["CAREER_DNA_ENV"] == "production"
+    assert environment["CAREER_DNA_AUTH_POLICY"] == ""
+
+
 def test_compose_leaves_unconfigured_task_models_to_settings_fallback(tmp_path):
     docker = shutil.which("docker")
     if docker is None:

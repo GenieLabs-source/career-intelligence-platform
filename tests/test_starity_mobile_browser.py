@@ -1,0 +1,561 @@
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import socketserver
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+import pytest
+
+
+def _require_browser_tests():
+    if os.environ.get("RUN_BROWSER_TESTS") != "1":
+        pytest.skip("Set RUN_BROWSER_TESTS=1 to run Starity browser tests")
+    return pytest.importorskip("playwright.sync_api")
+
+
+@contextmanager
+def _serve_ui():
+    ui_dir = Path(__file__).resolve().parents[1] / "ui"
+
+    class ReusableTCPServer(socketserver.TCPServer):
+        allow_reuse_address = True
+
+    handler = lambda *args, **kwargs: http.server.SimpleHTTPRequestHandler(  # noqa: E731
+        *args,
+        directory=str(ui_dir),
+        **kwargs,
+    )
+    with ReusableTCPServer(("127.0.0.1", 0), handler) as httpd:
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{httpd.server_address[1]}"
+        finally:
+            httpd.shutdown()
+            thread.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("page_name", "sidebar_selector", "heading"),
+    [
+        ("coach.html", ".rail", "Starity Coach"),
+        ("settings.html", ".rail", "Settings"),
+        ("pricing.html", ".side", "Plans & Billing"),
+        ("roadmap.html", ".side", "Roadmap & Accountability"),
+    ],
+)
+def test_additive_pages_have_usable_mobile_layout(
+    page_name: str,
+    sidebar_selector: str,
+    heading: str,
+):
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.route("https://**/*", lambda route: route.abort())
+        page.add_init_script(
+            """
+            window.fetch = async () => ({
+              ok: true,
+              status: 200,
+              json: async () => ({plans: [], turns: [], configured: true})
+            });
+            """
+        )
+        page.goto(f"{base_url}/{page_name}", wait_until="domcontentloaded")
+
+        nav = page.locator(".mobile-nav")
+        first_heading = page.get_by_role("heading", name=heading, exact=True).first
+        result = page.evaluate(
+            """
+            (sidebarSelector) => ({
+              viewportWidth: window.innerWidth,
+              documentWidth: document.documentElement.scrollWidth,
+              bodyWidth: document.body.scrollWidth,
+              sidebarDisplay: getComputedStyle(document.querySelector(
+                sidebarSelector
+              )).display,
+              navDisplay: getComputedStyle(document.querySelector('.mobile-nav')).display
+            })
+            """,
+            sidebar_selector,
+        )
+        heading_box = first_heading.bounding_box()
+
+        assert nav.is_visible()
+        assert nav.locator("a").count() == 5
+        assert result["sidebarDisplay"] == "none"
+        assert result["navDisplay"] == "grid"
+        assert result["documentWidth"] <= result["viewportWidth"]
+        assert result["bodyWidth"] <= result["viewportWidth"]
+        assert heading_box is not None
+        assert 0 <= heading_box["x"] < 390
+        assert 0 <= heading_box["y"] < 844
+        assert heading_box["x"] + heading_box["width"] <= 390
+        assert page_errors == []
+        browser.close()
+
+
+def test_canonical_dashboard_uses_authenticated_central_api_client():
+    source = (
+        Path(__file__).resolve().parents[1] / "ui" / "index.html"
+    ).read_text(encoding="utf-8")
+
+    assert '<script src="starity-api.js"></script>' in source
+    assert "const BAPI = StarityAPI.base('brain');" in source
+    assert "const DAPI = StarityAPI.base('careerDna');" in source
+    assert "fetch(" not in source
+    assert source.count("StarityAPI.request(") >= 30
+
+
+def test_canonical_dashboard_forwards_oidc_bearer_token():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(f"{base_url}/index.html", wait_until="domcontentloaded")
+        authorization = page.evaluate(
+            """
+            async () => {
+              sessionStorage.setItem(
+                'starity_access_token',
+                'browser-oidc-token'
+              );
+              let captured = '';
+              window.fetch = async (url, options = {}) => {
+                captured = options.headers?.Authorization || '';
+                return {ok: true, status: 200, json: async () => ({})};
+              };
+              await StarityAPI.request(BAPI + '/health');
+              return captured;
+            }
+            """
+        )
+        browser.close()
+
+    assert authorization == "Bearer browser-oidc-token"
+
+
+def test_coach_test_requires_explicit_demo_mode():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(f"{base_url}/coach-test.html", wait_until="domcontentloaded")
+        page.wait_for_url(f"{base_url}/index.html")
+
+        page.goto(f"{base_url}/coach-test.html?demo=1", wait_until="domcontentloaded")
+        assert page.url == f"{base_url}/coach-test.html?demo=1"
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    ("page_name", "required_text"),
+    [
+        ("coach.html", "Sign in to use your career coach."),
+        ("roadmap.html", "Sign in to view your roadmaps"),
+        ("settings.html", "Sign in to manage your settings"),
+        ("pricing.html", "Sign in to manage a plan."),
+    ],
+)
+def test_deployed_pages_never_fall_back_to_demo_identity(
+    page_name: str,
+    required_text: str,
+):
+    sync_api = _require_browser_tests()
+    ui_dir = Path(__file__).resolve().parents[1] / "ui"
+    api_calls: list[str] = []
+
+    def serve_deployed_page(route):
+        path = urlparse(route.request.url).path
+        target = ui_dir / path.lstrip("/")
+        if target.is_file():
+            content_type = (
+                "application/javascript"
+                if target.suffix == ".js"
+                else "text/html"
+            )
+            route.fulfill(
+                body=target.read_bytes(),
+                content_type=content_type,
+            )
+            return
+        route.abort()
+
+    with sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.route("https://**/*", lambda route: route.abort())
+        page.route("https://app.starity.test/**", serve_deployed_page)
+        page.route(
+            "http://localhost:8000/**",
+            lambda route: (
+                api_calls.append(route.request.url),
+                route.fulfill(json={}),
+            )[-1],
+        )
+        page.goto(
+            f"https://app.starity.test/{page_name}",
+            wait_until="domcontentloaded",
+        )
+        required = page.get_by_text(required_text, exact=True)
+        required.wait_for()
+
+        assert page.locator("body").get_attribute("data-identity-state") == (
+            "required"
+        )
+        assert required.is_visible()
+        assert api_calls == []
+        assert page.evaluate(
+            """
+            () => ({
+              personId: localStorage.getItem('starity_person_id'),
+              legacyId: localStorage.getItem('gc_uid')
+            })
+            """
+        ) == {"personId": None, "legacyId": None}
+        assert page_errors == []
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    ("page_name", "hidden_config_selector"),
+    [
+        ("settings.html", "#devSection"),
+        ("pricing.html", ".cfgrow"),
+    ],
+)
+def test_deployed_settings_and_pricing_ignore_caller_identity_and_api(
+    page_name: str,
+    hidden_config_selector: str,
+):
+    sync_api = _require_browser_tests()
+    ui_dir = Path(__file__).resolve().parents[1] / "ui"
+    api_calls: list[str] = []
+    untrusted_calls: list[str] = []
+
+    def serve_deployed_page(route):
+        path = urlparse(route.request.url).path
+        if path.startswith("/api/brain/"):
+            serve_api(route)
+            return
+        target = ui_dir / path.lstrip("/")
+        if target.is_file():
+            content_type = (
+                "application/javascript"
+                if target.suffix == ".js"
+                else "text/html"
+            )
+            route.fulfill(
+                body=target.read_bytes(),
+                content_type=content_type,
+            )
+            return
+        route.abort()
+
+    def serve_api(route):
+        api_calls.append(route.request.url)
+        path = urlparse(route.request.url).path
+        path = path.removeprefix("/api/brain")
+        if path == "/billing/plans":
+            route.fulfill(json={"configured": True, "plans": []})
+        elif path.startswith("/billing/status/"):
+            route.fulfill(json={"plan": "free", "status": "active"})
+        elif path.startswith("/billing/usage/"):
+            route.fulfill(json={"usage": {}})
+        else:
+            route.fulfill(json={})
+
+    with sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.add_init_script(
+            """
+            localStorage.setItem(
+              'starity_person_id',
+              'authenticated-person'
+            );
+            localStorage.setItem('gc_uid', 'legacy-person');
+            localStorage.setItem('gc_api', 'https://untrusted.example');
+            localStorage.setItem('pay_api', 'https://untrusted.example');
+            localStorage.setItem('pay_uid', 'caller-person');
+            """
+        )
+        page.route("https://**/*", lambda route: route.abort())
+        page.route("https://app.starity.test/**", serve_deployed_page)
+        page.route("http://localhost:8000/**", serve_api)
+        page.route(
+            "https://untrusted.example/**",
+            lambda route: (
+                untrusted_calls.append(route.request.url),
+                route.fulfill(json={}),
+            )[-1],
+        )
+
+        page.goto(
+            (
+                f"https://app.starity.test/{page_name}"
+                "?demo=1&user=caller-person&api=https%3A%2F%2Funtrusted.example"
+            ),
+            wait_until="domcontentloaded",
+        )
+        page.wait_for_timeout(100)
+
+        state = page.evaluate(
+            """
+            () => ({
+              personId: localStorage.getItem('starity_person_id'),
+              legacyId: localStorage.getItem('gc_uid'),
+              apiOverride: localStorage.getItem('gc_api'),
+              inputUser: document.querySelector('#uid')?.value || '',
+              inputApi: document.querySelector('#api')?.value || ''
+            })
+            """
+        )
+        person_calls = [
+            url
+            for url in api_calls
+            if "/billing/status/" in url or "/billing/usage/" in url
+        ]
+
+        assert state["personId"] == "authenticated-person"
+        assert state["legacyId"] == "legacy-person"
+        assert state["apiOverride"] == "https://untrusted.example"
+        assert state["inputUser"] == "authenticated-person"
+        expected_input_api = (
+            "https://app.starity.test/api/brain"
+            if page_name == "settings.html"
+            else "http://localhost:8000"
+        )
+        assert state["inputApi"] == expected_input_api
+        assert page.locator(hidden_config_selector).is_hidden()
+        assert page.locator("body").get_attribute("data-identity-state") is None
+        assert untrusted_calls == []
+        assert person_calls
+        assert all(
+            url.endswith("/authenticated-person")
+            for url in person_calls
+        )
+        assert page_errors == []
+        browser.close()
+
+
+def test_signup_visible_controls_complete_career_dna_journey():
+    sync_api = _require_browser_tests()
+    calls: list[dict[str, object]] = []
+    message_count = 0
+
+    def handle_career_dna(route):
+        nonlocal message_count
+        request = route.request
+        path = unquote(urlparse(request.url).path)
+        calls.append(
+            {
+                "method": request.method,
+                "path": path,
+                "post_data": request.post_data or "",
+            }
+        )
+
+        if path.endswith("/career-dna/ingest/resume/reserve"):
+            route.fulfill(json={"upload_order": 1})
+            return
+        if path.endswith("/career-dna/ingest/resume/upload"):
+            route.fulfill(json={"status": "success"})
+            return
+        if "/career-dna/narrative/" in path:
+            route.fulfill(
+                json={
+                    "narrative": (
+                        "Aditi is a platform engineer with measured reliability "
+                        "and mentoring impact."
+                    )
+                }
+            )
+            return
+        if path.endswith("/career-dna/discovery/start"):
+            route.fulfill(
+                json={
+                    "session_id": "visible-e2e-session",
+                    "message": "What result are you most proud of?",
+                }
+            )
+            return
+        if path.endswith("/career-dna/discovery/visible-e2e-session/message"):
+            message_count += 1
+            route.fulfill(
+                json={
+                    "complete": message_count >= 3,
+                    "message": (
+                        "What did you personally do?"
+                        if message_count == 1
+                        else "How did you measure the outcome?"
+                    ),
+                }
+            )
+            return
+        if path.endswith("/career-dna/discovery/visible-e2e-session/complete"):
+            route.fulfill(json={"status": "completed"})
+            return
+        if "/career-dna/profile/" in path:
+            person_id = path.rsplit("/", 1)[-1]
+            route.fulfill(
+                json={
+                    "person_id": person_id,
+                    "roles": [
+                        {
+                            "title": "Platform Engineer",
+                            "company": "Northstar",
+                        }
+                    ],
+                    "achievements": [
+                        {
+                            "description": (
+                                "Reduced deployment recovery time by 45%."
+                            ),
+                            "in_role_sequence": 0,
+                        }
+                    ],
+                    "skills": [{"name": "Platform Engineering"}],
+                    "education": [],
+                    "additional_evidence": [
+                        {
+                            "category": "Leadership",
+                            "text": "Mentored four engineers.",
+                        }
+                    ],
+                }
+            )
+            return
+
+        route.fulfill(json={})
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.route("https://**/*", lambda route: route.abort())
+        page.route("http://localhost:8001/**", handle_career_dna)
+        page.goto(f"{base_url}/signup.html", wait_until="domcontentloaded")
+
+        page.locator("#signup-name").fill("Aditi Sharma")
+        page.locator("#signup-email").fill("aditi@example.com")
+        page.locator("#signup-pass").fill("correct-horse-42")
+        page.get_by_role("button", name="Create account").click()
+        assert page.locator("#page-resume").is_visible()
+
+        with page.expect_file_chooser() as chooser_info:
+            page.locator("#dropzone").click()
+        chooser_info.value.set_files(
+            {
+                "name": "aditi-platform-engineer.pdf",
+                "mimeType": "application/pdf",
+                "buffer": (
+                    b"%PDF-1.4\nAditi Sharma\nPlatform Engineer\n"
+                    b"Reduced deployment recovery time by 45%.\n%%EOF"
+                ),
+            }
+        )
+        assert page.locator("#file-name").inner_text() == (
+            "aditi-platform-engineer.pdf"
+        )
+        page.locator("#upload-section .btn-primary").click()
+
+        page.locator(".ca-opt").filter(has_text="Growth Phase").click()
+        page.locator("#ca-next-btn").click()
+
+        page.locator(".ca-opt").filter(has_text="Impact").click()
+        page.locator(".ca-opt").filter(has_text="Learning").click()
+        page.locator("#ca-next-btn").click()
+
+        page.locator(".ca-opt").filter(has_text="Level Up").click()
+        page.locator("#ca-next-btn").click()
+
+        page.locator(".ca-opt").filter(has_text="Hybrid").click()
+        page.locator("#ca-next-btn").click()
+
+        risk_slider = page.locator("#ca-slider")
+        risk_slider.click()
+        risk_slider.press("ArrowRight")
+        risk_slider.press("ArrowRight")
+        page.locator("#ca-next-btn").click()
+
+        salary_slider = page.locator("#ca-slider")
+        salary_slider.click()
+        salary_slider.press("ArrowRight")
+        salary_slider.press("ArrowRight")
+        page.locator("#ca-next-btn").click()
+
+        page.locator("#ca-text-input").fill("Bengaluru, Remote")
+        page.get_by_role("button", name="Continue to Interview").click()
+        page.get_by_role("button", name="Start Interview").click()
+        page.locator(".iv-msg.ai").filter(
+            has_text="What result are you most proud of?"
+        ).wait_for()
+
+        answers = [
+            "I led a deployment reliability program across six services.",
+            "I introduced runbooks, recovery drills, and ownership reviews.",
+            "Recovery time fell by 45%, measured over two quarters.",
+        ]
+        expected_followups = [
+            "What did you personally do?",
+            "How did you measure the outcome?",
+        ]
+        for index, answer in enumerate(answers):
+            page.locator("#iv-input").fill(answer)
+            page.locator("#iv-send").click()
+            page.locator(".iv-msg.user").filter(has_text=answer).wait_for()
+            if index < len(expected_followups):
+                page.locator(".iv-msg.ai").filter(
+                    has_text=expected_followups[index]
+                ).wait_for()
+            else:
+                page.locator("#page-analyzing").wait_for(state="visible")
+
+        assert page_errors == []
+        page.wait_for_url(f"{base_url}/index.html", timeout=10_000)
+        stored = page.evaluate(
+            """
+            () => {
+              const dna = JSON.parse(
+                localStorage.getItem('starity_career_dna') || '{}'
+              );
+              return {
+                user: JSON.parse(localStorage.getItem('jg_user') || '{}'),
+                backendProfile: dna.backend_profile || null,
+                narrative: dna.narrative || ''
+              };
+            }
+            """
+        )
+        browser.close()
+
+    paths = [call["path"] for call in calls]
+    assert message_count == 3
+    assert "/career-dna/ingest/resume/reserve" in paths
+    assert "/career-dna/ingest/resume/upload" in paths
+    assert "/career-dna/discovery/start" in paths
+    assert (
+        "/career-dna/discovery/visible-e2e-session/complete"
+        in paths
+    )
+    assert stored["user"]["email"] == "aditi@example.com"
+    assert stored["backendProfile"]["person_id"] == stored["user"]["personId"]
+    assert stored["narrative"].startswith("Aditi is a platform engineer")

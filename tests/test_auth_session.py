@@ -151,3 +151,99 @@ def test_required_person_scope_fails_closed_without_request_context():
         require_person_access(None, "person-1", _config())
 
     assert error.value.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Authorization": "Bearer oidc-token"},
+        {"X-Brain-Internal-Secret": "release-service-secret"},
+    ],
+)
+def test_oidc_and_release_service_credentials_do_not_require_google_session_config(
+    headers,
+    monkeypatch,
+):
+    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", "release-service-secret")
+    config = _config(required=True, secret="")
+    app = FastAPI()
+    app.add_middleware(SessionAuthMiddleware, config=config)
+
+    @app.get("/protected")
+    async def protected():
+        return {"reached": True}
+
+    client = TestClient(app)
+    client.cookies.set(config.cookie_name, "stale.invalid")
+
+    response = client.get("/protected", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == {"reached": True}
+
+
+def test_invalid_release_service_header_does_not_bypass_session_or_csrf(monkeypatch):
+    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", "expected-service-secret")
+    config = _config(required=True, secret="")
+    app = FastAPI()
+    app.add_middleware(SessionAuthMiddleware, config=config)
+
+    @app.post("/protected")
+    async def protected():
+        return {"reached": True}
+
+    response = TestClient(app).post(
+        "/protected",
+        headers={"X-Brain-Internal-Secret": "wrong-service-secret"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["error"] == "authentication_not_configured"
+
+
+def test_disallowed_session_is_rejected_before_middleware_only_route():
+    config = _config()
+    token, _ = create_session_token(_user(), config)
+    app = FastAPI()
+    app.add_middleware(
+        SessionAuthMiddleware,
+        config=config,
+        session_allowed=lambda: False,
+    )
+
+    @app.get("/protected")
+    async def protected(request: Request):
+        return {
+            "person_id": getattr(request.state, "auth_user", None).person_id,
+        }
+
+    client = TestClient(app)
+    client.cookies.set(config.cookie_name, token)
+
+    response = client.get("/protected")
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Authentication session is not available."
+    assert config.cookie_name not in response.cookies
+
+
+def test_disallowed_session_does_not_block_alternative_bearer_credential():
+    config = _config()
+    app = FastAPI()
+    app.add_middleware(
+        SessionAuthMiddleware,
+        config=config,
+        session_allowed=lambda: False,
+    )
+
+    @app.get("/protected")
+    async def protected():
+        return {"reached": True}
+
+    response = TestClient(app).get(
+        "/protected",
+        headers={"Authorization": "Bearer oidc-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"reached": True}

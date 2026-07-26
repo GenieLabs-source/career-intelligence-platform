@@ -5,7 +5,6 @@
 - Docker + Docker Compose
 - Credentials for the selected generation provider. Anthropic, OpenAI, and OpenAI-compatible endpoints are supported out of the box; compatible local endpoints may not require a key.
 - Credentials for the selected embedding provider are optional. The stack runs without embeddings; vector-similarity enrichment is skipped.
-- A Google Cloud OAuth 2.0 Web client with `http://localhost:3000` configured as an Authorized JavaScript origin.
 
 ## 1. Configure
 
@@ -28,10 +27,6 @@ EMBEDDING_MODEL=text-embedding-3-large
 EMBEDDING_DIMENSIONS=1536
 EMBEDDING_INPUT_COST_PER_MILLION=0.13
 NEO4J_VECTOR_DIMENSIONS=1536
-GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
-AUTH_SESSION_SECRET=paste-output-from-openssl-rand-hex-32
-AUTH_REQUIRED=true
-AUTH_ALLOW_DEMO_LOGIN=false
 NEO4J_PASSWORD=choose-a-password
 POSTGRES_USER=brain
 POSTGRES_PASSWORD=choose-a-password
@@ -39,11 +34,22 @@ POSTGRES_DB=brain
 BRAIN_ENV=development
 ```
 
-Generate the signing secret with:
+The default development stack preserves local demo sign-in. To test Google SSO,
+create a Google OAuth 2.0 Web client with `http://localhost:3000` as an
+Authorized JavaScript origin, then add:
 
-```bash
-openssl rand -hex 32
+```env
+GOOGLE_CLIENT_ID=<your-web-client-id>.apps.googleusercontent.com
+AUTH_SESSION_SECRET=<at-least-32-random-bytes>
+AUTH_REQUIRED=true
+AUTH_COOKIE_SECURE=false
 ```
+
+Brain verifies the Google credential, stores the provider-subject to
+`person_id` mapping in PostgreSQL, and issues an HttpOnly signed session shared
+with Career DNA. Recruiter/admin access still requires the configured bearer
+OIDC roles; Google browser sessions are candidate-only. Keep
+`BRAIN_INTERNAL_SHARED_SECRET` separate for service-to-service requests.
 
 ## 2. Start the stack
 
@@ -57,7 +63,8 @@ Services start in dependency order:
 3. **Neo4j 5.18** (`localhost:7474` / `localhost:7687`) - runs `infra/neo4j/init.cypher` on first boot
 4. **Career DNA Service** (`:8001`) — waits for Neo4j + Postgres + Redis healthy
 5. **Brain API** (`:8000`) — waits for Career DNA Service healthy
-6. **UI** (`http://localhost:3000`) — same-origin proxy for both APIs and Google sign-in
+6. **Voice Agent Service** (`:8002`) — waits for Brain + Redis healthy
+7. **Starity UI** (`:3000`) — serves the browser application
 
 First boot takes ~60s (Neo4j initialisation). Wait for:
 ```
@@ -71,11 +78,12 @@ brain_api  | INFO:     Application startup complete.
 ```bash
 curl http://localhost:8000/health
 curl http://localhost:8001/health
+curl http://localhost:8002/health
+curl -I http://localhost:3000/
 ```
 
-Both responses include the active provider, whether it is configured, and the
-non-secret model IDs plus authentication readiness. They never return API keys,
-session secrets, cookies, or base URLs.
+The API responses include the active provider, whether it is configured, and the
+non-secret model IDs. They never return API keys or base URLs.
 `status: ok` confirms process liveness; AI workflows require
 `llm_provider_configured: true`. Embeddings remain optional unless vector writes
 are required for the workflow.
@@ -88,25 +96,16 @@ python3 scripts/demo.py
 
 This ingests a sample résumé, fetches the Career DNA graph, then fires three brain invocations: `career_map`, `skill_gap`, and `offer_evaluation`. Prints formatted output including confidence scores, agent list, audit verdict, and synthesised answer.
 
-The trusted local demo script loads `AUTH_SESSION_SECRET` from `.env` and derives
-the same backend-only service credential used by Brain-to-Career-DNA calls.
-
 Estimated cost: ~$0.10 USD.
 
 ## 5. Ingest a résumé manually
 
-Direct API examples require a trusted local service header because normal users
-authenticate through the browser. Derive it without printing the session secret:
-
-```bash
-set -a; source .env; set +a
-SERVICE_TOKEN=$(python3 -c \
-  'from authn import SessionConfig, internal_service_token; from settings import settings; print(internal_service_token(SessionConfig.from_settings(settings)))')
-```
+The unauthenticated curl below is for the default local demo
+(`AUTH_REQUIRED=false`). With Google authentication enabled, upload through the
+UI so the browser sends the signed session cookie and CSRF token.
 
 ```bash
 curl -X POST http://localhost:8001/career-dna/ingest/resume \
-  -H "X-Job-Genie-Service-Token: ${SERVICE_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "person_id": "person-001",
@@ -169,10 +168,16 @@ uv run --isolated --python 3.12 \
   tests/test_brain_ai_integration.py
 
 # Browser suite (requires Playwright Chromium)
-RUN_BROWSER_TESTS=1 python3 -m pytest -q \
-  tests/test_google_auth_browser.py \
-  tests/test_profile_browser.py \
-  tests/test_ui_security.py
+RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_profile_browser.py
+
+# Google auth unit, integration, and desktop/mobile browser flow
+python3 -m pytest -q \
+  tests/test_auth_session.py \
+  tests/test_google_auth.py \
+  tests/test_google_session_authorization.py \
+  tests/test_auth_configuration.py \
+  tests/test_internal_api.py
+RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_google_auth_browser.py
 
 # Real UI + prepared Docker APIs + local test provider, with no fetch mocking.
 # See the complete provider/Compose preparation commands in the root README.
@@ -215,7 +220,6 @@ provider charges.
 
 ```bash
 curl -X POST http://localhost:8000/brain/invoke \
-  -H "X-Job-Genie-Service-Token: ${SERVICE_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "user_id": "person-001",
@@ -232,7 +236,6 @@ Valid `request_type` values: `career_map`, `skill_gap`, `job_match`, `offer_eval
 
 ```bash
 curl -X POST http://localhost:8001/career-dna/consent \
-  -H "X-Job-Genie-Service-Token: ${SERVICE_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "person_id": "person-001",

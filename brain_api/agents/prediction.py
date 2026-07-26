@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
+
+import httpx
 
 from .base import BaseAgent
 from .utils import parse_json_object
+from ..career_dna_client import internal_headers
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
-from ..internal_api import career_dna_api
+
+_DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
 
 SYSTEM = """You are the Prediction Agent for Job Genie's Brain.
 
@@ -116,15 +121,16 @@ class PredictionAgent(BaseAgent):
 
     async def _fetch_career_dna(self, person_id: str) -> str:
         try:
-            resp = await career_dna_api.get_summary(
-                person_id,
-                timeout=5,
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                roles = [r.get("title", "") for r in data.get("roles", [])[:3]]
-                skills = [s.get("skill_id", "") for s in data.get("skills", [])[:5]]
-                return f"Roles: {roles}. Top skills: {skills}"
+            async with httpx.AsyncClient(timeout=5) as client:
+                resp = await client.get(
+                    f"{_DNA_URL}/career-dna/{person_id}",
+                    headers=internal_headers(),
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    roles = [r.get("title", "") for r in data.get("roles", [])[:3]]
+                    skills = [s.get("skill_id", "") for s in data.get("skills", [])[:5]]
+                    return f"Roles: {roles}. Top skills: {skills}"
         except Exception:
             pass
         return ""

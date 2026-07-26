@@ -24,6 +24,17 @@ def _is_tracking_query_key(key: str) -> bool:
     return normalized.startswith("utm_") or normalized in _TRACKING_QUERY_KEYS
 
 
+def is_placeholder_job_url(url: str) -> bool:
+    """Identify the non-actionable URL historically emitted by AI fallback."""
+    raw_url = url.strip()
+    if not raw_url:
+        return False
+    parsed = urlsplit(raw_url)
+    return parsed.path.rstrip("/").casefold().endswith(
+        "/job-listings-placeholder"
+    )
+
+
 def build_job_key(
     *,
     url: str,
@@ -35,7 +46,7 @@ def build_job_key(
 ) -> str:
     """Build a stable identity without collapsing distinct requisition URLs."""
     raw_url = url.strip()
-    if raw_url:
+    if raw_url and not is_placeholder_job_url(raw_url):
         parsed = urlsplit(raw_url)
         if parsed.scheme and parsed.netloc:
             query = urlencode(sorted(

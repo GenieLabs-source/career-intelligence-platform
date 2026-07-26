@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import hmac
-from collections.abc import Iterable
+import os
+from collections.abc import Callable, Iterable
 
 from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -28,34 +29,44 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
         config: SessionConfig,
         public_paths: Iterable[str] = (),
         public_prefixes: Iterable[str] = (),
+        session_allowed: Callable[[], bool] | None = None,
     ):
         super().__init__(app)
         self.config = config
         self.public_paths = frozenset(public_paths)
         self.public_prefixes = tuple(public_prefixes)
+        self.session_allowed = session_allowed or (lambda: True)
 
     def _is_public(self, path: str) -> bool:
         return path in self.public_paths or any(
             path.startswith(prefix) for prefix in self.public_prefixes
         )
 
+    @staticmethod
+    def _has_alternative_credential(request: Request) -> bool:
+        authorization = request.headers.get("authorization", "")
+        expected_internal_secret = os.environ.get(
+            "BRAIN_INTERNAL_SHARED_SECRET",
+            "",
+        )
+        supplied_internal_secret = request.headers.get(
+            "x-brain-internal-secret",
+            "",
+        )
+        valid_internal_secret = bool(
+            expected_internal_secret
+            and supplied_internal_secret
+            and hmac.compare_digest(
+                supplied_internal_secret,
+                expected_internal_secret,
+            )
+        )
+        return authorization.startswith("Bearer ") or valid_internal_secret
+
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
         if request.method == "OPTIONS" or self._is_public(path):
             return await call_next(request)
-
-        if self.config.required and not self.config.configured:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "detail": {
-                        "error": "authentication_not_configured",
-                        "message": (
-                            "Authentication is required but session signing is not configured."
-                        ),
-                    }
-                },
-            )
 
         expected_internal_token = internal_service_token(self.config)
         supplied_internal_token = request.headers.get(
@@ -71,6 +82,35 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
             )
         ):
             request.state.auth_internal_service = True
+            return await call_next(request)
+
+        # Bearer OIDC and the release service credential are independent,
+        # stronger authentication mechanisms. They must not be shadowed by a
+        # stale browser cookie or depend on Google session configuration.
+        if self._has_alternative_credential(request):
+            return await call_next(request)
+
+        if self.config.required and not self.config.configured:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": {
+                        "error": "authentication_not_configured",
+                        "message": (
+                            "Authentication is required but session signing is not configured."
+                        ),
+                    }
+                },
+            )
+
+        if not self.session_allowed():
+            if self.config.required:
+                response = JSONResponse(
+                    status_code=401,
+                    content={"detail": "Authentication session is not available."},
+                )
+                clear_session_cookie(response, self.config)
+                return response
             return await call_next(request)
 
         token = request.cookies.get(self.config.cookie_name, "")

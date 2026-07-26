@@ -6,11 +6,7 @@ from urllib.parse import quote
 
 import httpx
 
-from authn import SessionConfig, internal_service_headers
-from settings import settings as app_settings
-
-
-_session_config = SessionConfig.from_settings(app_settings)
+from .career_dna_client import internal_headers
 
 
 def career_dna_service_url() -> str:
@@ -23,7 +19,7 @@ def career_dna_service_url() -> str:
 
 
 def career_service_headers() -> dict[str, str]:
-    return internal_service_headers(_session_config)
+    return internal_headers()
 
 
 def _path_segment(value: Any) -> str:

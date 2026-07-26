@@ -6,19 +6,23 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 
-from authn import SessionConfig
-from brain_api import auth
+from authn import SessionConfig, oidc_person_id
+from brain_api import google_auth as auth
 
 
 CLIENT_ID = "test-client.apps.googleusercontent.com"
 SESSION_SECRET = "google-auth-test-secret-" + ("s" * 48)
 
 
-def _settings(*, allowed_domains: tuple[str, ...] = ()):
+def _settings(
+    *,
+    allowed_domains: tuple[str, ...] = (),
+    auth_required: bool = True,
+):
     return SimpleNamespace(
         google_client_id=CLIENT_ID,
         auth_allowed_google_domains=allowed_domains,
-        auth_required=True,
+        auth_required=auth_required,
         auth_allow_demo_login=False,
     )
 
@@ -106,6 +110,79 @@ def test_google_subject_maps_to_a_stable_non_email_person_id():
     assert "person@example.com" not in first
 
 
+def test_google_session_and_google_oidc_share_the_same_person_id():
+    claims = _claims()
+
+    assert oidc_person_id(claims) == auth._proposed_person_id(claims["sub"])
+    assert oidc_person_id({
+        "iss": "https://identity.example.test",
+        "sub": "generic-oidc-subject",
+    }) == "generic-oidc-subject"
+
+
+def test_production_google_auth_rejects_insecure_session_policy(monkeypatch):
+    monkeypatch.setenv("BRAIN_ENV", "production")
+    monkeypatch.setattr(auth, "app_settings", _settings())
+    monkeypatch.setattr(
+        auth,
+        "session_config",
+        SessionConfig(
+            secret=SESSION_SECRET,
+            cookie_name="auth_test_session",
+            ttl_seconds=3600,
+            required=True,
+            secure_cookie=False,
+        ),
+    )
+
+    assert auth.google_auth_configured() is False
+
+
+@pytest.mark.asyncio
+async def test_auth_account_upsert_holds_erasure_lock_through_write(monkeypatch):
+    events: list[str] = []
+
+    class Transaction:
+        async def __aenter__(self):
+            events.append("transaction-enter")
+
+        async def __aexit__(self, *_args):
+            events.append("transaction-exit")
+
+    class Connection:
+        def transaction(self):
+            return Transaction()
+
+        async def execute(self, statement, *_args):
+            events.append("schema" if "CREATE" in statement else "execute")
+
+        async def fetchrow(self, _statement, _subject, person_id, *_args):
+            events.append("upsert")
+            return {"person_id": person_id}
+
+        async def close(self):
+            events.append("closed")
+
+    async def connect(_dsn):
+        return Connection()
+
+    async def write_allowed(_connection, _person_id):
+        events.append("erasure-lock")
+        return True
+
+    monkeypatch.setattr(auth, "person_is_erased", lambda _person_id: _async_value(False))
+    monkeypatch.setattr(auth, "person_write_allowed", write_allowed)
+    monkeypatch.setattr(auth.asyncpg, "connect", connect)
+    monkeypatch.setattr(auth, "_asyncpg_dsn", lambda: "postgresql://test")
+
+    person_id = await auth.upsert_auth_account(_claims())
+
+    assert person_id == auth._proposed_person_id(_claims()["sub"])
+    assert events.index("transaction-enter") < events.index("erasure-lock")
+    assert events.index("erasure-lock") < events.index("upsert")
+    assert events.index("upsert") < events.index("transaction-exit")
+
+
 @pytest.mark.asyncio
 async def test_auth_schema_initializes_idempotent_table_and_index(monkeypatch):
     executed: list[str] = []
@@ -151,6 +228,11 @@ async def test_google_login_session_restore_and_logout_integration(monkeypatch):
         "upsert_auth_account",
         lambda _claims: _async_value("server-person-id"),
     )
+    monkeypatch.setattr(
+        auth,
+        "_ensure_login_allowed",
+        lambda _person_id: _async_value(None),
+    )
 
     app = FastAPI()
     app.include_router(auth.router)
@@ -188,7 +270,49 @@ async def test_google_login_session_restore_and_logout_integration(monkeypatch):
             headers={"X-CSRF-Token": login["csrf_token"]},
         )
         assert logout.status_code == 200
-        assert (await client.get("/auth/me")).json() == {"authenticated": False}
+        signed_out = await client.get("/auth/me")
+        assert signed_out.status_code == 401
+        release_contract = await client.get(
+            "/auth/me",
+            headers={"X-Person-Id": "release-development-person"},
+        )
+        assert release_contract.status_code == 200
+        assert release_contract.json()["person_id"] == "release-development-person"
+        assert release_contract.json()["auth_type"] == "development"
+
+
+@pytest.mark.asyncio
+async def test_erased_google_subject_cannot_recreate_an_auth_account(monkeypatch):
+    connected = False
+
+    async def connect(_dsn):
+        nonlocal connected
+        connected = True
+        raise AssertionError("database upsert must not run for an erased identity")
+
+    monkeypatch.setattr(
+        auth,
+        "person_is_erased",
+        lambda _person_id: _async_value(True),
+    )
+    monkeypatch.setattr(auth.asyncpg, "connect", connect)
+
+    with pytest.raises(HTTPException) as error:
+        await auth.upsert_auth_account(_claims())
+
+    assert error.value.status_code == 410
+    assert connected is False
+
+
+@pytest.mark.asyncio
+async def test_development_config_preserves_explicit_local_demo_flow(monkeypatch):
+    monkeypatch.setattr(auth, "app_settings", _settings(auth_required=False))
+    monkeypatch.setenv("BRAIN_ENV", "development")
+
+    response = await auth.auth_config()
+
+    assert response.body
+    assert b'"demo_login_enabled":true' in response.body
 
 
 async def _async_value(value):

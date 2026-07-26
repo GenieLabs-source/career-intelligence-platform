@@ -35,6 +35,19 @@ def test_compose_uses_settings_model_fallbacks_and_loopback_demo_ports():
     assert '"8000:8000"' not in compose
     assert '"8001:8001"' not in compose
     assert '"3000:80"' not in compose
+    assert "AUTH_JWT_ALGORITHMS: ${AUTH_JWT_ALGORITHMS:-RS256}" in compose
+    assert (
+        "BRAIN_PRIVILEGED_ROLES: "
+        "${BRAIN_PRIVILEGED_ROLES:-brain_admin,career_dna_admin,recruiter}"
+    ) in compose
+
+
+def test_career_dna_compose_auth_inherits_platform_environment_and_auto_selects_policy():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+
+    assert "CAREER_DNA_ENV: ${CAREER_DNA_ENV:-${BRAIN_ENV:-development}}" in compose
+    assert "CAREER_DNA_AUTH_POLICY: ${CAREER_DNA_AUTH_POLICY:-}" in compose
+    assert compose.count("GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}") == 2
 
 
 def test_api_images_are_self_contained_for_container_smokes():
@@ -61,8 +74,19 @@ def test_ui_is_built_as_an_immutable_container_artifact():
     assert "COPY ui/ /usr/share/nginx/html/" in dockerfile
     assert "COPY ui/nginx.conf /etc/nginx/conf.d/default.conf" in dockerfile
     nginx_config = (ROOT / "ui/nginx.conf").read_text(encoding="utf-8")
-    assert "Content-Security-Policy \"frame-ancestors 'none'\"" in nginx_config
+    assert "Content-Security-Policy " in nginx_config
+    assert "frame-ancestors 'none'" in nginx_config
+    assert "https://checkout.razorpay.com" in nginx_config
+    assert "https://cdn.jsdelivr.net" in nginx_config
+    assert "https://api.elevenlabs.io" in nginx_config
+    assert "wss://api.elevenlabs.io" in nginx_config
+    assert "frame-src https://*.razorpay.com" in nginx_config
     assert "X-Frame-Options \"DENY\"" in nginx_config
+    assert "location /api/brain/" in nginx_config
+    assert "location /api/career-dna/" in nginx_config
+    assert "location /api/voice/" in nginx_config
+    assert "voice_agent_service:" in ui_service
+    assert "career_dna_service:" in ui_service
     assert "!ui/**" in dockerignore
 
 

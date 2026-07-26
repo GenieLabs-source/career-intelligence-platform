@@ -19,3 +19,4 @@ ui
 !ui/**
 *.mov
 *.mp4
+!ui/landing/assets/vid/hero.mp4

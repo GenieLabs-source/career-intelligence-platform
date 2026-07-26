@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r brain_api/requirements.txt
 COPY brain_api/ brain_api/
 COPY ai_gateway/ ai_gateway/
 COPY authn/ authn/
+COPY infra/postgres/migrations/ infra/postgres/migrations/
 COPY settings.py settings.py
 COPY test_support/ test_support/
 

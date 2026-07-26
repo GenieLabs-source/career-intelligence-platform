@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<title>Settings · Starity</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#FAFAF8; --card:#fff; --ink:#1A1614; --sub:#5A5653; --faint:#9A9490;
+    --line:#E8E4DE; --line2:#F5F3F0; --r:#7D1739; --r-d:#93274C; --r50:#FBF0F3; --r200:#F0C8D4; --r400:#C8849A;
+    --b:#2C4A6E; --b50:#EEF3F9; --green:#286B3A; --green50:#EBF4EE; --amber:#8A5C16;
+    --red:#B91C1C; --red50:#FEF2F2;
+    --radius:12px; --sh:0 1px 2px rgba(26,22,20,.05),0 14px 34px -20px rgba(26,22,20,.28);
+    --font:'DM Sans',-apple-system,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:var(--font);color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased;font-size:14px}
+  button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+  a{color:inherit;text-decoration:none}
+  .app{display:grid;grid-template-columns:238px 1fr;min-height:100dvh}
+  @media(max-width:820px){ .app{grid-template-columns:1fr} .rail{display:none} }
+
+  /* rail */
+  .rail{background:var(--card);border-right:.5px solid var(--line);display:flex;flex-direction:column;gap:4px;padding:16px 13px;position:sticky;top:0;height:100dvh}
+  .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 16px}
+  .brand .mark{width:30px;height:30px;border-radius:8px;background:var(--r);display:grid;place-items:center;color:#fff;font-weight:700}
+  .brand b{font-size:16px;letter-spacing:-.01em} .brand span{display:block;font-size:11px;color:var(--faint);margin-top:-2px}
+  .nav{display:flex;align-items:center;gap:11px;padding:10px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px;transition:.12s}
+  .nav:hover{background:var(--line2)} .nav.on{background:var(--r50);color:var(--r-d);font-weight:600}
+  .rail .grow{flex:1}
+  .dna{border:.5px solid var(--line);border-radius:11px;padding:11px;font-size:12px}
+  .dna .l{font-size:9.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:700}
+  .dna .v{margin-top:4px;color:var(--sub);display:flex;align-items:center;gap:6px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+
+  /* main */
+  .main{min-width:0;overflow-y:auto;height:100dvh}
+  .top{display:flex;align-items:center;gap:12px;padding:14px 22px;border-bottom:.5px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:10}
+  .top h1{font-size:18px;font-weight:700;margin:0;letter-spacing:-.01em}
+  .content{max-width:640px;margin:0 auto;padding:28px 22px 80px}
+
+  /* sections */
+  .section{background:var(--card);border:.5px solid var(--line);border-radius:var(--radius);padding:24px;margin-bottom:20px}
+  .section h2{font-size:15px;font-weight:700;margin:0 0 4px;letter-spacing:-.01em}
+  .section .desc{font-size:13px;color:var(--sub);margin:0 0 18px;line-height:1.5}
+  .field{margin-bottom:16px}
+  .field label{display:block;font-size:12.5px;font-weight:600;color:var(--sub);margin-bottom:6px}
+  .field input{width:100%;background:var(--bg);border:.5px solid var(--line);color:var(--ink);border-radius:10px;padding:11px 13px;font-size:14px;font-family:inherit;outline:none;transition:.15s}
+  .field input:focus{border-color:var(--r)}
+  .field input:disabled{opacity:.55;cursor:not-allowed}
+  .field .hint{font-size:11.5px;color:var(--faint);margin-top:5px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:480px){.row2{grid-template-columns:1fr}}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 20px;border-radius:10px;font-weight:600;font-size:13.5px;transition:.13s}
+  .btn-primary{background:var(--r);color:#fff} .btn-primary:hover{background:var(--r-d)}
+  .btn-ghost{background:var(--card);color:var(--ink);border:.5px solid var(--line)} .btn-ghost:hover{background:var(--line2)}
+  .btn-danger{background:var(--red);color:#fff} .btn-danger:hover{background:#991B1B}
+  .btn-plan{background:var(--r);color:#fff;width:100%;padding:12px;border-radius:10px;font-size:14px;font-weight:600}
+  .btn-plan:hover{background:var(--r-d)}
+
+  .plan-badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+  .plan-free{background:var(--line2);color:var(--sub)}
+  .plan-premium{background:var(--r50);color:var(--r)}
+  .plan-pro{background:linear-gradient(135deg,#7D1739,#2C4A6E);color:#fff}
+  .plan-unavailable{background:var(--red50);color:var(--red)}
+
+  .plan-row{display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-bottom:.5px solid var(--line)}
+  .plan-row:last-child{border-bottom:none}
+  .plan-label{font-size:13.5px;color:var(--sub)}
+  .plan-value{font-size:14px;font-weight:600}
+
+  .divider{height:.5px;background:var(--line);margin:20px 0}
+
+  .privacy-item{display:flex;gap:12px;padding:12px 0;border-bottom:.5px solid var(--line)}
+  .privacy-item:last-child{border-bottom:none}
+  .privacy-icon{width:36px;height:36px;border-radius:10px;background:var(--b50);color:var(--b);display:grid;place-items:center;flex:none}
+  .privacy-item h4{font-size:13.5px;font-weight:600;margin:0 0 3px}
+  .privacy-item p{font-size:12.5px;color:var(--sub);margin:0;line-height:1.5}
+
+  .danger-zone{border-color:var(--red);border-color:rgba(185,28,28,.2)}
+  .danger-zone h2{color:var(--red)}
+
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;border-radius:11px;padding:11px 18px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:60}
+  .toast.show{opacity:1;transform:translateX(-50%)}
+
+  .modal-overlay{position:fixed;inset:0;background:rgba(26,22,20,.5);z-index:100;display:none;align-items:center;justify-content:center;padding:20px}
+  .modal-overlay.show{display:flex}
+  .modal{background:var(--card);border-radius:16px;padding:28px;max-width:420px;width:100%;box-shadow:var(--sh)}
+  .modal h3{margin:0 0 8px;font-size:17px;font-weight:700}
+  .modal p{font-size:13.5px;color:var(--sub);line-height:1.6;margin:0 0 20px}
+  .modal .actions{display:flex;gap:10px;justify-content:flex-end}
+
+  /* connection (dev) */
+  .dev-banner{background:var(--amber);color:#fff;font-size:11.5px;padding:6px 14px;border-radius:8px;margin-bottom:18px;font-weight:500;display:flex;align-items:center;gap:8px}
+  .mobile-nav{display:none}
+
+  @media(max-width:820px){
+    html,body{width:100%;overflow-x:hidden}
+    .app{grid-template-columns:minmax(0,1fr)}
+    .rail{display:none!important}
+    .main{width:100%;min-width:0}
+    .mobile-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;padding:7px 8px;background:var(--card);border-bottom:.5px solid var(--line);position:sticky;top:0;z-index:12}
+    .mobile-nav a{min-width:0;padding:7px 2px;border-radius:7px;color:var(--sub);font-size:11px;font-weight:600;text-align:center;white-space:nowrap}
+    .mobile-nav a[aria-current="page"]{background:var(--r50);color:var(--r-d)}
+    .top{position:static;padding:12px 16px}
+    .content{padding:18px 14px 60px}
+    .section{padding:18px 16px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><div class="mark">✦</div><div><b>Starity</b><span>Career Intelligence</span></div></div>
+    <a class="nav" href="index.html">Professional Profile</a>
+    <a class="nav" href="coach.html">Coach</a>
+    <a class="nav" href="roadmap.html">Roadmap &amp; Accountability</a>
+    <a class="nav on" href="settings.html">Settings</a>
+    <div class="grow"></div>
+    <div class="dna"><div class="l">Career DNA</div><div class="v"><span class="dot"></span>Sourced from Professional Profile</div></div>
+  </aside>
+
+  <div class="main">
+    <nav class="mobile-nav" aria-label="Primary">
+      <a href="index.html">Profile</a>
+      <a href="coach.html">Coach</a>
+      <a href="roadmap.html">Roadmap</a>
+      <a href="settings.html" aria-current="page">Settings</a>
+      <a href="pricing.html">Plans</a>
+    </nav>
+    <div class="top"><h1>Settings</h1></div>
+    <div class="content">
+
+      <!-- Account -->
+      <div class="section">
+        <h2>Account</h2>
+        <p class="desc">Manage your personal information and login credentials.</p>
+        <div class="row2">
+          <div class="field"><label>First name</label><input id="fname" placeholder="Your first name"/></div>
+          <div class="field"><label>Last name</label><input id="lname" placeholder="Your last name"/></div>
+        </div>
+        <div class="field"><label>Email address</label><input id="email" type="email" placeholder="you@example.com"/>
+          <div class="hint">Managed by your authentication provider. Contact support to change.</div></div>
+        <div class="field"><label>User ID</label><input id="uid" disabled/>
+          <div class="hint">Your unique identifier — set automatically on sign-up.</div></div>
+        <button class="btn btn-primary" id="saveAccount">Save changes</button>
+      </div>
+
+      <!-- Password / Auth -->
+      <div class="section">
+        <h2>Password &amp; Security</h2>
+        <p class="desc">Update your password or manage authentication settings.</p>
+        <div class="field"><label>Current password</label><input id="currPw" type="password" placeholder="••••••••"/></div>
+        <div class="row2">
+          <div class="field"><label>New password</label><input id="newPw" type="password" placeholder="At least 8 characters"/></div>
+          <div class="field"><label>Confirm new password</label><input id="confirmPw" type="password" placeholder="Re-enter new password"/></div>
+        </div>
+        <button class="btn btn-ghost" id="changePw">Update password</button>
+      </div>
+
+      <!-- Plans & Billing -->
+      <div class="section">
+        <h2>Plans &amp; Billing</h2>
+        <p class="desc">Your current plan and usage summary.</p>
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+          <span style="font-size:22px;font-weight:700" id="planName">Loading...</span>
+          <span class="plan-badge plan-free" id="planBadge">...</span>
+        </div>
+        <div id="usageRows" role="status" aria-live="polite" data-state="loading">
+          <div class="plan-row"><span class="plan-label">Chat messages today</span><span class="plan-value" id="uChat">Loading...</span></div>
+          <div class="plan-row"><span class="plan-label">Voice minutes this month</span><span class="plan-value" id="uVoice">Loading...</span></div>
+          <div class="plan-row"><span class="plan-label">Roadmaps generated</span><span class="plan-value" id="uRoad">Loading...</span></div>
+          <div class="plan-row"><span class="plan-label">Plan expires</span><span class="plan-value" id="uExpires">Loading...</span></div>
+        </div>
+        <div style="margin-top:18px">
+          <a class="btn btn-plan" href="pricing.html">Manage plan &amp; billing</a>
+        </div>
+      </div>
+
+      <!-- Privacy & Data -->
+      <div class="section">
+        <h2>Privacy &amp; Data Protection</h2>
+        <p class="desc">How we handle and protect your personal data.</p>
+        <div class="privacy-item">
+          <div class="privacy-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+          <div><h4>End-to-end encryption</h4><p>All data is encrypted in transit (TLS 1.3) and at rest (AES-256). Your conversations and Career DNA are never shared with third parties.</p></div>
+        </div>
+        <div class="privacy-item">
+          <div class="privacy-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></div>
+          <div><h4>Minimal data collection</h4><p>We only collect data necessary to deliver your coaching experience — your profile, conversations, and career plans. No tracking pixels or ad networks.</p></div>
+        </div>
+        <div class="privacy-item">
+          <div class="privacy-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+          <div><h4>GDPR compliant</h4><p>You can request a full export or deletion of your data at any time. We honour all data subject rights under GDPR and India's DPDP Act.</p></div>
+        </div>
+        <div class="privacy-item">
+          <div class="privacy-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+          <div><h4>Consent-based processing</h4><p>Every data-processing purpose (coaching, follow-ups, analytics) requires your explicit opt-in. Revoke consent anytime from this page.</p></div>
+        </div>
+        <div style="margin-top:14px">
+          <button class="btn btn-ghost" id="exportData">Export my data</button>
+        </div>
+      </div>
+
+      <!-- Connection (dev) -->
+      <div class="section" id="devSection">
+        <div class="dev-banner">⚠ Development mode — these settings are hidden in production</div>
+        <h2>Connection</h2>
+        <p class="desc">Service endpoints for local development.</p>
+        <div class="field"><label>Brain API</label><input id="api" value="http://localhost:8000"/></div>
+        <div class="field"><label>Voice service</label><input id="voiceapi" value="http://localhost:8002"/></div>
+      </div>
+
+      <!-- Danger Zone -->
+      <div class="section danger-zone">
+        <h2>Delete Account</h2>
+        <p class="desc">Permanently delete your account and all associated data. This action cannot be undone — all your Career DNA, conversations, plans, and files will be erased.</p>
+        <button class="btn btn-danger" id="deleteBtn">Delete my account</button>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- Delete confirmation modal -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <h3>Delete your account?</h3>
+    <p>This will permanently erase all your data including your Career DNA, conversation history, career plans, uploaded files, and billing records. This cannot be undone.</p>
+    <div class="field"><label>Type your email to confirm</label><input id="confirmEmail" placeholder="you@example.com"/></div>
+    <div class="actions">
+      <button class="btn btn-ghost" id="cancelDelete">Cancel</button>
+      <button class="btn btn-danger" id="confirmDelete" disabled>Delete permanently</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="starity-api.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const qp=new URLSearchParams(location.search);
+const IS_LOCAL_DEMO=StarityAPI.isLocalDemo();
+const api=()=>StarityAPI.base("brain");
+const uid=()=>$("#uid").value.trim();
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
+async function jsonResponse(r){
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.detail||data.error||`Request failed (${r.status})`);
+  return data;
+}
+
+/* ── Local demo configuration never selects production identity or services ── */
+if(IS_LOCAL_DEMO){
+  const localServices={
+    api:{key:"gc_api",service:"brain"},
+    voiceapi:{key:"starity_voice_api",service:"voice"},
+  };
+  Object.entries(localServices).forEach(([id,config])=>{
+    const el=$("#"+id);
+    el.value=StarityAPI.base(config.service);
+    el.addEventListener("change",()=>{
+      localStorage.setItem(config.key,el.value);
+      location.reload();
+    });
+  });
+  if(qp.get("user")){
+    localStorage.setItem("starity_person_id",qp.get("user"));
+    localStorage.setItem("gc_uid",qp.get("user"));
+  }
+}else{
+  $("#devSection").style.display="none";
+  $("#api").value=StarityAPI.base("brain");
+  $("#voiceapi").value=StarityAPI.base("voice");
+}
+const storedPersonId=localStorage.getItem("starity_person_id")||localStorage.getItem("gc_uid")||"";
+const uidVal=storedPersonId||(IS_LOCAL_DEMO?"demo-junior-1":"");
+$("#uid").value = uidVal;
+
+function renderIdentityRequired(){
+  document.body.dataset.identityState="required";
+  document.querySelectorAll(".content>.section").forEach(section=>section.style.display="none");
+  $(".content").insertAdjacentHTML("afterbegin",`
+    <div class="section" id="identityRequired">
+      <h2>Sign in to manage your settings</h2>
+      <p class="desc">An authenticated Professional Profile is required before Starity can load account usage, export personal data, or delete an account.</p>
+      <a class="btn btn-primary" href="index.html">Return to Professional Profile</a>
+    </div>`);
+}
+if(!uid()) renderIdentityRequired();
+
+/* ── Load account info ── */
+const savedName = JSON.parse(localStorage.getItem("gc_account")||"{}");
+if(savedName.fname) $("#fname").value = savedName.fname;
+if(savedName.lname) $("#lname").value = savedName.lname;
+if(savedName.email) $("#email").value = savedName.email;
+
+$("#saveAccount").onclick = () => {
+  const account = {fname:$("#fname").value, lname:$("#lname").value, email:$("#email").value};
+  localStorage.setItem("gc_account", JSON.stringify(account));
+  toast("Account details saved");
+};
+
+$("#changePw").onclick = () => {
+  const curr = $("#currPw").value, nw = $("#newPw").value, conf = $("#confirmPw").value;
+  if(!curr||!nw){toast("Please fill in all password fields"); return;}
+  if(nw.length<8){toast("Password must be at least 8 characters"); return;}
+  if(nw!==conf){toast("Passwords do not match"); return;}
+  toast("Password updated (demo — Clerk handles this in production)");
+  $("#currPw").value=""; $("#newPw").value=""; $("#confirmPw").value="";
+};
+
+/* ── Load plan & usage ── */
+async function loadUsage(){
+  $("#usageRows").dataset.state="loading";
+  try{
+    const [status, usage] = await Promise.all([
+      StarityAPI.request(api()+"/billing/status/"+encodeURIComponent(uid())).then(jsonResponse),
+      StarityAPI.request(api()+"/billing/usage/"+encodeURIComponent(uid())).then(jsonResponse),
+    ]);
+    const plan = status.plan || "free";
+    $("#planName").textContent = plan.charAt(0).toUpperCase()+plan.slice(1);
+    const badge = $("#planBadge");
+    badge.textContent = plan.toUpperCase();
+    badge.className = "plan-badge plan-"+plan;
+    if(status.expires_at){
+      const d = new Date(status.expires_at);
+      $("#uExpires").textContent = d.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"});
+    } else {
+      $("#uExpires").textContent = plan==="free" ? "—" : "Never";
+    }
+    if(usage.usage){
+      const u = usage.usage;
+      const fmt = (m)=>{
+        if(!u[m]) return "—";
+        const lim = u[m].limit === null ? "∞" : u[m].limit;
+        return u[m].used + " / " + lim;
+      };
+      $("#uChat").textContent = fmt("chat_daily");
+      $("#uVoice").textContent = fmt("voice_minutes_monthly");
+      $("#uRoad").textContent = fmt("roadmaps_total");
+    }
+    $("#usageRows").dataset.state="available";
+  }catch(e){
+    console.warn("Could not load usage", e);
+    $("#planName").textContent="Unavailable";
+    const badge=$("#planBadge");
+    badge.textContent="UNAVAILABLE";
+    badge.className="plan-badge plan-unavailable";
+    ["uChat","uVoice","uRoad","uExpires"].forEach(id=>{
+      $("#"+id).textContent="Unavailable";
+    });
+    $("#usageRows").dataset.state="unavailable";
+  }
+}
+if(uid()) loadUsage();
+
+/* ── Export data ── */
+$("#exportData").onclick = async () => {
+  if(!uid()){renderIdentityRequired();return;}
+  toast("Preparing data export…");
+  try{
+    const history = await StarityAPI.request(api()+"/brain/history/"+encodeURIComponent(uid())).then(jsonResponse);
+    const blob = new Blob([JSON.stringify(history, null, 2)], {type:"application/json"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = "genie-data-export.json"; a.click();
+    toast("Data exported");
+  }catch(e){ toast("Export failed — is the API running?"); }
+};
+
+/* ── Delete account ── */
+$("#deleteBtn").onclick = () => $("#deleteModal").classList.add("show");
+$("#cancelDelete").onclick = () => $("#deleteModal").classList.remove("show");
+$("#confirmEmail").oninput = () => {
+  const match = $("#confirmEmail").value.trim() === ($("#email").value.trim() || uid());
+  $("#confirmDelete").disabled = !match;
+};
+$("#confirmDelete").onclick = async () => {
+  if(!uid()){renderIdentityRequired();return;}
+  try{
+    await jsonResponse(await StarityAPI.request(api()+"/user/"+encodeURIComponent(uid()), {method:"DELETE"}));
+    StarityAPI.clearIdentity();
+    toast("Account deleted");
+    setTimeout(()=>location.href="coach.html", 1500);
+  }catch(e){ toast("Deletion failed — try again"); }
+  $("#deleteModal").classList.remove("show");
+};
+
+</script>
+</body>
+</html>

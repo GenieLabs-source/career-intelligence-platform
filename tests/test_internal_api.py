@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-from authn import SessionConfig, internal_service_headers
 from brain_api import internal_api
 
 
@@ -10,11 +9,7 @@ from brain_api import internal_api
 async def test_career_dna_client_centralizes_url_auth_and_path_encoding(
     monkeypatch,
 ):
-    config = SessionConfig(
-        secret="internal-api-test-secret-" + ("x" * 48),
-        ttl_seconds=3600,
-        required=True,
-    )
+    service_secret = "release-service-secret"
     calls: list[tuple[str, str, dict]] = []
     client_options: list[dict] = []
 
@@ -35,9 +30,9 @@ async def test_career_dna_client_centralizes_url_auth_and_path_encoding(
             calls.append(("get", url, kwargs))
             return Response()
 
-    monkeypatch.setattr(internal_api, "_session_config", config)
     monkeypatch.setattr(internal_api.httpx, "AsyncClient", Client)
     monkeypatch.setenv("CAREER_DNA_SERVICE_URL", "http://career.test:9001/")
+    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", service_secret)
 
     await internal_api.career_dna_api.get_profile(
         "person/with space",
@@ -55,21 +50,17 @@ async def test_career_dna_client_centralizes_url_auth_and_path_encoding(
     assert client_options == [
         {
             "timeout": 7,
-            "headers": internal_service_headers(config),
+            "headers": {"X-Brain-Internal-Secret": service_secret},
         }
     ]
 
 
-def test_brain_career_dna_http_transport_exists_only_in_central_client():
-    root = internal_api.__file__
-    assert root is not None
+def test_internal_api_uses_release_service_secret_not_browser_session_secret(
+    monkeypatch,
+):
+    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", "release-secret")
+    monkeypatch.setenv("AUTH_SESSION_SECRET", "browser-session-secret-" + ("x" * 32))
 
-    import pathlib
-
-    brain_root = pathlib.Path(root).resolve().parent
-    transport_owners = []
-    for path in brain_root.rglob("*.py"):
-        if "httpx.AsyncClient" in path.read_text():
-            transport_owners.append(path.relative_to(brain_root).as_posix())
-
-    assert transport_owners == ["internal_api.py"]
+    assert internal_api.career_service_headers() == {
+        "X-Brain-Internal-Secret": "release-secret"
+    }

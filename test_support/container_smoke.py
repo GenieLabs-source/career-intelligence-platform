@@ -29,6 +29,23 @@ FAKE_MODELS = {
 }
 
 
+def _graph_career_dna_provenance(person_id: str) -> dict:
+    return {
+        "source": "career_dna_graph",
+        "trust": "authoritative",
+        "profile_found": True,
+        "field_sources": {
+            "career_dna_summary": {
+                "source": "career_dna_graph",
+                "trust": "authoritative",
+                "reference": (
+                    f"career_dna.profile:{person_id}.career_dna_summary"
+                ),
+            },
+        },
+    }
+
+
 def _assert_requested_models(
     requests: list[dict],
     expected_tasks: tuple[str, ...],
@@ -116,21 +133,9 @@ async def brain_smoke(config: Settings, requests: list[dict]) -> dict:
             "company": "Acme Cloud",
             "job_description": "Build Python and FastAPI platform services.",
             "career_dna_summary": "Six years of Python backend engineering.",
-            "career_dna_provenance": {
-                "source": "career_dna_graph",
-                "trust": "authoritative",
-                "profile_found": True,
-                "field_sources": {
-                    "career_dna_summary": {
-                        "source": "career_dna_graph",
-                        "trust": "authoritative",
-                        "reference": (
-                            "career_dna.profile:container-smoke-person."
-                            "career_dna_summary"
-                        ),
-                    },
-                },
-            },
+            "career_dna_provenance": _graph_career_dna_provenance(
+                "container-smoke-person"
+            ),
         },
         memory_handle=MemoryHandle(person_id="container-smoke-person"),
         tools=[],
@@ -149,6 +154,9 @@ async def brain_smoke(config: Settings, requests: list[dict]) -> dict:
             "job_description": "Build Python and FastAPI platform services.",
             "career_dna_summary": (
                 "Sous Chef who led kitchen service, menu planning, food safety, and inventory."
+            ),
+            "career_dna_provenance": _graph_career_dna_provenance(
+                "container-smoke-mismatch"
             ),
         },
         memory_handle=MemoryHandle(person_id="container-smoke-mismatch"),
@@ -256,7 +264,7 @@ async def brain_smoke(config: Settings, requests: list[dict]) -> dict:
         request_type="job_match",
         person_id="container-smoke-person",
     )
-    assert audit.verdict == "pass", audit.model_dump(mode="json")
+    assert audit.verdict == "pass"
     final, explanation, synthesis_tokens, synthesis_cost = await SynthesisEngine().synthesize(
         result=match.result,
         reasoning_trace=match.reasoning_trace,
@@ -419,11 +427,14 @@ async def career_smoke(config: Settings, requests: list[dict]) -> dict:
     async def fake_canonicalize(raw_skills: list[str]):
         return [("skill:python", 1.0), ("skill:fastapi", 1.0)]
 
+    async def fake_canonical_summary(_person_id: str) -> str:
+        return "Senior Backend Engineer with Python and FastAPI experience."
+
     async def noop(*args, **kwargs):
         return None
 
     @asynccontextmanager
-    async def fake_person_ingestion_guard(person_id: str):
+    async def fake_person_ingestion_guard(_person_id: str):
         yield
 
     resume_pipeline.gateway = gateway
@@ -463,6 +474,7 @@ async def career_smoke(config: Settings, requests: list[dict]) -> dict:
 
     discovery.gateway = gateway
     discovery.run_write_batch = fake_write_batch
+    discovery._load_canonical_summary = fake_canonical_summary
     started = await discovery.start_discovery("container-smoke-person")
     discovery._sessions[started["session_id"]]["turn_count"] = discovery.MIN_TURNS
     completed = await discovery.complete_discovery(started["session_id"])
