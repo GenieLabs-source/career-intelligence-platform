@@ -65,11 +65,38 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
                   return {
                     ok: true,
                     json: async () => ({
-                      roles: [{title: 'Staff Engineer', company: 'Acme'}],
-                      achievements: [{
-                        description: 'Reduced platform latency by 40%',
-                        in_role_sequence: 0
-                      }],
+                      roles: [
+                        {
+                          id: 'role-staff',
+                          title_raw: 'Staff Engineer',
+                          company: 'Acme',
+                          sequence: 1
+                        },
+                        {
+                          id: 'role-platform',
+                          title: 'Platform Engineer',
+                          company: 'Beta Labs',
+                          sequence: 2
+                        },
+                        {
+                          id: 'role-intern',
+                          title_canonical: 'Engineering Intern',
+                          employer: 'Gamma',
+                          sequence: 3
+                        }
+                      ],
+                      achievements: [
+                        {
+                          description: 'Reduced platform latency by 40%',
+                          role_id: 'role-staff',
+                          role_title: 'Staff Engineer',
+                          in_role_sequence: 1
+                        },
+                        {
+                          description: 'Built a self-service delivery platform',
+                          in_role_sequence: 2
+                        }
+                      ],
                       skills: [{name: 'Distributed Systems'}],
                       education: []
                     })
@@ -103,11 +130,16 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
                 custom_answer: {work_mode: 'remote-first'}
               }));
               await startCareerAnalysis();
+              loadBullets();
               startDiscoverySession();
               await new Promise(resolve => setTimeout(resolve, 50));
               return {
                 calls,
                 bullets: ivBullets,
+                sidebarRoles: Array.from(
+                  document.querySelectorAll('#iv-bullets .iv-b-role'),
+                  element => element.textContent
+                ),
                 sessionId: ivSessionId,
                 messages: document.getElementById('iv-messages')?.innerText || ''
               };
@@ -130,7 +162,25 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
         "risk_tolerance": 8,
         "custom_answer": {"work_mode": "remote-first"},
     }
-    assert result["bullets"][0]["text"] == "Reduced platform latency by 40%"
+    assert result["bullets"] == [
+        {
+            "role": "Staff Engineer @ Acme",
+            "text": "Reduced platform latency by 40%",
+        },
+        {
+            "role": "Platform Engineer @ Beta Labs",
+            "text": "Built a self-service delivery platform",
+        },
+        {
+            "role": "Engineering Intern @ Gamma",
+            "text": "Role found in your resume",
+        },
+    ]
+    assert result["sidebarRoles"] == [
+        "Staff Engineer @ Acme",
+        "Platform Engineer @ Beta Labs",
+        "Engineering Intern @ Gamma",
+    ]
     assert result["sessionId"] == "discovery-1"
     assert "Grounded first question" in result["messages"]
 

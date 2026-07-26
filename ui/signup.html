@@ -647,6 +647,158 @@ function updateRing() {
   document.getElementById('ring-num').textContent = caStep + '/' + caQuestions.length;
 }
 
+function firstResumeList() {
+  for (var i = 0; i < arguments.length; i++) {
+    if (Array.isArray(arguments[i]) && arguments[i].length) return arguments[i];
+  }
+  return [];
+}
+
+function getResumeWorkHistory(extraction) {
+  extraction = extraction || {};
+  var nested = extraction.extraction || {};
+  return firstResumeList(
+    extraction.work_history,
+    extraction.roles,
+    nested.work_history,
+    nested.roles
+  );
+}
+
+function resumeRoleTitle(role) {
+  role = role || {};
+  return role.title_raw || role.title || role.title_canonical || role.canonical || role.role || '';
+}
+
+function resumeRoleEmployer(role) {
+  role = role || {};
+  return role.employer_raw || role.company || role.employer || role.employer_canonical || '';
+}
+
+function resumeRoleLabel(role) {
+  var title = resumeRoleTitle(role) || 'Role from resume';
+  var employer = resumeRoleEmployer(role);
+  return title + (employer ? ' @ ' + employer : '');
+}
+
+function resumeAchievementText(achievement) {
+  if (typeof achievement === 'string') return achievement.trim();
+  achievement = achievement || {};
+  return String(
+    achievement.description || achievement.text || achievement.achievement || ''
+  ).trim();
+}
+
+function normalizedRoleValue(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function roleIndexForAchievement(roles, achievement) {
+  if (!achievement || typeof achievement === 'string') {
+    return roles.length === 1 ? 0 : -1;
+  }
+
+  if (achievement.role_id) {
+    var roleId = String(achievement.role_id);
+    var idIndex = roles.findIndex(function(role) {
+      return role && role.id != null && String(role.id) === roleId;
+    });
+    if (idIndex >= 0) return idIndex;
+  }
+
+  if (achievement.in_role_sequence != null && achievement.in_role_sequence !== '') {
+    var sequence = Number(achievement.in_role_sequence);
+    if (Number.isInteger(sequence)) {
+      var sequenceIndex = roles.findIndex(function(role) {
+        return role && role.sequence != null && Number(role.sequence) === sequence;
+      });
+      if (sequenceIndex >= 0) return sequenceIndex;
+
+      // resume_extraction.v2 is one-based; retain zero-based compatibility for
+      // legacy profile payloads.
+      if (sequence >= 1 && sequence <= roles.length) return sequence - 1;
+      if (sequence >= 0 && sequence < roles.length) return sequence;
+    }
+  }
+
+  var achievementTitle = normalizedRoleValue(achievement.role_title);
+  if (achievementTitle) {
+    var titleIndex = roles.findIndex(function(role) {
+      return [
+        role && role.title_raw,
+        role && role.title,
+        role && role.title_canonical,
+        role && role.canonical,
+        role && role.role
+      ].some(function(value) {
+        return normalizedRoleValue(value) === achievementTitle;
+      });
+    });
+    if (titleIndex >= 0) return titleIndex;
+  }
+
+  return roles.length === 1 ? 0 : -1;
+}
+
+function roleFallbackText(role) {
+  var description = String((role && role.description) || '').trim();
+  if (description) return description;
+
+  var startDate = String((role && (role.start_date_raw || role.start_date)) || '').trim();
+  var endDate = String((role && (role.end_date_raw || role.end_date)) || '').trim();
+  if (startDate || endDate) {
+    return [startDate, endDate || 'Present'].filter(Boolean).join(' – ');
+  }
+  return 'Role found in your resume';
+}
+
+function buildResumeRoleCards(roles, achievements) {
+  roles = Array.isArray(roles) ? roles.filter(function(role) {
+    return role && typeof role === 'object';
+  }) : [];
+  achievements = Array.isArray(achievements) ? achievements : [];
+
+  var achievementsByRole = roles.map(function() { return []; });
+  var unlinkedAchievements = [];
+
+  achievements.forEach(function(achievement) {
+    var text = resumeAchievementText(achievement);
+    if (!text) return;
+    var roleIndex = roleIndexForAchievement(roles, achievement);
+    if (roleIndex >= 0) achievementsByRole[roleIndex].push(text);
+    else unlinkedAchievements.push({
+      role: achievement && achievement.role_title,
+      text: text
+    });
+  });
+
+  var cards = [];
+  roles.forEach(function(role, roleIndex) {
+    var texts = achievementsByRole[roleIndex].slice();
+    firstResumeList(
+      role.achievements,
+      role.bullets,
+      role.key_achievements
+    ).forEach(function(achievement) {
+      var text = resumeAchievementText(achievement);
+      if (text && texts.indexOf(text) === -1) texts.push(text);
+    });
+
+    if (!texts.length) texts.push(roleFallbackText(role));
+    texts.forEach(function(text) {
+      cards.push({ role: resumeRoleLabel(role), text: text });
+    });
+  });
+
+  unlinkedAchievements.forEach(function(achievement) {
+    cards.push({
+      role: achievement.role || 'Resume achievement',
+      text: achievement.text
+    });
+  });
+  return cards;
+}
+
 function savePhase1() {
   if (!personId) {
     personId = localStorage.getItem('starity_person_id') || crypto.randomUUID();
@@ -672,16 +824,22 @@ function savePhase1() {
 
   // Merge resume extraction data if available
   if (resumeExtraction) {
-    var wh = resumeExtraction.work_history || resumeExtraction.roles || resumeExtraction.extraction?.work_history || [];
-    var skills = resumeExtraction.skills || resumeExtraction.extraction?.skills || [];
-    var edu = resumeExtraction.education || resumeExtraction.extraction?.education || [];
+    var wh = getResumeWorkHistory(resumeExtraction);
+    var skills = firstResumeList(
+      resumeExtraction.skills,
+      resumeExtraction.extraction?.skills
+    );
+    var edu = firstResumeList(
+      resumeExtraction.education,
+      resumeExtraction.extraction?.education
+    );
     if (wh.length) profile.work_history = wh;
     if (skills.length) profile.skills = skills;
     if (edu.length) profile.education = edu;
     // Pull identity fields from most recent role
     if (wh.length && !profile.title) {
-      profile.title = wh[0].title || wh[0].role || '';
-      profile.company = wh[0].company || wh[0].employer || '';
+      profile.title = resumeRoleTitle(wh[0]);
+      profile.company = resumeRoleEmployer(wh[0]);
     }
   }
 
@@ -731,34 +889,14 @@ async function startCareerAnalysis() {
       var extraction = profileRes.ok ? await profileRes.json() : null;
       if (extraction) {
         resumeExtraction = extraction;
-        ivBullets = [];
-        // Extract work history bullets for the Phase 2 sidebar
-        var wh = extraction.work_history || extraction.roles || [];
-        // Top-level achievements (resume_extraction.v2 format)
-        var topAch = extraction.achievements || [];
-        if (topAch.length) {
-          topAch.forEach(function(a) {
-            var text = typeof a === 'string' ? a : (a.description || a.text || '');
-            var seq = a.in_role_sequence || 0;
-            var role = wh[seq] || {};
-            var label = (role.title_raw || role.title || 'Role') + (role.employer_raw || role.company ? ' @ ' + (role.employer_raw || role.company) : '');
-            if (text) ivBullets.push({ role: label, text: text });
-          });
-        }
-        // Also check role-level achievements (legacy format)
-        if (!ivBullets.length && wh.length) {
-          wh.forEach(function(role) {
-            var company = role.employer_raw || role.company || role.employer || '';
-            var title = role.title_raw || role.title || role.role || '';
-            var achievements = role.achievements || role.bullets || role.key_achievements || [];
-            achievements.forEach(function(a) {
-              var text = typeof a === 'string' ? a : (a.description || a.text || a.achievement || '');
-              if (text) ivBullets.push({ role: title + (company ? ' @ ' + company : ''), text: text });
-            });
-          });
-        }
+        var wh = getResumeWorkHistory(extraction);
+        var topAch = firstResumeList(
+          extraction.achievements,
+          extraction.extraction?.achievements
+        );
+        ivBullets = buildResumeRoleCards(wh, topAch);
+        console.log('Resume extracted:', wh.length, 'roles,', ivBullets.length, 'sidebar cards');
       }
-      console.log('Resume extracted:', ivBullets.length, 'bullets');
     } catch(e) {
       console.warn('Resume extraction failed:', e);
       var status = document.getElementById('analysis-status');
