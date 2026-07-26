@@ -1,4 +1,4 @@
-# Job Genie — Brain
+# Starity Career Intelligence Platform
 
 Pluggable cognitive backend. Any surface calls `POST /brain/invoke` and gets back a result, confidence score, and explanation. The internals (Neo4j, agents, Cypher) are invisible to the caller.
 
@@ -55,10 +55,73 @@ providers are ready, without exposing credentials.
 - UI: `http://localhost:3000`
 - Brain API and Swagger: `http://localhost:8000/docs`
 - Career DNA API and Swagger: `http://localhost:8001/docs`
+- Voice service health: `http://localhost:8002/health`
 - Neo4j Browser: `http://localhost:7474`
 - PostgreSQL from the host: `localhost:5435`
 
 Redis is available only inside the Docker network.
+Brain applies the versioned SQL files in `infra/postgres/migrations/` during
+startup, recording each filename and checksum in `schema_migrations`. This gives
+both new and existing PostgreSQL volumes the coaching and billing schema upgrades,
+while refusing to run if an already-applied migration has changed. Historical
+duplicate Razorpay claims are preserved in
+`subscription_payment_conflicts`; every account involved is placed in
+`payment_review` before unique payment constraints are applied. Verified payments
+are also written to the immutable `payment_activations` ledger, so an older
+payment cannot be replayed after a later renewal. The ledger keeps only a hashed
+subject identifier, so account erasure removes personal data without deleting the
+provider-order evidence needed to prevent replay.
+
+The coach UI uses ElevenLabs browser sessions by default. Set
+`ELEVENLABS_API_KEY` and `ELEVENLABS_AGENT_ID` to enable voice. Google Cloud
+STT/TTS remains selectable for server-managed integrations, but the bundled
+browser transport does not use it directly. Browser session handoff goes through
+the authenticated Brain API; `VOICE_SESSION_SHARED_SECRET` is used only between
+Brain and the voice service. Ending a call atomically revokes the browser token and
+stores a Redis-backed usage-finalization record. The voice service retries delivery
+to Brain until its session-idempotent accounting endpoint accepts it.
+
+Account deletion establishes the durable Career DNA write barrier before object
+cleanup. It sweeps all per-person R2 prefixes immediately and stores a delayed,
+retryable sweep in `privacy_object_deletion_jobs` for after outstanding presigned
+upload URLs have expired. It also removes person-scoped usage, voice-session, and
+voice-finalization records from Redis. Individual document deletion uses the same
+delayed sweep for its exact object key. Both the canonical UI and additive
+Settings page call Brain's coordinated deletion endpoint.
+
+For staging or production, set `BRAIN_ENV` and `CAREER_DNA_ENV` to the deployment
+environment, set `CAREER_DNA_AUTH_POLICY=oidc`, and configure `AUTH_ISSUER`,
+`AUTH_JWKS_URL`, `AUTH_AUDIENCE`, and `AUTH_JWT_ALGORITHMS` for the selected OIDC
+provider. Person-scoped endpoints derive ownership from the verified bearer token
+and fail closed if authentication is missing or incomplete. Configure
+`CAREER_DNA_PRIVILEGED_ROLES` and `BRAIN_PRIVILEGED_ROLES` with the trusted
+recruiter/admin token roles. Also set distinct random values for
+`BRAIN_INTERNAL_SHARED_SECRET`, `VOICE_SESSION_SHARED_SECRET`, and
+`BRIDGE_SHARED_SECRET`; these protect server-to-server voice calls, session
+handoff, and the provider callback bridge.
+
+Docker uses `/health` for core process health, preserving the
+`career-dna-release` startup contract. `/ready` is a separate deployment diagnostic
+that probes PostgreSQL, Redis, Neo4j, required upstream services, and production
+AI/auth/storage configuration.
+
+The canonical release entry point remains `ui/index.html`, including its tested
+resume upload, graph update, duplicate prevention, report, and deletion workflows.
+The standalone coach, roadmap, pricing, settings, signup, and voice pages imported
+from `Starity-Merged` remain available as additive paths. They do not replace the
+canonical entry point. Their calls flow through `ui/starity-api.js`, which
+centralizes service URLs and bearer-token forwarding. Production still requires
+an OIDC login/token-issuance flow that stores the verified access token for that
+client. The standalone `profile.html`, `resume.html`, and `analytics.html` fixture
+pages require an explicit `?demo=1`; ordinary navigation redirects to the
+canonical `index.html` report so sample presentation data cannot be mistaken for
+a real user outcome.
+
+The additive signup flow preserves every questionnaire answer as structured JSON
+and sends it with the graph-backed narrative to AI discovery. Career DNA stores
+the exact answers in a stable `AdditionalEvidence` node under the
+`onboarding_answers` category, including fields that do not fit the typed graph
+model. Repeating onboarding updates that evidence rather than duplicating it.
 
 ### Common commands
 
@@ -156,6 +219,37 @@ python3 -m pytest -q \
   tests/test_settings.py \
   tests/test_ai_gateway.py \
   tests/test_ai_settings_integration.py
+```
+
+Run the focused Starity merge tests for graph grounding, authentication,
+payment tampering and replay, migrations, deletion, voice sessions, and UI
+service contracts:
+
+```bash
+python3 -m pytest -q tests/test_starity_merge_integration.py
+```
+
+Run the focused Brain, Career DNA, voice, and centralized UI hardening tests:
+
+```bash
+python3 -m pytest -q \
+  tests/test_brain_hardening.py \
+  tests/test_career_dna_hardening.py \
+  tests/test_career_dna_internal_auth.py \
+  tests/test_voice_hardening.py \
+  tests/test_starity_mobile_browser.py
+```
+
+Run the live Starity race and migration tests against Docker PostgreSQL:
+
+```bash
+docker compose up -d postgres
+set -a; source .env; set +a
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=${POSTGRES_HOST_PORT:-5435} \
+RUN_POSTGRES_INTEGRATION=1 python3 -m pytest -q \
+  tests/test_starity_merge_integration.py \
+  tests/test_brain_hardening.py \
+  tests/test_career_dna_hardening.py
 ```
 
 Run the focused AI safety, schema, provenance, and accounting unit tests:
@@ -274,6 +368,12 @@ RUN_BROWSER_TESTS=1 python3 -m pytest -q \
   tests/test_ui_security.py
 ```
 
+The additive Starity UI has its own mocked browser contract test:
+
+```bash
+RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_starity_browser.py
+```
+
 Run the real UI against Docker and the local deterministic test provider. Start
 the test provider, recreate the APIs with its configuration, then run Playwright:
 
@@ -301,6 +401,7 @@ AI_MODEL_DISCOVERY=fake-discovery-model \
 AI_MODEL_BEHAVIORAL=fake-behavioral-model \
 AI_MODEL_JOB_GENERATION=fake-job-generation-model \
 EMBEDDING_PROVIDER=openai_compatible \
+EMBEDDING_API_KEY=integration-key \
 EMBEDDING_BASE_URL=http://host.docker.internal:8099/v1 \
 EMBEDDING_MODEL=fake-embedding-model \
 EMBEDDING_DIMENSIONS=1536 \
@@ -333,6 +434,7 @@ AI_MODEL_DISCOVERY=fake-discovery-model \
 AI_MODEL_BEHAVIORAL=fake-behavioral-model \
 AI_MODEL_JOB_GENERATION=fake-job-generation-model \
 EMBEDDING_PROVIDER=openai_compatible \
+EMBEDDING_API_KEY=integration-key \
 EMBEDDING_BASE_URL=http://host.docker.internal:8099/v1 \
 EMBEDDING_MODEL=fake-embedding-model \
 EMBEDDING_DIMENSIONS=1536 \

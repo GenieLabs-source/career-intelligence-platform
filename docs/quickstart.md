@@ -46,6 +46,8 @@ Services start in dependency order:
 3. **Neo4j 5.18** (`localhost:7474` / `localhost:7687`) - runs `infra/neo4j/init.cypher` on first boot
 4. **Career DNA Service** (`:8001`) — waits for Neo4j + Postgres + Redis healthy
 5. **Brain API** (`:8000`) — waits for Career DNA Service healthy
+6. **Voice Agent Service** (`:8002`) — waits for Brain + Redis healthy
+7. **Starity UI** (`:3000`) — serves the browser application
 
 First boot takes ~60s (Neo4j initialisation). Wait for:
 ```
@@ -59,9 +61,11 @@ brain_api  | INFO:     Application startup complete.
 ```bash
 curl http://localhost:8000/health
 curl http://localhost:8001/health
+curl http://localhost:8002/health
+curl -I http://localhost:3000/
 ```
 
-Both responses include the active provider, whether it is configured, and the
+The API responses include the active provider, whether it is configured, and the
 non-secret model IDs. They never return API keys or base URLs.
 `status: ok` confirms process liveness; AI workflows require
 `llm_provider_configured: true`. Embeddings remain optional unless vector writes

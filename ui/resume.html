@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Resume Optimizer · Career Intelligence</title>
+<script>
+if (
+  !['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname)
+  || new URLSearchParams(window.location.search).get('demo') !== '1'
+) {
+  window.location.replace('index.html');
+}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Resume Optimizer (ResumeEditor) — screen 2 of the Profile section. Brand system.
+     DEMO data; CTO binds Career DNA (evidence, scores, work repository) via career_dna_service. -->
+<style>
+  :root{
+    --bg:#FAFAF8; --card:#fff; --ink:#1A1614; --sub:#5A5653; --faint:#9A9490;
+    --line:#E8E4DE; --line2:#F5F3F0; --r:#7D1739; --r-d:#93274C; --r50:#FBF0F3;
+    --b:#2C4A6E; --b50:#EEF3F9; --green:#286B3A; --green50:#EBF4EE; --amber:#8A5C16; --amber50:#FEF5E7;
+    --radius:10px; --sh:0 1px 2px rgba(26,22,20,.04),0 10px 26px -18px rgba(26,22,20,.2);
+    --font:'DM Sans',-apple-system,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5}
+  a{color:inherit;text-decoration:none}
+  .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+  .side{background:var(--card);border-right:.5px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh}
+  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 16px} .logo b{color:var(--r);font-size:18px;letter-spacing:-.02em} .logo span{display:block;font-size:11px;color:var(--faint);margin-top:1px}
+  .prof-mini{display:flex;gap:9px;align-items:center;margin-top:16px;padding:9px;border:.5px solid var(--line);border-radius:9px}
+  .prof-mini .pic{width:30px;height:30px;border-radius:7px;background:linear-gradient(135deg,#7D1739,#C8849A)}
+  .prof-mini b{font-size:12.5px} .prof-mini .pl{font-size:9.5px;color:var(--r);font-weight:700;letter-spacing:.04em}
+  .side nav{margin-top:16px;display:flex;flex-direction:column;gap:3px}
+  .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px}
+  .side a:hover{background:var(--line2)} .side a.on{background:var(--r50);color:var(--r-d);font-weight:600}
+  .side a svg{width:17px;height:17px}
+  .side .grow{flex:1}
+  .pro{background:#200A13;color:#fff;text-align:center;padding:10px;border-radius:9px;font-weight:600;font-size:13px}
+  .side .logout{color:var(--faint);font-size:13px;margin-top:10px;padding:8px 11px}
+  .top{background:var(--card);border-bottom:.5px solid var(--line);display:flex;align-items:center;gap:26px;padding:0 26px;height:56px;position:sticky;top:0;z-index:5}
+  .tabs{display:flex;gap:26px;height:100%}
+  .tabs a{display:flex;align-items:center;height:100%;font-size:13.5px;color:var(--sub);font-weight:500;border-bottom:2px solid transparent}
+  .tabs a.on{color:var(--r-d);border-color:var(--r);font-weight:600}
+  .search{margin-left:auto;background:var(--bg);border:.5px solid var(--line);border-radius:9px;padding:7px 12px;color:var(--faint);font-size:13px;width:210px}
+  .av{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#7D1739,#C8849A)}
+
+  .wrap{display:grid;grid-template-columns:1fr 300px;gap:20px;padding:22px 26px 60px;max-width:1140px}
+  @media(max-width:1000px){ .wrap{grid-template-columns:1fr} .app{grid-template-columns:1fr} .side{display:none} }
+  .btn{border:.5px solid var(--line);background:var(--card);border-radius:7px;padding:7px 13px;font-weight:600;font-size:12.5px;color:var(--ink);cursor:pointer;font-family:inherit}
+  .btn.primary{background:var(--r);color:#fff;border-color:var(--r)} .btn.b{background:var(--b);color:#fff;border-color:var(--b)}
+  .card{background:var(--card);border:.5px solid var(--line);border-radius:var(--radius);box-shadow:var(--sh)}
+  .lbl{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
+  .tiny{font-size:11px} .muted{color:var(--sub)} .faint{color:var(--faint)}
+  .tag{display:inline-flex;align-items:center;gap:4px;border-radius:4px;padding:3px 9px;font-size:11px;font-weight:600}
+  .tag.r{background:var(--r50);color:var(--r)} .tag.b{background:var(--b50);color:var(--b)} .tag.g{background:var(--green50);color:var(--green)} .tag.a{background:var(--amber50);color:var(--amber)}
+  .link{color:var(--r-d);font-weight:600;font-size:12px;cursor:pointer}
+  .bar{height:6px;border-radius:6px;background:var(--line2);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--r)}
+
+  /* editor toolbar */
+  .toolbar{display:flex;gap:8px;margin-bottom:14px}
+  /* resume paper */
+  .paper{padding:26px 28px}
+  .rname{font-size:20px;font-weight:700} .rrole{color:var(--r-d);font-weight:600;font-size:13px}
+  .contact{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--sub);margin-top:6px}
+  .sec{margin-top:22px} .sec-h{display:flex;align-items:center;justify-content:space-between;border-bottom:.5px solid var(--line);padding-bottom:6px;margin-bottom:10px}
+  .sec-h .t{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+  .chips{display:flex;gap:7px;flex-wrap:wrap} .chip{background:var(--line2);border:.5px solid var(--line);border-radius:6px;padding:5px 11px;font-size:12px}
+  .chip.add{background:none;border:1px dashed var(--r400,#C8849A);color:var(--r-d)}
+  p.body{font-size:12.5px;line-height:1.6;color:var(--sub);margin:0}
+
+  /* evidence panel */
+  .evid{border:.5px solid var(--line);border-radius:10px;padding:14px;margin-top:14px;background:var(--bg)}
+  .evid .hr{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  .evid .acts{display:flex;gap:6px}
+  .stat4{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:8px}
+  .st{border:.5px solid var(--line);border-radius:8px;padding:9px;text-align:center;background:var(--card)}
+  .st .v{font-size:16px;font-weight:700} .st .l{font-size:9.5px;color:var(--faint);margin-top:1px}
+  .st.hl{background:var(--r);color:#fff;border-color:var(--r)} .st.hl .l{color:rgba(255,255,255,.75)}
+  .stat4b{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+  .st2{text-align:center;font-size:11px} .st2 .v{font-weight:700;font-size:13px} .st2 .l{color:var(--faint);font-size:9px}
+  .esplit{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+  .ecard{border:.5px solid var(--line);border-radius:8px;padding:10px;background:var(--card);margin-bottom:8px}
+  .ecard .t{font-weight:600;font-size:12px} .ecard .m{font-size:10.5px;color:var(--faint);margin-top:2px}
+  .exline{display:flex;justify-content:space-between;font-size:11.5px;padding:5px 0}
+
+  /* work exp */
+  .job{margin-top:8px} .job .co{font-weight:700;font-size:14px} .job .r{color:var(--r-d);font-weight:600;font-size:12.5px}
+  .job .when{font-size:11px;color:var(--faint);margin-top:2px}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:10px}
+  .cols .k{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);margin-bottom:6px}
+  .cols li{font-size:12px;color:var(--sub);margin-bottom:5px;line-height:1.45}
+  ul{margin:0;padding-left:16px}
+  .impact{background:var(--b50);border-radius:8px;padding:9px 12px;margin-top:10px;display:flex;justify-content:space-between;align-items:center;font-size:12px}
+  .improve{background:#1A1614;color:#eee;border-radius:8px;padding:10px 12px;margin-top:8px;font-size:11.5px}
+  .improve .cur{color:#b8b2ad;font-style:italic} .improve .new{margin-top:4px}
+
+  /* right sidebar */
+  .rs{display:flex;flex-direction:column;gap:14px}
+  .rs .card{padding:15px}
+  .hub .row{display:flex;justify-content:space-between;align-items:flex-end}
+  .hub .score{font-size:30px;font-weight:800;color:var(--r)} .hub .score small{font-size:13px;color:var(--faint);font-weight:600}
+  .gap{display:flex;gap:9px;padding:9px 0;border-top:.5px solid var(--line2)} .gap:first-of-type{border:none}
+  .gap .ic{width:26px;height:26px;border-radius:6px;background:var(--amber50);color:var(--amber);display:grid;place-items:center;flex:none;font-size:13px}
+  .gap.err .ic{background:var(--r50);color:var(--r)}
+  .gap .t{font-size:12px;font-weight:600} .gap .d{font-size:10.5px;color:var(--faint);margin-top:1px}
+  .repo{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .repo .r{border:.5px solid var(--line);border-radius:7px;padding:9px;text-align:center} .repo .r .v{font-size:16px;font-weight:700} .repo .r .l{font-size:9px;color:var(--faint)}
+  .tip{background:#200A13;color:#eee;border-radius:10px;padding:13px;font-size:11.5px;line-height:1.5}
+  .tip b{color:#fff}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="flex:none"><path d="M12 0L13.8 8.2L20.5 3.5L15.8 10.2L24 12L15.8 13.8L20.5 20.5L13.8 15.8L12 24L10.2 15.8L3.5 20.5L8.2 13.8L0 12L8.2 10.2L3.5 3.5L10.2 8.2Z" fill="url(#sg)"/><defs><linearGradient id="sg" x1="0" y1="0" x2="24" y2="24"><stop stop-color="#E8234A"/><stop offset="1" stop-color="#F5A623"/></linearGradient></defs></svg><div><b>Starity</b><span>Connecting People To Opportunity</span></div></div>
+    <nav>
+      <a href="profile.html" class="on">Professional Profile</a>
+      <a href="coach.html">Coach</a>
+      <a href="roadmap.html">Roadmap &amp; Accountability</a>
+      <a href="settings.html">Settings</a>
+    </nav>
+    <div class="grow"></div>
+    <div class="pro">Upgrade to Pro</div>
+    <a class="logout" href="#">↦ Logout</a>
+  </aside>
+
+  <div>
+    <div class="top">
+      <div class="tabs">
+        <a href="profile.html">Professional Profile</a>
+        <a href="resume.html" class="on">Resume Optimizer</a>
+        <a href="analytics.html">Career Analytics</a>
+      </div>
+      <div class="search">Search insights…</div>
+      <div class="av"></div>
+    </div>
+
+    <div class="wrap">
+      <!-- MAIN -->
+      <div>
+        <div class="toolbar">
+          <button class="btn">⤓ PDF</button><button class="btn b">✦ AI Finalize</button>
+          <div style="margin-left:auto" class="tiny faint">Editing Version 2.4 · Last saved 2m ago</div>
+        </div>
+        <div class="card paper">
+          <h1 style="margin:0" class="rname">Sarah Mitchell</h1>
+          <div class="rrole">Senior Product Marketing Manager | Head of Product Marketing Aspirant</div>
+          <div class="contact"><span>✉ sarah.mitchell@example.com</span><span>☎ +91 98765 43210</span><span>📍 Mumbai / Bangalore, India</span><span>in linkedin.com/in/sarahmitchell</span></div>
+
+          <div class="sec">
+            <div class="sec-h"><span class="t">Professional Summary</span><span class="flex" style="display:flex;gap:10px;align-items:center"><span class="tag g">✓ Ready Signal</span><span class="link">Improve Section</span></span></div>
+            <p class="body">Senior Product Marketing Manager with 8+ years of experience driving GTM strategy and growth for B2B SaaS platforms. Proven expertise in product positioning, cross-functional leadership, and scaling marketing teams. Specialized in transforming data-driven insights into scalable revenue pipelines across enterprise SaaS portfolios.</p>
+          </div>
+
+          <div class="sec">
+            <div class="sec-h"><span class="t">Core Competencies</span><span class="flex" style="display:flex;gap:10px;align-items:center"><span class="link">✎ Edit</span><span class="link">+ Add Skill</span></span></div>
+            <div class="chips"><span class="chip">GTM Strategy</span><span class="chip">Product Marketing</span><span class="chip">Positioning &amp; Messaging</span><span class="chip">Cross-functional Leadership</span><span class="chip">B2B SaaS</span><span class="chip add">+ Suggested: Enterprise Sales Enablement</span></div>
+          </div>
+
+          <!-- evidence panel -->
+          <div class="evid">
+            <div class="hr"><div><b style="font-size:13px">Experience Evidence</b><div class="tiny faint">Transform your work into verified career intelligence</div></div>
+              <div class="acts"><button class="btn b">↑ Upload Evidence</button><button class="btn">Import Files</button></div></div>
+            <div style="display:flex;gap:6px;margin-bottom:8px"><button class="btn" style="font-size:11px">＋ Add Link</button><button class="btn" style="font-size:11px">⟳ Sync Drive</button></div>
+            <div class="stat4">
+              <div class="st"><div class="v">87</div><div class="l">Total Assets</div></div>
+              <div class="st"><div class="v">34</div><div class="l">Validated</div></div>
+              <div class="st"><div class="v">142</div><div class="l">Enhancements</div></div>
+              <div class="st"><div class="v">29</div><div class="l">Enhancements</div></div>
+              <div class="st hl"><div class="v">91%</div><div class="l">Trust Score</div></div>
+            </div>
+            <div class="stat4b">
+              <div class="st2"><div class="v">18</div><div class="l">Presentations</div></div>
+              <div class="st2"><div class="v">12</div><div class="l">Case Studies</div></div>
+              <div class="st2"><div class="v">22</div><div class="l">Projects</div></div>
+              <div class="st2"><div class="v">14</div><div class="l">Reports</div></div>
+              <div class="st2"><div class="v">7</div><div class="l">Awards</div></div>
+            </div>
+            <div class="esplit">
+              <div><div class="lbl" style="margin-bottom:6px">Latest Evidence &amp; Verification</div>
+                <div class="ecard"><div class="flex" style="display:flex;justify-content:space-between"><span class="t">FY25 GTM Strategy Deck</span><span class="tag b">85% Conf</span></div><div class="m">Presentation · 2 days ago · Strategy Thinking, Revenue Ownership</div></div>
+                <div class="ecard"><div class="t">Q3 Business Review <span class="link" style="float:right">Add To Score</span></div><div class="m">Executive Presentation</div></div>
+                <div class="ecard"><div class="t" style="color:var(--green)">Achievement Verification ✓</div><div class="m">"Generated ₹12 Cr pipeline contribution…" · Linked to 3 assets</div></div>
+              </div>
+              <div><div class="lbl" style="margin-bottom:6px">AI Signal Extraction</div>
+                <div class="exline"><span>Strategic Thinking</span><b>92%</b></div><div class="bar"><i style="width:92%"></i></div>
+                <div class="exline" style="margin-top:6px"><span>Leadership</span><b>88%</b></div><div class="bar"><i style="width:88%"></i></div>
+                <div class="exline" style="margin-top:6px;color:var(--r-d)"><span>Missing from Resume: Executive Communication</span><span class="link">+ Add</span></div>
+                <div class="improve" style="margin-top:8px"><b style="color:#fff">Career Trajectory</b> · Ownership 84% → 91% <span style="color:#7fd1b9">+7% Growth</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- work experience -->
+          <div class="sec">
+            <div class="sec-h"><span class="t">Work Experience</span><span class="flex" style="display:flex;gap:10px;align-items:center"><span class="link">✎ Edit</span><span class="link">+ Add Experience</span></span></div>
+            <div class="job">
+              <div class="flex" style="display:flex;justify-content:space-between;align-items:flex-start"><div><div class="co">CloudEdge Technologies</div><div class="r">Senior Product Marketing Manager</div><div class="when">Jan 2024 – Present · 1 year, 6 months</div></div><div style="display:flex;gap:8px;align-items:center"><span class="link">✎ Edit</span><span class="tag r">✦ AI Optimized</span></div></div>
+              <div class="cols">
+                <div><div class="k">Key Responsibilities</div><ul><li>Own GTM strategy across enterprise SaaS portfolio.</li><li>Lead product positioning and competitive intelligence for 3 product lines.</li><li>Manage ₹20 Cr pipeline ownership and cross-functional revenue targets.</li></ul></div>
+                <div><div class="k">Core Achievements</div><ul><li>Built ₹40 Cr cross-functional revenue pipeline.</li><li>Launched 6 product campaigns with 87% leadership readiness score.</li></ul></div>
+              </div>
+              <div class="impact"><span><b>Business Impact Highlight</b> — ₹20 Cr pipeline ownership with Top 15% PMM performance rating.</span><span class="tag b">Supporting Evidence (2)</span></div>
+              <div class="improve"><b>Improve Bullet Point</b> <span style="float:right;color:#b8b2ad">Dismiss</span><div class="cur">Current: "Managed product marketing campaigns."</div><div class="new">"Orchestrated 6 enterprise product launches generating ₹40 Cr cross-functional pipeline within 18 months." <span class="tag r" style="float:right">Apply</span></div></div>
+            </div>
+            <div class="job" style="margin-top:18px">
+              <div class="flex" style="display:flex;justify-content:space-between;align-items:flex-start"><div><div class="co">GrowthStack</div><div class="r">Marketing Lead (Growth)</div><div class="when">Mar 2021 – Dec 2023 · 2 years, 10 months</div></div><span class="link">✎ Edit</span></div>
+              <div class="cols">
+                <div><div class="k">Key Responsibilities</div><ul><li>Scaled marketing team from 2 to 15 members.</li><li>Owned demand generation and content marketing strategy.</li><li>Built marketing automation and analytics infrastructure.</li></ul></div>
+                <div><div class="k">Core Achievements</div><ul><li>Increased organic traffic by 300% in 18 months.</li><li>Reduced customer acquisition cost (CAC) by 32%.</li></ul></div>
+              </div>
+              <div class="impact"><span><b>Business Impact Highlight</b> — Scaled team 2→15 while reducing CAC 32% and growing organic traffic 300%.</span><span class="tag b">Supporting Evidence (3)</span></div>
+            </div>
+            <div class="job" style="margin-top:18px">
+              <div class="flex" style="display:flex;justify-content:space-between;align-items:flex-start"><div><div class="co">Scaletronix</div><div class="r">Product Associate</div><div class="when">Jun 2019 – Feb 2021 · 1 year, 9 months</div></div><span class="link">✎ Edit</span></div>
+              <div class="cols">
+                <div><div class="k">Key Responsibilities</div><ul><li>Led feature discovery for analytics dashboards.</li><li>Conducted user research with 50k+ DAU product.</li><li>Coordinated cross-functional sprints with engineering.</li></ul></div>
+                <div><div class="k">Core Achievements</div><ul><li>Shipped analytics dashboard used by 50k+ daily active users.</li><li>Established user feedback loop improving feature adoption 28%.</li></ul></div>
+              </div>
+              <div class="impact"><span><b>Business Impact Highlight</b> — Built analytics product serving 50k+ DAUs, foundation for product marketing career.</span><span class="tag b">Supporting Evidence (1)</span></div>
+            </div>
+          </div>
+
+          <div class="sec">
+            <div class="sec-h"><span class="t">Education &amp; Certifications</span><span class="flex" style="display:flex;gap:10px;align-items:center"><span class="link">✎ Edit</span><span class="link">+ Add Section</span></span></div>
+            <div class="flex" style="display:flex;justify-content:space-between"><div><b style="font-size:13px">B.Tech in Computer Science</b><div class="tiny muted">BITS Pilani · 2015 – 2019</div></div><div style="display:flex;gap:8px;align-items:center"><span class="link">✎ Edit</span><span class="tiny faint">Pilani, IN</span></div></div>
+            <div class="chips" style="margin-top:8px"><span class="chip">Google Analytics Certified</span><span class="chip">HubSpot Product Marketing</span><span class="chip">Pragmatic Institute PMC</span></div>
+          </div>
+
+          <div style="text-align:center;margin-top:20px"><button class="btn" style="border-style:dashed">＋ Add New Resume Section</button></div>
+        </div>
+      </div>
+
+      <!-- RIGHT SIDEBAR -->
+      <div class="rs">
+        <div class="card hub">
+          <div class="lbl">Analytics Hub</div>
+          <div class="row" style="margin-top:8px"><div><div class="tiny faint">Resume Score</div><div class="score">91<small>/100</small></div></div><div style="text-align:right"><div class="tiny faint">Market</div><b style="color:var(--green)">Top 14%</b></div></div>
+          <div class="flex" style="display:flex;justify-content:space-between;margin-top:12px;font-size:12px"><span>ATS Match</span><b>94%</b></div><div class="bar"><i style="width:94%"></i></div>
+        </div>
+        <div class="card">
+          <div class="lbl" style="margin-bottom:10px">Critical Gaps</div>
+          <div class="gap err"><div class="ic">▲</div><div><div class="t">Enterprise Leadership</div><div class="d">Add mentions of budget management or TDCs for this role tier.</div></div></div>
+          <div class="gap"><div class="ic">◐</div><div><div class="t">AI Product Experience</div><div class="d">Highlight LLM integration or AI initiatives mentioned in JD.</div></div></div>
+        </div>
+        <div class="card"><div class="row"><div class="lbl">Peer Benchmarking</div><span class="link">›</span></div></div>
+        <div class="card">
+          <div class="row" style="margin-bottom:10px"><div class="lbl">Work Repository</div><span class="link">˄</span></div>
+          <div class="repo">
+            <div class="r"><div class="v">22</div><div class="l">Projects</div></div>
+            <div class="r"><div class="v">12</div><div class="l">Case Studies</div></div>
+            <div class="r"><div class="v">18</div><div class="l">Presentations</div></div>
+            <div class="r"><div class="v">04</div><div class="l">Publications</div></div>
+            <div class="r"><div class="v">05</div><div class="l">Rewards/Awards</div></div>
+            <div class="r"><div class="v">08</div><div class="l">Links</div></div>
+          </div>
+        </div>
+        <div class="tip"><b>✦ AI PRO-TIP</b><div style="margin-top:6px">"Quantifying your GTM impact at CloudEdge boosted your score by 18 points. Add enterprise sales enablement experience to close your biggest gap."</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

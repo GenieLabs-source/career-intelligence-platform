@@ -229,6 +229,47 @@ def test_fake_mentor_uses_conversation_context_for_follow_up_answer():
     assert "38% latency evidence" in second["response"]
 
 
+def test_fake_provider_grounds_imported_text_coach_in_career_dna():
+    reply = completion_for({
+        "system": (
+            "You are a career strategist. Your core principle is DEPTH OVER "
+            "BREADTH."
+        ),
+        "messages": [{
+            "role": "user",
+            "content": (
+                "Career DNA: Senior Backend Engineer who improved API latency "
+                "by 38%. What should I emphasize?"
+            ),
+        }],
+    })
+
+    assert "38% API-latency improvement" in reply
+    assert "partner team" in reply
+
+
+def test_fake_provider_returns_executable_coaching_plan():
+    plan = json.loads(completion_for({
+        "system": (
+            "You are a career strategist with 20 years of experience turning "
+            "coaching conversations into battle-tested execution plans."
+        ),
+        "messages": [{
+            "role": "user",
+            "content": (
+                "Career DNA: Senior Backend Engineer with measured platform impact. "
+                "Produce the action plan now."
+            ),
+        }],
+    }))
+
+    assert plan["title"] == "Staff Engineer evidence plan"
+    assert plan["horizon"] == "30 days"
+    assert len(plan["action_points"]) == 1
+    assert plan["action_points"][0]["status"] == "pending"
+    assert "Career DNA" in plan["action_points"][0]["why"]
+
+
 def test_fake_provider_protects_provider_and_prompt_inspection_endpoints(monkeypatch):
     monkeypatch.setenv("FAKE_AI_API_KEY", "provider-secret")
     monkeypatch.setenv("FAKE_AI_INSPECTION_TOKEN", "inspection-secret")

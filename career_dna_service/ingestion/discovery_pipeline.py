@@ -12,13 +12,15 @@ Flow:
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import uuid
 from typing import Any
 
 from ai_gateway import ProviderResponseError, extract_json, gateway
+from memory import semantic as semantic_memory
 
-from ..graph.neo4j_client import run_write_batch
+from ..graph.neo4j_client import run_query, run_write_batch
 
 # ── Conversation config ───────────────────────────────────────────────────────
 
@@ -128,53 +130,80 @@ def _discard_completion_task(session_id: str, task: asyncio.Task) -> None:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-async def start_discovery(person_id: str, career_dna_summary: str = "") -> dict[str, Any]:
+async def start_discovery(
+    person_id: str,
+    career_dna_summary: str = "",
+    onboarding_answers: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Start a new discovery session. Returns session_id + first question."""
     session_id = str(uuid.uuid4())
+    onboarding_answers = dict(onboarding_answers or {})
+    canonical_summary = await _load_canonical_summary(person_id)
+
+    context_parts = []
+    if canonical_summary:
+        context_parts.append(
+            "I already have their resume on file. Here is its canonical graph "
+            f"summary:\n{canonical_summary}"
+        )
+    if onboarding_answers:
+        context_parts.append(
+            "The user also provided these structured onboarding answers. Treat "
+            "them as user-supplied facts, preserve their exact values, and clarify "
+            "rather than overwrite anything ambiguous:\n"
+            f"{json.dumps(onboarding_answers, ensure_ascii=True, sort_keys=True)}"
+        )
 
     context = ""
-    if career_dna_summary:
-        context = f"\n\nI already have their résumé on file. Here is a summary:\n{career_dna_summary}\nBuild on this — don't ask what's already clear from the résumé."
-
+    if context_parts:
+        context = (
+            "\n\nKnown source context:\n"
+            + "\n\n".join(context_parts)
+            + "\nBuild on this context and do not ask for facts already clear."
+        )
     system = DISCOVERY_SYSTEM + context
 
-    response = await gateway.generate(
-        task="discovery",
-        max_tokens=512,
-        system=system,
-        user="Hi, I'm ready to start my career discovery session.",
-    )
+    async with semantic_memory.person_ingestion_guard(person_id):
+        if onboarding_answers:
+            await _persist_onboarding_evidence(person_id, onboarding_answers)
+        response = await gateway.generate(
+            task="discovery",
+            max_tokens=512,
+            system=system,
+            user="Hi, I'm ready to start my career discovery session.",
+        )
+        first_message = response.text.strip()
+        call_usage = _response_usage(response, stage="discovery")
 
-    first_message = response.text.strip()
-    call_usage = _response_usage(response, stage="discovery")
+        _set_session(session_id, {
+            "person_id": person_id,
+            "system": system,
+            "career_dna_summary": canonical_summary,
+            "onboarding_answers": onboarding_answers,
+            "messages": [
+                {"role": "user", "content": "Hi, I'm ready to start my career discovery session."},
+                {"role": "assistant", "content": first_message},
+            ],
+            "turn_count": 1,
+            "extraction_ready": False,
+            "status": "active",
+            "ai_usage": [call_usage],
+        })
 
-    _set_session(session_id, {
-        "person_id": person_id,
-        "system": system,
-        "messages": [
-            {"role": "user", "content": "Hi, I'm ready to start my career discovery session."},
-            {"role": "assistant", "content": first_message},
-        ],
-        "turn_count": 1,
-        "extraction_ready": False,
-        "status": "active",
-        "ai_usage": [call_usage],
-    })
-
-    return {
-        "session_id": session_id,
-        "person_id": person_id,
-        "message": first_message,
-        "turn": 1,
-        "max_turns": MAX_TURNS,
-        "status": "active",
-        "tokens_used": call_usage["total_tokens"],
-        "estimated_cost_usd": call_usage["estimated_cost_usd"],
-        "ai_usage": {
-            "current": call_usage,
-            "cumulative": _summarize_usage([call_usage]),
-        },
-    }
+        return {
+            "session_id": session_id,
+            "person_id": person_id,
+            "message": first_message,
+            "turn": 1,
+            "max_turns": MAX_TURNS,
+            "status": "active",
+            "tokens_used": call_usage["total_tokens"],
+            "estimated_cost_usd": call_usage["estimated_cost_usd"],
+            "ai_usage": {
+                "current": call_usage,
+                "cumulative": _summarize_usage([call_usage]),
+            },
+        }
 
 
 async def send_message(session_id: str, user_message: str) -> dict[str, Any]:
@@ -202,62 +231,77 @@ async def _send_message_once(session_id: str, user_message: str) -> dict[str, An
         if session["status"] != "active":
             raise ValueError(f"Session {session_id} is {session['status']}")
 
-        pending_messages = [
-            *session["messages"],
-            {"role": "user", "content": user_message},
-        ]
+        async with semantic_memory.person_ingestion_guard(session["person_id"]):
+            return await _send_message_guarded(
+                session_id,
+                user_message,
+                session,
+            )
 
-        response = await gateway.generate(
-            task="discovery",
-            max_tokens=512,
-            system=session["system"],
-            messages=pending_messages,
-        )
 
-        assistant_message = response.text.strip()
-        call_usage = _response_usage(response, stage="discovery")
-        session.setdefault("ai_usage", []).append(call_usage)
-        session["turn_count"] += 1
+async def _send_message_guarded(
+    session_id: str,
+    user_message: str,
+    session: dict[str, Any],
+) -> dict[str, Any]:
+    await _persist_discovery_answer(
+        session["person_id"],
+        session_id,
+        session["turn_count"],
+        user_message,
+    )
+    pending_messages = [
+        *session["messages"],
+        {"role": "user", "content": user_message},
+    ]
 
-        # Check if Brain signalled extraction ready
-        extraction_ready = False
-        display_message = assistant_message
+    response = await gateway.generate(
+        task="discovery",
+        max_tokens=512,
+        system=session["system"],
+        messages=pending_messages,
+    )
 
-        if '{"extraction_ready": true}' in assistant_message:
-            extraction_ready = True
-            display_message = assistant_message.replace(
-                '{"extraction_ready": true}', ""
-            ).strip()
-            session["extraction_ready"] = True
+    assistant_message = response.text.strip()
+    call_usage = _response_usage(response, stage="discovery")
+    session.setdefault("ai_usage", []).append(call_usage)
+    session["turn_count"] += 1
 
-        # Auto-complete at max turns
-        if session["turn_count"] >= MAX_TURNS:
-            extraction_ready = True
-            session["extraction_ready"] = True
+    extraction_ready = False
+    display_message = assistant_message
 
-        session["messages"] = [
-            *pending_messages,
-            {"role": "assistant", "content": assistant_message},
-        ]
-        _set_session(session_id, session)
+    if '{"extraction_ready": true}' in assistant_message:
+        extraction_ready = True
+        display_message = assistant_message.replace(
+            '{"extraction_ready": true}', ""
+        ).strip()
+        session["extraction_ready"] = True
 
-        can_complete = session["turn_count"] >= MIN_TURNS
+    if session["turn_count"] >= MAX_TURNS:
+        extraction_ready = True
+        session["extraction_ready"] = True
 
-        return {
-            "session_id": session_id,
-            "message": display_message,
-            "turn": session["turn_count"],
-            "max_turns": MAX_TURNS,
-            "extraction_ready": extraction_ready,
-            "can_complete": can_complete,
-            "status": "ready_to_complete" if extraction_ready else "active",
-            "tokens_used": call_usage["total_tokens"],
-            "estimated_cost_usd": call_usage["estimated_cost_usd"],
-            "ai_usage": {
-                "current": call_usage,
-                "cumulative": _summarize_usage(session["ai_usage"]),
-            },
-        }
+    session["messages"] = [
+        *pending_messages,
+        {"role": "assistant", "content": assistant_message},
+    ]
+    _set_session(session_id, session)
+
+    return {
+        "session_id": session_id,
+        "message": display_message,
+        "turn": session["turn_count"],
+        "max_turns": MAX_TURNS,
+        "extraction_ready": extraction_ready,
+        "can_complete": session["turn_count"] >= MIN_TURNS,
+        "status": "ready_to_complete" if extraction_ready else "active",
+        "tokens_used": call_usage["total_tokens"],
+        "estimated_cost_usd": call_usage["estimated_cost_usd"],
+        "ai_usage": {
+            "current": call_usage,
+            "cumulative": _summarize_usage(session["ai_usage"]),
+        },
+    }
 
 
 async def complete_discovery(session_id: str) -> dict[str, Any]:
@@ -289,88 +333,119 @@ async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
             )
 
         person_id = session["person_id"]
-
-        if session.get("completion_extraction") is None:
-            transcript = "\n".join(
-                f"{m['role'].upper()}: {m['content']}"
-                for m in session["messages"]
-                if m["role"] in ("user", "assistant")
-            )
-            extraction_response = await gateway.generate(
-                task="extraction",
-                max_tokens=2048,
-                system=EXTRACTION_SYSTEM,
-                user=f"Discovery conversation:\n\n{transcript}",
+        async with semantic_memory.person_ingestion_guard(person_id):
+            return await _complete_discovery_guarded(
+                session_id,
+                session,
+                person_id,
             )
 
-            raw = extraction_response.text.strip()
-            extraction_usage = _response_usage(extraction_response, stage="extraction")
-            session.setdefault("ai_usage", []).append(extraction_usage)
-            usage_result = _completed_usage(session["ai_usage"], extraction_usage)
 
-            try:
-                extracted = extract_json(raw)
-                if not isinstance(extracted, dict):
-                    raise ProviderResponseError(
-                        "Discovery extraction must be a JSON object"
-                    )
-            except ProviderResponseError:
-                result = _extraction_error_result(
-                    session_id=session_id,
-                    raw=raw,
-                    usage_result=usage_result,
-                    reason="extraction_parse_failed",
+async def _complete_discovery_guarded(
+    session_id: str,
+    session: dict[str, Any],
+    person_id: str,
+) -> dict[str, Any]:
+    if session.get("completion_extraction") is None:
+        transcript = "\n".join(
+            f"{m['role'].upper()}: {m['content']}"
+            for m in session["messages"]
+            if m["role"] in ("user", "assistant")
+        )
+        source_context = []
+        if session.get("career_dna_summary"):
+            source_context.append(
+                "Canonical Career DNA summary:\n"
+                f"{session['career_dna_summary']}"
+            )
+        if session.get("onboarding_answers"):
+            source_context.append(
+                "Exact user-provided onboarding answers:\n"
+                + json.dumps(
+                    session["onboarding_answers"],
+                    ensure_ascii=True,
+                    sort_keys=True,
                 )
-                session["completion_result"] = result
-                _set_session(session_id, session)
-                return result
+            )
+        source_context_text = "\n\n".join(source_context) or "None provided."
+        extraction_response = await gateway.generate(
+            task="extraction",
+            max_tokens=2048,
+            system=EXTRACTION_SYSTEM,
+            user=(
+                f"Source context:\n\n{source_context_text}\n\n"
+                f"Discovery conversation:\n\n{transcript}"
+            ),
+        )
 
-            try:
-                extracted = _validate_discovery_extraction(extracted)
-            except ProviderResponseError as exc:
-                result = _extraction_error_result(
-                    session_id=session_id,
-                    raw=raw,
-                    usage_result=usage_result,
-                    reason="extraction_validation_failed",
-                    detail=str(exc),
+        raw = extraction_response.text.strip()
+        extraction_usage = _response_usage(extraction_response, stage="extraction")
+        session.setdefault("ai_usage", []).append(extraction_usage)
+        usage_result = _completed_usage(session["ai_usage"], extraction_usage)
+
+        try:
+            extracted = extract_json(raw)
+            if not isinstance(extracted, dict):
+                raise ProviderResponseError(
+                    "Discovery extraction must be a JSON object"
                 )
-                session["completion_result"] = result
-                _set_session(session_id, session)
-                return result
-
-            session["completion_extraction"] = extracted
-            session["completion_extraction_usage"] = extraction_usage
+        except ProviderResponseError:
+            result = _extraction_error_result(
+                session_id=session_id,
+                raw=raw,
+                usage_result=usage_result,
+                reason="extraction_parse_failed",
+            )
+            session["completion_result"] = result
             _set_session(session_id, session)
-        else:
-            extracted = session["completion_extraction"]
-            extraction_usage = session["completion_extraction_usage"]
-            usage_result = _completed_usage(
-                session.get("ai_usage", []), extraction_usage
+            return result
+
+        try:
+            extracted = _validate_discovery_extraction(extracted)
+        except ProviderResponseError as exc:
+            result = _extraction_error_result(
+                session_id=session_id,
+                raw=raw,
+                usage_result=usage_result,
+                reason="extraction_validation_failed",
+                detail=str(exc),
             )
+            session["completion_result"] = result
+            _set_session(session_id, session)
+            return result
 
-        # Write to Neo4j Career DNA graph
-        await _write_discovery_to_graph(person_id, extracted, session_id)
-
-        # Mark session complete
-        session["status"] = "completed"
-        session["extracted"] = extracted
+        session["completion_extraction"] = extracted
+        session["completion_extraction_usage"] = extraction_usage
         _set_session(session_id, session)
+    else:
+        extracted = session["completion_extraction"]
+        extraction_usage = session["completion_extraction_usage"]
+        usage_result = _completed_usage(
+            session.get("ai_usage", []), extraction_usage
+        )
 
-        result = {
-            "status": "completed",
-            "session_id": session_id,
-            "person_id": person_id,
-            "turns_completed": session["turn_count"],
-            "extracted": extracted,
-            "confidence": extracted.get("confidence", 0.0),
-            "tokens_used": usage_result["total"]["total_tokens"],
-            "estimated_cost_usd": usage_result["total"]["estimated_cost_usd"],
-            "ai_usage": usage_result,
-        }
-        session["completion_result"] = result
-        _set_session(session_id, session)
-        return result
+    await _write_discovery_to_graph(
+        person_id,
+        extracted,
+        session_id,
+    )
+
+    session["status"] = "completed"
+    session["extracted"] = extracted
+    result = {
+        "status": "completed",
+        "session_id": session_id,
+        "person_id": person_id,
+        "turns_completed": session["turn_count"],
+        "extracted": extracted,
+        "confidence": extracted.get("confidence", 0.0),
+        "tokens_used": usage_result["total"]["total_tokens"],
+        "estimated_cost_usd": usage_result["total"]["estimated_cost_usd"],
+        "ai_usage": usage_result,
+    }
+    session["completion_result"] = result
+    _set_session(session_id, session)
+    return result
 
 
 async def get_session_status(session_id: str) -> dict[str, Any]:
@@ -386,6 +461,200 @@ async def get_session_status(session_id: str) -> dict[str, Any]:
         "extraction_ready": session.get("extraction_ready", False),
         "can_complete": session["turn_count"] >= MIN_TURNS,
     }
+
+
+async def erase_person_sessions(person_id: str) -> int:
+    """Remove all in-process discovery state for one erased identity."""
+    session_ids = [
+        session_id
+        for session_id, session in list(_sessions.items())
+        if session.get("person_id") == person_id
+    ]
+    for session_id in session_ids:
+        async with _get_session_lock(session_id):
+            _sessions.pop(session_id, None)
+        _session_locks.pop(session_id, None)
+        for key, task in list(_message_tasks.items()):
+            if key[0] == session_id:
+                task.cancel()
+                _message_tasks.pop(key, None)
+        completion_task = _completion_tasks.pop(session_id, None)
+        if completion_task is not None:
+            completion_task.cancel()
+    return len(session_ids)
+
+
+async def _load_canonical_summary(person_id: str) -> str:
+    """Load trusted Career DNA context; caller-supplied summaries are never used."""
+    from ..graph.queries.profile import PersonNotFoundError, get_career_narrative
+
+    try:
+        narrative = await get_career_narrative(person_id)
+    except PersonNotFoundError:
+        return ""
+    return narrative.strip() if isinstance(narrative, str) else ""
+
+
+def _deep_merge_lossless(existing: Any, incoming: Any) -> Any:
+    if isinstance(existing, dict) and isinstance(incoming, dict):
+        merged = {key: value for key, value in existing.items()}
+        for key, value in incoming.items():
+            merged[key] = (
+                _deep_merge_lossless(merged[key], value)
+                if key in merged
+                else value
+            )
+        return merged
+    if isinstance(existing, list) and isinstance(incoming, list):
+        merged = list(existing)
+        serialized = {
+            json.dumps(item, ensure_ascii=True, sort_keys=True)
+            for item in merged
+        }
+        for item in incoming:
+            marker = json.dumps(item, ensure_ascii=True, sort_keys=True)
+            if marker not in serialized:
+                merged.append(item)
+                serialized.add(marker)
+        return merged
+    return incoming
+
+
+async def _persist_onboarding_evidence(
+    person_id: str,
+    onboarding_answers: dict[str, Any],
+) -> None:
+    """Deep-merge current answers and retain every exact submitted envelope."""
+    evidence_id = str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"career-dna:discovery-onboarding:{person_id}",
+        )
+    )
+    rows = await run_query(
+        """
+        MATCH (:Person {id: $person_id})-[:HAS_ADDITIONAL_EVIDENCE]->
+              (ae:AdditionalEvidence {id: $evidence_id})
+        RETURN ae.data_json AS data_json, ae.history_json AS history_json
+        """,
+        {"person_id": person_id, "evidence_id": evidence_id},
+    )
+    existing_answers: dict[str, Any] = {}
+    history: list[dict[str, Any]] = []
+    if rows:
+        try:
+            decoded = json.loads(rows[0].get("data_json") or "{}")
+            if isinstance(decoded, dict):
+                existing_answers = decoded
+        except (TypeError, json.JSONDecodeError):
+            existing_answers = {}
+        try:
+            decoded_history = json.loads(rows[0].get("history_json") or "[]")
+            if isinstance(decoded_history, list):
+                history = [
+                    item for item in decoded_history if isinstance(item, dict)
+                ]
+        except (TypeError, json.JSONDecodeError):
+            history = []
+
+    exact_submission = json.loads(
+        json.dumps(onboarding_answers, ensure_ascii=True, sort_keys=True)
+    )
+    submission_marker = json.dumps(
+        exact_submission,
+        ensure_ascii=True,
+        sort_keys=True,
+    )
+    existing_markers = {
+        json.dumps(item, ensure_ascii=True, sort_keys=True)
+        for item in history
+    }
+    if submission_marker not in existing_markers:
+        history.append(exact_submission)
+
+    merged_answers = _deep_merge_lossless(existing_answers, exact_submission)
+    data_json = json.dumps(merged_answers, ensure_ascii=True, sort_keys=True)
+    history_json = json.dumps(history, ensure_ascii=True, sort_keys=True)
+    await run_write_batch([(
+        """
+        MERGE (p:Person {id: $person_id})
+        MERGE (ae:AdditionalEvidence {id: $evidence_id})
+          ON CREATE SET ae.created_at = datetime()
+        SET ae.person_id = $person_id,
+            ae.category = 'onboarding_answers',
+            ae.reason = 'user_provided_miscellaneous',
+            ae.text = '',
+            ae.data_json = $data_json,
+            ae.history_json = $history_json,
+            ae.data_hash = $data_hash,
+            ae.source = 'discovery_onboarding',
+            ae.schema_version = 1,
+            ae.updated_at = datetime()
+        MERGE (p)-[has_evidence:HAS_ADDITIONAL_EVIDENCE]->(ae)
+        SET has_evidence.source = 'discovery_onboarding'
+        """,
+        {
+            "person_id": person_id,
+            "evidence_id": evidence_id,
+            "data_json": data_json,
+            "history_json": history_json,
+            "data_hash": str(uuid.uuid5(uuid.NAMESPACE_URL, data_json)),
+        },
+    )])
+
+
+async def _persist_discovery_answer(
+    person_id: str,
+    session_id: str,
+    turn_index: int,
+    user_message: str,
+) -> None:
+    """Persist an exact user answer before invoking the AI provider."""
+    message = user_message
+    evidence_id = str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            (
+                f"career-dna:discovery-answer:{person_id}:{session_id}:"
+                f"{turn_index}:{message}"
+            ),
+        )
+    )
+    payload = {
+        "session_id": session_id,
+        "turn_index": turn_index,
+        "message": message,
+    }
+    data_json = json.dumps(payload, ensure_ascii=True, sort_keys=True)
+    await run_write_batch([(
+        """
+        MERGE (p:Person {id: $person_id})
+        MERGE (ae:AdditionalEvidence {id: $evidence_id})
+          ON CREATE SET ae.created_at = datetime()
+        SET ae.person_id = $person_id,
+            ae.category = 'discovery_user_answer',
+            ae.reason = 'user_provided_miscellaneous',
+            ae.text = $message,
+            ae.data_json = $data_json,
+            ae.data_hash = $data_hash,
+            ae.source = 'discovery_chat',
+            ae.session_id = $session_id,
+            ae.turn_index = $turn_index,
+            ae.schema_version = 1,
+            ae.updated_at = datetime()
+        MERGE (p)-[has_evidence:HAS_ADDITIONAL_EVIDENCE]->(ae)
+        SET has_evidence.source = 'discovery_chat'
+        """,
+        {
+            "person_id": person_id,
+            "evidence_id": evidence_id,
+            "message": message,
+            "data_json": data_json,
+            "data_hash": str(uuid.uuid5(uuid.NAMESPACE_URL, data_json)),
+            "session_id": session_id,
+            "turn_index": turn_index,
+        },
+    )])
 
 
 # ── Graph writes ──────────────────────────────────────────────────────────────
@@ -638,7 +907,13 @@ def _validate_discovery_value(
     raise ProviderResponseError(f"Unsupported discovery schema type for {path}")
 
 
-async def _write_discovery_to_graph(person_id: str, data: dict, session_id: str) -> None:
+async def _write_discovery_to_graph(
+    person_id: str,
+    data: dict,
+    session_id: str,
+    *,
+    onboarding_answers: dict[str, Any] | None = None,
+) -> None:
     """Upsert discovery facts without manufacturing values for unanswered fields."""
 
     data = _validate_discovery_extraction(data)
@@ -774,7 +1049,7 @@ async def _write_discovery_to_graph(person_id: str, data: dict, session_id: str)
             """
             MERGE (p:Person {id: $person_id})
             MERGE (ds:DefiningStory {person_id: $person_id})
-            SET ds = $properties,
+            SET ds += $properties,
                 ds.updated_at = datetime()
             MERGE (p)-[:HAS_DEFINING_STORY]->(ds)
             """,
@@ -827,7 +1102,7 @@ def _append_discovery_singleton(
         f"""
         MERGE (p:Person {{id: $person_id}})
         MERGE ({variable}:{label} {{person_id: $person_id}})
-        SET {variable} = $properties,
+        SET {variable} += $properties,
             {variable}.updated_at = datetime()
         MERGE (p)-[:{relationship}]->({variable})
         """,

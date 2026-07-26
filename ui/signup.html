@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<title>Sign Up · Starity</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 http://localhost:8002 http://127.0.0.1:8002; frame-src 'none';"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<style>
+:root {
+  --bg:#FAFAF8; --card:#fff; --ink:#1A1614; --sub:#5A5653; --faint:#9A9490;
+  --line:#E8E4DE; --r:#7D1739; --r-d:#93274C; --r50:#FBF0F3;
+  --font:'DM Sans',-apple-system,system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{height:100%}
+body{min-height:100%;font-family:var(--font);color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+
+.container{display:flex;min-height:100vh}
+.left{flex:1;background:linear-gradient(135deg,#1A1614 0%,#3D1525 50%,#7D1739 100%);color:#fff;display:flex;flex-direction:column;justify-content:center;padding:60px;position:relative;overflow:hidden}
+.left::after{content:'';position:absolute;top:-20%;right:-20%;width:60%;height:60%;background:radial-gradient(circle,rgba(125,23,57,.3),transparent 70%);pointer-events:none}
+.right{flex:1;display:flex;align-items:center;justify-content:center;padding:40px}
+
+.brand{display:flex;align-items:center;gap:10px;margin-bottom:48px}
+.brand-mark{width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15);display:grid;place-items:center}
+.brand-mark svg{width:18px;height:18px}
+.brand b{font-size:20px;letter-spacing:-.01em}
+
+.left h1{font-size:42px;font-weight:700;line-height:1.15;letter-spacing:-.02em;margin-bottom:16px}
+.left h1 span{color:#F0C8D4}
+.left p{font-size:16px;line-height:1.6;color:rgba(255,255,255,.7);max-width:400px;margin-bottom:40px}
+
+.features{list-style:none;display:flex;flex-direction:column;gap:16px}
+.features li{display:flex;align-items:center;gap:12px;font-size:14px;color:rgba(255,255,255,.85)}
+.features li .icon{width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,.08);display:grid;place-items:center;flex-shrink:0}
+
+.auth-card{background:var(--card);border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.08);width:100%;max-width:420px;padding:40px}
+.auth-card h2{font-size:26px;font-weight:700;margin-bottom:6px}
+.auth-card .subtitle{color:var(--sub);font-size:14px;margin-bottom:28px}
+
+.btn-google{display:flex;align-items:center;justify-content:center;gap:10px;padding:14px 24px;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:12px;font-size:15px;font-weight:600;cursor:pointer;width:100%;transition:all .15s;font-family:var(--font)}
+.btn-google:hover{background:#f8f7f5;border-color:#ccc;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.btn-google svg{width:20px;height:20px;flex-shrink:0}
+
+.divider{display:flex;align-items:center;gap:16px;margin:24px 0;color:var(--faint);font-size:13px}
+.divider::before,.divider::after{content:'';flex:1;height:1px;background:var(--line)}
+
+label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--sub)}
+input[type="text"],input[type="email"],input[type="password"],input[type="number"],select,textarea{width:100%;padding:12px 16px;border:1px solid var(--line);border-radius:10px;font-size:14px;font-family:var(--font);outline:none;transition:border .15s;background:var(--card)}
+input:focus,select:focus,textarea:focus{border-color:var(--r)}
+textarea{resize:vertical;min-height:80px}
+.field{margin-bottom:16px}
+.hint{font-size:12px;color:var(--faint);margin-top:4px}
+
+.btn-primary{width:100%;padding:14px;background:var(--r);color:#fff;border:none;border-radius:12px;font-size:15px;font-weight:600;cursor:pointer;font-family:var(--font);transition:all .15s;margin-top:8px}
+.btn-primary:hover{background:var(--r-d)}
+.btn-primary:disabled{opacity:.5;cursor:not-allowed}
+
+.btn-skip{width:100%;padding:14px;background:transparent;border:1px solid var(--line);border-radius:12px;font-size:14px;font-weight:500;cursor:pointer;font-family:var(--font);color:var(--sub);margin-top:10px;transition:all .15s}
+.btn-skip:hover{background:#f8f7f5}
+
+.footer-link{text-align:center;margin-top:20px;font-size:13px;color:var(--sub)}
+.footer-link a{color:var(--r);text-decoration:none;font-weight:600}
+.footer-link a:hover{text-decoration:underline}
+.back-link{text-align:center;margin-top:12px;font-size:13px;color:var(--faint);cursor:pointer}
+.back-link:hover{color:var(--sub)}
+
+/* Steps */
+.step-bar{display:flex;align-items:center;gap:0;padding:32px 0 24px;max-width:520px;margin:0 auto;width:100%}
+.step-dot{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;transition:all .2s;flex-shrink:0}
+.step-dot.done{background:var(--r);color:#fff}
+.step-dot.active{background:var(--r);color:#fff;box-shadow:0 0 0 4px var(--r50)}
+.step-dot.pending{background:var(--line);color:var(--faint)}
+.step-line{flex:1;height:2px;background:var(--line)}
+.step-line.done{background:var(--r)}
+
+.ob-card{background:var(--card);border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.08);width:100%;max-width:520px;padding:40px;margin:0 auto}
+.center-wrap{display:flex;flex-direction:column;align-items:center;min-height:100vh;justify-content:center}
+.ob-card h2{font-size:24px;font-weight:700;margin-bottom:8px}
+.ob-card .desc{color:var(--sub);font-size:14px;line-height:1.6;margin-bottom:24px}
+
+.dropzone{border:2px dashed var(--line);border-radius:14px;padding:48px 32px;text-align:center;cursor:pointer;transition:all .2s;margin:24px 0}
+.dropzone:hover,.dropzone.dragover{border-color:var(--r);background:var(--r50)}
+.dropzone .dz-icon{font-size:36px;color:var(--faint);margin-bottom:12px}
+.dropzone h3{font-size:16px;font-weight:600;margin-bottom:4px}
+.dropzone p{font-size:13px;color:var(--faint)}
+
+.file-info{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--r50);border-radius:10px;margin:16px 0;font-size:13px}
+.file-info .name{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-info .remove{color:var(--r);cursor:pointer;font-weight:600}
+
+/* Chips */
+.chip-group{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.chip{padding:8px 16px;border:1px solid var(--line);border-radius:20px;font-size:13px;font-weight:500;cursor:pointer;transition:all .15s;background:var(--card);color:var(--sub)}
+.chip:hover{border-color:var(--r);color:var(--r)}
+.chip.selected{background:var(--r);color:#fff;border-color:var(--r)}
+
+/* Page visibility */
+.page{display:none}
+.page.active{display:block}
+
+/* Analyzing */
+.analyzing{text-align:center;padding:40px 0}
+.spinner{width:48px;height:48px;border:3px solid var(--line);border-top-color:var(--r);border-radius:50%;animation:spin .8s linear infinite;margin:0 auto 20px}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.progress-steps{margin-top:24px;text-align:left;max-width:280px;margin-left:auto;margin-right:auto}
+.progress-step{display:flex;align-items:center;gap:10px;padding:8px 0;font-size:13px;color:var(--faint);transition:color .3s}
+.progress-step.active{color:var(--ink);font-weight:600}
+.progress-step.done{color:var(--r)}
+.progress-step .check{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;flex-shrink:0;font-size:11px;transition:all .3s}
+.progress-step.active .check{border-color:var(--r);background:var(--r50)}
+.progress-step.done .check{border-color:var(--r);background:var(--r);color:#fff}
+
+.sec-label{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--r);margin-bottom:16px}
+
+/* ═══ CAREER ANALYSIS ═══ */
+.ca-wrap{max-width:600px;margin:0 auto;padding:0 24px}
+
+.ca-progress{display:flex;align-items:center;gap:16px;margin-bottom:32px}
+.ca-ring{position:relative;width:56px;height:56px;flex-shrink:0}
+.ca-ring svg{transform:rotate(-90deg)}
+.ca-ring circle{fill:none;stroke-width:4}
+.ca-ring .track{stroke:var(--line)}
+.ca-ring .fill{stroke:var(--r);stroke-linecap:round;transition:stroke-dashoffset .5s ease}
+.ca-ring .num{position:absolute;inset:0;display:grid;place-items:center;font-size:14px;font-weight:700;color:var(--r)}
+.ca-progress-text h3{font-size:15px;font-weight:600;margin-bottom:2px}
+.ca-progress-text p{font-size:12px;color:var(--faint)}
+
+.ca-card{background:var(--card);border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.07);padding:36px;animation:cardIn .4s ease;position:relative;overflow:hidden}
+.ca-card::before{content:'';position:absolute;top:0;left:0;right:0;height:4px;background:linear-gradient(90deg,var(--r),#C23665)}
+@keyframes cardIn{from{opacity:0;transform:translateY(20px) scale(.97)}to{opacity:1;transform:none}}
+
+.ca-card .emoji{font-size:32px;margin-bottom:12px}
+.ca-card h2{font-size:22px;font-weight:700;margin-bottom:6px}
+.ca-card .ca-sub{color:var(--sub);font-size:13px;margin-bottom:24px;line-height:1.5}
+
+.ca-options{display:grid;gap:10px}
+.ca-options.cols-2{grid-template-columns:1fr 1fr}
+.ca-opt{display:flex;align-items:center;gap:12px;padding:14px 18px;border:2px solid var(--line);border-radius:14px;cursor:pointer;transition:all .15s;background:var(--card)}
+.ca-opt:hover{border-color:var(--r);background:var(--r50)}
+.ca-opt.selected{border-color:var(--r);background:var(--r);color:#fff}
+.ca-opt .opt-icon{font-size:20px;flex-shrink:0}
+.ca-opt .opt-label{font-size:14px;font-weight:500}
+.ca-opt .opt-desc{font-size:11px;color:var(--faint);margin-top:2px}
+.ca-opt.selected .opt-desc{color:rgba(255,255,255,.7)}
+
+.ca-slider-wrap{padding:8px 0 24px}
+.ca-slider{-webkit-appearance:none;appearance:none;width:100%;height:8px;border-radius:4px;background:linear-gradient(90deg,#E8E4DE,var(--r));outline:none;cursor:pointer}
+.ca-slider::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:var(--r);border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:grab}
+.ca-slider-labels{display:flex;justify-content:space-between;font-size:12px;color:var(--faint);margin-top:8px}
+.ca-slider-val{text-align:center;font-size:24px;font-weight:700;color:var(--r);margin:16px 0 4px}
+
+.ca-chip-hint{font-size:11px;color:var(--faint);margin-top:8px}
+
+.ca-input{width:100%;padding:14px 18px;border:2px solid var(--line);border-radius:14px;font-size:15px;font-family:var(--font);outline:none;transition:border .15s;background:var(--card)}
+.ca-input:focus{border-color:var(--r)}
+
+.ca-next{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:14px;background:var(--r);color:#fff;border:none;border-radius:14px;font-size:15px;font-weight:600;cursor:pointer;font-family:var(--font);transition:all .15s;margin-top:24px}
+.ca-next:hover{background:var(--r-d);transform:translateY(-1px)}
+.ca-next:disabled{opacity:.4;cursor:not-allowed;transform:none}
+.ca-next .arrow{font-size:18px;transition:transform .15s}
+.ca-next:hover .arrow{transform:translateX(3px)}
+
+/* ═══ PHASE 2: INTERVIEW ═══ */
+.iv-layout{display:grid;grid-template-columns:280px 1fr;gap:24px;max-width:900px;margin:0 auto;padding:0 24px;min-height:70vh}
+.iv-sidebar{display:flex;flex-direction:column;gap:12px}
+.iv-bullet{padding:14px 16px;border:2px solid var(--line);border-radius:14px;font-size:13px;line-height:1.5;cursor:default;transition:all .2s;background:var(--card)}
+.iv-bullet.active{border-color:var(--r);background:var(--r50)}
+.iv-bullet.done{border-color:#34a853;background:#f0faf3}
+.iv-bullet .iv-b-role{font-size:11px;font-weight:700;color:var(--faint);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
+.iv-bullet .iv-b-text{font-weight:500;color:var(--ink)}
+.iv-bullet.done .iv-b-text{color:#34a853}
+
+.iv-chat{display:flex;flex-direction:column;background:var(--card);border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.07);overflow:hidden}
+.iv-chat-header{padding:16px 24px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+.iv-avatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--r),#C23665);display:grid;place-items:center;color:#fff;font-size:16px;flex-shrink:0}
+.iv-chat-header h3{font-size:15px;font-weight:600}
+.iv-chat-header p{font-size:12px;color:var(--faint)}
+.iv-mode-toggle{margin-left:auto;display:flex;gap:4px;background:var(--line);border-radius:8px;padding:2px}
+.iv-mode-btn{padding:6px 12px;border:none;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);background:none;color:var(--faint);transition:all .15s}
+.iv-mode-btn.active{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.08)}
+
+.iv-messages{flex:1;padding:24px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;min-height:300px;max-height:50vh}
+.iv-msg{max-width:85%;padding:12px 16px;border-radius:16px;font-size:14px;line-height:1.6;animation:msgIn .3s ease}
+@keyframes msgIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.iv-msg.ai{background:var(--r50);color:var(--ink);align-self:flex-start;border-bottom-left-radius:4px}
+.iv-msg.user{background:var(--r);color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.iv-msg.typing{display:flex;gap:4px;padding:12px 20px}
+.iv-msg.typing span{width:8px;height:8px;border-radius:50%;background:var(--r);opacity:.3;animation:dot 1.4s infinite}
+.iv-msg.typing span:nth-child(2){animation-delay:.2s}
+.iv-msg.typing span:nth-child(3){animation-delay:.4s}
+@keyframes dot{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-4px)}}
+
+.iv-input-bar{display:flex;gap:8px;padding:16px 24px;border-top:1px solid var(--line)}
+.iv-input{flex:1;padding:12px 16px;border:1px solid var(--line);border-radius:12px;font-size:14px;font-family:var(--font);outline:none;resize:none}
+.iv-input:focus{border-color:var(--r)}
+.iv-send{width:44px;height:44px;border-radius:12px;background:var(--r);color:#fff;border:none;cursor:pointer;display:grid;place-items:center;font-size:18px;transition:background .15s;flex-shrink:0}
+.iv-send:hover{background:var(--r-d)}
+.iv-send:disabled{opacity:.4;cursor:not-allowed}
+.iv-mic{width:44px;height:44px;border-radius:12px;background:var(--card);color:var(--r);border:2px solid var(--r);cursor:pointer;display:grid;place-items:center;font-size:18px;transition:all .15s;flex-shrink:0}
+.iv-mic.recording{background:var(--r);color:#fff;animation:pulse 1.5s infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(125,23,57,.3)}50%{box-shadow:0 0 0 10px rgba(125,23,57,0)}}
+
+.iv-dna-grow{text-align:center;padding:16px;border-top:1px solid var(--line)}
+.iv-dna-grow p{font-size:12px;color:var(--faint);margin-bottom:8px}
+.dna-bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.dna-bar-fill{height:100%;background:linear-gradient(90deg,var(--r),#C23665);border-radius:3px;transition:width .8s ease;width:0}
+
+.phase-intro{text-align:center;padding:60px 24px;max-width:480px;margin:0 auto}
+.phase-intro .emoji{font-size:48px;margin-bottom:16px}
+.phase-intro h2{font-size:28px;font-weight:700;margin-bottom:8px}
+.phase-intro p{color:var(--sub);font-size:15px;line-height:1.6;margin-bottom:32px}
+
+@media(max-width:860px){
+  .container{flex-direction:column}
+  .left{padding:40px 24px;min-height:auto}
+  .left h1{font-size:28px}
+  .features{display:none}
+  .right{padding:24px}
+  .ob-card{padding:24px}
+  .iv-layout{grid-template-columns:1fr;gap:16px}
+  .iv-sidebar{flex-direction:row;overflow-x:auto;padding-bottom:8px}
+  .iv-bullet{min-width:200px;flex-shrink:0}
+  .ca-options.cols-2{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+
+<!-- ════════════ PAGE 1: SIGNUP ════════════ -->
+<div id="page-signup" class="page active">
+  <div class="container">
+    <div class="left">
+      <div class="brand">
+        <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg></div>
+        <b>Starity</b>
+      </div>
+      <h1>Your AI-powered<br><span>career coach</span></h1>
+      <p>Upload your resume, build your Career DNA, and get personalized coaching powered by AI.</p>
+      <ul class="features">
+        <li><div class="icon">🧬</div> Career DNA analysis from your resume</li>
+        <li><div class="icon">🎙</div> Voice & text AI coaching</li>
+        <li><div class="icon">📊</div> Skills intelligence & career forecast</li>
+        <li><div class="icon">🛣</div> Personalized career roadmap</li>
+      </ul>
+    </div>
+    <div class="right">
+      <div class="auth-card" id="card-signup">
+        <h2 id="auth-title">Create your account</h2>
+        <div class="subtitle" id="auth-sub">Start your AI coaching journey</div>
+        <button class="btn-google" onclick="handleLocalDemoSignup()">
+          Use local demo account
+        </button>
+        <div class="divider">or</div>
+        <div class="field">
+          <label>Full name</label>
+          <input type="text" id="signup-name" placeholder="Your full name"/>
+        </div>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" id="signup-email" placeholder="you@example.com"/>
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" id="signup-pass" placeholder="8+ characters"/>
+          <div class="hint">Must be 8+ characters</div>
+        </div>
+        <button class="btn-primary" onclick="handleEmailSignup()">Create account</button>
+        <div class="footer-link" id="toggle-link">Already have an account? <a href="#" onclick="toggleAuth(event)">Sign in</a></div>
+        <div class="back-link"><a href="landing/index.html" style="color:inherit;text-decoration:none">&larr; Back to home</a></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════ PAGE 2: RESUME UPLOAD ════════════ -->
+<div id="page-resume" class="page" style="background:var(--bg);min-height:100vh;padding:24px">
+  <div class="step-bar">
+    <div class="step-dot done">1</div>
+    <div class="step-line done"></div>
+    <div class="step-dot active">2</div>
+    <div class="step-line"></div>
+    <div class="step-dot pending">3</div>
+  </div>
+  <div class="ob-card" id="upload-section">
+    <div class="sec-label">Step 2 of 3</div>
+    <h2>Upload your resume</h2>
+    <div class="desc">We'll extract your experience, skills, and career trajectory to build your Career DNA.</div>
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
+      <div class="dz-icon">📄</div>
+      <h3>Drop your resume here</h3>
+      <p>or click to browse · PDF, DOCX up to 10MB</p>
+    </div>
+    <input type="file" id="file-input" accept=".pdf,.docx" style="display:none"/>
+    <div class="file-info" id="file-info" style="display:none">
+      <span>📎</span>
+      <span class="name" id="file-name"></span>
+      <span class="remove" onclick="removeFile()">✕</span>
+    </div>
+    <button class="btn-primary" onclick="startCareerAnalysis()">Continue</button>
+    <button class="btn-skip" onclick="startCareerAnalysis()">Skip — I'll type my details</button>
+  </div>
+</div>
+
+<!-- ════════════ PAGE 3: CAREER ANALYSIS ════════════ -->
+<div id="page-analysis" class="page" style="background:var(--bg);min-height:100vh;padding:24px 24px 80px">
+  <div class="step-bar">
+    <div class="step-dot done">1</div>
+    <div class="step-line done"></div>
+    <div class="step-dot done">2</div>
+    <div class="step-line done"></div>
+    <div class="step-dot active">3</div>
+  </div>
+
+  <!-- Phase 1: Quick Profile MCQs -->
+  <div id="phase1" class="ca-wrap">
+    <div class="ca-progress">
+      <div class="ca-ring">
+        <svg width="56" height="56" viewBox="0 0 56 56">
+          <circle class="track" cx="28" cy="28" r="24"/>
+          <circle class="fill" id="ring-fill" cx="28" cy="28" r="24" stroke-dasharray="150.8" stroke-dashoffset="150.8"/>
+        </svg>
+        <div class="num" id="ring-num">0/7</div>
+      </div>
+      <div class="ca-progress-text">
+        <h3 id="phase-label">Quick Profile</h3>
+        <p id="phase-sub">~2 min · Fun & fast</p>
+      </div>
+    </div>
+    <div id="analysis-status" role="status" style="display:none;margin:0 auto 16px;max-width:620px;color:#b42318"></div>
+    <div id="ca-card-slot"></div>
+  </div>
+
+  <!-- Phase 2 intro -->
+  <div id="phase2-intro" style="display:none">
+    <div class="phase-intro">
+      <div class="emoji">🎙</div>
+      <h2>Achievement Deep Dive</h2>
+      <p>Now let's explore your career achievements in detail. Our AI will ask about your resume highlights — voice or text, your choice.</p>
+      <button class="ca-next" onclick="startPhase2()">Start Interview <span class="arrow">&rarr;</span></button>
+    </div>
+  </div>
+
+  <!-- Phase 2: Interview -->
+  <div id="phase2" style="display:none">
+    <div class="iv-layout">
+      <div class="iv-sidebar" id="iv-bullets"></div>
+      <div class="iv-chat">
+        <div class="iv-chat-header">
+          <div class="iv-avatar">S</div>
+          <div>
+            <h3>Starity Coach</h3>
+            <p>Achievement deep dive</p>
+          </div>
+          <div class="iv-mode-toggle">
+            <button class="iv-mode-btn active" onclick="setMode('text')">Text</button>
+            <button class="iv-mode-btn" onclick="setMode('voice')">Voice</button>
+          </div>
+        </div>
+        <div class="iv-messages" id="iv-messages"></div>
+        <div class="iv-dna-grow">
+          <p>Career DNA: <strong id="dna-pct">0%</strong> complete</p>
+          <div class="dna-bar"><div class="dna-bar-fill" id="dna-fill"></div></div>
+        </div>
+        <div class="iv-input-bar">
+          <textarea class="iv-input" id="iv-input" rows="1" placeholder="Type your answer..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}"></textarea>
+          <button class="iv-mic" id="iv-mic" onclick="toggleMic()" title="Hold to speak">🎤</button>
+          <button class="iv-send" id="iv-send" onclick="sendMessage()" title="Send">&#10148;</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════ PAGE 4: SYNTHESIZING ════════════ -->
+<div id="page-analyzing" class="page" style="background:var(--bg);min-height:100vh;padding:24px">
+  <div class="ob-card" style="max-width:480px;text-align:center">
+    <div class="analyzing">
+      <div class="spinner"></div>
+      <h2 style="font-size:22px;font-weight:700;margin-bottom:8px">Synthesizing your Career DNA...</h2>
+      <p style="color:var(--sub);font-size:14px;margin-bottom:0">This takes about 15 seconds</p>
+    </div>
+    <div class="progress-steps" id="build-steps">
+      <div class="progress-step active" id="ps-1"><div class="check"></div> Verifying achievements</div>
+      <div class="progress-step" id="ps-2"><div class="check"></div> Mapping skills & competencies</div>
+      <div class="progress-step" id="ps-3"><div class="check"></div> Analyzing career trajectory</div>
+      <div class="progress-step" id="ps-4"><div class="check"></div> Computing Career DNA scores</div>
+      <div class="progress-step" id="ps-5"><div class="check"></div> Generating your profile</div>
+    </div>
+  </div>
+</div>
+
+<script src="starity-api.js"></script>
+<script>
+const API = StarityAPI.base('brain');
+const DNA_API = StarityAPI.base('careerDna');
+const VOICE_API = StarityAPI.base('voice');
+const IS_LOCAL_DEMO = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+var currentFile = null;
+var isSignIn = false;
+var personId = null;
+var resumeExtraction = null;
+
+function showPage(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  window.scrollTo(0, 0);
+}
+
+function toggleChip(el) { el.classList.toggle('selected'); }
+
+function getSelectedChips(groupId) {
+  return [...document.querySelectorAll(`#${groupId} .chip.selected`)].map(c => c.textContent.trim());
+}
+
+// ── Auth ──
+function toggleAuth(e) {
+  e.preventDefault();
+  isSignIn = !isSignIn;
+  document.getElementById('auth-title').textContent = isSignIn ? 'Welcome back' : 'Create your account';
+  document.getElementById('auth-sub').textContent = isSignIn ? 'Sign in to continue coaching' : 'Start your AI coaching journey';
+  document.getElementById('toggle-link').innerHTML = isSignIn
+    ? 'Don\'t have an account? <a href="#" onclick="toggleAuth(event)">Sign up</a>'
+    : 'Already have an account? <a href="#" onclick="toggleAuth(event)">Sign in</a>';
+  const btn = document.querySelector('#card-signup .btn-primary');
+  btn.textContent = isSignIn ? 'Sign in' : 'Create account';
+}
+
+function handleLocalDemoSignup() {
+  if (!IS_LOCAL_DEMO) {
+    alert('Sign-in is not configured for this deployment.');
+    return;
+  }
+  localStorage.setItem('starity_user', JSON.stringify({ name: 'Demo User', method: 'local-demo' }));
+  showPage('page-resume');
+}
+
+function handleEmailSignup() {
+  if (!IS_LOCAL_DEMO) {
+    alert('Sign-in is not configured for this deployment.');
+    return;
+  }
+  const name = document.getElementById('signup-name').value.trim();
+  const email = document.getElementById('signup-email').value.trim();
+  const pass = document.getElementById('signup-pass').value;
+  if (!name || !email) { alert('Please fill in your name and email.'); return; }
+  if (!isSignIn && pass.length < 8) { alert('Password must be 8+ characters.'); return; }
+  localStorage.setItem('starity_user', JSON.stringify({ name, email, method: 'email' }));
+  showPage('page-resume');
+}
+
+// ── Resume upload ──
+const dropzone = document.getElementById('dropzone');
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault(); dropzone.classList.remove('dragover');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+document.getElementById('file-input').addEventListener('change', e => {
+  if (e.target.files.length) handleFile(e.target.files[0]);
+});
+
+function handleFile(file) {
+  if (file.size > 10 * 1024 * 1024) { alert('File too large. Max 10MB.'); return; }
+  currentFile = file;
+  document.getElementById('file-name').textContent = file.name;
+  document.getElementById('file-info').style.display = 'flex';
+  dropzone.style.display = 'none';
+}
+
+function removeFile() {
+  currentFile = null;
+  document.getElementById('file-info').style.display = 'none';
+  dropzone.style.display = '';
+  document.getElementById('file-input').value = '';
+}
+
+// ════════════════════════════════════════════════
+// CAREER ANALYSIS
+// ════════════════════════════════════════════════
+
+const caData = {};
+let caStep = 0;
+
+const caQuestions = [
+  {
+    emoji: '🚀', title: 'Where are you in your career?', sub: 'Pick the stage that fits best',
+    type: 'single', key: 'career_stage',
+    options: [
+      { icon: '🌱', label: 'Early Stage', desc: '0-3 years' },
+      { icon: '📈', label: 'Growth Phase', desc: '3-8 years' },
+      { icon: '⭐', label: 'Senior Leader', desc: '8-15 years' },
+      { icon: '👑', label: 'Executive', desc: '15+ years' },
+      { icon: '🧭', label: 'Exploring', desc: 'Career transition' },
+    ]
+  },
+  {
+    emoji: '🔥', title: 'What drives you?', sub: 'Pick your top 2 motivators',
+    type: 'multi', key: 'motivators', max: 2,
+    options: [
+      { icon: '💥', label: 'Impact' },
+      { icon: '💰', label: 'Money' },
+      { icon: '🦅', label: 'Autonomy' },
+      { icon: '📚', label: 'Learning' },
+      { icon: '🛡', label: 'Stability' },
+      { icon: '👥', label: 'Building Teams' },
+    ]
+  },
+  {
+    emoji: '🎯', title: "What's your next move?", sub: 'Where do you see yourself heading?',
+    type: 'single', key: 'next_move',
+    options: [
+      { icon: '⬆️', label: 'Level Up', desc: 'Promotion in current track' },
+      { icon: '🔄', label: 'Pivot', desc: 'Switch domain or function' },
+      { icon: '🏗', label: 'Build', desc: 'Start something of my own' },
+      { icon: '🏢', label: 'Scale', desc: 'Move to a bigger company' },
+    ]
+  },
+  {
+    emoji: '🏠', title: 'How do you like to work?', sub: 'Your ideal work setup',
+    type: 'single', key: 'work_setup', cols: 2,
+    options: [
+      { icon: '🏡', label: 'Remote' },
+      { icon: '🔀', label: 'Hybrid' },
+      { icon: '🏢', label: 'On-site' },
+      { icon: '🤷', label: 'Flexible' },
+    ]
+  },
+  {
+    emoji: '🎰', title: 'Risk appetite', sub: 'How much career risk are you comfortable with?',
+    type: 'slider', key: 'risk_tolerance',
+    min: 1, max: 10, labels: ['Play it safe', 'Bet big'], default: 5
+  },
+  {
+    emoji: '💰', title: 'Salary expectation', sub: 'Your target annual compensation',
+    type: 'slider', key: 'salary_target',
+    min: 5, max: 100, step: 5, labels: ['₹5 LPA', '₹1 Cr+'], default: 25,
+    format: function(v) { return v >= 100 ? '₹1 Cr+' : '₹' + v + ' LPA'; }
+  },
+  {
+    emoji: '📍', title: 'Where do you want to work?', sub: 'Type your preferred locations',
+    type: 'text', key: 'locations', placeholder: 'e.g. Mumbai, Bangalore, Remote'
+  }
+];
+
+function renderCard(q, idx) {
+  var slot = document.getElementById('ca-card-slot');
+  var body = '';
+
+  if (q.type === 'single' || q.type === 'multi') {
+    var colClass = q.cols === 2 ? ' cols-2' : '';
+    body = '<div class="ca-options' + colClass + '">';
+    for (var i = 0; i < q.options.length; i++) {
+      var o = q.options[i];
+      body += '<div class="ca-opt" data-idx="' + i + '" onclick="pickOpt(this,\'' + q.type + '\',' + (q.max || 1) + ')">' +
+        '<span class="opt-icon">' + o.icon + '</span>' +
+        '<div><div class="opt-label">' + o.label + '</div>' +
+        (o.desc ? '<div class="opt-desc">' + o.desc + '</div>' : '') +
+        '</div></div>';
+    }
+    body += '</div>';
+    if (q.type === 'multi') body += '<div class="ca-chip-hint">Pick up to ' + q.max + '</div>';
+  } else if (q.type === 'slider') {
+    var def = q.default || q.min;
+    var displayVal = q.format ? q.format(def) : def;
+    body = '<div class="ca-slider-wrap">' +
+      '<div class="ca-slider-val" id="slider-val">' + displayVal + '</div>' +
+      '<input type="range" class="ca-slider" id="ca-slider" min="' + q.min + '" max="' + q.max + '" value="' + def + '" step="' + (q.step || 1) + '" oninput="updateSlider(this.value)"/>' +
+      '<div class="ca-slider-labels"><span>' + q.labels[0] + '</span><span>' + q.labels[1] + '</span></div>' +
+      '</div>';
+  } else if (q.type === 'text') {
+    body = '<input type="text" class="ca-input" id="ca-text-input" placeholder="' + (q.placeholder || '') + '" onkeydown="if(event.key===\'Enter\')nextCard()"/>';
+  }
+
+  var btnLabel = idx === caQuestions.length - 1 ? 'Continue to Interview' : 'Next';
+  var disabledAttr = (q.type !== 'slider' && q.type !== 'text') ? ' disabled' : '';
+
+  slot.innerHTML = '<div class="ca-card">' +
+    '<div class="emoji">' + q.emoji + '</div>' +
+    '<h2>' + q.title + '</h2>' +
+    '<div class="ca-sub">' + q.sub + '</div>' +
+    body +
+    '<button class="ca-next" id="ca-next-btn" onclick="nextCard()"' + disabledAttr + '>' +
+    btnLabel + ' <span class="arrow">&rarr;</span></button></div>';
+}
+
+var currentSliderFormat = null;
+
+function updateSlider(val) {
+  var q = caQuestions[caStep];
+  var display = q.format ? q.format(+val) : val;
+  document.getElementById('slider-val').textContent = display;
+}
+
+function pickOpt(el, type, max) {
+  if (type === 'single') {
+    var siblings = el.parentElement.querySelectorAll('.ca-opt');
+    for (var i = 0; i < siblings.length; i++) siblings[i].classList.remove('selected');
+    el.classList.add('selected');
+  } else {
+    var selected = el.parentElement.querySelectorAll('.ca-opt.selected');
+    if (el.classList.contains('selected')) {
+      el.classList.remove('selected');
+    } else if (selected.length < max) {
+      el.classList.add('selected');
+    }
+  }
+  var any = el.parentElement.querySelector('.ca-opt.selected');
+  document.getElementById('ca-next-btn').disabled = !any;
+}
+
+function nextCard() {
+  var q = caQuestions[caStep];
+  if (q.type === 'single' || q.type === 'multi') {
+    var sel = document.querySelectorAll('#ca-card-slot .ca-opt.selected');
+    var vals = [];
+    for (var i = 0; i < sel.length; i++) vals.push(q.options[+sel[i].dataset.idx].label);
+    caData[q.key] = q.type === 'single' ? vals[0] : vals;
+  } else if (q.type === 'slider') {
+    caData[q.key] = +document.getElementById('ca-slider').value;
+  } else if (q.type === 'text') {
+    caData[q.key] = document.getElementById('ca-text-input').value.trim();
+  }
+
+  caStep++;
+  updateRing();
+
+  if (caStep >= caQuestions.length) {
+    savePhase1();
+    document.getElementById('phase1').style.display = 'none';
+    document.getElementById('phase2-intro').style.display = 'block';
+    return;
+  }
+
+  renderCard(caQuestions[caStep], caStep);
+}
+
+function updateRing() {
+  var pct = caStep / caQuestions.length;
+  var circ = 150.8;
+  document.getElementById('ring-fill').style.strokeDashoffset = circ * (1 - pct);
+  document.getElementById('ring-num').textContent = caStep + '/' + caQuestions.length;
+}
+
+function savePhase1() {
+  if (!personId) {
+    personId = localStorage.getItem('starity_person_id') || crypto.randomUUID();
+    localStorage.setItem('starity_person_id', personId);
+    localStorage.setItem('gc_uid', personId);
+  }
+
+  var user = JSON.parse(localStorage.getItem('starity_user') || '{}');
+  var salaryLpa = caData.salary_target || 0;
+
+  // Preserve every questionnaire answer locally until discovery canonicalizes it.
+  var profile = {
+    person_id: personId,
+    name: user.name || '',
+    career_stage: caData.career_stage || '',
+    motivators: caData.motivators || [],
+    next_move: caData.next_move || '',
+    work_setup: caData.work_setup || '',
+    risk_tolerance: caData.risk_tolerance || 5,
+    salary_target: salaryLpa,
+    locations: caData.locations || '',
+  };
+
+  // Merge resume extraction data if available
+  if (resumeExtraction) {
+    var wh = resumeExtraction.work_history || resumeExtraction.roles || resumeExtraction.extraction?.work_history || [];
+    var skills = resumeExtraction.skills || resumeExtraction.extraction?.skills || [];
+    var edu = resumeExtraction.education || resumeExtraction.extraction?.education || [];
+    if (wh.length) profile.work_history = wh;
+    if (skills.length) profile.skills = skills;
+    if (edu.length) profile.education = edu;
+    // Pull identity fields from most recent role
+    if (wh.length && !profile.title) {
+      profile.title = wh[0].title || wh[0].role || '';
+      profile.company = wh[0].company || wh[0].employer || '';
+    }
+  }
+
+  localStorage.setItem('starity_career_dna', JSON.stringify(profile));
+
+  var summary = (profile.name || 'User') + ', ' + (profile.title || '') + ' at ' + (profile.company || '') +
+    '. Career stage: ' + profile.career_stage + '. Motivators: ' + (profile.motivators || []).join(', ') +
+    '. Next move: ' + profile.next_move + '. Work setup: ' + profile.work_setup +
+    '. Risk: ' + profile.risk_tolerance + '/10. Target: ' + salaryLpa + ' LPA. Location: ' + profile.locations;
+  localStorage.setItem('starity_phase1_summary', summary);
+}
+
+async function startCareerAnalysis() {
+  personId = localStorage.getItem('starity_person_id') || crypto.randomUUID();
+  localStorage.setItem('starity_person_id', personId);
+  localStorage.setItem('gc_uid', personId);
+
+  showPage('page-analysis');
+  caStep = 0;
+  renderCard(caQuestions[0], 0);
+
+  // Upload resume in background and extract bullets for Phase 2
+  if (currentFile) {
+    try {
+      var reserveRes = await StarityAPI.request(DNA_API + '/career-dna/ingest/resume/reserve', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ person_id: personId })
+      });
+      var reserveData = await reserveRes.json();
+      if (!reserveRes.ok) throw new Error(reserveData.detail || 'Resume reservation failed');
+      var fd = new FormData();
+      fd.append('person_id', personId);
+      fd.append('upload_order', reserveData.upload_order);
+      fd.append('file', currentFile);
+      var uploadRes = await StarityAPI.request(DNA_API + '/career-dna/ingest/resume/upload', {
+        method: 'POST', body: fd
+      });
+      var uploadData = await uploadRes.json();
+      if (!uploadRes.ok) {
+        var uploadDetail = uploadData.detail || uploadData;
+        throw new Error(uploadDetail.message || uploadDetail.reason || 'Resume upload failed');
+      }
+
+      // Read the committed graph snapshot. Successful ingestion intentionally
+      // returns validation metadata, not the raw AI extraction.
+      var profileRes = await StarityAPI.request(DNA_API + '/career-dna/profile/' + encodeURIComponent(personId));
+      var extraction = profileRes.ok ? await profileRes.json() : null;
+      if (extraction) {
+        resumeExtraction = extraction;
+        ivBullets = [];
+        // Extract work history bullets for the Phase 2 sidebar
+        var wh = extraction.work_history || extraction.roles || [];
+        // Top-level achievements (resume_extraction.v2 format)
+        var topAch = extraction.achievements || [];
+        if (topAch.length) {
+          topAch.forEach(function(a) {
+            var text = typeof a === 'string' ? a : (a.description || a.text || '');
+            var seq = a.in_role_sequence || 0;
+            var role = wh[seq] || {};
+            var label = (role.title_raw || role.title || 'Role') + (role.employer_raw || role.company ? ' @ ' + (role.employer_raw || role.company) : '');
+            if (text) ivBullets.push({ role: label, text: text });
+          });
+        }
+        // Also check role-level achievements (legacy format)
+        if (!ivBullets.length && wh.length) {
+          wh.forEach(function(role) {
+            var company = role.employer_raw || role.company || role.employer || '';
+            var title = role.title_raw || role.title || role.role || '';
+            var achievements = role.achievements || role.bullets || role.key_achievements || [];
+            achievements.forEach(function(a) {
+              var text = typeof a === 'string' ? a : (a.description || a.text || a.achievement || '');
+              if (text) ivBullets.push({ role: title + (company ? ' @ ' + company : ''), text: text });
+            });
+          });
+        }
+      }
+      console.log('Resume extracted:', ivBullets.length, 'bullets');
+    } catch(e) {
+      console.warn('Resume extraction failed:', e);
+      var status = document.getElementById('analysis-status');
+      status.textContent = 'Resume analysis did not complete. Your interview can continue from the answers you provide.';
+      status.style.display = 'block';
+    }
+  }
+}
+
+// ════════════════════════════════════════════════
+// PHASE 2: ACHIEVEMENT INTERVIEW
+// ════════════════════════════════════════════════
+
+var ivMode = 'text';
+var ivSessionId = null;
+var ivBullets = [];
+var ivCurrentBullet = 0;
+var ivQCount = 0;
+var ivDnaPct = 0;
+var ivIsProcessing = false;
+
+var ivRecognition = null;
+var ivSynth = window.speechSynthesis || null;
+var ivTTSEnabled = false;
+
+function setMode(mode) {
+  ivMode = mode;
+  var btns = document.querySelectorAll('.iv-mode-btn');
+  for (var i = 0; i < btns.length; i++) btns[i].classList.remove('active');
+  if (mode === 'text') {
+    btns[0].classList.add('active');
+    document.getElementById('iv-input').style.display = '';
+    document.getElementById('iv-send').style.display = '';
+    document.getElementById('iv-mic').style.width = '44px';
+    document.getElementById('iv-mic').style.flex = '';
+    ivTTSEnabled = false;
+    if (ivRecognition) try { ivRecognition.abort(); } catch(e) {}
+  } else {
+    btns[1].classList.add('active');
+    document.getElementById('iv-input').style.display = 'none';
+    document.getElementById('iv-send').style.display = 'none';
+    var mic = document.getElementById('iv-mic');
+    mic.style.flex = '1';
+    mic.style.width = '100%';
+    ivTTSEnabled = true;
+    initSpeechRecognition();
+  }
+}
+
+function initSpeechRecognition() {
+  if (ivRecognition) return;
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    alert('Voice input is not supported in this browser. Please use Chrome or Edge.');
+    setMode('text');
+    return;
+  }
+  ivRecognition = new SR();
+  ivRecognition.continuous = false;
+  ivRecognition.interimResults = true;
+  ivRecognition.lang = 'en-IN';
+
+  ivRecognition.onresult = function(e) {
+    var transcript = '';
+    for (var i = 0; i < e.results.length; i++) {
+      transcript += e.results[i][0].transcript;
+    }
+    document.getElementById('iv-input').value = transcript;
+    if (e.results[e.results.length - 1].isFinal) {
+      var btn = document.getElementById('iv-mic');
+      btn.classList.remove('recording');
+      btn.textContent = '🎤 Tap to speak';
+      if (transcript.trim()) {
+        document.getElementById('iv-input').style.display = '';
+        document.getElementById('iv-input').value = transcript.trim();
+        sendMessage();
+        if (ivMode === 'voice') {
+          document.getElementById('iv-input').style.display = 'none';
+        }
+      }
+    }
+  };
+
+  ivRecognition.onerror = function(e) {
+    console.warn('Speech recognition error:', e.error);
+    var btn = document.getElementById('iv-mic');
+    btn.classList.remove('recording');
+    btn.textContent = '🎤 Tap to speak';
+    if (e.error === 'not-allowed') {
+      alert('Microphone access denied. Please allow microphone permission and try again.');
+    }
+  };
+
+  ivRecognition.onend = function() {
+    var btn = document.getElementById('iv-mic');
+    btn.classList.remove('recording');
+    btn.textContent = '🎤 Tap to speak';
+  };
+}
+
+function speakText(text) {
+  if (!ivTTSEnabled || !ivSynth) return;
+  ivSynth.cancel();
+  var clean = text.replace(/\*\*/g, '').replace(/\*/g, '');
+  var utter = new SpeechSynthesisUtterance(clean);
+  utter.rate = 1.0;
+  utter.pitch = 1.0;
+  utter.lang = 'en-IN';
+  var voices = ivSynth.getVoices();
+  var preferred = voices.find(function(v) { return v.lang.startsWith('en') && v.name.toLowerCase().includes('female'); })
+    || voices.find(function(v) { return v.lang.startsWith('en-'); })
+    || voices[0];
+  if (preferred) utter.voice = preferred;
+  ivSynth.speak(utter);
+}
+
+function startPhase2() {
+  document.getElementById('phase2-intro').style.display = 'none';
+  document.getElementById('phase2').style.display = 'block';
+  document.getElementById('phase-label').textContent = 'Achievement Deep Dive';
+  document.getElementById('phase-sub').textContent = 'Voice or text · ~5-8 min';
+
+  loadBullets();
+  startDiscoverySession();
+}
+
+function loadBullets() {
+  var sidebar = document.getElementById('iv-bullets');
+  var bullets = ivBullets;
+  sidebar.replaceChildren();
+
+  function appendBullet(role, text, active, index) {
+    var item = document.createElement('div');
+    item.className = 'iv-bullet' + (active ? ' active' : '');
+    if (index !== null) item.id = 'bullet-' + index;
+    var roleElement = document.createElement('div');
+    roleElement.className = 'iv-b-role';
+    roleElement.textContent = String(role || '');
+    var textElement = document.createElement('div');
+    textElement.className = 'iv-b-text';
+    textElement.textContent = String(text || '');
+    item.appendChild(roleElement);
+    item.appendChild(textElement);
+    sidebar.appendChild(item);
+  }
+
+  if (!bullets.length) {
+    appendBullet(
+      'Discovery interview',
+      'Your answers will build the first set of Career DNA evidence.',
+      true,
+      null
+    );
+    return;
+  }
+  for (var i = 0; i < bullets.length; i++) {
+    appendBullet(bullets[i].role, bullets[i].text, i === 0, i);
+  }
+}
+
+function startDiscoverySession() {
+  var pid = personId || localStorage.getItem('starity_person_id');
+
+  // Ground discovery in the canonical graph narrative produced from the upload.
+  StarityAPI.request(DNA_API + '/career-dna/narrative/' + encodeURIComponent(pid))
+  .then(function(res) { return res.ok ? res.json() : { narrative: '' }; })
+  .then(function(narrativeData) {
+    var phase1Summary = localStorage.getItem('starity_phase1_summary') || '';
+    var onboardingAnswers = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+    var discoveryContext = [
+      narrativeData.narrative || '',
+      phase1Summary ? 'User-provided onboarding answers: ' + phase1Summary : ''
+    ].filter(Boolean).join('\n\n');
+    return StarityAPI.request(DNA_API + '/career-dna/discovery/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        person_id: pid,
+        career_dna_summary: discoveryContext,
+        onboarding_answers: onboardingAnswers
+      })
+    });
+  })
+  .then(function(res) {
+    if (!res.ok) throw new Error('Discovery session start failed');
+    return res.json();
+  })
+  .then(function(data) {
+    ivSessionId = data.session_id;
+    addAiMessage(data.message || data.question || "Let's explore your career achievements. Tell me about your most impactful accomplishment — what did YOU personally do, and what changed because of it?");
+  }).catch(function(e) {
+    console.warn('Discovery session start failed:', e);
+    addRetryAction('Career discovery could not start.', startDiscoverySession);
+  });
+}
+
+function addAiMessage(text) {
+  var msgs = document.getElementById('iv-messages');
+  var div = document.createElement('div');
+  div.className = 'iv-msg ai';
+  div.textContent = text;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+  if (ivTTSEnabled) speakText(text);
+}
+
+function addUserMessage(text) {
+  var msgs = document.getElementById('iv-messages');
+  var div = document.createElement('div');
+  div.className = 'iv-msg user';
+  div.textContent = text;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function addRetryAction(message, retry) {
+  var msgs = document.getElementById('iv-messages');
+  var div = document.createElement('div');
+  div.className = 'iv-msg ai';
+  var text = document.createElement('div');
+  text.textContent = message;
+  var button = document.createElement('button');
+  button.className = 'ca-next';
+  button.style.marginTop = '10px';
+  button.textContent = 'Retry';
+  button.onclick = function() {
+    div.remove();
+    retry();
+  };
+  div.appendChild(text);
+  div.appendChild(button);
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function showTyping() {
+  var msgs = document.getElementById('iv-messages');
+  var div = document.createElement('div');
+  div.className = 'iv-msg ai typing';
+  div.id = 'typing-indicator';
+  div.innerHTML = '<span></span><span></span><span></span>';
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function hideTyping() {
+  var el = document.getElementById('typing-indicator');
+  if (el) el.remove();
+}
+
+function sendMessage() {
+  var input = document.getElementById('iv-input');
+  var text = input.value.trim();
+  if (!text || ivIsProcessing) return;
+
+  addUserMessage(text);
+  input.value = '';
+  ivIsProcessing = true;
+  ivQCount++;
+
+  showTyping();
+
+  if (ivSessionId) {
+    StarityAPI.request(DNA_API + '/career-dna/discovery/' + ivSessionId + '/message', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text })
+    }).then(function(res) {
+      return res.json().catch(function() { return {}; }).then(function(data) {
+        if (!res.ok) {
+          throw new Error(data.detail || data.reason || 'Discovery message failed');
+        }
+        return data;
+      });
+    })
+    .then(function(data) {
+      hideTyping();
+      if (data.complete || data.is_complete) {
+        completeInterview();
+        return;
+      }
+      addAiMessage(data.message || data.question || data.response);
+      updateDnaProgress();
+      ivIsProcessing = false;
+      if (ivQCount >= 12) setTimeout(completeInterview, 2000);
+    }).catch(function(error) {
+      hideTyping();
+      console.warn('Discovery message failed:', error);
+      input.value = text;
+      ivIsProcessing = false;
+      addRetryAction('Your answer was not saved.', sendMessage);
+    });
+  } else {
+    hideTyping();
+    input.value = text;
+    ivIsProcessing = false;
+    addRetryAction('Career discovery is not connected.', startDiscoverySession);
+  }
+}
+
+function moveBullet(idx) {
+  var bullets = document.querySelectorAll('.iv-bullet');
+  for (var i = 0; i < bullets.length; i++) {
+    bullets[i].classList.remove('active');
+    if (i < idx) bullets[i].classList.add('done');
+    if (i === idx) bullets[i].classList.add('active');
+  }
+}
+
+function updateDnaProgress() {
+  ivDnaPct = Math.min(100, Math.round((ivQCount / 10) * 100));
+  document.getElementById('dna-pct').textContent = ivDnaPct + '%';
+  document.getElementById('dna-fill').style.width = ivDnaPct + '%';
+}
+
+async function completeInterview() {
+  ivIsProcessing = true;
+  addAiMessage("Great work! I've captured enough to build your Career DNA. Let me synthesize everything now...");
+
+  var pid = personId || localStorage.getItem('starity_person_id');
+
+  try {
+    if (!ivSessionId) throw new Error('Discovery session is not connected');
+    var completeRes = await StarityAPI.request(
+      DNA_API + '/career-dna/discovery/' + encodeURIComponent(ivSessionId) + '/complete',
+      { method: 'POST' }
+    );
+    var completeData = await completeRes.json().catch(function() { return {}; });
+    if (!completeRes.ok || completeData.status !== 'completed') {
+      throw new Error(completeData.detail || completeData.reason || 'Career DNA synthesis failed');
+    }
+
+    showPage('page-analyzing');
+    animateProgress();
+
+    // Fetch the full Career DNA profile from the backend (graph + scores)
+    var profileRes = await StarityAPI.request(DNA_API + '/career-dna/profile/' + encodeURIComponent(pid));
+    var fullProfile = await profileRes.json().catch(function() { return {}; });
+    if (!profileRes.ok || !fullProfile.person_id) {
+      throw new Error(fullProfile.detail || 'Canonical Career DNA profile was not available');
+    }
+    var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+    existing.backend_profile = fullProfile;
+
+    if (fullProfile.roles) existing.work_history = fullProfile.roles;
+    if (fullProfile.skills) existing.skills_graph = fullProfile.skills;
+    if (fullProfile.achievements) existing.achievements = fullProfile.achievements;
+    if (fullProfile.goals) existing.goals = fullProfile.goals;
+    if (fullProfile.motivators) existing.motivators_graph = fullProfile.motivators;
+    if (fullProfile.work_style) existing.work_style_graph = fullProfile.work_style;
+    if (fullProfile.hidden_strengths) existing.hidden_strengths = fullProfile.hidden_strengths;
+    if (fullProfile.defining_stories) existing.defining_stories = fullProfile.defining_stories;
+    if (fullProfile.education) existing.education = fullProfile.education;
+    if (fullProfile.certifications) existing.certifications = fullProfile.certifications;
+    if (fullProfile.additional_evidence) existing.additional_evidence = fullProfile.additional_evidence;
+    if (fullProfile.completeness) existing.completeness = fullProfile.completeness;
+
+    localStorage.setItem('starity_career_dna', JSON.stringify(existing));
+
+    // Also fetch narrative
+    try {
+      var narRes = await StarityAPI.request(DNA_API + '/career-dna/narrative/' + encodeURIComponent(pid));
+      var narData = await narRes.json();
+      if (narData && narData.narrative) {
+        var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+        existing.narrative = narData.narrative;
+        localStorage.setItem('starity_career_dna', JSON.stringify(existing));
+      }
+    } catch(e) { console.warn('Narrative fetch failed:', e); }
+
+    var starityUser = JSON.parse(localStorage.getItem('starity_user') || '{}');
+    localStorage.setItem('jg_user', JSON.stringify({
+      name: starityUser.name || 'User',
+      email: starityUser.email || '',
+      role: 'seeker',
+      personId: pid
+    }));
+    setTimeout(function() { window.location.href = 'index.html'; }, 6000);
+  } catch(e) {
+    console.warn('Career DNA completion failed:', e);
+    ivIsProcessing = false;
+    showPage('page-analysis');
+    document.getElementById('phase2').style.display = 'block';
+    addRetryAction('Career DNA synthesis did not complete. No report was generated.', completeInterview);
+  }
+}
+
+function toggleMic() {
+  var btn = document.getElementById('iv-mic');
+  if (btn.classList.contains('recording')) {
+    btn.classList.remove('recording');
+    btn.textContent = '🎤 Tap to speak';
+    if (ivRecognition) try { ivRecognition.abort(); } catch(e) {}
+  } else {
+    if (!ivRecognition) initSpeechRecognition();
+    if (!ivRecognition) return;
+    btn.classList.add('recording');
+    btn.textContent = '⏹ Listening...';
+    try { ivRecognition.start(); } catch(e) {
+      console.warn('Recognition start failed:', e);
+      btn.classList.remove('recording');
+      btn.textContent = '🎤 Tap to speak';
+    }
+  }
+}
+
+// ── Synthesis animation ──
+function animateProgress() {
+  var steps = ['ps-1','ps-2','ps-3','ps-4','ps-5'];
+  for (var i = 0; i < steps.length; i++) {
+    (function(idx) {
+      setTimeout(function() {
+        if (idx > 0) {
+          document.getElementById(steps[idx-1]).classList.remove('active');
+          document.getElementById(steps[idx-1]).classList.add('done');
+          document.getElementById(steps[idx-1]).querySelector('.check').textContent = '✓';
+        }
+        document.getElementById(steps[idx]).classList.add('active');
+      }, idx * 1200);
+    })(i);
+  }
+  setTimeout(function() {
+    document.getElementById(steps[4]).classList.remove('active');
+    document.getElementById(steps[4]).classList.add('done');
+    document.getElementById(steps[4]).querySelector('.check').textContent = '✓';
+  }, 5400);
+}
+</script>
+</body>
+</html>

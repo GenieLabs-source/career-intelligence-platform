@@ -1293,7 +1293,11 @@ async def _reuse_resume_snapshot(
         memory_sync = {"status": "synced", "operation": "unchanged"}
     else:
         try:
-            await _sync_resume_memory(person_id, extraction)
+            await _sync_resume_memory(
+                person_id,
+                extraction,
+                resume_event_id=resume_fingerprint,
+            )
             memory_sync = {"status": "synced", "operation": "replayed"}
         except Exception as mem_exc:
             logger.warning(
@@ -1384,7 +1388,12 @@ async def _activate_resume_snapshot(
     )])
 
 
-async def _sync_resume_memory(person_id: str, extraction: dict[str, Any]) -> None:
+async def _sync_resume_memory(
+    person_id: str,
+    extraction: dict[str, Any],
+    *,
+    resume_event_id: str,
+) -> None:
     from memory import episodic, semantic
 
     work_history = extraction.get("work_history", [])
@@ -1469,6 +1478,7 @@ async def _sync_resume_memory(person_id: str, extraction: dict[str, Any]) -> Non
             "work_history_entries": len(work_history),
         },
         source="resume_pipeline",
+        idempotency_key=f"resume_uploaded:{resume_event_id}",
     )
 
 
@@ -1540,7 +1550,11 @@ async def _commit_resume_snapshot(
 
         status = "ok"
         try:
-            await _sync_resume_memory(person_id, extraction)
+            await _sync_resume_memory(
+                person_id,
+                extraction,
+                resume_event_id=resume_fingerprint or source_id,
+            )
             memory_sync: dict[str, Any] = {"status": "synced"}
         except semantic_memory.PersonErasedError:
             raise

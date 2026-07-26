@@ -1087,7 +1087,7 @@ def test_real_ui_resume_upload_and_career_dna_match_through_configured_provider(
                         assert page.locator("#confirm-delete-data-button").is_enabled()
                         with page.expect_response(
                             lambda response: response.url.endswith(
-                                f"/career-dna/{person_id}"
+                                f"/user/{person_id}"
                             )
                             and response.request.method == "DELETE",
                             timeout=90_000,
@@ -1137,7 +1137,7 @@ def test_real_ui_resume_upload_and_career_dna_match_through_configured_provider(
                                     """
                                     async (personId) => {
                                       const response = await fetch(
-                                        `${DAPI}/career-dna/${encodeURIComponent(personId)}`,
+                                        `${BAPI}/user/${encodeURIComponent(personId)}`,
                                         {method: 'DELETE'}
                                       );
                                       const body = await response.json().catch(() => ({}));
@@ -1346,7 +1346,9 @@ def test_real_ui_resume_upload_and_career_dna_match_through_configured_provider(
         assert deletion_result["ok"] is True, deletion_result
         assert deletion_result["status"] == 200
         assert deletion_result["body"]["status"] == "deleted"
-        assert set(deletion_result["body"]["persistence"].values()) == {"complete"}
+        assert set(
+            deletion_result["body"]["career_dna"]["persistence"].values()
+        ) == {"complete"}
         assert deletion_ui_result is not None
         assert "error" not in deletion_ui_result, deletion_ui_result
         assert "Your data has been deleted" in deletion_ui_result["modalText"]

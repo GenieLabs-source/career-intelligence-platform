@@ -8,6 +8,7 @@ import httpx
 from ai_gateway import AIResponse, ProviderResponseError, gateway
 
 from .base import BaseAgent
+from ..career_dna_client import internal_headers
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 _DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
@@ -228,16 +229,23 @@ class ResearchAgent(BaseAgent):
             async with httpx.AsyncClient(timeout=10) as client:
                 if name == "get_career_dna":
                     pid = tool_input.get("person_id", person_id)
-                    resp = await client.get(f"{_DNA_URL}/career-dna/{pid}")
+                    resp = await client.get(
+                        f"{_DNA_URL}/career-dna/{pid}",
+                        headers=internal_headers(),
+                    )
                     return resp.json() if resp.status_code == 200 else {"error": f"HTTP {resp.status_code}"}
 
                 elif name == "query_trajectory":
-                    resp = await client.post(f"{_DNA_URL}/career-dna/trajectory", json={
-                        "current_role": tool_input.get("current_role", ""),
-                        "current_seniority": tool_input.get("current_seniority", "mid"),
-                        "target_role": tool_input.get("target_role", ""),
-                        "max_years": tool_input.get("max_years", 5),
-                    })
+                    resp = await client.post(
+                        f"{_DNA_URL}/career-dna/trajectory",
+                        headers=internal_headers(),
+                        json={
+                            "current_role": tool_input.get("current_role", ""),
+                            "current_seniority": tool_input.get("current_seniority", "mid"),
+                            "target_role": tool_input.get("target_role", ""),
+                            "max_years": tool_input.get("max_years", 5),
+                        },
+                    )
                     return resp.json() if resp.status_code == 200 else {"error": f"HTTP {resp.status_code}"}
 
                 elif name == "query_skill_gap":
@@ -245,6 +253,7 @@ class ResearchAgent(BaseAgent):
                     target = tool_input.get("target_role", "")
                     resp = await client.get(
                         f"{_DNA_URL}/career-dna/skill-gap",
+                        headers=internal_headers(),
                         params={"candidate_id": cid, "target_role": target},
                     )
                     return resp.json() if resp.status_code == 200 else {"error": f"HTTP {resp.status_code}"}
