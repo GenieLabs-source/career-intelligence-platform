@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Genie Career Coach — Local Test</title>
+<script>
+  if (
+    !['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname)
+    || new URLSearchParams(window.location.search).get('demo') !== '1'
+  ) {
+    window.location.replace('index.html');
+  }
+</script>
+<style>
+  :root { --bg:#0d1220; --panel:#141b2e; --panel2:#1b2540; --line:#26324f; --ink:#e6e9f0;
+          --dim:#9aa4bd; --accent:#f5a623; --accent2:#e94560; --good:#1b9e6f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; }
+  header .cfg { margin-left:auto; display:flex; gap:8px; align-items:center; font-size:12px; color:var(--dim); }
+  header input { background:var(--panel2); border:1px solid var(--line); color:var(--ink); border-radius:6px; padding:5px 8px; font-size:12px; }
+  .wrap { display:grid; grid-template-columns: 320px 1fr 340px; gap:14px; padding:14px; height:calc(100vh - 56px); }
+  @media (max-width:1100px){ .wrap{ grid-template-columns:1fr; height:auto; } }
+  .col { display:flex; flex-direction:column; gap:14px; min-height:0; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 10px; }
+  textarea, select, .num { width:100%; background:var(--panel2); border:1px solid var(--line); color:var(--ink); border-radius:8px; padding:9px; font-size:13px; font-family:inherit; }
+  textarea { resize:vertical; min-height:120px; }
+  button { background:var(--accent); color:#1a1a2e; border:none; border-radius:8px; padding:9px 12px; font-weight:600; cursor:pointer; font-size:13px; }
+  button.ghost { background:var(--panel2); color:var(--ink); border:1px solid var(--line); }
+  button.live { background:var(--accent2); color:#fff; animation:pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100%{ box-shadow:0 0 0 0 rgba(233,69,96,.5);} 50%{ box-shadow:0 0 0 10px rgba(233,69,96,0);} }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .row { display:flex; gap:8px; align-items:center; }
+  label.small { font-size:12px; color:var(--dim); display:block; margin:8px 0 4px; }
+  /* chat */
+  .chat { display:flex; flex-direction:column; min-height:0; }
+  .msgs { flex:1; overflow:auto; display:flex; flex-direction:column; gap:10px; padding:4px; }
+  .msg { max-width:80%; padding:10px 13px; border-radius:12px; font-size:14px; line-height:1.5; white-space:pre-wrap; }
+  .msg.user { align-self:flex-end; background:var(--accent); color:#1a1a2e; border-bottom-right-radius:4px; }
+  .msg.assistant { align-self:flex-start; background:var(--panel2); border:1px solid var(--line); border-bottom-left-radius:4px; }
+  .msg .who { font-size:10px; opacity:.6; margin-bottom:3px; text-transform:uppercase; }
+  .composer { display:flex; gap:8px; margin-top:10px; }
+  .composer textarea { min-height:44px; height:44px; }
+  .plan-ap { border:1px solid var(--line); border-radius:8px; padding:9px; margin-bottom:8px; background:var(--panel2); }
+  .plan-ap .t { font-weight:600; font-size:13px; }
+  .plan-ap .m { font-size:11px; color:var(--dim); margin-top:3px; }
+  .due { display:inline-block; font-size:11px; color:var(--accent); border:1px solid var(--line); border-radius:999px; padding:1px 8px; margin-top:6px; }
+  .checkin { border-left:3px solid var(--good); background:var(--panel2); padding:9px 11px; border-radius:6px; font-size:13px; margin-bottom:8px; }
+  .checkin .meta { font-size:10px; color:var(--dim); margin-top:4px; }
+  .hint { font-size:11px; color:var(--dim); margin-top:6px; }
+  .ok { color:var(--good); } .err { color:var(--accent2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧞 Genie Career Coach — Local Test</h1>
+  <div class="cfg">
+    <span>API</span><input id="api" value="http://localhost:8000" size="20"/>
+    <span>Voice</span><input id="voiceapi" value="http://localhost:8002" size="18"/>
+    <span>User</span><input id="uid" value="demo-junior-1" size="12"/>
+    <button class="ghost" id="reload">Reload</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <!-- LEFT: Career DNA + follow-up -->
+  <div class="col">
+    <div class="card">
+      <h2>1 · Career DNA draft</h2>
+      <textarea id="dna">I'm 24, based in Pune. B.Tech in IT from a tier-2 college (2022). 2 years as a manual QA at a mid-size SaaS company. Strong on user empathy and finding edge-case bugs. Self-taught basic SQL and Python scripting. Ran my college tech fest (led a team of 12). Hidden strength: I explain technical things to non-technical people well. Goal: move into a product role, unsure how.</textarea>
+      <div class="row" style="margin-top:8px"><button id="saveDna">Save draft</button><span id="dnaMsg" class="hint"></span></div>
+    </div>
+
+    <div class="card">
+      <h2>3 · Accountability follow-up</h2>
+      <label class="small">Channel</label>
+      <select id="channel"><option value="webapp">Webapp</option><option value="whatsapp">WhatsApp</option></select>
+      <label class="small">Frequency <span id="suggest" class="hint"></span></label>
+      <select id="freq"><option>daily</option><option>every_2_days</option><option selected>weekly</option><option>biweekly</option></select>
+      <div id="waWrap" style="display:none"><label class="small">WhatsApp number</label><input class="num" id="wanum" placeholder="+9198..."/></div>
+      <label class="small"><input type="checkbox" id="consent"/> I consent to Genie following up with me</label>
+      <div class="row" style="margin-top:8px"><button id="saveFollow">Save follow-up</button><span id="followMsg" class="hint"></span></div>
+    </div>
+  </div>
+
+  <!-- CENTER: chat -->
+  <div class="col">
+    <div class="card chat" style="flex:1; min-height:420px">
+      <h2>2 · Talk to your coach <span class="hint" id="chatState"></span></h2>
+      <div class="msgs" id="msgs"></div>
+      <div class="composer">
+        <textarea id="input" placeholder="Type… or click the mic to TALK to the coach"></textarea>
+        <button id="mic" class="ghost" title="Talk to the coach">🎙 Talk</button>
+        <button id="send">Send</button>
+      </div>
+      <div class="hint" id="voiceState">Voice + text share one memory. Speak or type — both are transcripted and persist.</div>
+    </div>
+  </div>
+
+  <!-- RIGHT: roadmap + check-ins -->
+  <div class="col">
+    <div class="card">
+      <h2>4 · Roadmap &amp; plan</h2>
+      <button id="buildPlan">Build my roadmap &amp; timeline</button>
+      <div id="plan" style="margin-top:10px"></div>
+    </div>
+    <div class="card">
+      <h2>5 · Accountability check-ins</h2>
+      <button class="ghost" id="runCheck">Run a check-in now</button>
+      <div id="outbox" style="margin-top:10px"></div>
+    </div>
+  </div>
+</div>
+
+<script src="starity-api.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const api = () => $('#api').value.replace(/\/$/,'');
+const uid = () => $('#uid').value.trim();
+async function jsonResponse(r){ const data=await r.json().catch(()=>({})); if(!r.ok) throw new Error(data.detail||data.error||`Request failed (${r.status})`); return data; }
+async function jpost(path, body){ return jsonResponse(await StarityAPI.request(api()+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})); }
+async function jget(path){ return jsonResponse(await StarityAPI.request(api()+path)); }
+
+function addMsg(role, text){
+  const d=document.createElement('div'); d.className='msg '+role;
+  const who=document.createElement('div'); who.className='who';
+  who.textContent=role==='user'?'You':'Genie';
+  d.append(who, document.createTextNode(String(text||'')));
+  $('#msgs').appendChild(d); $('#msgs').scrollTop=$('#msgs').scrollHeight;
+}
+function setState(selector, className, text){
+  const el=$(selector); el.replaceChildren();
+  const state=document.createElement('span'); state.className=className;
+  state.textContent=String(text||''); el.appendChild(state);
+}
+
+async function loadHistory(){
+  $('#msgs').innerHTML='';
+  try{ const h=await jget('/brain/history/'+encodeURIComponent(uid()));
+    (h.turns||[]).forEach(t=>addMsg(t.role,t.text));
+    $('#chatState').textContent=(h.turns&&h.turns.length)?('· '+h.turns.length+' turns remembered'):'· new conversation';
+  }catch(e){ setState('#chatState','err','· API unreachable'); }
+}
+
+$('#saveDna').onclick=()=>{
+  localStorage.setItem('starity_coach_test_context:'+uid(), $('#dna').value);
+  setState('#dnaMsg','ok','draft saved locally ✓');
+};
+
+async function send(){
+  const t=$('#input').value.trim(); if(!t) return;
+  $('#input').value=''; addMsg('user',t); $('#send').disabled=true; $('#chatState').textContent='· thinking…';
+  try{ const r=await jpost('/brain/chat',{user_id:uid(),message:t}); addMsg('assistant',r.reply||'(no reply)'); }
+  catch(e){ addMsg('assistant','⚠️ could not reach the coach'); }
+  $('#send').disabled=false; $('#chatState').textContent='';
+}
+$('#send').onclick=send;
+$('#input').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();} });
+
+$('#channel').onchange=e=>{ $('#waWrap').style.display=e.target.value==='whatsapp'?'block':'none'; };
+
+$('#saveFollow').onclick=async()=>{ $('#followMsg').textContent='saving…';
+  const r=await jpost('/brain/followup/consent',{user_id:uid(),consent:$('#consent').checked,
+    channel:$('#channel').value,frequency:$('#freq').value,whatsapp_number:$('#wanum').value||null});
+  setState(
+    '#followMsg',
+    r.stored?'ok':'err',
+    r.stored?('saved ✓ next: '+(r.next_due_at||'—')):(r.reason||'not stored')
+  ); };
+
+$('#buildPlan').onclick=async()=>{
+  setState('#plan','hint','building your roadmap…');
+  const r=await jpost('/brain/plan/generate',{user_id:uid(),message:'Please build my roadmap based on our conversation.',conversation_history:[]});
+  const p=r.plan||{}; const plan=$('#plan'); plan.replaceChildren();
+  const title=document.createElement('div'); title.style.fontWeight='600'; title.textContent=p.title||'Plan';
+  const summary=document.createElement('div'); summary.className='hint';
+  summary.textContent=(p.horizon||'')+' — '+(p.summary||'');
+  plan.append(title,summary);
+  (p.action_points||[]).forEach((a,i)=>{
+    const point=document.createElement('div'); point.className='plan-ap';
+    const pointTitle=document.createElement('div'); pointTitle.className='t';
+    pointTitle.textContent=(i+1)+'. '+String(a.title||'');
+    const why=document.createElement('div'); why.className='m'; why.textContent=a.why||'';
+    const due=document.createElement('span'); due.className='due'; due.textContent='due '+(a.due_date||'?');
+    point.append(pointTitle,why,due); plan.appendChild(point);
+  });
+  if(r.suggested_followup_frequency){ $('#suggest').textContent='(suggested: '+r.suggested_followup_frequency+')'; $('#freq').value=r.suggested_followup_frequency; }
+};
+
+$('#runCheck').onclick=async()=>{
+  $('#outbox').innerHTML='<span class="hint">generating check-in…</span>';
+  const preview=await jpost('/brain/followup/preview/'+encodeURIComponent(uid()),{});
+  $('#outbox').textContent=preview.body||'No preview available.';
+};
+
+// ── Voice mode (talk to the coach; transcripts join the shared memory) ──
+let convo=null, voiceOn=false;
+async function recordTurn(role,text){ try{ await jpost('/brain/record-turn',{user_id:uid(),role,text,surface:'voice'}); }catch(e){} }
+
+$('#mic').onclick=async()=>{
+  if(voiceOn){ try{ await convo?.endSession(); }catch(e){} return; }
+  $('#voiceState').textContent='connecting to voice…'; $('#mic').disabled=true;
+  try{
+    const s=await jpost('/voice/session/start',{user_id:uid()});
+    if(!s.connection_url){ setState('#voiceState','err','Voice not available: '+(s.provider_note||'no connection url')); $('#mic').disabled=false; return; }
+    const { Conversation } = await import('https://cdn.jsdelivr.net/npm/@elevenlabs/client@latest/+esm');
+    convo = await Conversation.startSession({
+      signedUrl: s.connection_url,
+      dynamicVariables: { session_token: s.session_token },
+      customLlmExtraBody: { session_token: s.session_token },
+      onModeChange: ({mode})=>{ $('#voiceState').textContent = mode==='speaking'?'🔊 coach speaking…':'🎙 listening…'; },
+      onMessage: ({message, source})=>{ if(!message) return; const role = source==='user'?'user':'assistant';
+        addMsg(role, message); recordTurn(role, message); },
+      onError: (e)=>{ setState('#voiceState','err','voice error: '+(e?.message||e)); },
+      onDisconnect: ()=>{ voiceOn=false; $('#mic').textContent='🎙 Talk'; $('#mic').classList.remove('live'); $('#voiceState').textContent='voice ended — transcript saved.'; },
+    });
+    voiceOn=true; $('#mic').textContent='⏹ Stop'; $('#mic').classList.add('live'); $('#mic').disabled=false; $('#voiceState').textContent='🎙 listening…';
+  }catch(e){ setState('#voiceState','err','could not start voice: '+(e.message||e)); $('#mic').disabled=false; }
+};
+
+// Remember API base + user across reloads.
+['api','voiceapi','uid'].forEach(id=>{ const el=$('#'+id); const k='coach_'+id;
+  if(localStorage.getItem(k)) el.value=localStorage.getItem(k);
+  el.addEventListener('change',()=>{ localStorage.setItem(k,el.value); loadHistory(); }); });
+$('#reload').onclick=()=>{ loadHistory(); };
+loadHistory();
+</script>
+</body>
+</html>

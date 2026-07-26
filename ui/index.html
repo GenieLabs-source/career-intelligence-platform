@@ -2,14 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self' blob:"/>
-<title>Job Genie — Career Intelligence</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 http://localhost:8002 http://127.0.0.1:8002; frame-src 'none'; worker-src 'self' blob:"/>
+<title>Starity — Career Intelligence</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"/>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
 <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 tailwind.config={darkMode:"class",theme:{extend:{colors:{"background":"#fcf8fa","surface":"#fcf8fa","surface-container-lowest":"#ffffff","surface-container-low":"#f6f3f5","surface-container":"#f0edef","surface-container-high":"#eae7e9","surface-container-highest":"#e4e2e4","on-surface":"#1b1b1d","on-surface-variant":"#45464d","primary":"#000000","on-primary":"#ffffff","primary-container":"#131b2e","on-primary-container":"#7c839b","secondary":"#0058be","on-secondary":"#ffffff","secondary-container":"#2170e4","on-secondary-container":"#fefcff","secondary-fixed":"#d8e2ff","secondary-fixed-dim":"#adc6ff","outline":"#76777d","outline-variant":"#c6c6cd","error":"#ba1a1a","success":"#1a6e3a"},borderRadius:{"DEFAULT":"0.25rem","lg":"0.8rem","xl":"1.2rem","2xl":"1.5rem","full":"9999px"},spacing:{"xs":"4px","sm":"8px","md":"16px","lg":"24px","xl":"32px","2xl":"48px","3xl":"64px","gutter":"24px"},fontFamily:{sans:["Inter","sans-serif"],display:["Geist","sans-serif"]},fontSize:{"display-lg":["48px",{lineHeight:"56px",letterSpacing:"-0.02em",fontWeight:"700"}],"headline-lg":["32px",{lineHeight:"40px",letterSpacing:"-0.01em",fontWeight:"600"}],"headline-md":["24px",{lineHeight:"32px",fontWeight:"600"}],"headline-sm":["20px",{lineHeight:"28px",fontWeight:"600"}],"body-lg":["18px",{lineHeight:"28px",fontWeight:"400"}],"body-md":["16px",{lineHeight:"24px",fontWeight:"400"}],"body-sm":["14px",{lineHeight:"20px",fontWeight:"400"}],"label-md":["14px",{lineHeight:"20px",fontWeight:"500"}],"label-sm":["12px",{lineHeight:"16px",letterSpacing:"0.02em",fontWeight:"600"}]}}}}
 </script>
@@ -346,7 +345,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
   <nav class="flex items-center justify-between px-8 py-4" style="background:rgba(19,27,46,.95);position:sticky;top:0;z-index:100;backdrop-filter:blur(12px);">
     <div class="flex items-center gap-3">
       <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-      <span style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;color:#fff;">Job Genie</span>
+      <span style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;color:#fff;">Starity</span>
     </div>
     <div class="flex items-center gap-3">
       <button class="btn-ghost" style="border-color:rgba(255,255,255,.3);color:#fff;" onclick="showAuth('signin')">Sign in</button>
@@ -398,7 +397,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     <div class="hidden md:flex flex-col justify-center px-16 py-12 flex-1" style="background:linear-gradient(135deg,#0058be,#131b2e);">
       <div class="flex items-center gap-3 mb-12">
         <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-        <span style="font-family:'Geist',sans-serif;font-size:22px;font-weight:700;color:#fff;">Job Genie</span>
+        <span style="font-family:'Geist',sans-serif;font-size:22px;font-weight:700;color:#fff;">Starity</span>
       </div>
       <h2 style="font-family:'Geist',sans-serif;font-size:40px;font-weight:700;color:#fff;line-height:1.2;margin-bottom:16px;">Your AI-powered<br/>career companion</h2>
       <p style="color:rgba(255,255,255,.7);font-size:16px;line-height:1.7;margin-bottom:40px;">Use Career DNA evidence to explore job fit, coaching, and career planning in one workspace.</p>
@@ -414,15 +413,12 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
       <div class="auth-card">
         <div class="flex items-center gap-3 mb-8 md:hidden">
           <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-          <span style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;">Job Genie</span>
+          <span style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;">Starity</span>
         </div>
         <div id="auth-title" style="font-family:'Geist',sans-serif;font-size:26px;font-weight:700;margin-bottom:6px;">Welcome back</div>
         <div id="auth-sub" style="color:#45464d;font-size:14px;margin-bottom:28px;">Sign in to continue your career journey</div>
-        <!-- Google GSI -->
-        <div id="g_id_onload" data-client_id="YOUR_CLIENT_ID.apps.googleusercontent.com" data-callback="handleGoogleCredential" data-auto_prompt="false"></div>
-        <button class="btn-google" onclick="authWithGoogleFallback()">
-          <svg width="20" height="20" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
-          Continue with Google
+        <button class="btn-google" id="local-demo-auth" onclick="authWithLocalDemo()">
+          Use local demo account
         </button>
         <div class="or-divider">or</div>
         <div id="auth-err" class="errc mb-4" style="display:none;"></div>
@@ -435,7 +431,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
           <div><label>Password</label><input type="password" id="auth-pass" class="ob-input" placeholder="••••••••"/>
             <div id="auth-pass-hint" style="display:none;font-size:12px;color:#45464d;margin-top:4px;">Must be 8+ characters</div>
           </div>
-          <button class="btn-primary w-full" style="padding:14px;font-size:15px;justify-content:center;" onclick="authWithEmail()">
+          <button class="btn-primary w-full" id="email-auth-button" style="padding:14px;font-size:15px;justify-content:center;" onclick="authWithEmail()">
             <span id="auth-btn-lbl">Sign in</span>
           </button>
         </div>
@@ -455,9 +451,9 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
   <div class="text-center mb-10">
     <div class="flex items-center gap-3 justify-center mb-6">
       <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-      <span style="font-family:'Geist',sans-serif;font-size:22px;font-weight:700;">Job Genie</span>
+      <span style="font-family:'Geist',sans-serif;font-size:22px;font-weight:700;">Starity</span>
     </div>
-    <h2 style="font-family:'Geist',sans-serif;font-size:32px;font-weight:700;margin-bottom:8px;">How will you use Job Genie?</h2>
+    <h2 style="font-family:'Geist',sans-serif;font-size:32px;font-weight:700;margin-bottom:8px;">How will you use Starity?</h2>
     <p style="color:#45464d;font-size:16px;">Choose your role to personalize your experience</p>
   </div>
   <div class="grid grid-cols-1 md:grid-cols-3 gap-6 w-full max-w-4xl">
@@ -494,7 +490,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     <div class="ob-card w-full max-w-2xl">
       <div class="flex items-center gap-3 mb-2">
         <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-        <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Job Genie</span>
+        <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Starity</span>
       </div>
       <h2 style="font-family:'Geist',sans-serif;font-size:26px;font-weight:700;margin:16px 0 6px;">Tell us about your dream job</h2>
       <p style="color:#45464d;font-size:14px;margin-bottom:28px;">We'll personalize your matches based on these preferences.</p>
@@ -562,7 +558,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     <div class="ob-card">
       <div class="flex items-center gap-3 mb-6">
         <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-        <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Job Genie</span>
+        <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Starity</span>
       </div>
       <h2 style="font-family:'Geist',sans-serif;font-size:26px;font-weight:700;margin-bottom:6px;">Upload your resume</h2>
       <p style="color:#45464d;font-size:14px;margin-bottom:24px;">We'll analyze your resume to build your Career DNA profile and improve job matches.</p>
@@ -586,7 +582,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 
       <div class="flex flex-col gap-3 mt-6">
         <button id="ob2-submit-btn" class="btn-primary w-full" style="justify-content:center;padding:14px;font-size:15px;" onclick="obSubmitResume()">
-          <span class="material-symbols-outlined" style="font-size:18px;">rocket_launch</span> Analyze & Enter Job Genie
+          <span class="material-symbols-outlined" style="font-size:18px;">rocket_launch</span> Analyze & Enter Starity
         </button>
         <button class="btn-ghost w-full" style="justify-content:center;padding:12px;" onclick="skipResume()">Skip for now</button>
       </div>
@@ -598,7 +594,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
   <div class="ob-card w-full max-w-xl">
     <div class="flex items-center gap-3 mb-6">
       <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-      <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Job Genie</span>
+      <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Starity</span>
     </div>
     <h2 style="font-family:'Geist',sans-serif;font-size:26px;font-weight:700;margin-bottom:6px;">Set up your recruiter profile</h2>
     <p style="color:#45464d;font-size:14px;margin-bottom:24px;">Tell us about your company so we can tailor the experience.</p>
@@ -653,7 +649,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     <div class="ob-card">
       <div class="flex items-center gap-3 mb-6">
         <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-        <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Job Genie</span>
+        <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Starity</span>
       </div>
       <h2 style="font-family:'Geist',sans-serif;font-size:24px;font-weight:700;margin-bottom:6px;">Create your coach profile</h2>
       <p style="color:#45464d;font-size:14px;margin-bottom:24px;">Step 1 of 2 — Personal information</p>
@@ -697,7 +693,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     <div class="ob-card">
       <div class="flex items-center gap-3 mb-6">
         <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:22px;">auto_awesome</span></div>
-        <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Job Genie</span>
+        <span style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;">Starity</span>
       </div>
       <h2 style="font-family:'Geist',sans-serif;font-size:24px;font-weight:700;margin-bottom:4px;">How you help & your packages</h2>
       <p style="color:#45464d;font-size:14px;margin-bottom:24px;">Step 2 of 2 — Expertise & Offerings</p>
@@ -751,7 +747,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     <div style="padding:20px 16px 16px;border-bottom:1px solid #e4e2e4;">
       <div class="flex items-center gap-3">
         <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:20px;">auto_awesome</span></div>
-        <span style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;">Job Genie</span>
+        <span style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;">Starity</span>
       </div>
     </div>
     <!-- User info -->
@@ -885,7 +881,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
           <div class="card" style="max-width:800px;display:flex;flex-direction:column;height:600px;">
             <div class="flex items-center gap-3 mb-4" style="border-bottom:1px solid #e4e2e4;padding-bottom:16px;">
               <div class="w-10 h-10 rounded-xl flex items-center justify-center" style="background:#d8e2ff;"><span class="material-symbols-outlined" style="color:#0058be;">smart_toy</span></div>
-              <div><div style="font-weight:700;font-family:'Geist',sans-serif;">AI Brain Coach</div><div style="font-size:12px;color:#45464d;">Powered by Job Genie AI</div></div>
+              <div><div style="font-weight:700;font-family:'Geist',sans-serif;">AI Brain Coach</div><div style="font-size:12px;color:#45464d;">Powered by Starity AI</div></div>
               <div class="sdot on ml-auto"></div>
             </div>
             <div id="brain-chat" class="flex-1 overflow-y-auto flex flex-col gap-3" style="padding-bottom:12px;">
@@ -996,7 +992,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
           </div>
           <div class="card danger-zone">
             <h3 style="font-family:'Geist',sans-serif;font-size:16px;font-weight:700;color:#991b1b;margin-bottom:6px;">Data and privacy</h3>
-            <p style="font-size:13px;color:#7f1d1d;line-height:1.6;margin-bottom:16px;">Permanently erase your Career DNA, jobs, applications, coaching memory, and this browser's local Job Genie data.</p>
+            <p style="font-size:13px;color:#7f1d1d;line-height:1.6;margin-bottom:16px;">Permanently erase your Career DNA, jobs, applications, coaching memory, and this browser's local Starity data.</p>
             <button id="delete-my-data-button" class="btn-danger" onclick="openDeleteDataConfirmation()"><span class="material-symbols-outlined" style="font-size:18px;">delete_forever</span> Delete My Data</button>
             <div id="delete-data-status" role="status" aria-live="polite" style="display:none;margin-top:14px;"></div>
           </div>
@@ -1036,7 +1032,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     <div style="padding:20px 16px 16px;border-bottom:1px solid rgba(255,255,255,.1);">
       <div class="flex items-center gap-3">
         <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:20px;">auto_awesome</span></div>
-        <span style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;color:#fff;">Job Genie</span>
+        <span style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;color:#fff;">Starity</span>
       </div>
       <div style="font-size:11px;color:#adc6ff;margin-top:6px;font-family:'Geist',sans-serif;font-weight:600;letter-spacing:.05em;">RECRUITER PORTAL</div>
     </div>
@@ -1132,7 +1128,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     <div style="padding:20px 16px 16px;border-bottom:1px solid #e4e2e4;">
       <div class="flex items-center gap-3">
         <div class="logo-mark"><span class="material-symbols-outlined" style="color:#fff;font-size:20px;">auto_awesome</span></div>
-        <span style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;">Job Genie</span>
+        <span style="font-family:'Geist',sans-serif;font-size:18px;font-weight:700;">Starity</span>
       </div>
     </div>
     <!-- Coach avatar -->
@@ -1341,10 +1337,12 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
     </div>
   </div>
 </div>
+<script src="starity-api.js"></script>
 <script>
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
-const BAPI = 'http://localhost:8000';
-const DAPI = 'http://localhost:8001';
+const BAPI = StarityAPI.base('brain');
+const DAPI = StarityAPI.base('careerDna');
+const IS_LOCAL_DEMO = StarityAPI.isLocalDemo();
 
 // ─── SAFE RENDERING ──────────────────────────────────────────────────────────
 function _escapeHTML(value) {
@@ -1431,7 +1429,7 @@ function _personId() {
 }
 
 function _storeLocalDemoUser({preserveLegacy=false}={}) {
-  if(!_user) return;
+  if(!_user || !IS_LOCAL_DEMO) return;
   _ensureLocalDemoPersonId(_user, {preserveLegacy});
   localStorage.setItem('jg_user', JSON.stringify(_user));
 }
@@ -1499,6 +1497,7 @@ function chk() {
   if (hashRole) _pendingRole = hashRole;
 
   try {
+    if(!IS_LOCAL_DEMO) throw new Error('Local demo authentication is disabled');
     const u = localStorage.getItem('jg_user');
     if(u) {
       _user = JSON.parse(u);
@@ -1541,6 +1540,7 @@ function _showRoleLogin(role) {
   document.getElementById('auth-switch-txt').textContent = "Don't have an account?";
   document.getElementById('auth-switch-btn').textContent = 'Sign up';
   document.getElementById('auth-err').style.display = 'none';
+  _applyAuthAvailability();
 
   // Colour the auth card to the role brand
   const card = document.querySelector('#page-auth .auth-card') || document.querySelector('#page-auth .card');
@@ -1562,8 +1562,7 @@ function _showRoleLogin(role) {
 
 function signOutUser() {
   _invalidateResumeUploadSession();
-  localStorage.removeItem('jg_user');
-  localStorage.removeItem('jg_prefs');
+  _clearLocalCareerData();
   _user = null; _prefs = {};
   ['auth-name', 'auth-email', 'auth-pass'].forEach(id => {
     const input = document.getElementById(id);
@@ -1587,6 +1586,7 @@ function showAuth(mode) {
   document.getElementById('auth-switch-txt').textContent = mode === 'signin' ? "Don't have an account?" : "Already have an account?";
   document.getElementById('auth-switch-btn').textContent = mode === 'signin' ? 'Sign up' : 'Sign in';
   document.getElementById('auth-err').style.display = 'none';
+  _applyAuthAvailability();
   showPage('page-auth');
 }
 function toggleAuthMode() { showAuth(_authModeState === 'signin' ? 'signup' : 'signin'); }
@@ -1604,6 +1604,11 @@ function authWithEmail() {
   const email = document.getElementById('auth-email').value.trim();
   const pass = document.getElementById('auth-pass').value;
   const errEl = document.getElementById('auth-err');
+  if(!IS_LOCAL_DEMO) {
+    errEl.textContent = 'Sign-in is not configured for this deployment.';
+    errEl.style.display = 'block';
+    return;
+  }
   if(!email || !pass) { errEl.textContent = 'Please fill in all fields.'; errEl.style.display='block'; return; }
   const name = _authModeState === 'signup' ? (document.getElementById('auth-name').value.trim() || email.split('@')[0]) : (email.split('@')[0]);
   _invalidateResumeUploadSession();
@@ -1611,21 +1616,37 @@ function authWithEmail() {
   _storeLocalDemoUser();
   _afterAuth();
 }
-function authWithGoogleFallback() {
+function authWithLocalDemo() {
+  if(!IS_LOCAL_DEMO) {
+    const errEl = document.getElementById('auth-err');
+    errEl.textContent = 'Sign-in is not configured for this deployment.';
+    errEl.style.display = 'block';
+    return;
+  }
   const email = 'user@gmail.com';
   _invalidateResumeUploadSession();
   _user = { name: 'Demo User', email, role: null };
   _storeLocalDemoUser();
   _afterAuth();
 }
-function handleGoogleCredential(response) {
-  try {
-    const payload = JSON.parse(atob(response.credential.split('.')[1]));
-    _invalidateResumeUploadSession();
-    _user = { name: payload.name || 'User', email: payload.email, role: null };
-    _storeLocalDemoUser();
-    _afterAuth();
-  } catch(e) { authWithGoogleFallback(); }
+
+function _applyAuthAvailability() {
+  const error = document.getElementById('auth-err');
+  [
+    'auth-name',
+    'auth-email',
+    'auth-pass',
+    'auth-switch-btn',
+    'local-demo-auth',
+    'email-auth-button',
+  ].forEach(id => {
+    const element = document.getElementById(id);
+    if(element) element.disabled = !IS_LOCAL_DEMO;
+  });
+  if(!IS_LOCAL_DEMO) {
+    error.textContent = 'Sign-in is not configured for this deployment.';
+    error.style.display = 'block';
+  }
 }
 
 // ─── ROLE SELECTION ────────────────────────────────────────────────────────────
@@ -1821,7 +1842,7 @@ async function _reserveResumeUploadOrder(personId, sessionId=_resumeUploadSessio
   const timeoutId = setTimeout(() => controller.abort(), 10000);
   _activeResumeUploadControllers.add(controller);
   try {
-    const response = await fetch(`${DAPI}/career-dna/ingest/resume/reserve`, {
+    const response = await StarityAPI.request(`${DAPI}/career-dna/ingest/resume/reserve`, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({person_id:personId}),
@@ -2089,7 +2110,7 @@ async function loadCareerDNAProfile({force=false}={}) {
   _setCareerDNARequestState('loading', 'Loading Career DNA evidence...');
   const request = (async () => {
     try {
-      const response = await fetch(
+      const response = await StarityAPI.request(
         `${DAPI}/career-dna/profile/${encodeURIComponent(personId)}`,
         {signal: controller.signal},
       );
@@ -2266,7 +2287,7 @@ async function _uploadResumeBackground(
     fd.append('person_id', personId);
     fd.append('file', file);
     fd.append('upload_order', String(resolvedUploadOrder));
-    const res = await fetch(`${DAPI}/career-dna/ingest/resume/upload`, { method:'POST', body:fd, signal:ctrl.signal });
+    const res = await StarityAPI.request(`${DAPI}/career-dna/ingest/resume/upload`, { method:'POST', body:fd, signal:ctrl.signal });
     if (res.ok) {
       let result = {};
       try { result = await res.json(); } catch(error) {}
@@ -2355,7 +2376,7 @@ function skipResume() { _triggerPersonScrape(); enterApp(); }
 
 function _triggerPersonScrape() {
   const prefs = JSON.parse(localStorage.getItem('jg_prefs') || '{}');
-  fetch(`${DAPI}/jobs/scrape-for-person`, {
+  StarityAPI.request(`${DAPI}/jobs/scrape-for-person`, {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
     body: JSON.stringify({
@@ -2451,7 +2472,7 @@ function _setInsightMetric(valueId, sourceId, value, sourceText) {
 }
 
 async function _fetchInsightJSON(url, signal=null) {
-  const response = await fetch(url, signal ? {signal} : {});
+  const response = await StarityAPI.request(url, signal ? {signal} : {});
   if(!response.ok) throw new Error(`Request failed with status ${response.status}`);
   return response.json();
 }
@@ -2693,7 +2714,7 @@ function _companyId() { const p = JSON.parse(localStorage.getItem('jg_prefs')||'
 async function loadRecruiterData() {
   // Load JDs from Brain API
   try {
-    const res = await fetch(`${BAPI}/recruiter/jds`);
+    const res = await StarityAPI.request(`${BAPI}/recruiter/jds`);
     if (res.ok) {
       const data = await res.json();
       _recJDs = (data.jds || data || []).map(j => ({
@@ -2720,7 +2741,7 @@ async function loadShortlist(jdId) {
   _activeJDId = jdId;
   _shortlistNotice = '';
   try {
-    const res = await fetch(`${DAPI}/jd/${encodeURIComponent(jdId)}/shortlist`);
+    const res = await StarityAPI.request(`${DAPI}/jd/${encodeURIComponent(jdId)}/shortlist`);
     if (res.ok) {
       const data = await res.json();
       _recCands = (data.candidates || []).map(c => ({
@@ -2826,7 +2847,7 @@ async function brainShortlist(jdId, jdTitle) {
   const btn = event.target.closest('button');
   if (btn) { btn.disabled = true; btn.textContent = 'Finding…'; }
   try {
-    const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(jdId)}/shortlist/generate`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit: 8}) });
+    const res = await StarityAPI.request(`${BAPI}/recruiter/jd/${encodeURIComponent(jdId)}/shortlist/generate`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit: 8}) });
     const data = await res.json().catch(()=>({}));
     if(!res.ok) throw new Error(data.detail || data.error || data.message || `HTTP ${res.status}`);
     if(data.error || data.status === 'ai_unavailable' || data.status === 'graph_unavailable') {
@@ -2864,7 +2885,7 @@ async function brainRewriteJD(jdId) {
   const btn = event.target.closest('button');
   if (btn) { btn.disabled = true; btn.textContent = 'Rewriting…'; }
   try {
-    const res = await fetch(`${BAPI}/recruiter/jd/ai-rewrite`, {
+    const res = await StarityAPI.request(`${BAPI}/recruiter/jd/ai-rewrite`, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -2899,7 +2920,7 @@ async function brainRewriteJD(jdId) {
 
 async function submitJDApproval(jdId) {
   try {
-    const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(jdId)}/submit-approval`, {
+    const res = await StarityAPI.request(`${BAPI}/recruiter/jd/${encodeURIComponent(jdId)}/submit-approval`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ submitted_by: _recId() }),
     });
@@ -2949,7 +2970,7 @@ function renderCandidates() {
 async function moveStage(personId, newStage) {
   if (!_activeJDId) return;
   try {
-    await fetch(`${DAPI}/jd/${encodeURIComponent(_activeJDId)}/shortlist/stage`, {
+    await StarityAPI.request(`${DAPI}/jd/${encodeURIComponent(_activeJDId)}/shortlist/stage`, {
       method:'PUT', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ person_id: personId, stage: newStage }),
     });
@@ -2998,7 +3019,7 @@ function renderApprovalQueue() {
 }
 
 async function approveJD(id) {
-  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/approve`, {
+  const res = await StarityAPI.request(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/approve`, {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ approver_id: _recId(), approver_name: _user?.name || 'Approver', notes: 'Approved from recruiter portal' }),
@@ -3015,7 +3036,7 @@ async function rejectJD(id) {
 }
 async function confirmRejectJD(id) {
   const reason = document.getElementById('jd-reject-reason')?.value || 'Needs revision before publishing.';
-  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/reject`, {
+  const res = await StarityAPI.request(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/reject`, {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ approver_id: _recId(), approver_name: _user?.name || 'Approver', reason, feedback: reason }),
@@ -3027,7 +3048,7 @@ async function confirmRejectJD(id) {
 }
 
 async function publishJD(id) {
-  const res = await fetch(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/publish`, { method:'PUT' });
+  const res = await StarityAPI.request(`${BAPI}/recruiter/jd/${encodeURIComponent(id)}/publish`, { method:'PUT' });
   if(!res.ok) { showToast(`Publish failed: HTTP ${res.status}`); return; }
   showToast('JD published.');
   await loadRecruiterData();
@@ -3047,7 +3068,7 @@ async function submitJD(status) {
     const wantsApproval = ['pending', 'pending_approval', 'submit'].includes(status);
     const expRange = _parseRange(document.getElementById('jd-exp')?.value || '');
     const salaryRange = _parseRange(document.getElementById('jd-sal')?.value || '');
-    const res = await fetch(`${BAPI}/recruiter/jd/create`, {
+    const res = await StarityAPI.request(`${BAPI}/recruiter/jd/create`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
         created_by: 'recruiter',
@@ -3352,7 +3373,7 @@ async function brainSessionPrep(candidateId, candidateName, sessionTopic) {
 
   try {
     const cp = JSON.parse(localStorage.getItem('jg_coach_profile') || '{}');
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await StarityAPI.request(`${BAPI}/brain/invoke`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3712,7 +3733,7 @@ async function loadJobInteractions() {
   const pid = _personId();
   if(!pid) return;
   try {
-    const res = await fetch(`${DAPI}/jobs/interactions/${encodeURIComponent(pid)}`);
+    const res = await StarityAPI.request(`${DAPI}/jobs/interactions/${encodeURIComponent(pid)}`);
     if(!res.ok) return;
     const data = await res.json();
     _savedJobIds = new Set((data.saved || []).map(String));
@@ -3821,7 +3842,7 @@ async function _fetchDiscoveredJobs() {
   try {
     const personId = _personId();
     if(!personId) return [];
-    const res = await fetch(`${DAPI}/jobs/discovered?person_id=${encodeURIComponent(personId)}&limit=50&min_score=0`);
+    const res = await StarityAPI.request(`${DAPI}/jobs/discovered?person_id=${encodeURIComponent(personId)}&limit=50&min_score=0`);
     if(!res.ok) return [];
     const data = await res.json();
     return (data.jobs || []).map(normaliseJob);
@@ -3896,7 +3917,7 @@ async function triggerScrape() {
   };
 
   try {
-    const res = await fetch(`${DAPI}/jobs/scrape`, {
+    const res = await StarityAPI.request(`${DAPI}/jobs/scrape`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({career_dna: careerDna}),
@@ -3907,7 +3928,7 @@ async function triggerScrape() {
     const poll = setInterval(async () => {
       attempts++;
       try {
-        const r2 = await fetch(`${DAPI}/jobs/discovered?person_id=${encodeURIComponent(_personId())}&limit=50&min_score=0`);
+        const r2 = await StarityAPI.request(`${DAPI}/jobs/discovered?person_id=${encodeURIComponent(_personId())}&limit=50&min_score=0`);
         const data = await r2.json();
         if((data.jobs||[]).length > 0 || attempts > 12) {
           clearInterval(poll);
@@ -4077,7 +4098,7 @@ async function _enhanceJobsWithBrain(jobs) {
 
   const prefs = JSON.parse(localStorage.getItem('jg_prefs') || '{}');
   try {
-    const res = await fetch(`${BAPI}/candidate/jobs/match-batch`, {
+    const res = await StarityAPI.request(`${BAPI}/candidate/jobs/match-batch`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -4540,7 +4561,7 @@ async function _recordJobInteraction(idx, action) {
   renderJobs(_discoveredJobs);
 
   try {
-    const res = await fetch(`${DAPI}/jobs/interaction`, {
+    const res = await StarityAPI.request(`${DAPI}/jobs/interaction`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -4581,7 +4602,7 @@ async function _runJobMatch(idx) {
   const fns    = (prefs.jobFunctions || []).join(', ') || 'Not specified';
 
   try {
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await StarityAPI.request(`${BAPI}/brain/invoke`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -4625,7 +4646,7 @@ async function deepMatchJob(job) {
   const prefs = JSON.parse(localStorage.getItem('jg_prefs')||'{}');
   showToast(`Running Career DNA match for ${job.title}…`);
   try {
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await StarityAPI.request(`${BAPI}/brain/invoke`, {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -4726,7 +4747,7 @@ async function loadTracker() {
   const pid = _personId();
   if (!pid) return;
   try {
-    const res = await fetch(`${DAPI}/career-dna/applications/${encodeURIComponent(pid)}`);
+    const res = await StarityAPI.request(`${DAPI}/career-dna/applications/${encodeURIComponent(pid)}`);
     if (res.ok) {
       const data = await res.json();
       _trackerCards = (data.applications || []).map(a => ({
@@ -4787,7 +4808,7 @@ async function markStage(appId, company, role, status) {
 async function _recordOutcome(appId, company, role, outcomeType, metadata={}) {
   const pid = _personId();
   try {
-    await fetch(`${DAPI}/career-dna/outcomes`, {
+    await StarityAPI.request(`${DAPI}/career-dna/outcomes`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ person_id: pid, application_id: appId, outcome_type: outcomeType, company, job_title: role, metadata }),
     });
@@ -5267,7 +5288,7 @@ async function sendBrain() {
   const loader = _loadingBubble(chat);
   const session = _loadBrainSession();
   try {
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await StarityAPI.request(`${BAPI}/brain/invoke`, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -5314,7 +5335,7 @@ async function startInterviewPrep() {
   const chat = document.getElementById('ip-chat');
   chat.innerHTML = '<div class="loading-row"><div class="spinner"></div><span style="font-size:13px;color:#45464d;">Brain is preparing interview focus areas...</span></div>';
   try {
-    const res = await fetch(`${BAPI}/candidate/interview-focus`, {
+    const res = await StarityAPI.request(`${BAPI}/candidate/interview-focus`, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -5350,7 +5371,7 @@ async function sendIPAnswer() {
   const loader = _loadingBubble(chat);
   let feedback = '';
   try {
-    const res = await fetch(`${BAPI}/brain/invoke`, {
+    const res = await StarityAPI.request(`${BAPI}/brain/invoke`, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -5401,7 +5422,7 @@ async function generateRoadmap() {
   const currentRole = _prefs.currentTitle || document.getElementById('prof-title')?.value || 'Current Role';
   const targetRole = _prefs.targetRole || _ipRole || 'Target Role';
   try {
-    const res = await fetch(`${BAPI}/candidate/career-intelligence`, {
+    const res = await StarityAPI.request(`${BAPI}/candidate/career-intelligence`, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({
@@ -5477,7 +5498,7 @@ function openDeleteDataConfirmation() {
           <p style="font-size:12px;color:#64748b;margin-top:3px;">Permanent erasure request</p>
         </div>
       </div>
-      <p style="font-size:14px;color:#45464d;line-height:1.65;margin-bottom:16px;">This sends a deletion request for your Career DNA and person-scoped records, then clears Job Genie data stored in this browser. This cannot be undone.</p>
+      <p style="font-size:14px;color:#45464d;line-height:1.65;margin-bottom:16px;">This sends a deletion request for your Career DNA and person-scoped records, then clears Starity data stored in this browser. This cannot be undone.</p>
       <label for="delete-data-confirmation-input">Type DELETE to confirm</label>
       <input id="delete-data-confirmation-input" type="text" autocomplete="off" oninput="updateDeleteConfirmationState()"/>
       <div id="delete-confirmation-status" class="request-state error" role="status" aria-live="polite" style="display:none;margin:12px 0 0;"></div>
@@ -5502,18 +5523,7 @@ function _setDeleteConfirmationError(message) {
 }
 
 function _clearLocalCareerData() {
-  const localKeys = [];
-  for(let index = 0; index < localStorage.length; index++) {
-    const key = localStorage.key(index);
-    if(key && key.startsWith('jg_')) localKeys.push(key);
-  }
-  localKeys.forEach(key => localStorage.removeItem(key));
-  const sessionKeys = [];
-  for(let index = 0; index < sessionStorage.length; index++) {
-    const key = sessionStorage.key(index);
-    if(key && key.startsWith('jg_')) sessionKeys.push(key);
-  }
-  sessionKeys.forEach(key => sessionStorage.removeItem(key));
+  StarityAPI.clearIdentity();
 }
 
 function _resetDeletedSeekerState() {
@@ -5546,7 +5556,7 @@ async function confirmDeleteMyData() {
   button.disabled = true;
   button.innerHTML = '<span class="spinner" style="width:16px;height:16px;border-top-color:#b91c1c;"></span> Deleting...';
   try {
-    const response = await fetch(`${DAPI}/career-dna/${encodeURIComponent(personId)}`, {method:'DELETE'});
+    const response = await StarityAPI.request(`${BAPI}/user/${encodeURIComponent(personId)}`, {method:'DELETE'});
     const body = await response.json().catch(() => ({}));
     if(!response.ok || body?.status !== 'deleted') {
       throw new Error(response.status === 503
@@ -5554,7 +5564,7 @@ async function confirmDeleteMyData() {
         : 'Deletion could not be completed. Please retry.');
     }
 
-    _setDeleteDataStatus('ok', 'Your Career DNA and person-scoped data were deleted. Local Job Genie data was cleared.');
+    _setDeleteDataStatus('ok', 'Your Career DNA and person-scoped data were deleted. Local Starity data was cleared.');
     _resetDeletedSeekerState();
     _pendingRole = 'seeker';
     _showRoleLogin('seeker');
@@ -5562,7 +5572,7 @@ async function confirmDeleteMyData() {
       <div id="delete-data-success-view" role="status" aria-live="polite" style="text-align:center;">
         <span class="material-symbols-outlined" style="font-size:44px;color:#15803d;">check_circle</span>
         <h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin:10px 0 8px;">Your data has been deleted</h2>
-        <p style="font-size:14px;color:#45464d;line-height:1.65;">The deletion API completed successfully and this browser's local Job Genie data was cleared.</p>
+        <p style="font-size:14px;color:#45464d;line-height:1.65;">The deletion API completed successfully and this browser's local Starity data was cleared.</p>
         <button class="btn-primary w-full mt-5" style="justify-content:center;" onclick="closeModal()">Done</button>
       </div>`);
   } catch(error) {
@@ -5612,6 +5622,7 @@ function saveProfile() {
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+  _applyAuthAvailability();
   chk();
   renderCoaches();
   loadTracker();   // loads live applications from outcome_pipeline

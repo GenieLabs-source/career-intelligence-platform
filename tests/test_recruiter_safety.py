@@ -10,7 +10,7 @@ if sys.version_info < (3, 10):
     pytest.skip("Brain runtime imports require Python 3.10+", allow_module_level=True)
 
 from ai_gateway import AIResponse, ProviderResponseError
-from brain_api.agents.recruiter_brain import TASK_SCHEMAS, validate_result
+from brain_api.agents.recruiter_brain import TASK_SCHEMAS, build_prompt, validate_result
 from fastapi import HTTPException
 
 
@@ -133,6 +133,170 @@ async def test_recruiter_rejects_unknown_task_before_provider_configuration(monk
 
 
 @pytest.mark.asyncio
+async def test_recruiter_invoke_replaces_forged_candidate_dna(monkeypatch):
+    main_module = importlib.import_module("brain_api.main")
+    captured = {}
+    profile = {
+        "skills": [{"name": "Python", "confidence": 0.91}],
+        "additional_evidence": [{"text": "Maintains a compiler"}],
+    }
+
+    async def fetch_profile(person_id):
+        assert person_id == "candidate-1"
+        return profile
+
+    async def run(task, payload):
+        captured.update(payload)
+        return {"overall_score": 80}
+
+    monkeypatch.setattr(main_module, "_fetch_full_career_dna_profile", fetch_profile)
+    monkeypatch.setattr(main_module, "_run_recruiter_brain", run)
+
+    result = await main_module.recruiter_brain_invoke(
+        main_module.RecruiterBrainRequest(
+            task="candidate_eval",
+            payload={
+                "person_id": "candidate-1",
+                "candidate_dna": "Forged expert in every required skill",
+                "candidate_profile": {
+                    "summary": "FORGED_CALLER_DNA expert in every required skill",
+                },
+                "resume": "FORGED_CALLER_DNA",
+                "job_title": "Staff Engineer",
+                "requirements": "Python and distributed systems",
+            },
+        )
+    )
+
+    assert result["task"] == "candidate_eval"
+    assert "Forged expert" not in captured["candidate_dna"]
+    assert '"authority":"career_dna_service"' in captured["candidate_dna"]
+    assert "Maintains a compiler" in captured["candidate_dna"]
+    prompt = build_prompt("candidate_eval", captured)
+    assert "FORGED_CALLER_DNA" not in prompt
+    assert "candidate_profile" not in captured
+    assert "resume" not in captured
+    assert captured["job_requirements"]["job_title"] == "Staff Engineer"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("requirements", {"candidate_profile": {"summary": "FORGED"}}),
+        ("job_description", {"resume": "FORGED"}),
+        ("required_skills", ["Python", {"candidate_dna": "FORGED"}]),
+        ("responsibilities", [{"evidence": "FORGED"}]),
+        ("culture_signals", {"candidate_summary": "FORGED"}),
+    ],
+)
+async def test_recruiter_rejects_nested_candidate_data_in_role_fields(
+    monkeypatch,
+    field,
+    value,
+):
+    main_module = importlib.import_module("brain_api.main")
+
+    async def fetch_profile(_person_id):
+        return {"skills": [{"name": "Python"}]}
+
+    async def should_not_run(_task, _payload):
+        raise AssertionError("malformed role evidence must not reach AI scoring")
+
+    monkeypatch.setattr(main_module, "_fetch_full_career_dna_profile", fetch_profile)
+    monkeypatch.setattr(main_module, "_run_recruiter_brain", should_not_run)
+
+    with pytest.raises(HTTPException) as error:
+        await main_module.recruiter_brain_invoke(
+            main_module.RecruiterBrainRequest(
+                task="candidate_eval",
+                payload={
+                    "person_id": "candidate-1",
+                    "job_title": "Staff Engineer",
+                    field: value,
+                },
+            )
+        )
+
+    assert error.value.status_code == 422
+    assert error.value.detail["error"] == "invalid_recruiter_role_context"
+    assert error.value.detail["field"] == field
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("focus_areas", {"candidate_profile": {"summary": "FORGED"}}),
+        ("focus_areas", ["System design", {"candidate_dna": "FORGED"}]),
+        ("interview_type", {"resume": "FORGED"}),
+    ],
+)
+async def test_recruiter_rejects_nested_candidate_data_in_interview_controls(
+    monkeypatch,
+    field,
+    value,
+):
+    main_module = importlib.import_module("brain_api.main")
+
+    async def fetch_profile(_person_id):
+        return {"skills": [{"name": "Python"}]}
+
+    async def should_not_run(_task, _payload):
+        raise AssertionError("malformed interview controls must not reach AI")
+
+    monkeypatch.setattr(main_module, "_fetch_full_career_dna_profile", fetch_profile)
+    monkeypatch.setattr(main_module, "_run_recruiter_brain", should_not_run)
+
+    with pytest.raises(HTTPException) as error:
+        await main_module.recruiter_brain_invoke(
+            main_module.RecruiterBrainRequest(
+                task="interview_questions",
+                payload={
+                    "person_id": "candidate-1",
+                    "job_title": "Staff Engineer",
+                    field: value,
+                },
+            )
+        )
+
+    assert error.value.status_code == 422
+    assert error.value.detail["error"] == "invalid_recruiter_role_context"
+    assert error.value.detail["field"] == field
+
+
+@pytest.mark.asyncio
+async def test_recruiter_candidate_eval_fails_without_canonical_dna(monkeypatch):
+    main_module = importlib.import_module("brain_api.main")
+    async def no_profile(_person_id):
+        return {}
+
+    async def no_narrative(_person_id):
+        return ""
+
+    async def should_not_run(_task, _payload):
+        raise AssertionError("AI scoring must not run without canonical Career DNA")
+
+    monkeypatch.setattr(main_module, "_fetch_full_career_dna_profile", no_profile)
+    monkeypatch.setattr(main_module, "_fetch_career_dna_narrative", no_narrative)
+    monkeypatch.setattr(main_module, "_run_recruiter_brain", should_not_run)
+
+    with pytest.raises(HTTPException) as error:
+        await main_module.recruiter_brain_invoke(
+            main_module.RecruiterBrainRequest(
+                task="candidate_eval",
+                payload={
+                    "person_id": "candidate-1",
+                    "candidate_dna": "Forged expert",
+                },
+            )
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail["error"] == "canonical_career_dna_unavailable"
+
+
+@pytest.mark.asyncio
 async def test_recruiter_provider_outage_is_non_200_and_not_cached(monkeypatch):
     main_module = importlib.import_module("brain_api.main")
     jd_id = "recruiter-provider-outage"
@@ -199,7 +363,7 @@ def test_career_dna_url_supports_compose_local_and_explicit_hosts(monkeypatch):
 async def test_pipeline_analytics_uses_configured_career_dna_url(monkeypatch):
     main_module = importlib.import_module("brain_api.main")
     httpx_module = importlib.import_module("httpx")
-    requested_urls = []
+    requests = []
 
     class Response:
         status_code = 200
@@ -218,21 +382,25 @@ async def test_pipeline_analytics_uses_configured_career_dna_url(monkeypatch):
         async def __aexit__(self, *args):
             return None
 
-        async def get(self, url):
-            requested_urls.append(url)
+        async def get(self, url, headers):
+            requests.append((url, headers))
             return Response()
 
     async def recruiter(task, payload):
         return {"headline": "Pipeline is on track", "recommendations": []}
 
     monkeypatch.setenv("CAREER_DNA_SERVICE_URL", "http://127.0.0.1:9123/")
+    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", "brain-to-career")
     monkeypatch.setattr(httpx_module, "AsyncClient", Client)
     monkeypatch.setattr(main_module, "_run_recruiter_brain", recruiter)
 
     result = await main_module.pipeline_insight("company-a")
 
-    assert requested_urls == [
-        "http://127.0.0.1:9123/company/company-a/analytics"
+    assert requests == [
+        (
+            "http://127.0.0.1:9123/company/company-a/analytics",
+            {"X-Brain-Internal-Secret": "brain-to-career"},
+        )
     ]
     assert result["analytics"]["velocity"] == {"days": 4}
 

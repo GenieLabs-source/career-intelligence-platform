@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Starity — Your career deserves better</title>
+  <meta name="description" content="AI-powered career coaching that transforms stress into strategy. Scroll to begin your journey." />
+  <style>
+    :root, .sw-root {
+      --sw-bg: #0D0D0D;
+      --sw-ink: rgba(255,255,255,0.92);
+      --sw-ink-soft: rgba(255,255,255,0.55);
+      --sw-accent: #B2003B;
+      --sw-font-display: 'Hanken Grotesk', system-ui, sans-serif;
+      --sw-font-body: 'Manrope', system-ui, sans-serif;
+    }
+
+    @font-face { font-family: 'Hanken Grotesk'; src: url('assets/fonts/HankenGrotesk-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+    @font-face { font-family: 'Hanken Grotesk'; src: url('assets/fonts/HankenGrotesk-SemiBold.ttf') format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
+    @font-face { font-family: 'Manrope'; src: url('assets/fonts/Manrope-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+    @font-face { font-family: 'Manrope'; src: url('assets/fonts/Manrope-Medium.ttf') format('truetype'); font-weight: 500; font-style: normal; font-display: swap; }
+    @font-face { font-family: 'Manrope'; src: url('assets/fonts/Manrope-SemiBold.ttf') format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
+
+    /* Override engine defaults for dark Starity theme */
+    .sw-root .sw-brand__mark {
+      width: 32px; height: 32px; border-radius: 0; background: none;
+      box-shadow: none; overflow: hidden;
+    }
+    .sw-root .sw-brand__mark img { width: 100%; height: 100%; object-fit: contain; }
+    .sw-root .sw-brand__name { font-size: 1.25rem; letter-spacing: -0.01em; }
+
+    /* Dark theme overrides */
+    .sw-root .sw-copylayer::before {
+      background: linear-gradient(90deg, rgba(13,13,13,0.92) 0%, rgba(13,13,13,0.7) 30%, rgba(13,13,13,0.3) 55%, transparent 100%);
+    }
+    @media (max-width: 860px) {
+      .sw-root .sw-copylayer::before {
+        background: linear-gradient(0deg, rgba(13,13,13,0.95) 8%, rgba(13,13,13,0.6) 42%, transparent 100%);
+      }
+    }
+
+    .sw-root .sw-copy__title {
+      text-shadow: 0 2px 24px rgba(0,0,0,0.6);
+    }
+    .sw-root .sw-copy__body {
+      text-shadow: 0 1px 16px rgba(0,0,0,0.5);
+      color: rgba(255,255,255,0.78);
+    }
+    .sw-root .sw-copy__tags li {
+      color: rgba(255,255,255,0.85);
+      background: rgba(178,0,59,0.18);
+      border-color: rgba(178,0,59,0.35);
+    }
+
+    /* CTA button — crimson gradient */
+    .sw-root .sw-btn--primary {
+      background: linear-gradient(135deg, #B2003B 0%, #86002C 100%);
+      color: #fff;
+      box-shadow: 0 4px 20px rgba(178,0,59,0.4);
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    .sw-root .sw-btn--primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 30px rgba(178,0,59,0.5);
+    }
+    .sw-root .sw-btn--ghost {
+      color: rgba(255,255,255,0.85);
+      border-color: rgba(255,255,255,0.2);
+    }
+
+    /* Top CTA */
+    .sw-root .sw-topcta {
+      background: linear-gradient(135deg, #B2003B 0%, #86002C 100%);
+      box-shadow: 0 2px 12px rgba(178,0,59,0.3);
+    }
+
+    /* Scrollbar */
+    .sw-root .sw-scrollbar { background: rgba(178,0,59,0.12); }
+    .sw-root .sw-scrollbar span { background: linear-gradient(90deg, #B2003B, #C23665); }
+
+    /* Nav pills — glass on dark */
+    .sw-root .sw-nav {
+      background: rgba(255,255,255,0.06);
+      border-color: rgba(255,255,255,0.08);
+      backdrop-filter: blur(12px);
+    }
+    .sw-root .sw-nav__item { color: rgba(255,255,255,0.5); }
+    .sw-root .sw-nav__item:hover { color: rgba(255,255,255,0.85); }
+    .sw-root .sw-nav__item.is-active { color: #fff; background: #B2003B; }
+
+    /* Route dots */
+    .sw-root .sw-route__label {
+      background: rgba(13,13,13,0.8);
+      border-color: rgba(178,0,59,0.2);
+      color: rgba(255,255,255,0.85);
+      backdrop-filter: blur(8px);
+    }
+
+    /* Hint */
+    .sw-root .sw-hint { color: rgba(255,255,255,0.4); }
+    .sw-root .sw-hint i { border-color: rgba(255,255,255,0.2); }
+    .sw-root .sw-hint i::after { background: #B2003B; }
+
+    /* Atmosphere — dark tinted */
+    .sw-root .sw-sky__grad {
+      background: linear-gradient(178deg, rgba(178,0,59,0.06) 0%, #0D0D0D 50%, rgba(0,100,85,0.04) 100%);
+    }
+    .sw-root .sw-sky__glow {
+      background: radial-gradient(60% 42% at 74% 16%, rgba(178,0,59,0.12), transparent 70%),
+                  radial-gradient(46% 34% at 50% 50%, rgba(255,255,255,0.02), transparent 70%);
+    }
+
+    /* Particles — crimson tint */
+    .sw-root .sw-pt--dot::before {
+      background: radial-gradient(circle at 34% 30%, rgba(178,0,59,0.5), rgba(0,0,0,0.6) 82%);
+    }
+    .sw-root .sw-pt--ring::before {
+      border-color: rgba(178,0,59,0.3);
+    }
+  </style>
+</head>
+<body>
+  <div id="top"></div>
+  <div id="world"></div>
+
+  <script src="scrub-engine.js"></script>
+  <script>
+    // Custom brand mark using the Starity star icon
+    const origMount = mountScrollWorld;
+    mountScrollWorld = function(container, config) {
+      origMount(container, config);
+      // Replace the generic brand mark with the Starity icon
+      const mark = container.querySelector('.sw-brand__mark');
+      if (mark) {
+        mark.innerHTML = '';
+        const img = document.createElement('img');
+        img.src = 'assets/starity-icon.png';
+        img.alt = 'Starity';
+        img.style.cssText = 'width:100%;height:100%;object-fit:contain;';
+        mark.appendChild(img);
+      }
+    };
+
+    mountScrollWorld(document.getElementById('world'), {
+      brand: { name: 'Starity', href: '#top' },
+      cta: { label: 'Start coaching', href: '/signup.html' },
+      hint: 'scroll to begin',
+      diveScroll: 3.0,
+      connScroll: 0.9,
+      crossfade: 0.5,
+      sections: [
+        {
+          id: 'hero', label: 'Your Career',
+          still: 'assets/hero-still.png',
+          clip: 'assets/vid/hero.mp4',
+          accent: '#B2003B',
+          scroll: 3.0,
+          linger: 0.4,
+          eyebrow: 'AI Career Coach',
+          title: 'Your career\ndeserves better.',
+          body: 'Stuck in a role that drains you? Starity\'s AI coach reads your career DNA and builds a strategy that actually fits — not another template.',
+          tags: ['Career DNA', 'AI Strategy', 'Real Coaching'],
+          cta: {
+            primary: { label: 'Get your career plan', href: '/signup.html' },
+            secondary: { label: 'How it works', href: '#hero' }
+          },
+        },
+      ],
+      connectors: [],
+    });
+  </script>
+</body>
+</html>

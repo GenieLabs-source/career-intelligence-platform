@@ -8,6 +8,7 @@ import httpx
 
 from .base import BaseAgent
 from .utils import parse_json_object
+from ..career_dna_client import internal_headers
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 _DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
@@ -138,12 +139,16 @@ class CareerForecastingAgent(BaseAgent):
             return {}
         try:
             async with httpx.AsyncClient(timeout=8) as client:
-                resp = await client.post(f"{_DNA_URL}/career-dna/trajectory", json={
-                    "current_role": current_role,
-                    "target_role": target_role,
-                    "max_years": 7,
-                    "limit": 25,
-                })
+                resp = await client.post(
+                    f"{_DNA_URL}/career-dna/trajectory",
+                    headers=internal_headers(),
+                    json={
+                        "current_role": current_role,
+                        "target_role": target_role,
+                        "max_years": 7,
+                        "limit": 25,
+                    },
+                )
                 return resp.json() if resp.status_code == 200 else {}
         except Exception:
             return {}

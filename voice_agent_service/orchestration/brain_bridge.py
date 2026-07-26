@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import json
+import logging
+import hmac
+import time
+import uuid
+from typing import Any, Optional
+
+logger = logging.getLogger("voice_agent.brain_bridge")
+
+import httpx
+from fastapi import APIRouter, Header, Request
+from fastapi.responses import StreamingResponse, JSONResponse
+
+from ..config import config
+from ..knowledge.retriever import get_career_dna_summary
+from ..audio_tags.tagger import annotate
+from ..session.store import resolve_record
+
+router = APIRouter()
+
+
+def _brain_headers() -> dict[str, str]:
+    if not config.BRAIN_INTERNAL_SHARED_SECRET:
+        return {}
+    return {
+        "X-Brain-Internal-Secret": config.BRAIN_INTERNAL_SHARED_SECRET,
+    }
+
+
+# ── Extraction helpers ────────────────────────────────────────────────────────
+
+def _split_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, str]]]:
+    """From an OpenAI message list, get (latest user message, prior history)."""
+    latest_user = ""
+    history: list[dict[str, str]] = []
+    for m in messages:
+        role, content = m.get("role"), m.get("content", "")
+        if isinstance(content, list):  # OpenAI content-parts form
+            content = " ".join(
+                p.get("text", "") for p in content if isinstance(p, dict)
+            )
+        if role == "user":
+            latest_user = content
+        if role in ("user", "assistant"):
+            history.append({"role": role, "content": content})
+    # history excludes the final user turn (that's the "current message")
+    if history and history[-1]["role"] == "user":
+        history = history[:-1]
+    return latest_user, history
+
+
+def _extract_response_text(brain_json: dict[str, Any]) -> str:
+    """
+    The Brain's synthesized result can take a few shapes depending on the
+    synthesis engine. Pull the human-facing text defensively.
+    """
+    result = brain_json.get("result", brain_json)
+    if isinstance(result, dict):
+        for key in ("response", "message", "text", "summary", "answer"):
+            val = result.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+        # nested {result: {response: ...}}
+        inner = result.get("result")
+        if isinstance(inner, dict):
+            for key in ("response", "message", "text"):
+                val = inner.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val
+    if isinstance(result, str):
+        return result
+    # last resort — an explanation summary is better than raw JSON
+    expl = brain_json.get("explanation") or {}
+    if isinstance(expl, dict) and expl.get("summary"):
+        return expl["summary"]
+    return "Sorry, I didn't quite catch that — could you say it another way?"
+
+
+async def _stream_brain_fast(*, person_id: str, session_id: str, message: str,
+                             history: list[dict[str, str]]):
+    """
+    Low-latency path: stream the mentor's spoken reply from the brain's
+    /brain/converse/stream endpoint, yielding text deltas as they arrive.
+    """
+    career_dna_summary = await get_career_dna_summary(person_id)
+    body = {
+        "user_id": person_id or "anonymous",
+        "message": message,
+        "conversation_history": history,
+        "career_dna_summary": career_dna_summary,
+        "session_id": session_id,
+    }
+    url = f"{config.BRAIN_API_URL}{config.BRAIN_CONVERSE_STREAM_PATH}"
+    async with httpx.AsyncClient(timeout=120) as client:
+        async with client.stream(
+            "POST",
+            url,
+            json=body,
+            headers=_brain_headers(),
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[len("data:"):].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if obj.get("error"):
+                    raise RuntimeError("Brain streaming response failed")
+                delta = obj.get("delta")
+                if delta:
+                    yield delta
+
+
+async def _call_brain(*, person_id: str, session_id: str, message: str,
+                      history: list[dict[str, str]]) -> str:
+    career_dna_summary = await get_career_dna_summary(person_id)
+    request_body = {
+        "user_id": person_id or "anonymous",
+        "surface": config.BRAIN_SURFACE,
+        "brain": config.BRAIN_NAME,
+        "request_type": config.MENTOR_REQUEST_TYPE,
+        "session_id": session_id,
+        "confidence_required": 0.7,
+        "max_latency_ms": config.BRAIN_MAX_LATENCY_MS,
+        "max_cost_usd": config.BRAIN_MAX_COST_USD,
+        "payload": {
+            "message": message,
+            "conversation_history": history,
+            "career_dna_summary": career_dna_summary,
+        },
+    }
+    async with httpx.AsyncClient(timeout=config.BRAIN_MAX_LATENCY_MS / 1000 + 5) as client:
+        resp = await client.post(
+            f"{config.BRAIN_API_URL}/brain/invoke",
+            json=request_body,
+            headers=_brain_headers(),
+        )
+        resp.raise_for_status()
+        text = _extract_response_text(resp.json())
+    # Expressive delivery hint for the TTS layer (no-op on the low-latency path).
+    return annotate(text)
+
+
+# ── OpenAI-compatible chat completions (what ElevenLabs Custom LLM calls) ──────
+
+def _openai_chunk(cid: str, created: int, model: str, delta: dict,
+                  finish: str | None = None) -> str:
+    payload = {
+        "id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+    }
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+@router.post("/v1/chat/completions")
+async def chat_completions(
+    request: Request,
+    x_person_id: Optional[str] = Header(default=None),
+    x_session_id: Optional[str] = Header(default=None),
+    x_session_token: Optional[str] = Header(default=None),
+    x_coach_secret: Optional[str] = Header(default=None),
+):
+    # ── AuthN: only callers holding the shared secret may invoke the public bridge.
+    # (Set BRIDGE_SHARED_SECRET and configure it as a custom header on the
+    # ElevenLabs Custom LLM. Empty secret = disabled, for local dev only.)
+    if (
+        config.ENVIRONMENT in {"staging", "production"}
+        and not config.BRIDGE_SHARED_SECRET
+    ):
+        return JSONResponse(
+            {"error": "bridge_not_configured"},
+            status_code=503,
+        )
+    if config.BRIDGE_SHARED_SECRET and not hmac.compare_digest(
+        x_coach_secret or "",
+        config.BRIDGE_SHARED_SECRET,
+    ):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+    body = await request.json()
+    messages = body.get("messages", [])
+    stream = bool(body.get("stream", False))
+    model = body.get("model", "genie-coach")
+
+    # ── Identity: resolve an OPAQUE session token → person_id, server-side. We never
+    # trust a client-supplied person_id unless the caller already passed the shared
+    # secret (i.e. is trusted infrastructure).
+    token = x_session_token or body.get("session_token") or body.get("user")
+    if not token:
+        # ElevenLabs forwards per-conversation data here (enable "Custom LLM extra
+        # body" on the agent). We read several shapes defensively.
+        for key in ("custom_llm_extra_body", "extra_body", "dynamic_variables"):
+            d = body.get(key)
+            if isinstance(d, dict) and d.get("session_token"):
+                token = d["session_token"]
+                break
+    if config.VOICE_DEBUG and not token:
+        logger.info("bridge: no session_token found; incoming body keys=%s", list(body.keys()))
+    session_record = await resolve_record(token) if token else None
+    person_id = session_record.person_id if session_record else None
+    if not person_id and x_person_id and config.BRIDGE_SHARED_SECRET:
+        person_id = x_person_id  # trusted backend may name the person directly
+    if not person_id:
+        if config.ENVIRONMENT in {"staging", "production"}:
+            return JSONResponse({"error": "invalid_session"}, status_code=401)
+        person_id = config.VOICE_DEFAULT_PERSON_ID or "anonymous"
+    session_id = (
+        x_session_id
+        or (session_record.session_id if session_record else "")
+        or str(uuid.uuid4())
+    )
+
+    message, history = _split_messages(messages)
+    completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
+    created = int(time.time())
+    FALLBACK = "I'm having trouble reaching my knowledge right now. Let's try that again in a moment."
+
+    # ── Fast path + streaming: forward mentor tokens as they generate (low latency) ──
+    if config.VOICE_FAST_PATH and stream:
+        async def _sse_stream():
+            yield _openai_chunk(completion_id, created, model, {"role": "assistant"})
+            got_any = False
+            try:
+                async for delta in _stream_brain_fast(
+                    person_id=person_id, session_id=session_id,
+                    message=message, history=history,
+                ):
+                    got_any = True
+                    yield _openai_chunk(completion_id, created, model, {"content": delta})
+            except Exception as exc:  # noqa: BLE001 — never hang the voice loop
+                logger.warning("fast brain stream failed person=%s: %s", person_id, exc)
+                if not got_any:
+                    yield _openai_chunk(completion_id, created, model, {"content": FALLBACK})
+            yield _openai_chunk(completion_id, created, model, {}, finish="stop")
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(_sse_stream(), media_type="text/event-stream")
+
+    # ── Otherwise compute a complete answer ──
+    try:
+        if config.VOICE_FAST_PATH:
+            parts = [d async for d in _stream_brain_fast(
+                person_id=person_id, session_id=session_id,
+                message=message, history=history)]
+            answer = annotate("".join(parts).strip()) or FALLBACK
+        else:
+            answer = await _call_brain(
+                person_id=person_id, session_id=session_id,
+                message=message, history=history,
+            )
+    except Exception as exc:  # noqa: BLE001 — never hang the voice loop
+        logger.warning("brain round-trip failed for person=%s session=%s: %s",
+                       person_id, session_id, exc)
+        answer = FALLBACK
+
+    if not stream:
+        return JSONResponse({
+            "id": completion_id,
+            "object": "chat.completion",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": answer},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        })
+
+    async def _sse():
+        yield _openai_chunk(completion_id, created, model, {"role": "assistant"})
+        yield _openai_chunk(completion_id, created, model, {"content": answer})
+        yield _openai_chunk(completion_id, created, model, {}, finish="stop")
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(_sse(), media_type="text/event-stream")
