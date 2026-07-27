@@ -32,6 +32,31 @@ generation and OpenAI `text-embedding-3-large` for embeddings. To use another
 model or an OpenAI-compatible provider, follow the configuration in
 [AI Provider Portability](#ai-provider-portability).
 
+Local Docker keeps the existing demo sign-in available by default. To exercise
+Google SSO locally, create a Google OAuth 2.0 Web client, add
+`http://localhost:3000` as an Authorized JavaScript origin, and set:
+
+```dotenv
+GOOGLE_CLIENT_ID=<your-web-client-id>.apps.googleusercontent.com
+AUTH_SESSION_SECRET=<at-least-32-random-bytes>
+AUTH_REQUIRED=true
+AUTH_COOKIE_SECURE=false
+```
+
+`AUTH_SESSION_SECRET`, `AUTH_COOKIE_NAME`, and the session policy are shared by
+Brain and Career DNA so one server-verified, HttpOnly cookie works through both
+UI proxy paths. The Google subject is mapped server-side to the canonical
+`person_id`; the browser never derives identity from the Google token. Google
+sessions have candidate permissions only. Existing bearer OIDC remains the
+source of recruiter/admin roles, and `BRAIN_INTERNAL_SHARED_SECRET` remains a
+separate server-to-server credential.
+
+For production, also set `BRAIN_ENV=production`,
+`CAREER_DNA_ENV=production`, `AUTH_COOKIE_SECURE=true`, and
+`AUTH_REQUIRED=true`. Use a new random session secret and the production HTTPS
+origin in the Google client configuration. Do not reuse any AI, OIDC, or
+internal-service secret as the session secret.
+
 ### 2. Build and start everything
 
 ```bash
@@ -90,10 +115,13 @@ delayed sweep for its exact object key. Both the canonical UI and additive
 Settings page call Brain's coordinated deletion endpoint.
 
 For staging or production, set `BRAIN_ENV` and `CAREER_DNA_ENV` to the deployment
-environment, set `CAREER_DNA_AUTH_POLICY=oidc`, and configure `AUTH_ISSUER`,
-`AUTH_JWKS_URL`, `AUTH_AUDIENCE`, and `AUTH_JWT_ALGORITHMS` for the selected OIDC
-provider. Person-scoped endpoints derive ownership from the verified bearer token
-and fail closed if authentication is missing or incomplete. Configure
+environment. Leave `CAREER_DNA_AUTH_POLICY` blank, or set it to `hybrid`, to
+accept Google candidate sessions plus verified bearer OIDC. Use `session` for a
+Google candidate-only deployment or `oidc` to require bearer OIDC exclusively.
+Configure `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_AUDIENCE`, and
+`AUTH_JWT_ALGORITHMS` when bearer OIDC is enabled. Person-scoped endpoints derive
+ownership from the verified session or bearer and fail closed if authentication
+is missing or incomplete. Configure
 `CAREER_DNA_PRIVILEGED_ROLES` and `BRAIN_PRIVILEGED_ROLES` with the trusted
 recruiter/admin token roles. Also set distinct random values for
 `BRAIN_INTERNAL_SHARED_SECRET`, `VOICE_SESSION_SHARED_SECRET`, and
@@ -110,12 +138,12 @@ resume upload, graph update, duplicate prevention, report, and deletion workflow
 The standalone coach, roadmap, pricing, settings, signup, and voice pages imported
 from `Starity-Merged` remain available as additive paths. They do not replace the
 canonical entry point. Their calls flow through `ui/starity-api.js`, which
-centralizes service URLs and bearer-token forwarding. Production still requires
-an OIDC login/token-issuance flow that stores the verified access token for that
-client. The standalone `profile.html`, `resume.html`, and `analytics.html` fixture
-pages require an explicit `?demo=1`; ordinary navigation redirects to the
-canonical `index.html` report so sample presentation data cannot be mistaken for
-a real user outcome.
+centralizes service URLs, Google-session CSRF restoration, and bearer-token
+forwarding. Standalone pages can use the shared Google candidate session;
+role-bearing recruiter/admin access still uses verified OIDC. The standalone
+`profile.html`, `resume.html`, and `analytics.html` fixture pages require an
+explicit `?demo=1`; ordinary navigation redirects to the canonical `index.html`
+report so sample presentation data cannot be mistaken for a real user outcome.
 
 The additive signup flow preserves every questionnaire answer as structured JSON
 and sends it with the graph-backed narrative to AI discovery. Career DNA stores
@@ -199,6 +227,26 @@ Run the default test suite:
 
 ```bash
 python3 -m pytest -q
+```
+
+Run the focused Google session, authorization, configuration, and API-boundary
+tests:
+
+```bash
+python3 -m pytest -q \
+  tests/test_auth_session.py \
+  tests/test_google_auth.py \
+  tests/test_google_session_authorization.py \
+  tests/test_auth_configuration.py \
+  tests/test_internal_api.py
+```
+
+Run the Google sign-in UI flow at desktop and mobile sizes. This test stubs only
+the external Google credential callback and API responses; it verifies the
+server-issued person ID, cookie forwarding, CSRF header, and logout behavior:
+
+```bash
+RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_google_auth_browser.py
 ```
 
 The release gate must run on Python 3.12 so Brain, Career Coaching, and provider

@@ -46,9 +46,14 @@ logger = logging.getLogger("job_scraper")
 _BRAIN_SCORE_MAX_ATTEMPTS = 2
 
 
-def _brain_internal_headers() -> dict[str, str]:
+def _brain_internal_headers(person_id: str = "") -> dict[str, str]:
     secret = os.getenv("BRAIN_INTERNAL_SHARED_SECRET", "").strip()
-    return {"X-Brain-Internal-Secret": secret} if secret else {}
+    if secret:
+        return {"X-Brain-Internal-Secret": secret}
+    environment = os.getenv("BRAIN_ENV", "development").strip().lower()
+    if environment == "development" and person_id.strip():
+        return {"X-Person-Id": person_id.strip()}
+    return {}
 
 
 async def _brain_generate_queries(career_dna: dict) -> list[str]:
@@ -57,12 +62,13 @@ async def _brain_generate_queries(career_dna: dict) -> list[str]:
     Returns a list of query strings.
     """
     try:
+        person_id = str(career_dna.get("person_id") or "system")
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 f"{BAPI_URL}/brain/invoke",
-                headers=_brain_internal_headers(),
+                headers=_brain_internal_headers(person_id),
                 json={
-                    "user_id": career_dna.get("person_id", "system"),
+                    "user_id": person_id,
                     "surface": "web_app",
                     "brain": "candidate",
                     "request_type": "job_discover",
@@ -442,7 +448,9 @@ async def _brain_score_jobs(scored_jobs: list[dict], career_dna: dict) -> list[d
             try:
                 resp = await client.post(
                     f"{BAPI_URL}/candidate/jobs/match-batch",
-                    headers=_brain_internal_headers(),
+                    headers=_brain_internal_headers(
+                        str(request_context["person_id"]),
+                    ),
                     json={
                         **request_context,
                         "jobs": [request_job(job) for job in pending.values()],

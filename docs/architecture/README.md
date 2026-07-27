@@ -6,8 +6,11 @@
 flowchart LR
     user["Job seeker / recruiter / coach"] --> ui["Browser SPA<br/>ui/index.html"]
 
-    ui -->|candidate and recruiter AI tasks| brain["Brain API<br/>FastAPI :8000"]
-    ui -->|resume, jobs, graph profile| dna["Career DNA Service<br/>FastAPI :8001"]
+    ui -->|Google ID credential| auth["Google auth routes<br/>server verification and signed session"]
+    auth --> google["Google Identity Services"]
+    auth --> pg
+    ui -->|signed cookie, CSRF, AI tasks| brain["Brain API<br/>FastAPI :8000"]
+    ui -->|signed cookie, CSRF, resume/jobs/profile| dna["Career DNA Service<br/>FastAPI :8001"]
 
     brain --> decision["Decision Engine<br/>request type to agent plan"]
     decision --> coordinator["Agent Coordinator<br/>context, budget, strategy"]
@@ -41,6 +44,7 @@ sequenceDiagram
     autonumber
     actor Seeker as Job seeker
     participant UI as Browser SPA
+    participant Google as Google Identity Services
     participant DNA as Career DNA Service :8001
     participant Brain as Brain API :8000
     participant Gateway as AI Gateway
@@ -49,7 +53,14 @@ sequenceDiagram
     participant PG as Postgres
     participant Graph as Neo4j
 
-    Seeker->>UI: Sign in, choose target role, upload resume
+    Seeker->>UI: Select Continue with Google
+    UI->>Google: Request Google ID credential
+    Google-->>UI: Signed ID token
+    UI->>Brain: POST /auth/google with credential and login CSRF
+    Brain->>Google: Verify signature, issuer, audience, expiry
+    Brain->>PG: Upsert Google sub to stable person_id
+    Brain-->>UI: HttpOnly signed session and CSRF token
+    Seeker->>UI: Choose target role and upload resume
     UI->>DNA: POST /career-dna/ingest/resume/upload
     DNA->>Gateway: Generate extraction JSON (extraction task)
     Gateway->>Provider: Provider-native request using configured model
@@ -94,7 +105,7 @@ Job Genie is a career intelligence platform built around two Python/FastAPI back
 | `brain_ui` | `3000` in Docker, often `3456` for local dev | `80` | Static SPA served from `ui/` |
 | `postgres` | `5435` by default via `POSTGRES_HOST_PORT` | `5432` | Semantic, episodic, behavioral memory, jobs, audit data |
 | `neo4j` | `7474` HTTP, `7687` Bolt | same | Career trajectory and candidate/company graph |
-| `redis` | internal only | `6379` | Cache and session-adjacent support |
+| `redis` | internal only | `6379` | Cache and operational support |
 
 ### External Dependencies
 
@@ -109,7 +120,7 @@ Job Genie is a career intelligence platform built around two Python/FastAPI back
 
 | Component | Key files | Responsibilities |
 | --- | --- | --- |
-| Browser SPA | `ui/index.html`, `ui/serve.py` | Role-based UI, onboarding, resume upload, job cards, recruiter workflows, Brain chat, interview prep |
+| Browser SPA | `ui/index.html`, `ui/api-client.js`, `ui/serve.py` | Role-based UI, centralized authenticated API client, onboarding, resume upload, job cards, recruiter workflows, Brain chat, interview prep |
 | Brain API | `brain_api/main.py` | Single Brain entry point, recruiter endpoints, candidate intelligence endpoints, workspace orchestration |
 | Brain orchestration | `brain_api/orchestrator/*` | Request classification, agent selection, confidence thresholds, shallow/deep execution strategy |
 | Brain agents | `brain_api/agents/*` | AI task implementations for job discovery, 11D matching, mentoring, planning, salary, interview prep, recruiter intelligence |
@@ -131,6 +142,7 @@ Postgres owns durable relational state used by both services:
 | `event_log` | Career DNA service | Immutable audit trail for graph operations |
 | `discovered_jobs` | Job discovery | Scraped or generated jobs with local and AI match metadata |
 | `job_search_configs` | Job discovery | Seed and user-configured job search query schedules |
+| `auth_accounts` | Brain authentication | Stable Google `sub` to internal `person_id` mapping and current account metadata |
 
 Neo4j owns relationship-heavy Career DNA data: people, roles, employers, skills, achievements, degrees, applications, referrals, company metadata, and career transitions. Resume ingestion maintains one current resume-owned subgraph per person: stable person-owned identities are upserted, stale facts are pruned atomically, and shared employer/skill/institution/certification taxonomy nodes are retained. Each UI selection first receives a server-issued person-scoped order. Snapshot lookup and reuse occur under the cross-process per-person ingestion guard, and the commit path rechecks both that order and the fingerprint after AI extraction. A lower order, or an equal order carrying different content, cannot replace the current graph; an exact repeat advances the accepted order without another extraction. Post-commit person and role embedding writes re-acquire that same guard and recheck the accepted fingerprint and order before storing vectors, so an older in-flight model response cannot cross a replacement transaction. UI uploads remain bound to the account that selected them, while profile refreshes are cancellable and do not block the upload queue. Successful commits invalidate in-flight Insights reads, and a browser storage event refreshes the winning profile in other open tabs for the same person. On the first post-upgrade upload, structurally identifiable markerless v1 resume records are migrated into the same stale-record cleanup. The file fingerprint is provenance and replay metadata rather than a graph-version key. The graph is read by skill gap, trajectory, tracker, referral, and narrative endpoints.
 
@@ -161,12 +173,19 @@ Important AI-first paths:
 
 ### Request Boundaries
 
-The Browser SPA calls both backend services directly in local development:
+Nginx exposes both APIs under the UI origin (`/api/brain` and `/api/dna`).
+Brain verifies Google credentials and issues a signed HttpOnly session shared by
+both services. Every candidate-owned route compares the request `person_id` with
+the authenticated session identity. Unsafe browser methods also require a CSRF
+token. Brain-to-Career-DNA calls carry a derived backend-only credential so
+internal orchestration remains authorized without exposing that credential to
+the browser. The public Nginx proxy removes any client-supplied internal service
+credential before forwarding browser requests.
 
-The current sign-in screen is a demo identity surface, not production
-authentication. Production deployment requires an identity provider or gateway
-that binds the authenticated subject to `person_id`; CORS and person filtering
-alone are not authorization.
+All browser traffic goes through `ui/api-client.js`, which centrally owns API
+base URLs, credentials, and CSRF headers. All Brain-to-Career-DNA HTTP traffic
+goes through `brain_api/internal_api.py`, which centrally owns endpoint paths,
+service authentication, URL encoding, and timeouts.
 
 | UI need | API boundary |
 | --- | --- |
@@ -174,6 +193,22 @@ alone are not authorization.
 | Resume upload, profile graph, jobs, interactions, outcomes, referrals | `Career DNA Service :8001` |
 | Job discovery AI query generation | Career DNA calls `Brain API :8000` internally |
 | Candidate narratives for recruiter evaluation | Brain calls `Career DNA Service :8001` internally |
+
+Authentication-specific boundaries:
+
+| Boundary | Enforcement |
+| --- | --- |
+| Google credential to Brain | Official `google-auth` verification of signature, issuer, audience, expiry, verified email, and optional hosted domain |
+| Google identity to Career DNA | Immutable Google `sub` maps to a stable UUID `person_id`; email is metadata, not identity |
+| Browser session | HMAC-SHA256 signed, expiring, HttpOnly, SameSite=Lax cookie |
+| Browser mutation | Session-bound `X-CSRF-Token` |
+| Person-owned API | Authenticated `person_id` equality check |
+| Brain to Career DNA | Derived `X-Job-Genie-Service-Token`, never returned to the client |
+| Browser proxy to APIs | Client-supplied internal service-token header is stripped |
+
+Google authentication establishes account identity; the role selector remains a
+UI preference. Organization membership and recruiter/coach RBAC require a
+separate server-managed authorization model before privileged production use.
 
 ### Reliability And Fallbacks
 

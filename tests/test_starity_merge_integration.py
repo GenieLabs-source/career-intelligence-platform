@@ -1685,7 +1685,8 @@ def test_ui_and_docker_contracts_match_the_release_ports_and_graph_api():
     assert "location /api/voice/" in nginx
     assert "connect-src 'self'" in nginx
     assert "YOUR_CLIENT_ID.apps.googleusercontent.com" not in index
-    assert "accounts.google.com/gsi/client" not in index
+    assert "accounts.google.com/gsi/client" in index
+    assert "google.accounts.id.renderButton" in index
     assert all(
         'src="starity-api.js"' in additive_pages[name]
         for name in (

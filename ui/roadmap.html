@@ -174,10 +174,16 @@ async function jpost(b,p,x){return jsonResponse(await StarityAPI.request((b||api
 async function jget(p){return jsonResponse(await StarityAPI.request(api()+p));}
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
 function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
-$("#logout").onclick = event => {
+$("#logout").onclick = async event => {
   event.preventDefault();
-  StarityAPI.clearIdentity();
-  location.href = "index.html";
+  try {
+    const response = await StarityAPI.logout();
+    if(!response.ok) throw new Error("Sign-out could not be completed");
+    StarityAPI.clearIdentity();
+    location.href = "index.html";
+  } catch(error) {
+    toast(error.message || "Sign-out could not be completed");
+  }
 };
 
 function renderIdentityRequired(){

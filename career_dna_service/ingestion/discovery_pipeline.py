@@ -106,6 +106,14 @@ def _get_session(session_id: str) -> dict | None:
     return _sessions.get(session_id)
 
 
+def get_session_person_id(session_id: str) -> str | None:
+    session = _get_session(session_id)
+    if not session:
+        return None
+    person_id = str(session.get("person_id") or "").strip()
+    return person_id or None
+
+
 def _set_session(session_id: str, data: dict) -> None:
     _sessions[session_id] = data
 

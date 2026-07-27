@@ -7,14 +7,22 @@ import time
 import urllib.error
 import urllib.request
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from authn import SessionConfig, internal_service_headers  # noqa: E402
+from settings import settings as app_settings  # noqa: E402
+
 
 BRAIN_URL = "http://127.0.0.1:8000"
 DNA_URL = "http://127.0.0.1:8001"
+SERVICE_HEADERS = internal_service_headers(SessionConfig.from_settings(app_settings))
 
 
 def request(method: str, url: str, data: dict | None = None) -> tuple[int | str, object]:
     body = None
-    headers = {}
+    headers = dict(SERVICE_HEADERS)
     if data is not None:
         body = json.dumps(data).encode()
         headers["Content-Type"] = "application/json"

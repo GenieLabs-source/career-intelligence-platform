@@ -34,6 +34,23 @@ POSTGRES_DB=brain
 BRAIN_ENV=development
 ```
 
+The default development stack preserves local demo sign-in. To test Google SSO,
+create a Google OAuth 2.0 Web client with `http://localhost:3000` as an
+Authorized JavaScript origin, then add:
+
+```env
+GOOGLE_CLIENT_ID=<your-web-client-id>.apps.googleusercontent.com
+AUTH_SESSION_SECRET=<at-least-32-random-bytes>
+AUTH_REQUIRED=true
+AUTH_COOKIE_SECURE=false
+```
+
+Brain verifies the Google credential, stores the provider-subject to
+`person_id` mapping in PostgreSQL, and issues an HttpOnly signed session shared
+with Career DNA. Recruiter/admin access still requires the configured bearer
+OIDC roles; Google browser sessions are candidate-only. Keep
+`BRAIN_INTERNAL_SHARED_SECRET` separate for service-to-service requests.
+
 ## 2. Start the stack
 
 ```bash
@@ -82,6 +99,10 @@ This ingests a sample résumé, fetches the Career DNA graph, then fires three b
 Estimated cost: ~$0.10 USD.
 
 ## 5. Ingest a résumé manually
+
+The unauthenticated curl below is for the default local demo
+(`AUTH_REQUIRED=false`). With Google authentication enabled, upload through the
+UI so the browser sends the signed session cookie and CSRF token.
 
 ```bash
 curl -X POST http://localhost:8001/career-dna/ingest/resume \
@@ -148,6 +169,15 @@ uv run --isolated --python 3.12 \
 
 # Browser suite (requires Playwright Chromium)
 RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_profile_browser.py
+
+# Google auth unit, integration, and desktop/mobile browser flow
+python3 -m pytest -q \
+  tests/test_auth_session.py \
+  tests/test_google_auth.py \
+  tests/test_google_session_authorization.py \
+  tests/test_auth_configuration.py \
+  tests/test_internal_api.py
+RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_google_auth_browser.py
 
 # Real UI + prepared Docker APIs + local test provider, with no fetch mocking.
 # See the complete provider/Compose preparation commands in the root README.

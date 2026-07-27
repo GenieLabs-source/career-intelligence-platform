@@ -6,6 +6,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException, Request
+from authn import (
+    AuthenticatedUser,
+    SessionConfig,
+    SessionError,
+    decode_session_token,
+    internal_service_token,
+    oidc_person_id,
+)
+from settings import settings as app_settings
 
 # Provider-neutral OIDC configuration. A complete configuration verifies the
 # JWT signature, issuer, and audience before deriving person_id from `sub`.
@@ -17,6 +26,7 @@ AUTH_REQUIRED = ENVIRONMENT != "development"
 AUTH_ENABLED = all((AUTH_ISSUER, AUTH_JWKS_URL, AUTH_AUDIENCE))
 AUTH_PARTIALLY_CONFIGURED = any((AUTH_ISSUER, AUTH_JWKS_URL, AUTH_AUDIENCE))
 INTERNAL_SHARED_SECRET = os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", "")
+SESSION_CONFIG = SessionConfig.from_settings(app_settings)
 
 _jwk_client = None
 
@@ -26,6 +36,21 @@ class Principal:
     subject: str
     roles: frozenset[str]
     internal: bool = False
+
+
+def _google_session_allowed() -> bool:
+    environment = os.environ.get("BRAIN_ENV", "development").strip().lower()
+    if environment not in {"staging", "production"}:
+        return SESSION_CONFIG.configured
+    client_id = str(app_settings.google_client_id or "")
+    return bool(
+        SESSION_CONFIG.configured
+        and SESSION_CONFIG.required
+        and SESSION_CONFIG.secure_cookie
+        and client_id
+        and "YOUR_CLIENT_ID" not in client_id
+        and client_id.endswith(".apps.googleusercontent.com")
+    )
 
 
 def _client():
@@ -76,6 +101,37 @@ async def current_principal(request: Request) -> Principal | None:
     A complete OIDC configuration verifies bearer JWTs. Only development with
     no OIDC configuration may use the local X-Person-Id fallback.
     """
+    bearer_supplied = request.headers.get("authorization", "").startswith("Bearer ")
+    if (
+        not bearer_supplied
+        and getattr(request.state, "auth_internal_service", False) is True
+    ):
+        return Principal(
+            subject="internal",
+            roles=frozenset({"internal"}),
+            internal=True,
+        )
+    if not bearer_supplied:
+        session_user = getattr(request.state, "auth_user", None)
+        if not isinstance(session_user, AuthenticatedUser):
+            session_token = request.cookies.get(SESSION_CONFIG.cookie_name, "")
+            if session_token and SESSION_CONFIG.configured:
+                try:
+                    session_user = decode_session_token(
+                        session_token,
+                        SESSION_CONFIG,
+                    )
+                except SessionError as exc:
+                    raise HTTPException(
+                        status_code=401,
+                        detail="invalid or expired authentication session",
+                    ) from exc
+        if isinstance(session_user, AuthenticatedUser) and _google_session_allowed():
+            return Principal(
+                subject=session_user.person_id,
+                roles=frozenset({"candidate"}),
+            )
+
     if not AUTH_ENABLED:
         if AUTH_REQUIRED or AUTH_PARTIALLY_CONFIGURED:
             raise HTTPException(
@@ -90,10 +146,11 @@ async def current_principal(request: Request) -> Principal | None:
             roles=frozenset({"development"}),
         )
 
-    import jwt
     header = request.headers.get("authorization", "")
     if not header.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="missing bearer token")
+    import jwt
+
     token = header[7:]
     algorithms = [
         item.strip()
@@ -109,11 +166,12 @@ async def current_principal(request: Request) -> Principal | None:
             issuer=AUTH_ISSUER,
             audience=AUTH_AUDIENCE,
         )
-        person_id = claims.get("sub")
-        if not isinstance(person_id, str) or not person_id.strip():
+        try:
+            person_id = oidc_person_id(claims)
+        except ValueError:
             raise HTTPException(status_code=401, detail="token has no subject")
         return Principal(
-            subject=person_id.strip(),
+            subject=person_id,
             roles=_claim_roles(claims),
         )
     except HTTPException:
@@ -128,12 +186,28 @@ async def current_person(request: Request) -> str | None:
 
 
 def _valid_internal_request(request: Request) -> bool:
+    if getattr(request.state, "auth_internal_service", False) is True:
+        return True
     supplied = request.headers.get("x-brain-internal-secret", "")
-    return bool(
+    valid_release_secret = bool(
         INTERNAL_SHARED_SECRET
         and supplied
         and hmac.compare_digest(supplied, INTERNAL_SHARED_SECRET)
     )
+    supplied_legacy_token = request.headers.get(
+        "x-job-genie-service-token",
+        "",
+    )
+    expected_legacy_token = internal_service_token(SESSION_CONFIG)
+    valid_legacy_token = bool(
+        expected_legacy_token
+        and supplied_legacy_token
+        and hmac.compare_digest(
+            supplied_legacy_token,
+            expected_legacy_token,
+        )
+    )
+    return valid_release_secret or valid_legacy_token
 
 
 async def require_authenticated(

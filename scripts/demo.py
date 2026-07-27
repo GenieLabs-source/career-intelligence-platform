@@ -22,9 +22,16 @@ import sys
 import textwrap
 
 import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from authn import SessionConfig, internal_service_headers  # noqa: E402
+from settings import settings as app_settings  # noqa: E402
 
 BRAIN_URL = os.environ.get("BRAIN_URL", "http://localhost:8000")
 DNA_URL = os.environ.get("DNA_URL", "http://localhost:8001")
+SERVICE_HEADERS = internal_service_headers(SessionConfig.from_settings(app_settings))
 
 PERSON_ID = "demo-user-prajesh-001"
 
@@ -226,7 +233,7 @@ async def main():
     print("  Full end-to-end pipeline test")
     print("=" * 64)
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=SERVICE_HEADERS) as client:
         if not await check_services(client):
             print("\n✗  Services are not running. Start them first:")
             print("   docker compose up -d")

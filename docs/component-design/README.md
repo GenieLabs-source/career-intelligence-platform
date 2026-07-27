@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart TD
-    ui["ui/index.html<br/>vanilla SPA"] --> auth["Role selection and local session"]
+    ui["ui/index.html<br/>vanilla SPA"] --> auth["Google Identity Services<br/>server-verified signed session"]
     ui --> seeker["Seeker onboarding, resume, jobs, Brain chat"]
     ui --> recruiter["Recruiter dashboard, JD workflow, shortlist"]
 
@@ -12,6 +12,10 @@ flowchart TD
     seeker --> brain_main["brain_api/main.py"]
     recruiter --> dna_api
     recruiter --> brain_main
+    auth --> brain_auth["brain_api/auth.py"]
+    brain_auth --> authn["authn/session.py<br/>authn/middleware.py"]
+    authn --> dna_api
+    authn --> brain_main
 
     brain_main --> models["brain_api/models/*<br/>Pydantic contracts"]
     brain_main --> decision["DecisionEngine"]
@@ -87,9 +91,9 @@ This document describes component internals at the file/module level. For the hi
 
 | Area | Primary code | Design notes |
 | --- | --- | --- |
-| Constants | `BAPI`, `DAPI` in `ui/index.html` | Browser calls Brain on `localhost:8000` and Career DNA on `localhost:8001` in local development |
-| Routing | `showPage(id)`, `chk()` | Single-page navigation with hash/role-aware bootstrapping |
-| Authentication mock | `showAuth`, `authWithEmail`, `authWithGoogleFallback`, `handleGoogleCredential` | Local/session-style auth for demo flows |
+| API client | `JobGenieAPI` in `ui/api-client.js` | Owns Brain/Career-DNA base URLs, credentials, and session CSRF headers; feature code makes no direct `fetch` calls |
+| Routing | `showPage(id)`, `chk()` | Single-page navigation with hash/role-aware session restoration |
+| Authentication | `_bootstrapAuthentication`, `_renderGoogleSignInButton`, `handleGoogleCredential`, `signOutUser` | Official GIS button, backend credential exchange, server identity, CSRF, restore, logout |
 | Seeker onboarding | `initOb1`, `goOb2`, `skipResume`, `_triggerPersonScrape` | Saves target role, location, job type, salary preferences; triggers job discovery |
 | Resume upload | `setResumeFile`, `_uploadResumeBackground`, `obSubmitResume` | Sends multipart upload to Career DNA, refreshes profile summary when available |
 | Job cards | `loadJobs`, `renderJobs`, `openJobDetail`, `_runJobMatch`, `_recordJobInteraction` | Lists discovered jobs, opens modal, calls Brain for AI match, logs actions |
@@ -98,7 +102,46 @@ This document describes component internals at the file/module level. For the hi
 | Interview coaching | `startInterviewPrep`, `sendIPAnswer` | Sends role, interview type, Career DNA, exact question, and exact answer to audited AI paths |
 | Career roadmap | `generateRoadmap` | Displays AI career path, salary intelligence, and alternate paths instead of discarding paid results |
 
-The UI is intentionally framework-free: HTML, CSS, and vanilla JavaScript in one file. That keeps the demo easy to serve from nginx or `ui/serve.py`, but it also means UI state is mostly localStorage, globals, and DOM state. Its sign-in flow is a demo identity mechanism; authenticated subject-to-person binding must be added before production use.
+The UI is intentionally framework-free: HTML, CSS, and vanilla JavaScript in
+one file. UI preferences and role choice remain in localStorage, but
+authentication does not: authority comes from the HttpOnly signed cookie and
+the server-returned `person_id`. Email/password demo login is hidden unless
+`AUTH_ALLOW_DEMO_LOGIN=true` and authentication is not required.
+
+### Authentication
+
+Primary files: `brain_api/auth.py`, `authn/session.py`,
+`authn/middleware.py`, `brain_api/internal_api.py`, `ui/api-client.js`
+
+1. `GET /auth/config` returns the public Google client ID and a short-lived
+   login CSRF value while setting its matching HttpOnly cookie.
+2. Google Identity Services returns an ID credential to
+   `handleGoogleCredential`; the browser forwards it without decoding it.
+3. Brain uses `google.oauth2.id_token.verify_oauth2_token`, then validates
+   issuer, audience, verified email, immutable subject, and optional Workspace
+   hosted-domain allowlist.
+4. `auth_accounts` upserts account metadata by `(provider, provider_subject)`.
+   A UUID5 derived from Google `sub` supplies a repeatable internal `person_id`.
+5. Brain signs the session payload with HMAC-SHA256 and returns it as an
+   HttpOnly, SameSite=Lax cookie. The response body contains only display-safe
+   user fields and the CSRF token needed by the SPA.
+6. `SessionAuthMiddleware` validates expiry and signature on both APIs, checks
+   CSRF on unsafe methods, and rejects unauthenticated traffic when
+   `AUTH_REQUIRED=true`.
+7. `require_person_access` prevents a valid user from replacing a path, query,
+   form, or body `person_id` with another account ID.
+8. Brain's internal Career DNA clients use a backend-only token derived from
+   the shared session secret. It bypasses browser CSRF but is never exposed by
+   configuration or health responses. Nginx strips the corresponding header
+   from public browser proxy requests.
+9. `brain_api/internal_api.py` is the only Brain module that creates an HTTP
+   client for Career DNA. Named methods centrally define service URLs, endpoint
+   paths, authentication, path encoding, and request timeouts.
+
+Google identity and candidate ownership are enforced here. The UI's
+job-seeker/recruiter/coach choice is presentation state, not an RBAC grant;
+privileged production roles need a separate server-managed organization and
+authorization model.
 
 ### Brain API
 
@@ -249,6 +292,7 @@ The memory modules normalize `postgresql+asyncpg://` DSNs to `postgresql://` for
 | `event_log` | `operation`, `target_type`, `target_id`, `old_value`, `new_value`, `confidence` | Immutable audit trail |
 | `job_search_configs` | `query`, `source`, `enabled` | Seeds default search configs when empty |
 | `discovered_jobs` | `job_key`, `title`, `company`, `url`, `match_score`, `match_source`, `top_reasons` | Unique `job_key`, updated on conflict |
+| `auth_accounts` | `provider`, `provider_subject`, `person_id`, `email`, `display_name`, `last_login_at` | Google subject is the authority; `person_id` is unique and stable |
 
 #### Neo4j Graph Concepts
 

@@ -50,10 +50,13 @@ async def get_tracker_summary(person_id: str) -> dict:
     }
 
 
-async def get_application_detail(application_id: str) -> dict | None:
+async def get_application_detail(
+    person_id: str,
+    application_id: str,
+) -> dict | None:
     """Full detail for a single application including all events."""
     rows = await run_query("""
-        MATCH (a:Application {id: $aid})
+        MATCH (:Person {id: $pid})-[:APPLIED_TO]->(a:Application {id: $aid})
         OPTIONAL MATCH (a)-[:HAD_EVENT]->(e:OutcomeEvent)
         OPTIONAL MATCH (a)-[:HAS_REJECTION]->(rr:RejectionRecord)
         OPTIONAL MATCH (a)-[:HAS_SALARY]->(sr:SalaryRecord)
@@ -64,7 +67,7 @@ async def get_application_detail(application_id: str) -> dict | None:
         RETURN a.id AS id, a.company AS company, a.job_title AS job_title,
                a.status AS status, toString(a.applied_at) AS applied_at,
                a.source AS source, events, rejections, salaries
-    """, {"aid": application_id})
+    """, {"pid": person_id, "aid": application_id})
     return dict(rows[0]) if rows else None
 
 
