@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir -r career_dna_service/requirements.txt
 
 COPY career_dna_service/ career_dna_service/
 COPY ai_gateway/ ai_gateway/
+COPY authn/ authn/
 COPY memory/ memory/
 COPY settings.py settings.py
 COPY test_support/ test_support/

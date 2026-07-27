@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 http://localhost:8002 http://127.0.0.1:8002; frame-src 'none'; worker-src 'self' blob:"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 http://localhost:8002 http://127.0.0.1:8002 https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self' blob:"/>
 <title>Starity — Career Intelligence</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet"/>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
 <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 tailwind.config={darkMode:"class",theme:{extend:{colors:{"background":"#fcf8fa","surface":"#fcf8fa","surface-container-lowest":"#ffffff","surface-container-low":"#f6f3f5","surface-container":"#f0edef","surface-container-high":"#eae7e9","surface-container-highest":"#e4e2e4","on-surface":"#1b1b1d","on-surface-variant":"#45464d","primary":"#000000","on-primary":"#ffffff","primary-container":"#131b2e","on-primary-container":"#7c839b","secondary":"#0058be","on-secondary":"#ffffff","secondary-container":"#2170e4","on-secondary-container":"#fefcff","secondary-fixed":"#d8e2ff","secondary-fixed-dim":"#adc6ff","outline":"#76777d","outline-variant":"#c6c6cd","error":"#ba1a1a","success":"#1a6e3a"},borderRadius:{"DEFAULT":"0.25rem","lg":"0.8rem","xl":"1.2rem","2xl":"1.5rem","full":"9999px"},spacing:{"xs":"4px","sm":"8px","md":"16px","lg":"24px","xl":"32px","2xl":"48px","3xl":"64px","gutter":"24px"},fontFamily:{sans:["Inter","sans-serif"],display:["Geist","sans-serif"]},fontSize:{"display-lg":["48px",{lineHeight:"56px",letterSpacing:"-0.02em",fontWeight:"700"}],"headline-lg":["32px",{lineHeight:"40px",letterSpacing:"-0.01em",fontWeight:"600"}],"headline-md":["24px",{lineHeight:"32px",fontWeight:"600"}],"headline-sm":["20px",{lineHeight:"28px",fontWeight:"600"}],"body-lg":["18px",{lineHeight:"28px",fontWeight:"400"}],"body-md":["16px",{lineHeight:"24px",fontWeight:"400"}],"body-sm":["14px",{lineHeight:"20px",fontWeight:"400"}],"label-md":["14px",{lineHeight:"20px",fontWeight:"500"}],"label-sm":["12px",{lineHeight:"16px",letterSpacing:"0.02em",fontWeight:"600"}]}}}}
 </script>
@@ -291,6 +292,9 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 /* Google button */
 .btn-google{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:12px 24px;background:#fff;color:#1b1b1d;border:1px solid #c6c6cd;border-radius:10px;font-size:15px;font-weight:600;font-family:'Geist',sans-serif;cursor:pointer;transition:all .15s;width:100%;}
 .btn-google:hover{background:#f6f3f5;border-color:#76777d;box-shadow:0 2px 8px rgba(0,0,0,.08);}
+#google-signin-button{display:flex;justify-content:center;min-height:44px;width:100%;}
+#google-signin-button>div{width:100%!important;}
+#google-signin-button iframe{max-width:100%!important;}
 
 /* Auth card */
 .auth-card{background:#fff;border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.15);width:100%;max-width:420px;padding:40px;}
@@ -417,12 +421,14 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
         </div>
         <div id="auth-title" style="font-family:'Geist',sans-serif;font-size:26px;font-weight:700;margin-bottom:6px;">Welcome back</div>
         <div id="auth-sub" style="color:#45464d;font-size:14px;margin-bottom:28px;">Sign in to continue your career journey</div>
-        <button class="btn-google" id="local-demo-auth" onclick="authWithLocalDemo()">
-          Use local demo account
-        </button>
-        <div class="or-divider">or</div>
+        <div id="google-signin-button" aria-label="Sign in with Google"></div>
+        <div id="auth-google-status" style="display:none;font-size:12px;color:#76777d;text-align:center;margin-top:8px;"></div>
+        <div id="auth-demo-divider" class="or-divider">or</div>
         <div id="auth-err" class="errc mb-4" style="display:none;"></div>
-        <div class="flex flex-col gap-4">
+        <div id="auth-demo-form" class="flex flex-col gap-4">
+          <button class="btn-google" id="local-demo-auth" onclick="authWithLocalDemo()">
+            Use local demo account
+          </button>
           <div id="auth-name-wrap" style="display:none;">
             <label>Full name</label>
             <input type="text" id="auth-name" class="ob-input" placeholder="Priya Sharma"/>
@@ -435,12 +441,12 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
             <span id="auth-btn-lbl">Sign in</span>
           </button>
         </div>
-        <div class="text-center mt-6" style="font-size:14px;color:#45464d;">
+        <div id="auth-demo-switch" class="text-center mt-6" style="font-size:14px;color:#45464d;">
           <span id="auth-switch-txt">Don't have an account?</span>
           <span style="color:#0058be;font-weight:600;cursor:pointer;margin-left:4px;" id="auth-switch-btn" onclick="toggleAuthMode()">Sign up</span>
         </div>
         <div class="text-center mt-4">
-          <span style="font-size:13px;color:#76777d;cursor:pointer;" onclick="showPage('page-landing')">← Back to home</span>
+          <span style="font-size:13px;color:#76777d;cursor:pointer;" onclick="returnToLanding()">← Back to home</span>
         </div>
       </div>
     </div>
@@ -536,7 +542,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
         </div>
         <div class="flex items-center gap-2">
           <input type="text" id="loc-custom" class="ob-input" style="max-width:220px;" placeholder="Add location..."/>
-          <button class="btn-outline" style="padding:10px 16px;font-size:13px;" onclick="addCustomLoc()">+ Add</button>
+          <button class="btn-outline" style="padding:10px 16px;font-size:13px;white-space:nowrap;" onclick="addCustomLoc()">+ Add</button>
         </div>
       </div>
 
@@ -1343,6 +1349,7 @@ label{font-size:13px;font-weight:500;font-family:'Geist',sans-serif;color:#45464
 const BAPI = StarityAPI.base('brain');
 const DAPI = StarityAPI.base('careerDna');
 const IS_LOCAL_DEMO = StarityAPI.isLocalDemo();
+const API = StarityAPI;
 
 // ─── SAFE RENDERING ──────────────────────────────────────────────────────────
 function _escapeHTML(value) {
@@ -1425,17 +1432,44 @@ function _ensureLocalDemoPersonId(user, {preserveLegacy=false}={}) {
 }
 
 function _personId() {
+  if(_sessionAuthenticated) {
+    return String(_user?.personId || _user?.person_id || '').trim() || null;
+  }
+  if(_authConfig.auth_required) return null;
   return _ensureLocalDemoPersonId(_user);
 }
 
 function _storeLocalDemoUser({preserveLegacy=false}={}) {
-  if(!_user || !IS_LOCAL_DEMO) return;
-  _ensureLocalDemoPersonId(_user, {preserveLegacy});
+  if(!_user) return;
+  if(_sessionAuthenticated) {
+    const personId = String(_user.personId || _user.person_id || '').trim();
+    if(!personId) return;
+    _user.personId = personId;
+    delete _user.person_id;
+    localStorage.setItem('jg_user', JSON.stringify(_user));
+    localStorage.setItem('starity_person_id', personId);
+    localStorage.setItem('gc_uid', personId);
+    return;
+  }
+  if(_authConfig.auth_required || !IS_LOCAL_DEMO) return;
+  const personId = _ensureLocalDemoPersonId(_user, {preserveLegacy});
   localStorage.setItem('jg_user', JSON.stringify(_user));
+  if(personId) {
+    localStorage.setItem('starity_person_id', personId);
+    localStorage.setItem('gc_uid', personId);
+  }
 }
 
 let _user = null;
 let _prefs = {};
+let _sessionAuthenticated = false;
+let _authConfig = {
+  google_enabled: false,
+  google_client_id: '',
+  auth_required: false,
+  demo_login_enabled: IS_LOCAL_DEMO,
+  csrf_token: '',
+};
 let _coachProfile = {};
 let _authMode = 'signin';
 let _recUC = '';
@@ -1490,24 +1524,158 @@ function showPage(id) {
 // /#coach     → career coach login
 let _pendingRole = null;   // role pre-selected by URL hash
 
-function chk() {
+let _authBootstrapPromise = null;
+let _renderedGoogleClientId = '';
+
+function _authMessage(message) {
+  const status = document.getElementById('auth-google-status');
+  if(!status) return;
+  status.textContent = message || '';
+  status.style.display = message ? 'block' : 'none';
+}
+
+function _configureAuthControls() {
+  const googleButton = document.getElementById('google-signin-button');
+  const demoForm = document.getElementById('auth-demo-form');
+  const demoDivider = document.getElementById('auth-demo-divider');
+  const demoSwitch = document.getElementById('auth-demo-switch');
+  const googleRoleAllowed = !_pendingRole || _pendingRole === 'seeker';
+  const showGoogle = Boolean(_authConfig.google_enabled && googleRoleAllowed);
+  const showDemo = Boolean(
+    _authConfig.demo_login_enabled && !_authConfig.auth_required
+  );
+  if(googleButton) googleButton.style.display = showGoogle ? 'flex' : 'none';
+  if(demoForm) demoForm.style.display = showDemo ? 'flex' : 'none';
+  if(demoDivider) demoDivider.style.display = showGoogle && showDemo ? 'flex' : 'none';
+  if(demoSwitch) demoSwitch.style.display = showDemo ? 'block' : 'none';
+
+  if(showGoogle) {
+    _authMessage('');
+    _renderGoogleSignInButton();
+  } else if(_authConfig.google_enabled && !googleRoleAllowed) {
+    _authMessage('This role requires organization-issued access.');
+  } else if(_authConfig.auth_required) {
+    _authMessage('Google sign-in is not configured for this environment.');
+  } else {
+    _authMessage('');
+  }
+}
+
+function _renderGoogleSignInButton(attempt=0) {
+  if(!_authConfig.google_enabled) return;
+  const container = document.getElementById('google-signin-button');
+  if(!container) return;
+  if(!globalThis.google?.accounts?.id) {
+    _authMessage('Loading Google sign-in...');
+    if(attempt < 50) setTimeout(() => _renderGoogleSignInButton(attempt + 1), 100);
+    else _authMessage('Google sign-in could not be loaded. Check your connection and retry.');
+    return;
+  }
+  if(_renderedGoogleClientId !== _authConfig.google_client_id) {
+    google.accounts.id.initialize({
+      client_id: _authConfig.google_client_id,
+      callback: handleGoogleCredential,
+      auto_select: false,
+      cancel_on_tap_outside: true,
+    });
+    _renderedGoogleClientId = _authConfig.google_client_id;
+  }
+  container.replaceChildren();
+  google.accounts.id.renderButton(container, {
+    type: 'standard',
+    theme: 'outline',
+    size: 'large',
+    text: 'continue_with',
+    shape: 'rectangular',
+    width: Math.min(340, Math.max(240, container.clientWidth || 340)),
+  });
+  _authMessage('');
+}
+
+function _savedLocalUser() {
+  try {
+    return JSON.parse(localStorage.getItem('jg_user') || 'null');
+  } catch(e) {
+    return null;
+  }
+}
+
+async function _bootstrapAuthentication() {
+  if(_authBootstrapPromise) return _authBootstrapPromise;
+  _authBootstrapPromise = (async () => {
+    let configLoaded = false;
+    try {
+      const configResponse = await StarityAPI.brain('/auth/config');
+      if(!configResponse.ok) throw new Error('Authentication configuration is unavailable.');
+      _authConfig = {..._authConfig, ...(await configResponse.json())};
+      configLoaded = true;
+      _configureAuthControls();
+
+      const sessionResponse = await StarityAPI.brain('/auth/me');
+      if(!sessionResponse.ok) return false;
+      const session = await sessionResponse.json();
+      if(session?.authenticated !== true) return false;
+      const serverUser = session?.user || {};
+      const personId = String(serverUser.person_id || session.person_id || '').trim();
+      if(!personId || !serverUser.email) return false;
+      _sessionAuthenticated = true;
+      StarityAPI.setCSRFToken(session.csrf_token);
+      _user = {
+        name: serverUser.name || serverUser.email,
+        email: serverUser.email,
+        picture: serverUser.picture || '',
+        personId,
+        role: 'seeker',
+      };
+      _storeLocalDemoUser();
+      return true;
+    } catch(error) {
+      if(IS_LOCAL_DEMO && !configLoaded) {
+        _configureAuthControls();
+        _authMessage('Local authentication service is unavailable.');
+        return false;
+      }
+      _authConfig = {
+        ..._authConfig,
+        auth_required: true,
+        demo_login_enabled: false,
+        google_enabled: false,
+      };
+      _configureAuthControls();
+      _authMessage('Authentication service is unavailable. Please retry shortly.');
+      return false;
+    }
+  })();
+  return _authBootstrapPromise;
+}
+
+async function chk() {
   // Detect role from URL hash first
   const hash = window.location.hash.replace('#','').toLowerCase();
   const hashRole = {jobseeker:'seeker', recruiter:'recruiter', coach:'coach'}[hash] || null;
   if (hashRole) _pendingRole = hashRole;
 
+  const hasServerSession = await _bootstrapAuthentication();
+  const activePageId = document.querySelector('.page.active')?.id || '';
+  if(!hasServerSession && activePageId === 'page-auth') {
+    return;
+  }
   try {
-    if(!IS_LOCAL_DEMO) throw new Error('Local demo authentication is disabled');
-    const u = localStorage.getItem('jg_user');
-    if(u) {
-      _user = JSON.parse(u);
+    if(!hasServerSession && !_authConfig.auth_required && _authConfig.demo_login_enabled) {
+      _user = _user || _savedLocalUser();
+    }
+    if(_user) {
       _storeLocalDemoUser({preserveLegacy:true});
       const pr = localStorage.getItem('jg_prefs');
       if(pr) _prefs = JSON.parse(pr);
+      const authenticatedPageId = document.querySelector('.page.active')?.id || '';
+      if(authenticatedPageId && !['page-landing', 'page-auth'].includes(authenticatedPageId)) {
+        return;
+      }
       // If hash requests a different role, switch (lets role-specific URLs always work)
       if (hashRole && _user.role !== hashRole) {
         _user.role = null;
-        localStorage.setItem('jg_user', JSON.stringify(_user));
+        _storeLocalDemoUser();
       } else {
         if(_user.role === 'seeker') { enterApp(); return; }
         if(_user.role === 'recruiter') { enterRecApp(); return; }
@@ -1558,11 +1726,33 @@ function _showRoleLogin(role) {
   }
   _authModeState = 'signin';
   showPage('page-auth');
+  _configureAuthControls();
 }
 
-function signOutUser() {
+async function signOutUser() {
+  if(_sessionAuthenticated) {
+    try {
+      const response = await StarityAPI.logout();
+      if(!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(
+          typeof payload?.detail === 'string'
+            ? payload.detail
+            : 'Sign-out could not be completed.'
+        );
+      }
+    } catch(error) {
+      const message = error?.message || 'Sign-out could not be completed.';
+      if(typeof showToast === 'function') showToast(message);
+      else _authMessage(message);
+      return false;
+    }
+  }
+  if(globalThis.google?.accounts?.id) google.accounts.id.disableAutoSelect();
   _invalidateResumeUploadSession();
   _clearLocalCareerData();
+  _sessionAuthenticated = false;
+  StarityAPI.clearSession();
   _user = null; _prefs = {};
   ['auth-name', 'auth-email', 'auth-pass'].forEach(id => {
     const input = document.getElementById(id);
@@ -1572,11 +1762,15 @@ function signOutUser() {
   const hashRole = {jobseeker:'seeker', recruiter:'recruiter', coach:'coach'}[hash] || null;
   if (hashRole) _showRoleLogin(hashRole);
   else showPage('page-landing');
+  _authBootstrapPromise = null;
+  return true;
 }
 
 // ─── AUTH ──────────────────────────────────────────────────────────────────────
 let _authModeState = 'signin';
 function showAuth(mode) {
+  _pendingRole = null;
+  document.querySelector('#page-auth .auth-role-bar')?.remove();
   _authModeState = mode;
   document.getElementById('auth-btn-lbl').textContent = mode === 'signin' ? 'Sign in' : 'Create account';
   document.getElementById('auth-title').textContent = mode === 'signin' ? 'Welcome back' : 'Create your account';
@@ -1589,9 +1783,19 @@ function showAuth(mode) {
   _applyAuthAvailability();
   showPage('page-auth');
 }
+function returnToLanding() {
+  _pendingRole = null;
+  document.querySelector('#page-auth .auth-role-bar')?.remove();
+  showPage('page-landing');
+}
 function toggleAuthMode() { showAuth(_authModeState === 'signin' ? 'signup' : 'signin'); }
 
 function _afterAuth() {
+  if(_sessionAuthenticated) {
+    _pendingRole = null;
+    selectRole('seeker');
+    return;
+  }
   // If user arrived via a role-specific URL, skip role-selection screen
   if (_pendingRole) {
     selectRole(_pendingRole);
@@ -1601,14 +1805,17 @@ function _afterAuth() {
   }
 }
 function authWithEmail() {
-  const email = document.getElementById('auth-email').value.trim();
-  const pass = document.getElementById('auth-pass').value;
-  const errEl = document.getElementById('auth-err');
-  if(!IS_LOCAL_DEMO) {
-    errEl.textContent = 'Sign-in is not configured for this deployment.';
+  if(!_authConfig.demo_login_enabled || _authConfig.auth_required) {
+    const errEl = document.getElementById('auth-err');
+    errEl.textContent = _authConfig.google_enabled
+      ? 'Use Google to sign in to this environment.'
+      : 'Sign-in is not configured for this deployment.';
     errEl.style.display = 'block';
     return;
   }
+  const email = document.getElementById('auth-email').value.trim();
+  const pass = document.getElementById('auth-pass').value;
+  const errEl = document.getElementById('auth-err');
   if(!email || !pass) { errEl.textContent = 'Please fill in all fields.'; errEl.style.display='block'; return; }
   const name = _authModeState === 'signup' ? (document.getElementById('auth-name').value.trim() || email.split('@')[0]) : (email.split('@')[0]);
   _invalidateResumeUploadSession();
@@ -1617,9 +1824,11 @@ function authWithEmail() {
   _afterAuth();
 }
 function authWithLocalDemo() {
-  if(!IS_LOCAL_DEMO) {
+  if(!_authConfig.demo_login_enabled || _authConfig.auth_required) {
     const errEl = document.getElementById('auth-err');
-    errEl.textContent = 'Sign-in is not configured for this deployment.';
+    errEl.textContent = _authConfig.google_enabled
+      ? 'Use Google to sign in to this environment.'
+      : 'Sign-in is not configured for this deployment.';
     errEl.style.display = 'block';
     return;
   }
@@ -1630,8 +1839,62 @@ function authWithLocalDemo() {
   _afterAuth();
 }
 
+async function handleGoogleCredential(response) {
+  const errEl = document.getElementById('auth-err');
+  errEl.style.display = 'none';
+  try {
+    const credential = String(response?.credential || '');
+    if(!credential) throw new Error('Google did not return a sign-in credential.');
+    const loginResponse = await StarityAPI.brain('/auth/google', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        credential,
+        csrf_token: _authConfig.csrf_token,
+      }),
+    });
+    const result = await loginResponse.json().catch(() => ({}));
+    if(!loginResponse.ok) {
+      const detail = typeof result?.detail === 'string'
+        ? result.detail
+        : 'Google sign-in could not be completed.';
+      throw new Error(detail);
+    }
+    const serverUser = result?.user || {};
+    const personId = String(serverUser.person_id || result?.person_id || '').trim();
+    if(!personId || !serverUser.email) {
+      throw new Error('The authenticated account response is incomplete.');
+    }
+    const saved = _savedLocalUser();
+    const savedPersonId = String(saved?.personId || saved?.person_id || '').trim();
+    const sameIdentity = (
+      savedPersonId === personId
+      || String(saved?.email || '').toLowerCase() === String(serverUser.email).toLowerCase()
+    );
+    _invalidateResumeUploadSession();
+    _sessionAuthenticated = true;
+    StarityAPI.setCSRFToken(result.csrf_token);
+    _authConfig.csrf_token = '';
+    _user = {
+      name: serverUser.name || serverUser.email,
+      email: serverUser.email,
+      picture: serverUser.picture || '',
+      personId,
+      role: sameIdentity ? (saved?.role || null) : null,
+    };
+    _storeLocalDemoUser();
+    _afterAuth();
+  } catch(error) {
+    errEl.textContent = error?.message || 'Google sign-in could not be completed.';
+    errEl.style.display = 'block';
+  }
+}
+
 function _applyAuthAvailability() {
   const error = document.getElementById('auth-err');
+  const demoEnabled = Boolean(
+    _authConfig.demo_login_enabled && !_authConfig.auth_required
+  );
   [
     'auth-name',
     'auth-email',
@@ -1641,17 +1904,23 @@ function _applyAuthAvailability() {
     'email-auth-button',
   ].forEach(id => {
     const element = document.getElementById(id);
-    if(element) element.disabled = !IS_LOCAL_DEMO;
+    if(element) element.disabled = !demoEnabled;
   });
-  if(!IS_LOCAL_DEMO) {
-    error.textContent = 'Sign-in is not configured for this deployment.';
+  if(!demoEnabled && !_authConfig.google_enabled) {
+    error.textContent = _authConfig.auth_required
+      ? 'Google sign-in is not configured for this environment.'
+      : 'Sign-in is not configured for this deployment.';
     error.style.display = 'block';
+  } else {
+    error.style.display = 'none';
   }
+  _configureAuthControls();
 }
 
 // ─── ROLE SELECTION ────────────────────────────────────────────────────────────
 function selectRole(role) {
   if(!_user) return;
+  if(_sessionAuthenticated && role !== 'seeker') return;
   _user.role = role;
   localStorage.setItem('jg_user', JSON.stringify(_user));
   if(role === 'seeker') { initOb1(); showPage('page-ob1'); }
@@ -5529,6 +5798,9 @@ function _clearLocalCareerData() {
 function _resetDeletedSeekerState() {
   _invalidateResumeUploadSession();
   _clearLocalCareerData();
+  _sessionAuthenticated = false;
+  _authBootstrapPromise = null;
+  StarityAPI.clearSession();
   _user = null;
   _prefs = {};
   _discoveredJobs = [];

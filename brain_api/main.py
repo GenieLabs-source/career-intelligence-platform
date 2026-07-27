@@ -12,12 +12,20 @@ import time
 import uuid
 
 import asyncpg
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from ai_gateway import gateway
+from authn import SessionAuthMiddleware, clear_session_cookie
 from settings import settings as app_settings
 
+from .google_auth import (
+    delete_auth_account,
+    google_auth_configured,
+    initialize_auth_schema,
+    router as google_auth_router,
+    session_config as auth_session_config,
+)
 from .models import OrchestratorRequest, OrchestratorResponse, Explanation, AuditReport, TokenUsage
 from .job_matching import job_match_error, job_match_response
 from .orchestrator import DecisionEngine, AgentCoordinator, ConfidenceController
@@ -54,16 +62,38 @@ _cors_origins = [
 ]
 
 app.add_middleware(
+    SessionAuthMiddleware,
+    config=auth_session_config,
+    session_allowed=google_auth_configured,
+    public_paths={
+        "/health",
+        "/ready",
+        "/openapi.json",
+        "/auth/config",
+        "/auth/google",
+        "/auth/me",
+        "/auth/logout",
+        "/billing/plans",
+        "/billing/webhook",
+        "/whatsapp/webhook",
+    },
+    public_prefixes={"/docs", "/redoc"},
+)
+app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(google_auth_router)
 
 
 @app.middleware("http")
 async def _authorize_recruiter_routes(request: Request, call_next):
     """Keep every externally reachable recruiter route behind one role gate."""
+    if request.method == "OPTIONS":
+        return await call_next(request)
     path = request.url.path
     if path == "/recruiter" or path.startswith("/recruiter/"):
         from .auth import require_recruiter
@@ -384,6 +414,8 @@ async def health():
     return {
         "status": "ok",
         "service": "brain_api",
+        "authentication_required": app_settings.auth_required,
+        "google_auth_configured": google_auth_configured(),
         "llm_provider": app_settings.ai_provider,
         "llm_provider_configured": gateway.is_configured(),
         "llm_wire_protocol": app_settings.ai_wire_protocol,
@@ -412,9 +444,20 @@ async def readiness():
     internal_auth_ready = bool(os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", ""))
     storage_ready = get_storage().configured()
     dependencies = await _runtime_dependency_readiness()
+    google_session_ready = bool(
+        google_auth_configured()
+        and (
+            not production
+            or (
+                auth_session_config.required
+                and auth_session_config.secure_cookie
+            )
+        )
+    )
+    authentication_ready = bool(AUTH_ENABLED or google_session_ready)
     production_ready = bool(
         provider_ready
-        and AUTH_ENABLED
+        and authentication_ready
         and internal_auth_ready
         and storage_ready
     )
@@ -424,7 +467,10 @@ async def readiness():
         "status": "ready" if ready else "not_ready",
         "service": "brain_api",
         "llm_provider_configured": provider_ready,
-        "authentication_configured": AUTH_ENABLED,
+        "authentication_configured": authentication_ready,
+        "oidc_authentication_configured": AUTH_ENABLED,
+        "google_session_authentication_configured": google_auth_configured(),
+        "google_session_authentication_ready": google_session_ready,
         "internal_auth_configured": internal_auth_ready,
         "object_storage_configured": storage_ready,
         "dependencies": dependencies,
@@ -3195,21 +3241,6 @@ async def billing_voice_usage(req: VoiceUsageRequest, request: _BReq):
     return result
 
 
-# ── Authentication ────────────────────────────────────────────────────────────
-@app.get("/auth/me")
-async def auth_me(request: _BReq):
-    """Resolve the authenticated person from the token (or dev X-Person-Id header)."""
-    from .auth import current_person, AUTH_ENABLED
-    pid = await current_person(request)
-    if not pid:
-        raise HTTPException(
-            status_code=401,
-            detail="authenticated principal is required",
-        )
-    await _ensure_person_active(pid)
-    return {"person_id": pid, "auth_enabled": AUTH_ENABLED}
-
-
 # ── Consent (Row 10) ──────────────────────────────────────────────────────────
 class ConsentRequest(_VBaseModel):
     user_id: str
@@ -3257,7 +3288,11 @@ async def consent_get(person_id: str, request: _BReq):
 
 # ── GDPR: delete all data for a person (Row 12) ───────────────────────────────
 @app.delete("/user/{person_id}")
-async def delete_user(person_id: str, request: _BReq):
+async def delete_user(
+    person_id: str,
+    request: _BReq,
+    response: Response = None,
+):
     """Erase Starity data plus canonical Career DNA stores. Irreversible."""
     await _require_person_owner(request, person_id, allow_erased=True)
     from .audit_log import record
@@ -3396,6 +3431,27 @@ async def delete_user(person_id: str, request: _BReq):
                 "retryable": True,
             },
         )
+    if auth_session_config.configured:
+        try:
+            await delete_auth_account(person_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "status": "partial",
+                    "person_id": person_id,
+                    "files_removed": files_removed,
+                    "workspaces_removed": workspaces_removed,
+                    "career_dna": erasure,
+                    "errors": [{
+                        "component": "authentication_account",
+                        "error_type": type(exc).__name__,
+                    }],
+                    "retryable": True,
+                },
+            ) from exc
+    if response is not None:
+        clear_session_cookie(response, auth_session_config)
     return {
         "status": "deleted",
         "person_id": person_id,
@@ -3584,6 +3640,8 @@ async def _start_followup_scheduler():
     from .coaching.scheduler import start_scheduler
     from .storage.deletion import start_scheduler as start_deletion_scheduler
 
+    if app_settings.google_client_id and auth_session_config.configured:
+        await initialize_auth_schema()
     await ensure_schema()
     start_scheduler()
     start_deletion_scheduler()

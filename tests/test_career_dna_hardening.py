@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -10,6 +11,7 @@ from starlette.requests import Request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+from authn import SessionConfig
 import career_dna_service.ingestion.discovery_pipeline as discovery
 import career_dna_service.job_scraper.run_scrape as run_scrape
 import career_dna_service.job_scraper.storage as job_storage
@@ -30,6 +32,18 @@ def _request(headers: dict[str, str] | None = None) -> Request:
         "path": "/",
         "headers": raw_headers,
     })
+
+
+def test_career_to_brain_auth_uses_owner_only_in_development(monkeypatch):
+    monkeypatch.delenv("BRAIN_INTERNAL_SHARED_SECRET", raising=False)
+    monkeypatch.setenv("BRAIN_ENV", "development")
+
+    assert run_scrape._brain_internal_headers("person-a") == {
+        "X-Person-Id": "person-a"
+    }
+
+    monkeypatch.setenv("BRAIN_ENV", "production")
+    assert run_scrape._brain_internal_headers("person-a") == {}
 
 
 @pytest.mark.asyncio
@@ -185,6 +199,72 @@ async def test_readiness_rejects_development_policy_in_production(monkeypatch):
 
     assert response.status_code == 503
     assert b"development_policy_forbidden_in_production" in response.body
+
+
+def test_default_production_auth_policy_accepts_configured_google_session(
+    monkeypatch,
+):
+    monkeypatch.setenv("CAREER_DNA_ENV", "production")
+    monkeypatch.delenv("CAREER_DNA_AUTH_POLICY", raising=False)
+    monkeypatch.delenv("AUTH_ISSUER", raising=False)
+    monkeypatch.delenv("AUTH_JWKS_URL", raising=False)
+    monkeypatch.delenv("AUTH_AUDIENCE", raising=False)
+    monkeypatch.setattr(
+        auth,
+        "_session_config",
+        SessionConfig(
+            secret="session-ready-" + ("x" * 48),
+            cookie_name="test_session",
+            ttl_seconds=3600,
+            secure_cookie=True,
+            required=True,
+        ),
+    )
+    monkeypatch.setattr(
+        auth,
+        "app_settings",
+        SimpleNamespace(
+            google_client_id="test-client.apps.googleusercontent.com",
+        ),
+    )
+
+    readiness = auth.auth_readiness()
+
+    assert readiness["ready"] is True
+    assert readiness["policy"] == "hybrid"
+    assert readiness["google_session"]["configured"] is True
+    assert readiness["oidc"]["configured"] is False
+
+
+def test_production_google_session_readiness_requires_secure_cookie(monkeypatch):
+    monkeypatch.setenv("CAREER_DNA_ENV", "production")
+    monkeypatch.delenv("CAREER_DNA_AUTH_POLICY", raising=False)
+    monkeypatch.delenv("AUTH_ISSUER", raising=False)
+    monkeypatch.delenv("AUTH_JWKS_URL", raising=False)
+    monkeypatch.delenv("AUTH_AUDIENCE", raising=False)
+    monkeypatch.setattr(
+        auth,
+        "_session_config",
+        SessionConfig(
+            secret="session-ready-" + ("x" * 48),
+            cookie_name="test_session",
+            ttl_seconds=3600,
+            secure_cookie=False,
+            required=True,
+        ),
+    )
+    monkeypatch.setattr(
+        auth,
+        "app_settings",
+        SimpleNamespace(
+            google_client_id="test-client.apps.googleusercontent.com",
+        ),
+    )
+
+    readiness = auth.auth_readiness()
+
+    assert readiness["ready"] is False
+    assert readiness["google_session"]["configured"] is False
 
 
 def test_jwks_client_is_cached_by_url(monkeypatch):

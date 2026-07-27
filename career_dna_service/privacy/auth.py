@@ -7,8 +7,17 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from fastapi import HTTPException, Request
+from authn import (
+    AuthenticatedUser,
+    SessionConfig,
+    SessionError,
+    decode_session_token,
+    oidc_person_id,
+)
+from settings import settings as app_settings
 
 _jwk_clients: dict[str, Any] = {}
+_session_config = SessionConfig.from_settings(app_settings)
 
 
 @dataclass(frozen=True)
@@ -29,7 +38,30 @@ def _auth_policy() -> str:
     configured = os.environ.get("CAREER_DNA_AUTH_POLICY", "").strip().lower()
     if configured:
         return configured
-    return "oidc" if _environment() in {"staging", "production"} else "development"
+    return "hybrid" if _environment() in {"staging", "production"} else "development"
+
+
+def google_session_configured() -> bool:
+    client_id = str(app_settings.google_client_id or "")
+    configured = (
+        _session_config.configured
+        and bool(client_id)
+        and "YOUR_CLIENT_ID" not in client_id
+        and client_id.endswith(".apps.googleusercontent.com")
+    )
+    if _environment() in {"staging", "production"}:
+        return bool(
+            configured
+            and _session_config.required
+            and _session_config.secure_cookie
+        )
+    return configured
+
+
+def _google_session_allowed() -> bool:
+    if _environment() not in {"staging", "production"}:
+        return _session_config.configured
+    return google_session_configured()
 
 
 def auth_readiness() -> dict[str, Any]:
@@ -43,10 +75,18 @@ def auth_readiness() -> dict[str, Any]:
     }
     missing = [name for name, configured in oidc_env.items() if not configured]
     production = environment in {"staging", "production"}
+    oidc_ready = not missing
+    session_ready = google_session_configured()
 
     if policy == "oidc":
-        ready = not missing
+        ready = oidc_ready
         detail = "configured" if ready else "oidc_configuration_incomplete"
+    elif policy == "session":
+        ready = session_ready
+        detail = "configured" if ready else "google_session_configuration_incomplete"
+    elif policy == "hybrid":
+        ready = oidc_ready or session_ready
+        detail = "configured" if ready else "authentication_configuration_incomplete"
     elif policy in {"development", "test"}:
         ready = not production
         detail = (
@@ -64,9 +104,12 @@ def auth_readiness() -> dict[str, Any]:
         "environment": environment,
         "detail": detail,
         "oidc": {
-            "configured": not missing,
+            "configured": oidc_ready,
             "required_env": oidc_env,
             "missing_env": missing,
+        },
+        "google_session": {
+            "configured": session_ready,
         },
     }
 
@@ -84,6 +127,8 @@ def _jwk_client(jwks_url: str):
 def _internal_principal(request: Request | None) -> Principal | None:
     if request is None:
         return None
+    if getattr(request.state, "auth_internal_service", False) is True:
+        return Principal(subject="internal", roles=frozenset({"internal"}), internal=True)
     expected = os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", "")
     supplied = request.headers.get("x-brain-internal-secret", "")
     if expected and supplied and hmac.compare_digest(supplied, expected):
@@ -140,10 +185,11 @@ def _oidc_principal(request: Request) -> Principal:
     except Exception as exc:
         raise HTTPException(status_code=401, detail="invalid bearer token") from exc
 
-    subject = claims.get("sub")
-    if not isinstance(subject, str) or not subject.strip():
+    try:
+        subject = oidc_person_id(claims)
+    except ValueError:
         raise HTTPException(status_code=401, detail="token has no subject")
-    return Principal(subject=subject.strip(), roles=_claim_roles(claims))
+    return Principal(subject=subject, roles=_claim_roles(claims))
 
 
 def _development_principal(
@@ -167,10 +213,37 @@ def _principal(request: Request | None, requested_person_id: str) -> Principal:
     if internal is not None:
         return internal
 
+    bearer_supplied = bool(
+        request
+        and request.headers.get("authorization", "").startswith("Bearer ")
+    )
+    if request is not None and not bearer_supplied:
+        session_user = getattr(request.state, "auth_user", None)
+        if not isinstance(session_user, AuthenticatedUser):
+            session_token = request.cookies.get(_session_config.cookie_name, "")
+            if session_token and _session_config.configured:
+                try:
+                    session_user = decode_session_token(
+                        session_token,
+                        _session_config,
+                    )
+                except SessionError as exc:
+                    raise HTTPException(
+                        status_code=401,
+                        detail="invalid or expired authentication session",
+                    ) from exc
+        if isinstance(session_user, AuthenticatedUser) and _google_session_allowed():
+            return Principal(
+                subject=session_user.person_id,
+                roles=frozenset({"candidate"}),
+            )
+
     policy = _auth_policy()
     if policy in {"development", "test"}:
         return _development_principal(request, requested_person_id)
-    if policy != "oidc":
+    if policy == "session":
+        raise HTTPException(status_code=401, detail="authentication session is required")
+    if policy not in {"oidc", "hybrid"}:
         raise HTTPException(status_code=503, detail="invalid Career DNA auth policy")
     if request is None:
         raise HTTPException(status_code=401, detail="request authentication is required")

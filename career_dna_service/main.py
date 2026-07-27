@@ -7,11 +7,12 @@ import os
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request, UploadFile, File, Form
+from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from ai_gateway import EmbeddingGateway, gateway
+from authn import SessionAuthMiddleware, SessionConfig, clear_session_cookie
 from settings import settings as app_settings
 
 from .graph.neo4j_client import close_driver, get_driver, initialize_schema
@@ -46,6 +47,7 @@ from .privacy.auth import (
     authorize_person,
     canonical_person_id,
     ensure_person_not_erased,
+    google_session_configured,
     require_internal,
     require_privileged,
     require_recruiter,
@@ -75,6 +77,7 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Career DNA Service", version="1.0.0", lifespan=_lifespan)
+auth_session_config = SessionConfig.from_settings(app_settings)
 _cors_origins = [
     origin.strip()
     for origin in os.getenv(
@@ -84,8 +87,16 @@ _cors_origins = [
     if origin.strip()
 ]
 app.add_middleware(
+    SessionAuthMiddleware,
+    config=auth_session_config,
+    session_allowed=google_session_configured,
+    public_paths={"/health", "/ready", "/openapi.json"},
+    public_prefixes={"/docs", "/redoc"},
+)
+app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -1813,6 +1824,7 @@ async def establish_erasure_barrier(
 async def tombstone_person(
     person_id: str,
     request: Request = None,
+    response: Response = None,
 ) -> dict[str, Any]:
     """Establish a durable write barrier, then erase graph and relational data."""
     from .graph.neo4j_client import run_write, run_write_batch
@@ -1907,6 +1919,8 @@ async def tombstone_person(
             },
         )
 
+    if response is not None:
+        clear_session_cookie(response, auth_session_config)
     return {
         "status": "deleted",
         "person_id": person_id,

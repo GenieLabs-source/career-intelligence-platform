@@ -47,6 +47,7 @@ def test_career_dna_compose_auth_inherits_platform_environment_and_auto_selects_
 
     assert "CAREER_DNA_ENV: ${CAREER_DNA_ENV:-${BRAIN_ENV:-development}}" in compose
     assert "CAREER_DNA_AUTH_POLICY: ${CAREER_DNA_AUTH_POLICY:-}" in compose
+    assert compose.count("GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}") == 2
 
 
 def test_api_images_are_self_contained_for_container_smokes():

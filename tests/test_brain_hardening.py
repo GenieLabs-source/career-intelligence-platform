@@ -12,6 +12,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 
+from authn import SessionConfig, internal_service_headers
 import brain_api.auth as auth
 import brain_api.audit_log as audit_log
 import brain_api.career_dna_client as career_dna_client
@@ -279,6 +280,107 @@ async def test_recruiter_routes_require_configured_privileged_role(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_recruiter_cors_preflight_is_not_role_gated():
+    transport = httpx.ASGITransport(app=main.app)
+
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://brain.test",
+    ) as client:
+        response = await client.options(
+            "/recruiter/jds",
+            headers={
+                "Origin": "http://localhost:3000",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == (
+        "http://localhost:3000"
+    )
+
+
+@pytest.mark.asyncio
+async def test_production_readiness_accepts_google_session_authentication(
+    monkeypatch,
+):
+    from brain_api.storage import registry
+
+    async def dependencies():
+        return {"postgres": True, "redis": True}
+
+    monkeypatch.setenv("BRAIN_ENV", "production")
+    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", "service-secret")
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    monkeypatch.setattr(main, "google_auth_configured", lambda: True)
+    monkeypatch.setattr(
+        main,
+        "auth_session_config",
+        SessionConfig(
+            secret="production-session-" + ("x" * 48),
+            cookie_name="production_session",
+            ttl_seconds=3600,
+            secure_cookie=True,
+            required=True,
+        ),
+    )
+    monkeypatch.setattr(main.gateway, "is_configured", lambda: True)
+    monkeypatch.setattr(main, "_runtime_dependency_readiness", dependencies)
+    monkeypatch.setattr(
+        registry,
+        "get_storage",
+        lambda: SimpleNamespace(configured=lambda: True),
+    )
+
+    response = await main.readiness()
+
+    assert response["status"] == "ready"
+    assert response["authentication_configured"] is True
+    assert response["google_session_authentication_configured"] is True
+    assert response["google_session_authentication_ready"] is True
+    assert response["oidc_authentication_configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_production_readiness_rejects_insecure_google_session_policy(
+    monkeypatch,
+):
+    from brain_api.storage import registry
+
+    async def dependencies():
+        return {"postgres": True, "redis": True}
+
+    monkeypatch.setenv("BRAIN_ENV", "production")
+    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", "service-secret")
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    monkeypatch.setattr(main, "google_auth_configured", lambda: True)
+    monkeypatch.setattr(
+        main,
+        "auth_session_config",
+        SessionConfig(
+            secret="production-session-" + ("x" * 48),
+            cookie_name="production_session",
+            ttl_seconds=3600,
+            secure_cookie=False,
+            required=True,
+        ),
+    )
+    monkeypatch.setattr(main.gateway, "is_configured", lambda: True)
+    monkeypatch.setattr(main, "_runtime_dependency_readiness", dependencies)
+    monkeypatch.setattr(
+        registry,
+        "get_storage",
+        lambda: SimpleNamespace(configured=lambda: True),
+    )
+
+    response = await main.readiness()
+
+    assert response.status_code == 503
+    assert b'"google_session_authentication_ready":false' in response.body
+
+
+@pytest.mark.asyncio
 async def test_internal_service_can_call_recruiter_route(monkeypatch):
     monkeypatch.setattr(auth, "INTERNAL_SHARED_SECRET", "service-secret")
     transport = httpx.ASGITransport(app=main.app)
@@ -290,6 +392,31 @@ async def test_internal_service_can_call_recruiter_route(monkeypatch):
         response = await client.get(
             "/recruiter/jds",
             headers={"X-Brain-Internal-Secret": "service-secret"},
+        )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_legacy_internal_service_token_reaches_recruiter_route(monkeypatch):
+    config = SessionConfig(
+        secret="legacy-service-session-" + ("x" * 48),
+        cookie_name="legacy_service_session",
+        ttl_seconds=3600,
+        required=True,
+        secure_cookie=True,
+    )
+    monkeypatch.setattr(auth, "SESSION_CONFIG", config)
+    monkeypatch.setattr(auth, "INTERNAL_SHARED_SECRET", "")
+    transport = httpx.ASGITransport(app=main.app)
+
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://brain.test",
+    ) as client:
+        response = await client.get(
+            "/recruiter/jds",
+            headers=internal_service_headers(config),
         )
 
     assert response.status_code == 200

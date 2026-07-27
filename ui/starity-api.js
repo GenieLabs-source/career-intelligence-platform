@@ -11,6 +11,11 @@
   }
 
   var isLocalDemo = isLoopbackHostname(global.location.hostname);
+  var csrfToken = '';
+  var csrfHydrated = false;
+  var csrfRestorePromise = null;
+  var sessionHintKey = 'starity_session_hint';
+  var unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
   function parseHTTPURL(value) {
     try {
@@ -101,6 +106,16 @@
     }
   }
 
+  function clearAccessToken() {
+    [global.localStorage, global.sessionStorage].forEach(function clearToken(store) {
+      try {
+        store.removeItem('starity_access_token');
+      } catch (error) {
+        // Storage may be disabled by browser privacy settings.
+      }
+    });
+  }
+
   var identityKeys = new Set([
     'gc_account',
     'gc_uid',
@@ -109,10 +124,14 @@
     'starity_career_dna',
     'starity_person_id',
     'starity_phase1_summary',
+    sessionHintKey,
     'starity_user',
   ]);
 
   function clearIdentity() {
+    csrfToken = '';
+    csrfHydrated = false;
+    csrfRestorePromise = null;
     [global.localStorage, global.sessionStorage].forEach(function clearStore(store) {
       var keys = [];
       for (var index = 0; index < store.length; index += 1) {
@@ -206,13 +225,85 @@
     return result;
   }
 
+  function sendRequest(url, options) {
+    var requestOptions = Object.assign({}, options || {});
+    var method = String(requestOptions.method || 'GET').toUpperCase();
+    requestOptions.headers = headers(requestOptions.headers, url);
+    if (csrfToken && unsafeMethods.has(method)) {
+      removeHeader(requestOptions.headers, 'X-CSRF-Token');
+      requestOptions.headers['X-CSRF-Token'] = csrfToken;
+    }
+    requestOptions.credentials = 'include';
+    return global.fetch(url, requestOptions);
+  }
+
+  function hasSessionHint() {
+    var hasSessionHint = false;
+    try {
+      hasSessionHint = global.sessionStorage.getItem(sessionHintKey) === '1';
+    } catch (error) {
+      hasSessionHint = false;
+    }
+    return hasSessionHint;
+  }
+
+  function shouldRestoreSession() {
+    return (
+      !csrfToken
+      && !csrfHydrated
+      && (!isLocalDemo || hasSessionHint())
+    );
+  }
+
+  function restoreSession() {
+    if (!shouldRestoreSession()) {
+      if (isLocalDemo && !hasSessionHint()) csrfHydrated = true;
+      return Promise.resolve(null);
+    }
+    if (csrfRestorePromise) return csrfRestorePromise;
+
+    var url = bases.brain + '/auth/me';
+    csrfRestorePromise = sendRequest(url)
+      .then(function parseSession(response) {
+        if (!response.ok) return null;
+        return response.json().catch(function invalidSessionBody() {
+          return null;
+        });
+      })
+      .then(function applySession(session) {
+        csrfHydrated = true;
+        if (session && session.authenticated === true && session.csrf_token) {
+          csrfToken = String(session.csrf_token);
+          clearAccessToken();
+        }
+        return session;
+      })
+      .finally(function clearRestorePromise() {
+        csrfRestorePromise = null;
+      });
+    return csrfRestorePromise;
+  }
+
   function request(url, options) {
     if (!isTrustedRequestURL(url)) {
       return Promise.reject(new TypeError('Blocked untrusted API endpoint'));
     }
-    var requestOptions = Object.assign({}, options || {});
-    requestOptions.headers = headers(requestOptions.headers, url);
-    return global.fetch(url, requestOptions);
+    if (shouldRestoreSession()) {
+      return restoreSession().then(function issuePreparedRequest() {
+        return sendRequest(url, options);
+      });
+    }
+    return sendRequest(url, options);
+  }
+
+  function serviceRequest(service, path, options) {
+    var base = bases[service];
+    if (!base) {
+      return Promise.reject(new TypeError('Unknown API service'));
+    }
+    var normalizedPath = String(path || '');
+    if (!normalizedPath.startsWith('/')) normalizedPath = '/' + normalizedPath;
+    return request(base + normalizedPath, options);
   }
 
   global.StarityAPI = Object.freeze({
@@ -220,9 +311,60 @@
       return bases[service] || '';
     },
     headers: headers,
+    clearAccessToken: clearAccessToken,
     clearIdentity: clearIdentity,
+    clearSession: function clearSession() {
+      csrfToken = '';
+      csrfHydrated = false;
+      csrfRestorePromise = null;
+      try {
+        global.sessionStorage.removeItem(sessionHintKey);
+      } catch (error) {
+        // Storage may be disabled by browser privacy settings.
+      }
+    },
+    setCSRFToken: function setCSRFToken(value) {
+      csrfToken = String(value || '');
+      csrfHydrated = true;
+      if (csrfToken) {
+        clearAccessToken();
+        try {
+          global.sessionStorage.setItem(sessionHintKey, '1');
+        } catch (error) {
+          // Storage may be disabled by browser privacy settings.
+        }
+      }
+    },
+    restoreSession: restoreSession,
+    logout: function logout() {
+      return request(bases.brain + '/auth/logout', {method: 'POST'})
+        .then(function sessionEnded(response) {
+          if (response.ok) {
+            csrfToken = '';
+            csrfHydrated = false;
+            try {
+              global.sessionStorage.removeItem(sessionHintKey);
+            } catch (error) {
+              // Storage may be disabled by browser privacy settings.
+            }
+          }
+          return response;
+        });
+    },
     isLocalDemo: function localDemo() {
       return isLocalDemo;
+    },
+    brain: function brain(path, options) {
+      return serviceRequest('brain', path, options);
+    },
+    careerDna: function careerDna(path, options) {
+      return serviceRequest('careerDna', path, options);
+    },
+    dna: function dna(path, options) {
+      return serviceRequest('careerDna', path, options);
+    },
+    voice: function voice(path, options) {
+      return serviceRequest('voice', path, options);
     },
     request: request,
   });

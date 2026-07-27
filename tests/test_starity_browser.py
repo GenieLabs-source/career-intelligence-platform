@@ -333,6 +333,11 @@ def test_api_client_ignores_nonlocal_demo_override_and_blocks_token_exfiltration
     assert result["blockedError"] == "Blocked untrusted API endpoint"
     assert result["calls"] == [
         {
+            "url": "https://app.starity.test/api/brain/auth/me",
+            "authorization": "Bearer oidc-secret",
+            "personId": "",
+        },
+        {
             "url": "https://app.starity.test/api/brain/health",
             "authorization": "Bearer oidc-secret",
             "personId": "",
@@ -528,6 +533,75 @@ def test_roadmap_logout_clears_local_and_session_identity():
         "sessionToken": None,
         "api": "http://localhost:8000",
     }
+
+
+@pytest.mark.parametrize(
+    ("method", "expected_csrf"),
+    [
+        ("GET", ""),
+        ("POST", "restored-session-csrf"),
+    ],
+)
+def test_standalone_page_restores_session_before_request(method, expected_csrf):
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(f"{base_url}/roadmap.html", wait_until="domcontentloaded")
+        page.wait_for_timeout(100)
+        calls = page.evaluate(
+            """
+            async (method) => {
+              StarityAPI.clearIdentity();
+              StarityAPI.clearSession();
+              sessionStorage.setItem('starity_session_hint', '1');
+              localStorage.setItem('starity_access_token', 'stale-bearer');
+              const observed = [];
+              window.fetch = async (url, options = {}) => {
+                observed.push({
+                  url: String(url),
+                  method: options.method || 'GET',
+                  csrf: (options.headers || {})['X-CSRF-Token'] || '',
+                  authorization: (options.headers || {}).Authorization || ''
+                });
+                if(String(url).endsWith('/auth/me')) {
+                  return {
+                    ok: true,
+                    json: async () => ({
+                      authenticated: true,
+                      csrf_token: 'restored-session-csrf'
+                    })
+                  };
+                }
+                return {ok: true, json: async () => ({status: 'ok'})};
+              };
+              await StarityAPI.request('http://localhost:8000/protected', {
+                method,
+                headers: {'Content-Type':'application/json'},
+                body: '{}'
+              });
+              return observed;
+            }
+            """,
+            method,
+        )
+        browser.close()
+
+    assert calls == [
+        {
+            "url": "http://localhost:8000/auth/me",
+            "method": "GET",
+            "csrf": "",
+            "authorization": "Bearer stale-bearer",
+        },
+        {
+            "url": "http://localhost:8000/protected",
+            "method": method,
+            "csrf": expected_csrf,
+            "authorization": "",
+        },
+    ]
 
 
 def test_coach_plan_renders_ai_fields_as_text():

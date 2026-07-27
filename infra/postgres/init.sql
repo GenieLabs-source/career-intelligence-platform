@@ -9,6 +9,23 @@ EXCEPTION
 END
 $$;
 
+-- ── AUTHENTICATED GOOGLE ACCOUNTS ─────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS auth_accounts (
+    provider          TEXT        NOT NULL,
+    provider_subject  TEXT        NOT NULL,
+    person_id         TEXT        NOT NULL UNIQUE,
+    email             TEXT        NOT NULL,
+    display_name      TEXT        NOT NULL,
+    picture_url       TEXT,
+    hosted_domain     TEXT,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_login_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (provider, provider_subject)
+);
+
+CREATE INDEX IF NOT EXISTS auth_accounts_email_idx ON auth_accounts (email);
+
 -- ── EVENT LOG (immutable audit trail, 7-year retention) ────────────────────
 CREATE TABLE IF NOT EXISTS event_log (
     id             UUID         DEFAULT uuid_generate_v4(),
