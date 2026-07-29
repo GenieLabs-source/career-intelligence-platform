@@ -1,0 +1,46 @@
+project_name = "starity"
+environment  = "production"
+aws_region   = "us-east-1"
+
+# First apply: false. Push immutable images, then change to true.
+deploy_services     = false
+enable_voice_service = true
+
+image_tags = {
+  brain-api    = "replace-with-git-sha"
+  career-dna  = "replace-with-git-sha"
+  voice-agent = "replace-with-git-sha"
+}
+
+ecs_cpu          = 512
+ecs_memory       = 1024
+ecs_desired_count = 1
+
+enable_ecs_autoscaling  = false
+enable_container_insights = false
+ecs_max_capacity = {
+  brain-api    = 3
+  career-dna  = 1
+  voice-agent = 3
+}
+
+aurora_min_acu = 0.5
+aurora_max_acu = 4
+
+create_auradb         = true
+neo4j_aura_project_id = "replace-with-aura-project-id"
+neo4j_region          = null
+
+google_client_id = "replace-with-google-web-client-id.apps.googleusercontent.com"
+
+# Optional custom domain. Set both values or leave both null.
+domain_name     = null
+route53_zone_id = null
+
+alarm_email        = "ops@example.com"
+budget_alert_email = "billing@example.com"
+monthly_budget_usd = 350
+
+# Keep scheduled tasks and autoscaling disabled until the notes in README.md
+# about in-process schedulers and process-local state have been addressed.
+enable_scheduled_tasks = false
