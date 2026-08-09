@@ -16,5 +16,10 @@ terraform {
     }
   }
 
-  backend "s3" {}
+  backend "s3" {
+    bucket  = "starity-tfstate-849076101268-ap-south-1"
+    key     = "starity/production/terraform.tfstate"
+    region  = "ap-south-1"
+    encrypt = true
+  }
 }
