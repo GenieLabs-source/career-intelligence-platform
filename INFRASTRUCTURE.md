@@ -86,7 +86,16 @@ User Browser
 
 ```bash
 cd iac
-terraform init -backend-config=backend.hcl
+terraform init
+```
+
+No `-backend-config` flag needed — the S3 backend is hardcoded in `versions.tf`. Any developer with `terraform.tfvars` can directly:
+
+```bash
+cd iac
+terraform init
+terraform plan
+terraform apply
 ```
 
 ---
@@ -222,7 +231,7 @@ This is for **user authentication** ("Sign in with Google" button). It's a free 
 ```bash
 # 1. Initialize terraform
 cd iac
-terraform init -backend-config=backend.hcl
+terraform init
 
 # 2. Plan (review what will be created)
 terraform plan
