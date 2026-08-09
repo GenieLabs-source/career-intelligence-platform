@@ -337,3 +337,89 @@ The following preconditions were commented out to allow deployment without `goog
 - `iac/locals.tf` — check block `production_auth_configuration`
 
 Uncomment these when Google OAuth is configured to enforce auth requirements.
+
+---
+
+## Scale Services Up / Down
+
+### Scale to 0 (stop billing for Fargate)
+
+```bash
+aws ecs update-service --cluster starity-production --service brain-api --desired-count 0 --region ap-south-1
+aws ecs update-service --cluster starity-production --service career-dna --desired-count 0 --region ap-south-1
+aws ecs update-service --cluster starity-production --service voice-agent --desired-count 0 --region ap-south-1
+```
+
+### Scale back up
+
+```bash
+aws ecs update-service --cluster starity-production --service brain-api --desired-count 1 --region ap-south-1
+aws ecs update-service --cluster starity-production --service career-dna --desired-count 1 --region ap-south-1
+aws ecs update-service --cluster starity-production --service voice-agent --desired-count 1 --region ap-south-1
+```
+
+> Note: ECS `desired_count` is in `lifecycle.ignore_changes` — Terraform won't override manual scaling.
+
+---
+
+## After `terraform destroy` + `terraform apply`
+
+Everything recreates automatically **except** 2 secrets that need manual population:
+
+| Secret | What to add | Auto-populated? |
+|--------|-------------|-----------------|
+| `starity-production/database` | DB credentials | ✅ Yes (from tfvars) |
+| `starity-production/internal` | Service-to-service secrets | ✅ Yes (auto-generated) |
+| `starity-production/providers` | AI/voice/search API keys | ❌ Manual |
+| `starity-production/neo4j` | Neo4j URI, username, password | ❌ Manual |
+
+### Re-populate providers:
+
+```bash
+aws secretsmanager put-secret-value \
+  --secret-id starity-production/providers \
+  --secret-string '{"ANTHROPIC_API_KEY":"your-key","OPENAI_API_KEY":"your-key","SERPAPI_KEY":"your-key","ELEVENLABS_API_KEY":"your-key","ELEVENLABS_AGENT_ID":"your-id"}' \
+  --region ap-south-1
+```
+
+### Re-populate Neo4j:
+
+```bash
+aws secretsmanager put-secret-value \
+  --secret-id starity-production/neo4j \
+  --secret-string '{"uri":"neo4j+s://your-instance.databases.neo4j.io","username":"your-username","password":"your-password"}' \
+  --region ap-south-1
+```
+
+ECR images persist through destroy/apply — no need to rebuild.
+
+---
+
+## Fixed Costs While Tasks Are at 0
+
+Even with all ECS tasks at 0, these resources still bill:
+
+| Resource | ~Monthly Cost |
+|----------|---------------|
+| NAT Gateway | ~$33 |
+| ALB | ~$18 |
+| ElastiCache Serverless | ~$9 |
+| Aurora (storage only, paused at 0 ACU) | ~$1 |
+| S3/Secrets/Route53/CloudFront | ~$2 |
+| **Total (idle)** | **~$63/month** |
+
+To fully stop billing: `terraform destroy`
+
+---
+
+## Docker Build Note (Apple Silicon)
+
+Images must be built with `--platform linux/amd64` on M-series Macs:
+
+```bash
+docker build --platform linux/amd64 -f brain_api/Dockerfile -t 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/brain-api:latest .
+docker build --platform linux/amd64 -f career_dna_service/Dockerfile -t 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/career-dna:latest .
+docker build --platform linux/amd64 -f voice_agent_service/Dockerfile -t 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/voice-agent:latest .
+```
+
+ECS Fargate runs x86_64. Without `--platform linux/amd64`, containers will fail with `exec format error`.
