@@ -1,3 +1,21 @@
+resource "aws_secretsmanager_secret" "database" {
+  name                    = "${local.name}/database"
+  description             = "Aurora PostgreSQL master credentials (no auto-rotation)"
+  recovery_window_in_days = 7
+}
+
+resource "aws_secretsmanager_secret_version" "database" {
+  secret_id = aws_secretsmanager_secret.database.id
+  secret_string = jsonencode({
+    username = var.database_username
+    password = var.database_password
+  })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
+}
+
 resource "random_password" "auth_session" {
   length  = 64
   special = false
@@ -36,6 +54,10 @@ resource "aws_secretsmanager_secret_version" "internal" {
     VOICE_SESSION_SHARED_SECRET  = random_password.voice_session.result
     BRIDGE_SHARED_SECRET         = random_password.voice_bridge.result
   })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
 }
 
 # Populate this secret out of band before deploy_services is enabled.

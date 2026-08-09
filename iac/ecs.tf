@@ -218,11 +218,11 @@ locals {
   database_secrets = [
     {
       name      = "POSTGRES_USER"
-      valueFrom = "${aws_rds_cluster.main.master_user_secret[0].secret_arn}:username::"
+      valueFrom = "${aws_secretsmanager_secret.database.arn}:username::"
     },
     {
       name      = "POSTGRES_PASSWORD"
-      valueFrom = "${aws_rds_cluster.main.master_user_secret[0].secret_arn}:password::"
+      valueFrom = "${aws_secretsmanager_secret.database.arn}:password::"
     },
   ]
 
@@ -296,7 +296,7 @@ resource "aws_ecs_task_definition" "service" {
   container_definitions = jsonencode([
     {
       name      = each.value.container_name
-      image     = "${aws_ecr_repository.service[each.key].repository_url}:${var.image_tags[each.key]}"
+      image     = "${var.ecr_repository_urls[each.key]}:${var.image_tags[each.key]}"
       essential = true
       command   = each.value.command
 

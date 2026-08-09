@@ -20,10 +20,7 @@ output "document_bucket_name" {
 
 output "ecr_repository_urls" {
   description = "ECR repository URL for each backend service."
-  value = {
-    for name, repository in aws_ecr_repository.service :
-    name => repository.repository_url
-  }
+  value       = var.ecr_repository_urls
 }
 
 output "ecs_cluster_name" {
@@ -37,8 +34,8 @@ output "application_secret_arn" {
 }
 
 output "database_secret_arn" {
-  description = "RDS-managed Aurora master-user secret."
-  value       = aws_rds_cluster.main.master_user_secret[0].secret_arn
+  description = "Secrets Manager secret containing Aurora master credentials."
+  value       = aws_secretsmanager_secret.database.arn
 }
 
 output "neo4j_secret_arn" {

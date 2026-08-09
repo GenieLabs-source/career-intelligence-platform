@@ -18,9 +18,9 @@ resource "aws_rds_cluster" "main" {
 
   database_name   = var.database_name
   master_username = var.database_username
+  master_password = var.database_password
 
-  manage_master_user_password = true
-  storage_encrypted           = true
+  storage_encrypted = true
 
   db_subnet_group_name   = aws_db_subnet_group.aurora.name
   vpc_security_group_ids = [aws_security_group.aurora.id]
@@ -46,6 +46,10 @@ resource "aws_rds_cluster" "main" {
   ) : null
 
   copy_tags_to_snapshot = true
+
+  lifecycle {
+    ignore_changes = all
+  }
 }
 
 resource "aws_rds_cluster_instance" "writer" {

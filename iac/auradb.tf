@@ -36,6 +36,10 @@ resource "aws_secretsmanager_secret_version" "neo4j" {
     username = neo4jaura_instance.main[0].username
     password = neo4jaura_instance.main[0].password
   })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
 }
 
 resource "aws_secretsmanager_secret" "neo4j_external" {

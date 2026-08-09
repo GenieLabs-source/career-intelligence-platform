@@ -44,13 +44,26 @@ variable "enable_voice_service" {
   default     = true
 }
 
+variable "ecr_repository_urls" {
+  description = "Pre-created ECR repository URLs for each backend service."
+  type        = map(string)
+
+  validation {
+    condition = alltrue([
+      for service in ["brain-api", "career-dna", "voice-agent"] :
+      contains(keys(var.ecr_repository_urls), service) && trimspace(var.ecr_repository_urls[service]) != ""
+    ])
+    error_message = "ecr_repository_urls must contain non-empty brain-api, career-dna, and voice-agent entries."
+  }
+}
+
 variable "image_tags" {
   description = "Immutable ECR image tags deployed by each ECS service."
   type        = map(string)
   default = {
-    brain-api   = "bootstrap"
-    career-dna  = "bootstrap"
-    voice-agent = "bootstrap"
+    brain-api   = "latest"
+    career-dna  = "latest"
+    voice-agent = "latest"
   }
 
   validation {
@@ -129,6 +142,12 @@ variable "database_username" {
   description = "Aurora master username. The password is managed by RDS in Secrets Manager."
   type        = string
   default     = "starity_admin"
+}
+
+variable "database_password" {
+  description = "Aurora master password. Stored in tfvars (gitignored) — no auto-rotation."
+  type        = string
+  sensitive   = true
 }
 
 variable "database_deletion_protection" {

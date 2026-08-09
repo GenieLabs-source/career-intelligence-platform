@@ -27,12 +27,12 @@ resource "aws_iam_role_policy_attachment" "ecs_execution" {
 locals {
   execution_secret_arns = {
     brain-api = [
-      aws_rds_cluster.main.master_user_secret[0].secret_arn,
+      aws_secretsmanager_secret.database.arn,
       aws_secretsmanager_secret.internal.arn,
       aws_secretsmanager_secret.application.arn,
     ]
     career-dna = [
-      aws_rds_cluster.main.master_user_secret[0].secret_arn,
+      aws_secretsmanager_secret.database.arn,
       aws_secretsmanager_secret.internal.arn,
       aws_secretsmanager_secret.application.arn,
       local.neo4j_secret_arn,
