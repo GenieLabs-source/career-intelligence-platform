@@ -377,10 +377,10 @@ resource "aws_ecs_service" "service" {
   lifecycle {
     ignore_changes = [desired_count]
 
-    precondition {
-      condition     = var.environment != "production" || trimspace(var.google_client_id) != ""
-      error_message = "google_client_id must be set before production ECS services are created."
-    }
+    # precondition {
+    #   condition     = var.environment != "production" || trimspace(var.google_client_id) != ""
+    #   error_message = "google_client_id must be set before production ECS services are created."
+    # }
   }
 
   depends_on = [

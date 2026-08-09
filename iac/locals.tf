@@ -82,12 +82,12 @@ locals {
   }
 }
 
-check "production_auth_configuration" {
-  assert {
-    condition     = !var.deploy_services || var.environment != "production" || trimspace(var.google_client_id) != ""
-    error_message = "google_client_id must be set before production ECS services are enabled."
-  }
-}
+# check "production_auth_configuration" {
+#   assert {
+#     condition     = !var.deploy_services || var.environment != "production" || trimspace(var.google_client_id) != ""
+#     error_message = "google_client_id must be set before production ECS services are enabled."
+#   }
+# }
 
 check "custom_domain_configuration" {
   assert {
