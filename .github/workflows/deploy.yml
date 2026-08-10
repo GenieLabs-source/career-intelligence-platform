@@ -1,0 +1,191 @@
+name: Build, Push & Deploy to ECS
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  id-token: write
+  contents: write
+
+env:
+  AWS_REGION: ap-south-1
+  ECS_CLUSTER: starity-production
+  ECR_BRAIN_API: ${{ vars.ECR_BRAIN_API }}
+  ECR_CAREER_DNA: ${{ vars.ECR_CAREER_DNA }}
+  ECR_VOICE_AGENT: ${{ vars.ECR_VOICE_AGENT }}
+
+jobs:
+  version:
+    name: Bump Version
+    runs-on: ubuntu-latest
+    outputs:
+      new_tag: ${{ steps.bump.outputs.new_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get latest tag and bump minor
+        id: bump
+        run: |
+          # Fetch all tags
+          git fetch --tags
+
+          # Get latest semver tag (sorted properly)
+          LATEST_TAG=$(git tag --list 'v*' --sort=-version:refname | head -n1)
+
+          if [ -z "$LATEST_TAG" ]; then
+            NEW_TAG="1.0.0"
+          else
+            # Strip 'v' prefix if present
+            VERSION="${LATEST_TAG#v}"
+            MAJOR=$(echo "$VERSION" | cut -d. -f1)
+            MINOR=$(echo "$VERSION" | cut -d. -f2)
+            PATCH=$(echo "$VERSION" | cut -d. -f3)
+            # Bump minor, reset patch
+            NEW_MINOR=$((MINOR + 1))
+            NEW_TAG="${MAJOR}.${NEW_MINOR}.0"
+          fi
+
+          echo "new_tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
+          echo "Version: $NEW_TAG"
+
+      - name: Create and push git tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "v${{ steps.bump.outputs.new_tag }}" -m "Release v${{ steps.bump.outputs.new_tag }}"
+          git push origin "v${{ steps.bump.outputs.new_tag }}"
+
+  build-and-push:
+    name: Build & Push Images
+    runs-on: ubuntu-latest
+    needs: version
+    strategy:
+      matrix:
+        service:
+          - name: brain-api
+            dockerfile: brain_api/Dockerfile
+            ecr_var: ECR_BRAIN_API
+          - name: career-dna
+            dockerfile: career_dna_service/Dockerfile
+            ecr_var: ECR_CAREER_DNA
+          - name: voice-agent
+            dockerfile: voice_agent_service/Dockerfile
+            ecr_var: ECR_VOICE_AGENT
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set ECR URL
+        id: ecr-url
+        run: |
+          case "${{ matrix.service.ecr_var }}" in
+            ECR_BRAIN_API)   echo "url=${{ env.ECR_BRAIN_API }}" >> "$GITHUB_OUTPUT" ;;
+            ECR_CAREER_DNA)  echo "url=${{ env.ECR_CAREER_DNA }}" >> "$GITHUB_OUTPUT" ;;
+            ECR_VOICE_AGENT) echo "url=${{ env.ECR_VOICE_AGENT }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Build and push Docker image
+        env:
+          IMAGE_TAG: ${{ needs.version.outputs.new_tag }}
+          ECR_URL: ${{ steps.ecr-url.outputs.url }}
+        run: |
+          docker build \
+            -f ${{ matrix.service.dockerfile }} \
+            -t "$ECR_URL:$IMAGE_TAG" \
+            -t "$ECR_URL:latest" \
+            .
+
+          docker push "$ECR_URL:$IMAGE_TAG"
+          docker push "$ECR_URL:latest"
+
+  deploy:
+    name: Deploy to ECS
+    runs-on: ubuntu-latest
+    needs: [version, build-and-push]
+    strategy:
+      max-parallel: 1
+      matrix:
+        service:
+          - name: brain-api
+            ecr_var: ECR_BRAIN_API
+            ecs_service: brain-api
+          - name: career-dna
+            ecr_var: ECR_CAREER_DNA
+            ecs_service: career-dna
+          - name: voice-agent
+            ecr_var: ECR_VOICE_AGENT
+            ecs_service: voice-agent
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set ECR URL
+        id: ecr-url
+        run: |
+          case "${{ matrix.service.ecr_var }}" in
+            ECR_BRAIN_API)   echo "url=${{ env.ECR_BRAIN_API }}" >> "$GITHUB_OUTPUT" ;;
+            ECR_CAREER_DNA)  echo "url=${{ env.ECR_CAREER_DNA }}" >> "$GITHUB_OUTPUT" ;;
+            ECR_VOICE_AGENT) echo "url=${{ env.ECR_VOICE_AGENT }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Get current task definition
+        id: task-def
+        run: |
+          TASK_DEF=$(aws ecs describe-task-definition \
+            --task-definition "${{ env.ECS_CLUSTER }}-${{ matrix.service.ecs_service }}" \
+            --query 'taskDefinition' \
+            --output json)
+
+          # Remove fields that can't be passed to register-task-definition
+          echo "$TASK_DEF" | jq 'del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)' > task-def.json
+
+      - name: Update image in task definition
+        env:
+          IMAGE_TAG: ${{ needs.version.outputs.new_tag }}
+          ECR_URL: ${{ steps.ecr-url.outputs.url }}
+        run: |
+          NEW_IMAGE="$ECR_URL:$IMAGE_TAG"
+          jq --arg img "$NEW_IMAGE" \
+            '.containerDefinitions[0].image = $img' \
+            task-def.json > task-def-updated.json
+
+      - name: Register new task definition
+        id: register
+        run: |
+          NEW_TASK_DEF=$(aws ecs register-task-definition \
+            --cli-input-json file://task-def-updated.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+          echo "arn=$NEW_TASK_DEF" >> "$GITHUB_OUTPUT"
+
+      - name: Update ECS service
+        run: |
+          aws ecs update-service \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --service "${{ matrix.service.ecs_service }}" \
+            --task-definition "${{ steps.register.outputs.arn }}" \
+            --force-new-deployment
+
+      - name: Wait for deployment stability
+        run: |
+          aws ecs wait services-stable \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "${{ matrix.service.ecs_service }}"
