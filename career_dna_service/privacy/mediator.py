@@ -9,12 +9,10 @@ logged and quietly swallowed, but raised so callers know why data is missing.
 """
 
 import os
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
-from memory.semantic import PersonErasedError, person_erasure_hash
 
 def _dsn() -> str:
     dsn = os.environ.get("POSTGRES_DSN")
@@ -29,31 +27,6 @@ def _dsn() -> str:
 
 class ConsentDenied(Exception):
     """Raised when behavioral data is requested without valid consent."""
-
-
-@asynccontextmanager
-async def _transaction(conn: asyncpg.Connection):
-    transaction_factory = getattr(conn, "transaction", None)
-    if transaction_factory is None:
-        yield
-        return
-    async with transaction_factory():
-        yield
-
-
-async def _lock_person_write(
-    conn: asyncpg.Connection,
-    person_id: str,
-) -> None:
-    if hasattr(conn, "transaction"):
-        await conn.execute(
-            """
-            SELECT pg_advisory_xact_lock(
-                hashtextextended('privacy-erasure-semantic:' || $1, 0)
-            )
-            """,
-            person_id,
-        )
 
 
 async def consent_check(
@@ -134,37 +107,27 @@ async def grant_consent(
     import json
     from datetime import timedelta
 
-    expires_at = datetime.now(timezone.utc) + timedelta(days=expires_days)
     conn = await asyncpg.connect(_dsn())
     try:
-        async with _transaction(conn):
-            await _lock_person_write(conn, person_id)
-            result = await conn.execute(
-                """
-                INSERT INTO consent_records
-                  (person_id, purpose, granted, scope, granted_at, expires_at)
-                SELECT $1, $2, true, $3, now(), $4
-                WHERE NOT EXISTS (
-                    SELECT 1
-                    FROM privacy_erasure_tombstones
-                    WHERE subject_id_hash = $5
-                )
-                ON CONFLICT (person_id, purpose)
-                DO UPDATE SET
-                  granted=true,
-                  scope=$3,
-                  granted_at=now(),
-                  expires_at=$4,
-                  revoked_at=NULL
-                """,
-                person_id,
-                purpose,
-                json.dumps(scope),
-                expires_at,
-                person_erasure_hash(person_id),
-            )
-            if result == "INSERT 0 0":
-                raise PersonErasedError("person has a durable erasure tombstone")
+        expires_at = datetime.now(timezone.utc) + timedelta(days=expires_days)
+        await conn.execute(
+            """
+            INSERT INTO consent_records
+              (person_id, purpose, granted, scope, granted_at, expires_at)
+            VALUES ($1, $2, true, $3, now(), $4)
+            ON CONFLICT (person_id, purpose)
+            DO UPDATE SET
+              granted=true,
+              scope=$3,
+              granted_at=now(),
+              expires_at=$4,
+              revoked_at=NULL
+            """,
+            person_id,
+            purpose,
+            json.dumps(scope),
+            expires_at,
+        )
     finally:
         await conn.close()
 
@@ -181,29 +144,15 @@ async def revoke_consent(person_id: str, purpose: str) -> dict[str, Any]:
     """Revoke consent. Behavioral data reads will be blocked from this point."""
     conn = await asyncpg.connect(_dsn())
     try:
-        async with _transaction(conn):
-            await _lock_person_write(conn, person_id)
-            erased = await conn.fetchval(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM privacy_erasure_tombstones
-                    WHERE subject_id_hash = $1
-                )
-                """,
-                person_erasure_hash(person_id),
-            )
-            if erased:
-                raise PersonErasedError("person has a durable erasure tombstone")
-            await conn.execute(
-                """
-                UPDATE consent_records
-                SET granted = false, revoked_at = now()
-                WHERE person_id = $1 AND purpose = $2
-                """,
-                person_id,
-                purpose,
-            )
+        await conn.execute(
+            """
+            UPDATE consent_records
+            SET granted = false, revoked_at = now()
+            WHERE person_id = $1 AND purpose = $2
+            """,
+            person_id,
+            purpose,
+        )
     finally:
         await conn.close()
 

@@ -1,27 +1,8 @@
 from __future__ import annotations
 
-import hashlib
 import json
 
-from ..career_dna_client import get_narrative
 from .db import connect
-
-
-_CREATE_ERASURE_TOMBSTONES_SQL = """
-CREATE TABLE IF NOT EXISTS privacy_erasure_tombstones (
-    subject_id_hash TEXT PRIMARY KEY,
-    erased_at TIMESTAMPTZ NOT NULL DEFAULT now()
-)
-"""
-
-
-def _person_erasure_hash(person_id: str) -> str:
-    return hashlib.sha256(person_id.encode()).hexdigest()
-
-
-def _person_erasure_lock_id(person_id: str) -> int:
-    digest = hashlib.sha256(f"privacy-erasure:{person_id}".encode()).digest()[:8]
-    return int.from_bytes(digest, byteorder="big", signed=True)
 
 
 async def recall_context(person_id: str, *, max_turns: int = 16) -> str:
@@ -34,22 +15,69 @@ async def recall_context(person_id: str, *, max_turns: int = 16) -> str:
     if not person_id:
         return ""
     try:
-        career_dna_narrative = await get_narrative(person_id)
-    except Exception:
-        career_dna_narrative = ""
-
-    try:
         conn = await connect()
     except Exception:
-        return (
-            f"Their background (Career DNA):\n{career_dna_narrative}"
-            if career_dna_narrative
-            else ""
-        )
+        return ""
     try:
         parts: list[str] = []
-        if career_dna_narrative:
-            parts.append(f"Their background (Career DNA):\n{career_dna_narrative}")
+
+        # Career DNA from the canonical profiles table.
+        def _j(v, fallback=None):
+            if fallback is None:
+                fallback = {}
+            if v is None:
+                return fallback
+            if isinstance(v, str):
+                try:
+                    return json.loads(v)
+                except Exception:
+                    return fallback
+            return v
+
+        prof = await conn.fetchrow(
+            "SELECT identity, career_history, skills, development_gaps, "
+            "career_map, scores, behavioral FROM profiles WHERE person_id=$1",
+            person_id,
+        )
+        if prof:
+            identity = _j(prof["identity"], {})
+            career_history = _j(prof["career_history"], [])
+            skills = _j(prof["skills"], [])
+            gaps = _j(prof["development_gaps"], [])
+            career_map = _j(prof["career_map"], {})
+            scores = _j(prof["scores"], {})
+            behavioral = _j(prof["behavioral"], {})
+
+            lines = []
+            if identity.get("name"):
+                lines.append(f"{identity['name']}, {identity.get('current_title', '')} at {identity.get('current_company', '')}.")
+                if identity.get("location"):
+                    lines.append(f"Based in {identity['location']}.")
+                if identity.get("current_salary"):
+                    lines.append(f"Current compensation: {identity['current_salary'] // 100000} LPA, targeting {identity.get('target_salary', 0) // 100000} LPA.")
+                if identity.get("languages"):
+                    lines.append(f"Languages: {', '.join(identity['languages'])}.")
+            for role in (career_history if isinstance(career_history, list) else []):
+                end = role.get("end") or "present"
+                lines.append(f"- {role.get('title','')} at {role.get('company','')} ({role.get('start','')}–{end}): {role.get('impact','')}")
+            if skills:
+                top = sorted(skills, key=lambda s: s.get("score", 0), reverse=True)[:6]
+                lines.append("Core skills: " + ", ".join(f"{s['name']} ({s['score']}%)" for s in top))
+            if gaps:
+                lines.append("Development gaps: " + ", ".join(f"{g['area']} (current {g['current_pct']}%, target {g['target_pct']}%)" for g in gaps))
+            if career_map.get("target_role"):
+                lines.append(f"Target next role: {career_map['target_role']} (readiness {career_map.get('readiness_pct','')}%, timeline {career_map.get('timeline','')})")
+                if career_map.get("stretch_role"):
+                    lines.append(f"Stretch: {career_map['stretch_role']}. Long-term: {career_map.get('long_term_role', '')}")
+            if scores:
+                score_parts = [f"{k.replace('_', ' ').title()}: {v}%" for k, v in scores.items() if isinstance(v, (int, float))]
+                if score_parts:
+                    lines.append("Scores: " + ", ".join(score_parts))
+            if behavioral.get("work_style"):
+                lines.append(f"Work style: {behavioral['work_style']}. Motivation: {behavioral.get('motivation', '')}.")
+
+            if lines:
+                parts.append("Their background (Career DNA):\n" + "\n".join(lines))
 
         # Recent conversation turns (any surface), oldest→newest for readability.
         rows = await conn.fetch(
@@ -114,6 +142,34 @@ async def recall_context(person_id: str, *, max_turns: int = 16) -> str:
         return "\n\n".join(parts)
     finally:
         await conn.close()
+
+
+async def set_profile(person_id: str, summary: str) -> bool:
+    """Store a text summary into the profiles table identity section (upsert)."""
+    if not person_id:
+        return False
+    try:
+        conn = await connect()
+    except Exception:
+        return False
+    try:
+        await conn.execute(
+            """
+            INSERT INTO profiles (person_id, identity)
+            VALUES ($1, jsonb_build_object('summary', $2::text))
+            ON CONFLICT (person_id)
+            DO UPDATE SET identity = profiles.identity || jsonb_build_object('summary', $2::text),
+                          updated_at = now()
+            """,
+            person_id, summary,
+        )
+        return True
+    except Exception:
+        return False
+    finally:
+        await conn.close()
+
+
 async def get_history(person_id: str, *, session_id: str | None = None, limit: int = 200) -> list[dict]:
     """Return conversation transcript (oldest→newest), optionally filtered by session."""
     if not person_id:
@@ -200,28 +256,14 @@ async def write_turn(person_id: str, *, role: str, text: str, surface: str,
     except Exception:
         return
     try:
-        await conn.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
-        async with conn.transaction():
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock($1)",
-                _person_erasure_lock_id(person_id),
-            )
-            await conn.execute(
-                """
-                INSERT INTO episodic_memory
-                  (person_id, session_id, surface, turn_type, content, occurred_at)
-                SELECT $1, $2, $3, 'conversation_turn', $4, now()
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM privacy_erasure_tombstones
-                    WHERE subject_id_hash=$5
-                )
-                """,
-                person_id,
-                session_id,
-                surface,
-                json.dumps({"role": role, "text": text}),
-                _person_erasure_hash(person_id),
-            )
+        await conn.execute(
+            """
+            INSERT INTO episodic_memory (person_id, session_id, surface, turn_type, content, occurred_at)
+            VALUES ($1, $2, $3, 'conversation_turn', $4, now())
+            """,
+            person_id, session_id, surface,
+            json.dumps({"role": role, "text": text}),
+        )
     except Exception:
         pass
     finally:

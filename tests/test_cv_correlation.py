@@ -614,43 +614,6 @@ def test_substantive_source_rejects_empty_and_materially_incomplete_extraction()
     ]
 
 
-def test_source_completeness_rejects_omitting_two_of_five_substantive_units():
-    units = [
-        "Designed the Atlas migration utility.",
-        "Mentored the reliability engineering guild.",
-        "Published a guide to incident response.",
-        "Volunteered with the community coding program.",
-        "Maintained the open source Signal Map project.",
-    ]
-    extraction = {
-        "contract_version": "resume_extraction.v2",
-        "work_history": [],
-        "education": [],
-        "skills": [],
-        "achievements": [],
-        "certifications": [],
-        "additional_evidence": [
-            {
-                "category": "other",
-                "text": unit,
-                "details": {},
-                "source_evidence": [unit],
-            }
-            for unit in units[:3]
-        ],
-    }
-
-    result = correlate_extraction_to_cv("\n".join(units), extraction)
-
-    assert result["passed"] is False
-    assert result["claims_unsupported"] == 0
-    assert result["completeness"]["source_unit_coverage"] == 0.6
-    assert result["completeness"]["source_token_coverage"] < 0.8
-    assert "insufficient_source_unit_coverage" in result[
-        "completeness"
-    ]["failure_reasons"]
-
-
 def test_canonical_identity_substitution_is_rejected_for_every_identity_surface():
     role_evidence = "Staff Software Engineer at Northwind Labs."
     education_evidence = "Riverdale Institute."

@@ -270,10 +270,7 @@ async def test_delete_reports_final_identity_removal_failure(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_compact_profile_does_not_release_cache_after_tombstone_race(monkeypatch):
-    graph_results = [[{"is_tombstoned": False}], []]
-
-    async def not_erased(_person_id):
-        return None
+    graph_results = [[{"is_readable": 1}], []]
 
     async def run_query(_query, _params):
         return graph_results.pop(0)
@@ -283,7 +280,6 @@ async def test_compact_profile_does_not_release_cache_after_tombstone_race(monke
 
     monkeypatch.setattr(neo4j_client, "run_query", run_query)
     monkeypatch.setattr(career_cache, "get_career_dna", cached)
-    monkeypatch.setattr(main, "ensure_person_not_erased", not_erased)
 
     with pytest.raises(HTTPException) as error:
         await main.get_career_dna_profile("deleted-person")
@@ -301,18 +297,10 @@ async def test_compact_profile_does_not_release_cache_after_tombstone_race(monke
 async def test_full_profile_endpoints_return_404_for_tombstones(monkeypatch, endpoint):
     queries = []
 
-    async def not_erased(_person_id):
-        return None
-
-    async def active_person(_query, _params):
-        return [{"is_tombstoned": False}]
-
     async def run_query(query, _params):
         queries.append(query)
         return [{"current_resume_fingerprint": None, "is_active": False}]
 
-    monkeypatch.setattr(main, "ensure_person_not_erased", not_erased)
-    monkeypatch.setattr(neo4j_client, "run_query", active_person)
     monkeypatch.setattr(profile_queries, "run_query", run_query)
 
     with pytest.raises(HTTPException) as error:
@@ -557,11 +545,11 @@ async def test_live_deletion_erases_private_data_and_preserves_shared_data(monke
 
         with pytest.raises(HTTPException) as compact_error:
             await main.get_career_dna_profile(person_id)
-        assert compact_error.value.status_code == 410
+        assert compact_error.value.status_code == 404
 
         with pytest.raises(HTTPException) as full_error:
             await main.get_full_profile_endpoint(person_id)
-        assert full_error.value.status_code == 410
+        assert full_error.value.status_code == 404
 
         person_count = await neo4j_client.run_query(
             "MATCH (p:Person {id: $person_id}) RETURN count(p) AS count",

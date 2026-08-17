@@ -21,7 +21,7 @@ from typing import Optional
 import httpx
 from ai_gateway import AIResponse, ProviderResponseError, gateway
 
-from .models import RawSearchResult, is_placeholder_job_url
+from .models import RawSearchResult
 
 SERPAPI_KEY = os.getenv("SERPAPI_KEY", "")
 
@@ -326,7 +326,7 @@ Return a JSON array of job objects. Each object:
   "date_posted": "X hours ago" or "X days ago" (vary between 1h ago and 3 days ago),
   "salary": "₹XX-XX LPA" or "" if unknown,
   "description": "2-3 sentences covering what the role does, key requirements, and why it's interesting",
-  "apply_url": "real requisition URL, or an empty string when unverified",
+  "apply_url": "https://www.naukri.com/job-listings-placeholder",
   "source": "naukri" or "wellfound" or "linkedin"
 }}
 
@@ -336,7 +336,6 @@ Requirements:
 - Include a mix of Indian and remote-friendly companies
 - Date posted must be sorted newest first (1 hour ago first, up to 3 days ago last)
 - Descriptions must be specific to the actual role, not generic
-- Never invent an application URL or return a placeholder URL
 
 Return only the JSON array, no other text."""
 
@@ -350,18 +349,14 @@ Return only the JSON array, no other text."""
 
         results = []
         for j in jobs_data:
-            apply_url = str(j.get("apply_url") or "").strip()
-            if is_placeholder_job_url(apply_url):
-                apply_url = ""
             results.append(RawSearchResult(
                 title=j.get("title", ""),
                 company=j.get("company", ""),
-                url=apply_url,
+                url=j.get("apply_url", ""),
                 description=j.get("description", ""),
                 date_posted=j.get("date_posted", ""),
                 location=j.get("location", ""),
                 source=f"ai:{j.get('source','general')}",
-                salary=j.get("salary", ""),
             ))
         return _generated_job_results(results, response)
     except ProviderResponseError as exc:

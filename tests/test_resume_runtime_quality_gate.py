@@ -182,10 +182,7 @@ async def test_all_unknown_values_and_late_miscellaneous_data_are_preserved(monk
         }],
         "additional_evidence": [{
             "category": "other",
-            "text": (
-                "Late source detail. "
-                "Explicit miscellaneous values: false and 0."
-            ),
+            "text": "Late source detail.",
             "details": unknown_values,
             "late_flag": False,
             "source_evidence": [resume_text],

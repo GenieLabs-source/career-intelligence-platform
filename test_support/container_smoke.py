@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 import threading
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import contextmanager
 
 from ai_gateway import AIGateway, AIResponse, EmbeddingGateway
 from settings import Settings
@@ -27,23 +27,6 @@ FAKE_MODELS = {
     "job_generation": "fake-job-generation-model",
     "embedding": "fake-embedding-model",
 }
-
-
-def _graph_career_dna_provenance(person_id: str) -> dict:
-    return {
-        "source": "career_dna_graph",
-        "trust": "authoritative",
-        "profile_found": True,
-        "field_sources": {
-            "career_dna_summary": {
-                "source": "career_dna_graph",
-                "trust": "authoritative",
-                "reference": (
-                    f"career_dna.profile:{person_id}.career_dna_summary"
-                ),
-            },
-        },
-    }
 
 
 def _assert_requested_models(
@@ -133,9 +116,6 @@ async def brain_smoke(config: Settings, requests: list[dict]) -> dict:
             "company": "Acme Cloud",
             "job_description": "Build Python and FastAPI platform services.",
             "career_dna_summary": "Six years of Python backend engineering.",
-            "career_dna_provenance": _graph_career_dna_provenance(
-                "container-smoke-person"
-            ),
         },
         memory_handle=MemoryHandle(person_id="container-smoke-person"),
         tools=[],
@@ -154,9 +134,6 @@ async def brain_smoke(config: Settings, requests: list[dict]) -> dict:
             "job_description": "Build Python and FastAPI platform services.",
             "career_dna_summary": (
                 "Sous Chef who led kitchen service, menu planning, food safety, and inventory."
-            ),
-            "career_dna_provenance": _graph_career_dna_provenance(
-                "container-smoke-mismatch"
             ),
         },
         memory_handle=MemoryHandle(person_id="container-smoke-mismatch"),
@@ -427,22 +404,14 @@ async def career_smoke(config: Settings, requests: list[dict]) -> dict:
     async def fake_canonicalize(raw_skills: list[str]):
         return [("skill:python", 1.0), ("skill:fastapi", 1.0)]
 
-    async def fake_canonical_summary(_person_id: str) -> str:
-        return "Senior Backend Engineer with Python and FastAPI experience."
-
     async def noop(*args, **kwargs):
         return None
-
-    @asynccontextmanager
-    async def fake_person_ingestion_guard(_person_id: str):
-        yield
 
     resume_pipeline.gateway = gateway
     resume_pipeline.run_query = fake_query
     resume_pipeline.run_write_batch = fake_write_batch
     resume_pipeline.canonicalize_batch = fake_canonicalize
     semantic.upsert_many = noop
-    semantic.person_ingestion_guard = fake_person_ingestion_guard
     behavioral.grant_consent = noop
     episodic.write_event = noop
 
@@ -474,7 +443,6 @@ async def career_smoke(config: Settings, requests: list[dict]) -> dict:
 
     discovery.gateway = gateway
     discovery.run_write_batch = fake_write_batch
-    discovery._load_canonical_summary = fake_canonical_summary
     started = await discovery.start_discovery("container-smoke-person")
     discovery._sessions[started["session_id"]]["turn_count"] = discovery.MIN_TURNS
     completed = await discovery.complete_discovery(started["session_id"])

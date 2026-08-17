@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 import os
 
-from settings import settings
-
 from ..voice_chat import VOICE_MODEL, VOICE_MAX_TOKENS, system_for_mode
 from ..llm_client import get_llm_client
 from .db import connect
@@ -12,7 +10,7 @@ from .memory import recall_context, write_turn, get_history
 
 _client = get_llm_client()
 
-COACH_MODEL = os.environ.get("COACH_MODEL") or settings.model_for("reasoning")
+COACH_MODEL = os.environ.get("AI_MODEL_REASONING", os.environ.get("COACH_MODEL", "anthropic/claude-sonnet-4.6"))
 
 DEEP_COACH_SYSTEM = """You are a career strategist with 20 years of hands-on experience coaching professionals across 40+ countries. You've placed people at FAANG, built teams at startups, coached executives through pivots, and maintained a network of 500+ hiring managers, recruiters, and industry leaders whose real-world intel feeds every conversation you have.
 
@@ -93,15 +91,9 @@ def _system_for_text_mode(mode: str | None) -> str:
     return ONBOARDING_SYSTEM if mode == "onboarding" else DEEP_COACH_SYSTEM
 
 
-async def _research_loop(
-    *,
-    person_id: str,
-    model: str,
-    max_tokens: int,
-    system: str,
-    messages: list,
-    max_rounds: int = 3,
-) -> str:
+async def _research_loop(*, model: str, max_tokens: int, system: str,
+                          messages: list, max_rounds: int = 3,
+                          live_research: bool = True) -> str:
     """
     Two-step research-then-respond: first a lightweight triage call decides what
     to search, then searches are executed, and the enriched context goes to the
@@ -109,12 +101,10 @@ async def _research_loop(
     """
     from .research import web_search, SERPAPI_KEY
 
-    # If no search capability, go straight to the coaching call
-    if not SERPAPI_KEY:
+    if not live_research or not SERPAPI_KEY:
         resp = await _client.messages.create(
             model=model, max_tokens=max_tokens,
             system=system, messages=messages,
-            person_id=person_id, request_type="mentor_session",
         )
         text_parts = [b.text for b in resp.content if getattr(b, "type", None) == "text"]
         return "\n".join(text_parts).strip()
@@ -136,9 +126,8 @@ async def _research_loop(
 
     try:
         triage_resp = await _client.messages.create(
-            model=settings.model_for("triage"), max_tokens=200, task="triage",
+            model=os.environ.get("AI_MODEL_TRIAGE", "anthropic/claude-haiku-4.5"), max_tokens=200,
             messages=[{"role": "user", "content": triage_prompt}],
-            person_id=person_id, request_type="mentor_session",
         )
         triage_text = triage_resp.content[0].text.strip()
     except Exception:
@@ -182,7 +171,6 @@ async def _research_loop(
     resp = await _client.messages.create(
         model=model, max_tokens=max_tokens,
         system=system, messages=enriched_messages,
-        person_id=person_id, request_type="mentor_session",
     )
     text_parts = [b.text for b in resp.content if getattr(b, "type", None) == "text"]
     return "\n".join(text_parts).strip()
@@ -190,7 +178,8 @@ async def _research_loop(
 
 async def coach_reply_text(*, person_id: str, message: str, surface: str,
                            session_id: str | None = None, mode: str | None = None,
-                           model: str | None = None, max_tokens: int | None = None) -> str:
+                           model: str | None = None, max_tokens: int | None = None,
+                           live_research: bool = True) -> str:
     recalled = await recall_context(person_id)
     grounding = "No Career DNA available yet."
     if recalled:
@@ -224,9 +213,9 @@ async def coach_reply_text(*, person_id: str, message: str, surface: str,
 
     try:
         reply = await _research_loop(
-            person_id=person_id,
             model=use_model, max_tokens=use_tokens,
             system=_system_for_text_mode(mode), messages=messages,
+            live_research=live_research,
         )
     except Exception as exc:
         import traceback; traceback.print_exc()

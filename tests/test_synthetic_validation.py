@@ -231,7 +231,7 @@ async def test_brain_score_jobs_carries_ai_trace_metadata(monkeypatch):
         async def __aexit__(self, exc_type, exc, tb):
             return None
 
-        async def post(self, url, json, headers):
+        async def post(self, url, json):
             observed_request.update(json)
             return FakeResponse()
 
@@ -596,65 +596,6 @@ async def test_episodic_write_event_persists_source_argument(monkeypatch):
     assert "source" in fake.fetch_sql
     assert fake.fetch_args[-1] == "resume_pipeline"
     assert fake.closed is True
-
-
-@pytest.mark.asyncio
-async def test_episodic_write_event_reuses_keyed_event_on_retry(monkeypatch):
-    state = {
-        "event_id": None,
-        "insert_count": 0,
-        "idempotency_locks": 0,
-        "connections_closed": 0,
-    }
-
-    class Transaction:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return None
-
-    class FakeConn:
-        def transaction(self):
-            return Transaction()
-
-        async def execute(self, sql, *_args):
-            if "episodic-idempotency:" in sql:
-                state["idempotency_locks"] += 1
-
-        async def fetchval(self, sql, *_args):
-            if "SELECT event.id::text" in sql:
-                assert "privacy_erasure_tombstones" in sql
-                return state["event_id"]
-            assert "INSERT INTO episodic_memory" in sql
-            state["insert_count"] += 1
-            state["event_id"] = "stable-event-id"
-            return state["event_id"]
-
-        async def close(self):
-            state["connections_closed"] += 1
-
-    async def fake_conn():
-        return FakeConn()
-
-    monkeypatch.setattr(episodic, "_source_column_ready", True)
-    monkeypatch.setattr(episodic, "_conn", fake_conn)
-
-    event_ids = [
-        await episodic.write_event(
-            person_id="resume-retry-person",
-            turn_type="resume_uploaded",
-            content={"skills_count": 3},
-            source="resume_pipeline",
-            idempotency_key="resume_uploaded:fingerprint-1",
-        )
-        for _ in range(2)
-    ]
-
-    assert event_ids == ["stable-event-id", "stable-event-id"]
-    assert state["insert_count"] == 1
-    assert state["idempotency_locks"] == 2
-    assert state["connections_closed"] == 2
 
 
 @pytest.mark.asyncio

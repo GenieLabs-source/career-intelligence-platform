@@ -14,20 +14,9 @@ class Config:
     CAREER_DNA_SERVICE_URL = os.environ.get(
         "CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001"
     )
-    ENVIRONMENT = os.environ.get("BRAIN_ENV", "development").strip().lower()
-    CORS_ALLOWED_ORIGINS = tuple(
-        origin.strip()
-        for origin in os.environ.get(
-            "VOICE_CORS_ALLOWED_ORIGINS",
-            "http://localhost:3000,http://127.0.0.1:3000",
-        ).split(",")
-        if origin.strip()
-    )
 
     # ── Voice provider selection (plug-and-play) ──────────────────────────────
-    # The bundled browser transport currently speaks ElevenLabs' signed-URL
-    # protocol. Google remains available for server-managed STT/TTS callers.
-    VOICE_PROVIDER = os.environ.get("VOICE_PROVIDER", "elevenlabs")
+    VOICE_PROVIDER = os.environ.get("VOICE_PROVIDER", "google")
 
     # ── ElevenLabs ────────────────────────────────────────────────────────────
     ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
@@ -50,16 +39,10 @@ class Config:
     GOOGLE_LANGUAGE_CODE = os.environ.get("GOOGLE_LANGUAGE_CODE", "en-US")
 
     # ── Session auth handoff from the SaaS ────────────────────────────────────
+    # Shared secret used to sign/verify short-lived voice session tokens.
+    SESSION_SIGNING_SECRET = os.environ.get("SESSION_SIGNING_SECRET", "dev-insecure-secret")
     SESSION_TTL_SECONDS = int(os.environ.get("SESSION_TTL_SECONDS", "1800"))
-    VOICE_FINALIZATION_TTL_SECONDS = int(
-        os.environ.get("VOICE_FINALIZATION_TTL_SECONDS", "604800")
-    )
-    VOICE_FINALIZATION_RETRY_SECONDS = int(
-        os.environ.get("VOICE_FINALIZATION_RETRY_SECONDS", "15")
-    )
     REDIS_URL = os.environ.get("REDIS_URL", "")
-    VOICE_SESSION_SHARED_SECRET = os.environ.get("VOICE_SESSION_SHARED_SECRET", "")
-    BRAIN_INTERNAL_SHARED_SECRET = os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", "")
 
     # Shared secret the ElevenLabs Custom LLM must send (custom header) so random
     # callers to the public bridge URL can't invoke the coach. Empty = disabled (dev).
@@ -88,9 +71,9 @@ class Config:
     @classmethod
     def provider_ready(cls) -> bool:
         if cls.VOICE_PROVIDER == "elevenlabs":
-            return bool(cls.ELEVENLABS_API_KEY and cls.ELEVENLABS_AGENT_ID)
+            return bool(cls.ELEVENLABS_API_KEY)
         if cls.VOICE_PROVIDER == "google":
-            return bool(cls.GOOGLE_APPLICATION_CREDENTIALS)
+            return bool(cls.GOOGLE_APPLICATION_CREDENTIALS or cls.GOOGLE_PROJECT_ID)
         return False
 
 
