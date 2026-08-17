@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Roadmap & Accountability · Starity</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#FAFAF8; --card:#ffffff; --ink:#1A1614; --sub:#5A5653; --faint:#9A9490;
+    --line:#E8E4DE; --line2:#F5F3F0; --blue:#7D1739; --blue-d:#93274C; --blue-soft:#FBF0F3;
+    --green:#286B3A; --green-soft:#EBF4EE; --amber:#8A5C16; --red:#93274C; --red-soft:#FBF0F3;
+    --radius:10px; --sh:0 1px 2px rgba(26,22,20,.04),0 10px 26px -18px rgba(26,22,20,.20);
+    --font:'DM Sans',-apple-system,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:14px}
+  a{color:inherit;text-decoration:none}
+  button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+  .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+  .side{background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh}
+  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 16px} .logo b{color:var(--blue);font-size:18px;letter-spacing:-.02em} .logo span{display:block;font-size:11px;color:var(--faint);margin-top:1px}
+  .side nav{margin-top:22px;display:flex;flex-direction:column;gap:3px}
+  .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px}
+  .side a:hover{background:var(--line2)} .side a.on{background:var(--blue-soft);color:var(--blue-d);font-weight:600}
+  .side .grow{flex:1}
+  .pro{background:var(--blue);color:#fff;text-align:center;padding:10px;border-radius:10px;font-weight:600;font-size:13px}
+  .side .logout{color:var(--faint);font-size:13px;margin-top:10px;padding:8px 11px}
+  @media(max-width:900px){ .app{grid-template-columns:1fr} .side{display:none} }
+
+  .main{padding:26px 30px 60px;max-width:1000px}
+  .ph{display:flex;align-items:center;gap:14px;margin-bottom:24px}
+  .ph h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0}
+  .ph .acts{margin-left:auto;display:flex;gap:9px}
+  .btn{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 14px;font-weight:600;font-size:13px;color:var(--ink);cursor:pointer;display:flex;align-items:center;gap:7px}
+  .btn.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+  .btn.ghost{background:none;border:1px solid var(--line)}
+
+  .tabs-bar{display:flex;gap:6px;margin-bottom:20px}
+  .tab-btn{padding:7px 16px;border-radius:8px;font-size:13px;font-weight:600;color:var(--sub);border:1px solid var(--line);background:var(--card);cursor:pointer}
+  .tab-btn.on{background:var(--blue-soft);color:var(--blue-d);border-color:var(--blue-d)}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--sh);padding:20px;margin-bottom:16px}
+  .card-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  .card-head h3{margin:0;font-size:16px;font-weight:700}
+  .card-head .horizon{font-size:12px;color:var(--faint);background:var(--line2);padding:3px 10px;border-radius:6px}
+  .card-head .status{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:3px 10px;border-radius:6px}
+  .status-active{background:var(--green-soft);color:var(--green)}
+  .status-completed{background:var(--blue-soft);color:var(--blue-d)}
+  .status-archived{background:var(--line2);color:var(--faint)}
+  .card-head .acts{margin-left:auto;display:flex;gap:6px}
+  .summary{font-size:13px;color:var(--sub);margin-bottom:14px;line-height:1.5}
+  .updated{font-size:11px;color:var(--faint);margin-bottom:12px}
+
+  .action{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)}
+  .action:first-child{border-top:none}
+  .action .num{width:28px;height:28px;border-radius:8px;background:var(--blue-soft);color:var(--blue-d);display:grid;place-items:center;font-weight:700;font-size:12px;flex:none}
+  .action .body{flex:1}
+  .action .title{font-weight:600;font-size:13.5px}
+  .action .why{font-size:12px;color:var(--sub);margin-top:3px;line-height:1.4}
+  .action .meta{display:flex;gap:12px;margin-top:6px;font-size:11px;color:var(--faint)}
+  .action .due{font-weight:600}
+  .action .status-toggle{padding:4px 10px;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid var(--line);background:var(--card)}
+  .status-toggle.done{background:var(--green-soft);color:var(--green);border-color:var(--green)}
+  .status-toggle.in_progress{background:#FFF8E1;color:var(--amber);border-color:var(--amber)}
+  .status-toggle.pending{background:var(--line2);color:var(--faint)}
+
+  .empty-state{text-align:center;padding:60px 20px;color:var(--sub)}
+  .empty-state h2{font-size:20px;margin:12px 0 8px;color:var(--ink)}
+  .empty-state p{font-size:14px;max-width:460px;margin:0 auto 20px;line-height:1.6}
+  .empty-state .icon{font-size:48px;opacity:.5}
+
+  .follow-section{margin-top:24px}
+  .follow-section h2{font-size:16px;font-weight:700;margin:0 0 14px}
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:12px;font-weight:600;color:var(--sub);margin-bottom:4px}
+  .field select,.field input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px;font-family:inherit;background:var(--card)}
+  .switch{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;margin:8px 0}
+  .checkin{padding:12px;border:1px solid var(--line);border-radius:9px;margin-bottom:8px;font-size:13px;color:var(--sub)}
+  .checkin .ch-meta{font-size:11px;color:var(--faint);margin-top:4px}
+  .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 20px;border-radius:10px;font-size:13px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;z-index:999}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="logo"><img src="starity-logo.png" alt="Starity" style="height:38px;width:auto"></div>
+    <nav>
+      <a href="profile.html">Professional Profile</a>
+      <a href="coach.html">Coach</a>
+      <a href="roadmap.html" class="on">Roadmap &amp; Accountability</a>
+      <a href="settings.html">Settings</a>
+    </nav>
+    <div class="grow"></div>
+    <a class="pro" href="pricing.html" style="text-decoration:none;display:block;color:#fff">Upgrade to Pro</a>
+    <a class="logout" href="#">↦ Logout</a>
+  </aside>
+
+  <div class="main">
+    <div class="ph">
+      <h1>Roadmap &amp; Accountability</h1>
+      <div class="acts">
+        <button class="btn primary" id="newPlan">✦ Build from conversation</button>
+      </div>
+    </div>
+
+    <div class="tabs-bar">
+      <button class="tab-btn on" data-status="active">Active</button>
+      <button class="tab-btn" data-status="completed">Completed</button>
+      <button class="tab-btn" data-status="archived">Archived</button>
+      <button class="tab-btn" data-status="">All</button>
+    </div>
+
+    <div id="plans"></div>
+
+    <div class="follow-section card">
+      <h2>Accountability Follow-up</h2>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="field"><label>Check-in channel</label><select id="channel"><option value="webapp">In the app</option><option value="whatsapp">WhatsApp</option></select></div>
+        <div class="field"><label>Frequency</label><select id="freq"><option value="daily">Daily</option><option value="every_2_days">Every 2 days</option><option value="weekly" selected>Weekly</option><option value="biweekly">Biweekly</option></select></div>
+      </div>
+      <div class="field" id="waWrap" style="display:none"><label>WhatsApp number</label><input id="wanum" placeholder="+9198…"/></div>
+      <label class="switch"><input type="checkbox" id="consent"/> I consent to Starity following up with me</label>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn ghost" id="saveFollow">Save preferences</button>
+        <button class="btn ghost" id="runCheck">Preview check-in</button>
+      </div>
+      <div id="checkOut" style="margin-top:12px"></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const api=()=>(localStorage.getItem("gc_api")||"http://localhost:8010").replace(/\/$/,"");
+const uid=()=>localStorage.getItem("gc_uid")||"demo-junior-1";
+async function jpost(b,p,x){const r=await fetch((b||api())+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(x)});return r.json();}
+async function jget(p){const r=await fetch(api()+p);return r.json();}
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
+function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
+
+let currentFilter = "active";
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    currentFilter = btn.dataset.status;
+    loadPlans();
+  };
+});
+
+const STATUS_CYCLE = ["pending", "in_progress", "done", "skipped"];
+
+async function toggleAction(planId, idx, currentStatus) {
+  const nextIdx = (STATUS_CYCLE.indexOf(currentStatus) + 1) % STATUS_CYCLE.length;
+  const next = STATUS_CYCLE[nextIdx];
+  await jpost(null, `/brain/plan/${planId}/action`, { action_index: idx, status: next });
+  loadPlans();
+}
+
+function renderPlan(p) {
+  const aps = p.action_points || [];
+  const doneCount = aps.filter(a => a.status === "done").length;
+  const progress = aps.length ? Math.round((doneCount / aps.length) * 100) : 0;
+  const updated = p.updated_at ? new Date(p.updated_at).toLocaleDateString(undefined, {month:"short",day:"numeric",year:"numeric"}) : "";
+
+  let actionsHtml = "";
+  aps.forEach((a, i) => {
+    const st = a.status || "pending";
+    actionsHtml += `
+      <div class="action">
+        <div class="num">${i + 1}</div>
+        <div class="body">
+          <div class="title">${esc(a.title)}</div>
+          ${a.why ? `<div class="why"><strong>Why:</strong> ${esc(a.why)}</div>` : ""}
+          ${a.how ? `<div class="why"><strong>How:</strong> ${esc(a.how)}</div>` : ""}
+          ${a.done_when ? `<div class="why" style="color:var(--green)"><strong>Done when:</strong> ${esc(a.done_when)}</div>` : ""}
+          <div class="meta">
+            <span class="due">Due: ${esc(a.due_date || "—")}</span>
+            <button class="status-toggle ${st}" onclick="toggleAction('${p.id}',${i},'${st}')">${st.replace("_", " ")}</button>
+          </div>
+        </div>
+      </div>`;
+  });
+
+  return `
+    <div class="card">
+      <div class="card-head">
+        <h3>${esc(p.title || "Career Plan")}</h3>
+        ${p.horizon ? `<span class="horizon">${esc(p.horizon)}</span>` : ""}
+        <span class="status status-${p.status || "active"}">${p.status || "active"}</span>
+        <span style="flex:1"></span>
+        <span style="font-size:13px;font-weight:700;color:var(--green)">${progress}%</span>
+        <div class="acts">
+          ${p.status === "active" ? `<button class="btn ghost" style="font-size:12px;padding:5px 10px" onclick="completePlan('${p.id}')">Mark complete</button>` : ""}
+          ${p.status !== "archived" ? `<button class="btn ghost" style="font-size:12px;padding:5px 10px" onclick="archivePlan('${p.id}')">Archive</button>` : ""}
+        </div>
+      </div>
+      ${p.summary ? `<div class="summary">${esc(p.summary)}</div>` : ""}
+      <div class="updated">Updated ${updated}</div>
+      <div style="height:6px;border-radius:4px;background:var(--line2);margin-bottom:14px"><div style="height:100%;width:${progress}%;border-radius:4px;background:var(--green);transition:.3s"></div></div>
+      ${actionsHtml}
+    </div>`;
+}
+
+async function loadPlans() {
+  const url = currentFilter
+    ? `/brain/plans/${encodeURIComponent(uid())}?status=${currentFilter}`
+    : `/brain/plans/${encodeURIComponent(uid())}`;
+  try {
+    const r = await jget(url);
+    const plans = r.plans || [];
+    if (plans.length === 0) {
+      $("#plans").innerHTML = `
+        <div class="empty-state">
+          <div class="icon">🗺️</div>
+          <h2>No ${currentFilter || ""} roadmaps yet</h2>
+          <p>Have a coaching conversation first — discuss your goals, challenges, and timeline. Then click "Build from conversation" to turn it into a concrete roadmap with deadlines.</p>
+        </div>`;
+    } else {
+      $("#plans").innerHTML = plans.map(renderPlan).join("");
+    }
+  } catch(e) {
+    $("#plans").innerHTML = `<div class="empty-state"><p>Could not load plans. Is the Brain API running?</p></div>`;
+  }
+}
+
+async function completePlan(id) {
+  await jpost(null, `/brain/plan/${id}/complete`, {});
+  toast("Plan marked as completed");
+  loadPlans();
+}
+async function archivePlan(id) {
+  await jpost(null, `/brain/plan/${id}/archive`, {});
+  toast("Plan archived");
+  loadPlans();
+}
+
+$("#newPlan").onclick = async () => {
+  $("#newPlan").disabled = true;
+  $("#newPlan").textContent = "Building…";
+  try {
+    const profile = await jget(`/brain/profile/${encodeURIComponent(uid())}`);
+    const sessions = await jget(`/brain/sessions/${encodeURIComponent(uid())}`);
+    const latestSession = (sessions.sessions || [])[0];
+    let history = [];
+    if (latestSession) {
+      const h = await jget(`/brain/history/${encodeURIComponent(uid())}?session_id=${encodeURIComponent(latestSession.session_id)}`);
+      history = (h.turns || []).map(t => ({ role: t.role, content: t.text }));
+    }
+    const r = await jpost(null, "/brain/plan/generate", {
+      user_id: uid(),
+      message: "Build a roadmap from our latest coaching conversation.",
+      conversation_history: history,
+      career_dna_summary: profile.summary || "",
+      session_id: latestSession ? latestSession.session_id : null,
+    });
+    toast("Roadmap created!");
+    loadPlans();
+  } catch(e) {
+    toast("Failed to build roadmap");
+  }
+  $("#newPlan").disabled = false;
+  $("#newPlan").textContent = "✦ Build from conversation";
+};
+
+// Follow-up
+$("#channel").onchange = e => { $("#waWrap").style.display = e.target.value === "whatsapp" ? "block" : "none"; };
+$("#saveFollow").onclick = async () => {
+  const r = await jpost(null, "/brain/followup/consent", {
+    user_id: uid(), consent: $("#consent").checked,
+    channel: $("#channel").value, frequency: $("#freq").value,
+    whatsapp_number: $("#wanum").value || null
+  });
+  toast(r.stored !== false ? "Follow-up saved" : (r.reason || "Not saved"));
+};
+$("#runCheck").onclick = async () => {
+  $("#checkOut").innerHTML = `<div style="color:var(--faint)">Generating…</div>`;
+  await jpost(null, "/brain/followup/run", {});
+  const o = await jget("/brain/followup/outbox/" + encodeURIComponent(uid()));
+  $("#checkOut").innerHTML = (o.outbox && o.outbox.length)
+    ? o.outbox.map(c => `<div class="checkin">${esc(c.body)}<div class="ch-meta">${c.channel} · ${c.status}</div></div>`).join("")
+    : `<div style="color:var(--faint)">No check-ins due yet.</div>`;
+};
+
+loadPlans();
+</script>
+</body>
+</html>

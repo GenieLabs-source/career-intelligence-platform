@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Evidence Vault · Career Intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#FAFAF8; --card:#ffffff; --ink:#1A1614; --sub:#5A5653; --faint:#9A9490;
+    --line:#E8E4DE; --line2:#F5F3F0; --r:#7D1739; --r-d:#93274C; --r50:#FBF0F3;
+    --green:#286B3A; --green50:#EBF4EE; --amber:#8A5C16; --amber50:#FDF3E3;
+    --b:#2C4A6E; --b50:#EEF3F9;
+    --radius:10px; --sh:0 1px 2px rgba(26,22,20,.04),0 10px 26px -18px rgba(26,22,20,.20);
+    --font:'DM Sans',-apple-system,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:14px}
+  a{color:inherit;text-decoration:none}
+  .app{display:grid;grid-template-columns:230px 1fr;height:100vh;overflow:hidden}
+  @media(max-width:820px){.app{grid-template-columns:1fr}.side{display:none}}
+
+  .side{background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh}
+  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 16px}
+  .logo b{color:var(--r);font-size:18px;letter-spacing:-.02em} .logo span{display:block;font-size:11px;color:var(--faint);margin-top:1px}
+  .side nav{margin-top:22px;display:flex;flex-direction:column;gap:3px}
+  .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px}
+  .side a:hover{background:var(--line2)} .side a.on{background:var(--r50);color:var(--r-d);font-weight:600}
+  .side .grow{flex:1}
+
+  .main{padding:26px 30px 60px;overflow-y:auto;max-height:100vh}
+  .wrap{max-width:900px}
+  h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0}
+  .lede{color:var(--sub);margin:6px 0 24px;font-size:14px}
+
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:28px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:var(--sh)}
+  .stat .num{font-size:28px;font-weight:700;letter-spacing:-.02em}
+  .stat .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:600;margin-top:2px}
+  .stat.g .num{color:var(--green)} .stat.r .num{color:var(--r)}
+
+  .section{margin-bottom:32px}
+  .sec-h{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+  .sec-h svg{width:15px;height:15px;color:var(--r)}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--sh);padding:18px;margin-bottom:10px}
+  .card:hover{border-color:var(--r);transition:.15s}
+
+  .ach-head{display:flex;align-items:flex-start;gap:12px}
+  .ach-icon{width:36px;height:36px;border-radius:9px;background:var(--r50);color:var(--r-d);display:grid;place-items:center;flex:none;font-weight:700;font-size:14px}
+  .ach-title{font-weight:600;font-size:14px;margin:0}
+  .ach-meta{font-size:12px;color:var(--faint);margin-top:2px}
+  .ach-impact{margin-top:10px;padding:10px 14px;background:var(--line2);border-radius:8px;font-size:13px;line-height:1.55;color:var(--sub)}
+  .ach-impact b{color:var(--ink)}
+
+  .skill-row{display:flex;align-items:center;gap:14px;padding:14px 18px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:8px;box-shadow:var(--sh)}
+  .skill-name{font-weight:600;font-size:14px;min-width:140px}
+  .skill-bar{flex:1;height:7px;border-radius:6px;background:var(--line2);overflow:hidden}
+  .skill-bar i{display:block;height:100%;border-radius:6px;background:var(--r)}
+  .skill-score{font-weight:700;font-size:14px;min-width:40px;text-align:right;color:var(--r-d)}
+  .skill-ev{font-size:12px;color:var(--faint);margin-left:8px}
+
+  .ev-item{padding:14px 18px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:8px;box-shadow:var(--sh)}
+  .ev-type{display:inline-block;font-size:10px;text-transform:uppercase;letter-spacing:.06em;font-weight:700;padding:2px 8px;border-radius:20px;margin-bottom:6px}
+  .ev-type.metric{background:var(--green50);color:var(--green)}
+  .ev-type.story{background:var(--b50);color:var(--b)}
+  .ev-type.cert{background:var(--amber50);color:var(--amber)}
+  .ev-type.default{background:var(--line2);color:var(--faint)}
+  .ev-text{font-size:13.5px;line-height:1.55;color:var(--sub)}
+  .ev-source{font-size:11px;color:var(--faint);margin-top:6px}
+
+  .empty{text-align:center;padding:48px 24px;color:var(--faint)}
+  .empty h3{font-size:18px;color:var(--sub);margin:12px 0 6px}
+  .empty p{font-size:13px;max-width:380px;margin:0 auto}
+  .loading{text-align:center;padding:60px;color:var(--faint);font-size:14px}
+
+  .filter-row{display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap}
+  .filter{padding:6px 14px;border-radius:20px;border:1px solid var(--line);background:var(--card);font-size:12.5px;font-weight:600;color:var(--sub);cursor:pointer}
+  .filter:hover{border-color:var(--r)} .filter.on{background:var(--r50);color:var(--r-d);border-color:var(--r)}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="logo"><b>Starity</b><span>Career Intelligence</span></div>
+    <nav>
+      <a href="profile.html">Professional Profile</a>
+      <a href="coach.html">Coach</a>
+      <a href="roadmap.html">Roadmap &amp; Accountability</a>
+      <a href="evidence.html" class="on">Evidence Vault</a>
+      <a href="analytics.html">Analytics</a>
+    </nav>
+    <div class="grow"></div>
+  </aside>
+
+  <div class="main">
+    <div class="wrap">
+      <h1>Evidence Vault</h1>
+      <div class="lede">Your career achievements, skills proof, and impact metrics — all in one place.</div>
+
+      <div class="stats">
+        <div class="stat g"><div class="num" id="achCount">—</div><div class="lbl">Achievements</div></div>
+        <div class="stat r"><div class="num" id="skillCount">—</div><div class="lbl">Skills with evidence</div></div>
+        <div class="stat"><div class="num" id="evCount">—</div><div class="lbl">Evidence items</div></div>
+      </div>
+
+      <div class="filter-row" id="filters">
+        <button class="filter on" data-filter="all">All</button>
+        <button class="filter" data-filter="achievements">Achievements</button>
+        <button class="filter" data-filter="skills">Skills</button>
+        <button class="filter" data-filter="evidence">Evidence</button>
+      </div>
+
+      <div id="content"><div class="loading">Loading your evidence vault...</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const uid = () => localStorage.getItem("starity_person_id") || localStorage.getItem("gc_uid") || "";
+
+let DATA = { achievements: [], skill_evidence: [], evidence: [] };
+let activeFilter = "all";
+
+function classifyEvidence(item) {
+  const t = (typeof item === "string" ? item : item.type || item.category || "").toLowerCase();
+  if (t.includes("metric") || t.includes("number") || t.includes("kpi")) return "metric";
+  if (t.includes("cert") || t.includes("award") || t.includes("credential")) return "cert";
+  if (t.includes("story") || t.includes("narrative") || t.includes("project")) return "story";
+  return "default";
+}
+
+function renderAchievements(list) {
+  if (!list.length) return "";
+  let h = '<div class="section"><div class="sec-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15l-3 3h6l-3-3z"/><circle cx="12" cy="9" r="5"/></svg>Career achievements</div>';
+  list.forEach((a, i) => {
+    h += `<div class="card">
+      <div class="ach-head">
+        <div class="ach-icon">${i + 1}</div>
+        <div>
+          <div class="ach-title">${esc(a.title)}${a.company ? " at " + esc(a.company) : ""}</div>
+          <div class="ach-meta">${esc(a.period || "")}</div>
+        </div>
+      </div>
+      ${a.impact ? '<div class="ach-impact">' + esc(a.impact) + "</div>" : ""}
+    </div>`;
+  });
+  return h + "</div>";
+}
+
+function renderSkills(list) {
+  if (!list.length) return "";
+  let h = '<div class="section"><div class="sec-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4"/><rect x="3" y="3" width="18" height="18" rx="3"/></svg>Skills with evidence</div>';
+  list.forEach(s => {
+    const evArr = Array.isArray(s.evidence) ? s.evidence : (s.evidence ? [s.evidence] : []);
+    h += `<div class="skill-row">
+      <div class="skill-name">${esc(s.skill)}</div>
+      <div class="skill-bar"><i style="width:${Math.min(100, s.score || 0)}%"></i></div>
+      <div class="skill-score">${s.score || 0}%</div>
+      <div class="skill-ev">${evArr.length} proof${evArr.length !== 1 ? "s" : ""}</div>
+    </div>`;
+  });
+  return h + "</div>";
+}
+
+function renderEvidence(list) {
+  if (!list.length) return "";
+  let h = '<div class="section"><div class="sec-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg>Evidence library</div>';
+  list.forEach(e => {
+    const text = typeof e === "string" ? e : (e.description || e.text || e.summary || JSON.stringify(e));
+    const source = typeof e === "object" ? (e.source || e.from || "") : "";
+    const cls = classifyEvidence(e);
+    const label = cls === "metric" ? "Metric" : cls === "cert" ? "Credential" : cls === "story" ? "Story" : "Evidence";
+    h += `<div class="ev-item">
+      <span class="ev-type ${cls}">${label}</span>
+      <div class="ev-text">${esc(text)}</div>
+      ${source ? '<div class="ev-source">Source: ' + esc(source) + "</div>" : ""}
+    </div>`;
+  });
+  return h + "</div>";
+}
+
+function render() {
+  let html = "";
+  if (activeFilter === "all" || activeFilter === "achievements") html += renderAchievements(DATA.achievements);
+  if (activeFilter === "all" || activeFilter === "skills") html += renderSkills(DATA.skill_evidence);
+  if (activeFilter === "all" || activeFilter === "evidence") html += renderEvidence(DATA.evidence);
+  if (!html) {
+    html = '<div class="empty"><div style="font-size:40px;margin-bottom:8px">&#128218;</div><h3>No evidence yet</h3><p>Complete a coaching discovery session to build your Career DNA. Your achievements, skills, and impact metrics will appear here.</p></div>';
+  }
+  document.getElementById("content").innerHTML = html;
+}
+
+function esc(s) { return (s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+
+document.getElementById("filters").addEventListener("click", e => {
+  const btn = e.target.closest(".filter");
+  if (!btn) return;
+  activeFilter = btn.dataset.filter;
+  document.querySelectorAll(".filter").forEach(f => f.classList.toggle("on", f.dataset.filter === activeFilter));
+  render();
+});
+
+(async function init() {
+  const pid = uid();
+  if (!pid) {
+    document.getElementById("content").innerHTML = '<div class="empty"><h3>Sign in to view your evidence</h3><p>Your evidence vault is linked to your Career DNA profile.</p></div>';
+    return;
+  }
+  try {
+    const r = await fetch("/candidate/evidence/" + encodeURIComponent(pid));
+    if (!r.ok) throw new Error("Failed to load");
+    DATA = await r.json();
+
+    document.getElementById("achCount").textContent = DATA.achievements.length;
+    document.getElementById("skillCount").textContent = DATA.skill_evidence.length;
+    document.getElementById("evCount").textContent = DATA.evidence.length;
+    render();
+  } catch (e) {
+    document.getElementById("content").innerHTML = '<div class="empty"><h3>Could not load evidence</h3><p>' + esc(e.message) + "</p></div>";
+  }
+})();
+</script>
+</body>
+</html>

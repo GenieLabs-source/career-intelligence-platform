@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Resume Optimizer · Career Intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#FAFAF8; --card:#fff; --ink:#1A1614; --sub:#5A5653; --faint:#9A9490;
+    --line:#E8E4DE; --line2:#F5F3F0; --r:#7D1739; --r-d:#93274C; --r50:#FBF0F3;
+    --b:#2C4A6E; --b50:#EEF3F9; --green:#286B3A; --green50:#EBF4EE; --amber:#8A5C16; --amber50:#FEF5E7;
+    --radius:10px; --sh:0 1px 2px rgba(26,22,20,.04),0 10px 26px -18px rgba(26,22,20,.2);
+    --font:'DM Sans',-apple-system,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5}
+  a{color:inherit;text-decoration:none}
+  .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+  .side{background:var(--card);border-right:.5px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh}
+  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 16px}
+  .side nav{margin-top:16px;display:flex;flex-direction:column;gap:3px}
+  .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px}
+  .side a:hover{background:var(--line2)} .side a.on{background:var(--r50);color:var(--r-d);font-weight:600}
+  .side .grow{flex:1}
+  .pro{background:#200A13;color:#fff;text-align:center;padding:10px;border-radius:9px;font-weight:600;font-size:13px}
+  .side .logout{color:var(--faint);font-size:13px;margin-top:10px;padding:8px 11px}
+  .top{background:var(--card);border-bottom:.5px solid var(--line);display:flex;align-items:center;gap:26px;padding:0 26px;height:56px;position:sticky;top:0;z-index:5}
+  .tabs{display:flex;gap:26px;height:100%}
+  .tabs a{display:flex;align-items:center;height:100%;font-size:13.5px;color:var(--sub);font-weight:500;border-bottom:2px solid transparent}
+  .tabs a.on{color:var(--r-d);border-color:var(--r);font-weight:600}
+  .search{margin-left:auto;background:var(--bg);border:.5px solid var(--line);border-radius:9px;padding:7px 12px;color:var(--faint);font-size:13px;width:210px}
+  .av{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#7D1739,#C8849A)}
+
+  .wrap{display:grid;grid-template-columns:1fr 300px;gap:20px;padding:22px 26px 60px;max-width:1140px}
+  @media(max-width:1000px){ .wrap{grid-template-columns:1fr} .app{grid-template-columns:1fr} .side{display:none} }
+  .btn{border:.5px solid var(--line);background:var(--card);border-radius:7px;padding:7px 13px;font-weight:600;font-size:12.5px;color:var(--ink);cursor:pointer;font-family:inherit}
+  .btn.primary{background:var(--r);color:#fff;border-color:var(--r)} .btn.b{background:var(--b);color:#fff;border-color:var(--b)}
+  .card{background:var(--card);border:.5px solid var(--line);border-radius:var(--radius);box-shadow:var(--sh)}
+  .lbl{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
+  .tiny{font-size:11px} .muted{color:var(--sub)} .faint{color:var(--faint)}
+  .tag{display:inline-flex;align-items:center;gap:4px;border-radius:4px;padding:3px 9px;font-size:11px;font-weight:600}
+  .tag.r{background:var(--r50);color:var(--r)} .tag.b{background:var(--b50);color:var(--b)} .tag.g{background:var(--green50);color:var(--green)} .tag.a{background:var(--amber50);color:var(--amber)}
+  .link{color:var(--r-d);font-weight:600;font-size:12px;cursor:pointer}
+  .bar{height:6px;border-radius:6px;background:var(--line2);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--r)}
+
+  .toolbar{display:flex;gap:8px;margin-bottom:14px}
+  .paper{padding:26px 28px}
+  .rname{font-size:20px;font-weight:700} .rrole{color:var(--r-d);font-weight:600;font-size:13px}
+  .contact{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--sub);margin-top:6px}
+  .sec{margin-top:22px} .sec-h{display:flex;align-items:center;justify-content:space-between;border-bottom:.5px solid var(--line);padding-bottom:6px;margin-bottom:10px}
+  .sec-h .t{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+  .chips{display:flex;gap:7px;flex-wrap:wrap} .chip{background:var(--line2);border:.5px solid var(--line);border-radius:6px;padding:5px 11px;font-size:12px}
+  .chip.add{background:none;border:1px dashed var(--r400,#C8849A);color:var(--r-d)}
+  p.body{font-size:12.5px;line-height:1.6;color:var(--sub);margin:0}
+
+  .job{margin-top:8px} .job .co{font-weight:700;font-size:14px} .job .r{color:var(--r-d);font-weight:600;font-size:12.5px}
+  .job .when{font-size:11px;color:var(--faint);margin-top:2px}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:10px}
+  .cols .k{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);margin-bottom:6px}
+  .cols li{font-size:12px;color:var(--sub);margin-bottom:5px;line-height:1.45}
+  ul{margin:0;padding-left:16px}
+  .impact{background:var(--b50);border-radius:8px;padding:9px 12px;margin-top:10px;display:flex;justify-content:space-between;align-items:center;font-size:12px}
+
+  .rs{display:flex;flex-direction:column;gap:14px}
+  .rs .card{padding:15px}
+  .hub .row{display:flex;justify-content:space-between;align-items:flex-end}
+  .hub .score{font-size:30px;font-weight:800;color:var(--r)} .hub .score small{font-size:13px;color:var(--faint);font-weight:600}
+  .gap{display:flex;gap:9px;padding:9px 0;border-top:.5px solid var(--line2)} .gap:first-of-type{border:none}
+  .gap .ic{width:26px;height:26px;border-radius:6px;background:var(--amber50);color:var(--amber);display:grid;place-items:center;flex:none;font-size:13px}
+  .gap.err .ic{background:var(--r50);color:var(--r)}
+  .gap .t{font-size:12px;font-weight:600} .gap .d{font-size:10.5px;color:var(--faint);margin-top:1px}
+  .repo{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .repo .r{border:.5px solid var(--line);border-radius:7px;padding:9px;text-align:center} .repo .r .v{font-size:16px;font-weight:700} .repo .r .l{font-size:9px;color:var(--faint)}
+  .tip{background:#200A13;color:#eee;border-radius:10px;padding:13px;font-size:11.5px;line-height:1.5}
+  .tip b{color:#fff}
+
+  .empty-state{text-align:center;padding:60px 30px;color:var(--sub)}
+  .empty-state h2{font-size:18px;color:var(--ink);margin:0 0 8px}
+  .empty-state p{font-size:13px;max-width:400px;margin:0 auto 16px}
+  .empty-state .btn{margin-top:8px}
+  .loading{text-align:center;padding:40px;color:var(--faint);font-size:13px}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="logo"><img src="starity-logo.png" alt="Starity" style="height:38px;width:auto"></div>
+    <nav>
+      <a href="profile.html" class="on">Professional Profile</a>
+      <a href="coach.html">Coach</a>
+      <a href="roadmap.html">Roadmap &amp; Accountability</a>
+      <a href="settings.html">Settings</a>
+    </nav>
+    <div class="grow"></div>
+    <div class="pro">Upgrade to Pro</div>
+    <a class="logout" href="#">&#8614; Logout</a>
+  </aside>
+
+  <div>
+    <div class="top">
+      <div class="tabs">
+        <a href="profile.html">Professional Profile</a>
+        <a href="resume.html" class="on">Resume Optimizer</a>
+        <a href="analytics.html">Career Analytics</a>
+      </div>
+      <div class="search">Search insights...</div>
+      <div class="av"></div>
+    </div>
+
+    <div class="wrap">
+      <div>
+        <div class="toolbar">
+          <button class="btn" id="btn-pdf">&#x2913; PDF</button>
+          <button class="btn b" id="btn-optimize">&#x2726; AI Optimize</button>
+          <div style="margin-left:auto" class="tiny faint" id="save-status"></div>
+        </div>
+        <div class="card paper" id="resume-paper">
+          <div class="loading" id="resume-loading">Loading your resume...</div>
+        </div>
+      </div>
+
+      <div class="rs" id="sidebar">
+        <div class="card hub">
+          <div class="lbl">Resume Score</div>
+          <div class="row" style="margin-top:8px">
+            <div><div class="tiny faint">Completeness</div><div class="score" id="s-completeness">--<small>/100</small></div></div>
+            <div style="text-align:right"><div class="tiny faint">Skills</div><b id="s-skills">--</b></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;margin-top:12px;font-size:12px"><span>Profile Completeness</span><b id="s-pct">--%</b></div>
+          <div class="bar"><i id="s-bar" style="width:0%"></i></div>
+        </div>
+        <div class="card" id="gaps-card">
+          <div class="lbl" style="margin-bottom:10px">Suggestions</div>
+          <div id="gaps-list"><div class="tiny faint">Upload your resume to get AI-powered suggestions.</div></div>
+        </div>
+        <div class="card">
+          <div class="row" style="margin-bottom:10px"><div class="lbl">Career DNA Nodes</div></div>
+          <div class="repo" id="repo-stats">
+            <div class="r"><div class="v" id="r-roles">0</div><div class="l">Roles</div></div>
+            <div class="r"><div class="v" id="r-skills">0</div><div class="l">Skills</div></div>
+            <div class="r"><div class="v" id="r-achievements">0</div><div class="l">Achievements</div></div>
+            <div class="r"><div class="v" id="r-education">0</div><div class="l">Education</div></div>
+          </div>
+        </div>
+        <div class="tip" id="ai-tip"><b>&#x2726; AI TIP</b><div style="margin-top:6px">Upload your resume to get personalized career intelligence and optimization suggestions.</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(async function(){
+  var API = (localStorage.getItem('gc_api') || '').replace(/\/$/,'');
+  var DNA_API = (localStorage.getItem('gc_dnaapi') || '').replace(/\/$/,'');
+  var pid = localStorage.getItem('starity_person_id') || localStorage.getItem('gc_uid') || '';
+  var dna = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+  var user = JSON.parse(localStorage.getItem('starity_user') || '{}');
+
+  function esc(s){ var d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+
+  var bp = null, gp = null;
+
+  if (pid) {
+    try {
+      var res = await fetch(API + '/brain/profile/' + encodeURIComponent(pid));
+      if (res.ok) { var d = await res.json(); if (d && d.profile) bp = d.profile; else if (d && d.person_id) bp = d; }
+    } catch(e) {}
+    try {
+      var res2 = await fetch(DNA_API + '/career-dna/' + encodeURIComponent(pid));
+      if (res2.ok) gp = await res2.json();
+    } catch(e) {}
+  }
+
+  if (!bp && dna.brain_profile) bp = dna.brain_profile;
+  if (!gp && dna.backend_profile) gp = dna.backend_profile;
+
+  var identity = (bp && bp.identity) || {};
+  var roles = (gp && gp.roles) || [];
+  var skills = (gp && gp.skills) || [];
+  var achievements = (gp && gp.achievements) || [];
+  var education = (gp && gp.education) || [];
+  var certifications = (gp && gp.certifications) || [];
+  var careerHistory = (bp && bp.career_history) || dna.work_history || [];
+  var bpSkills = (bp && bp.skills) || [];
+  var summary = (bp && bp.professional_summary) || identity.summary || dna.summary || '';
+
+  var name = identity.name || dna.name || user.name || '';
+  var email = identity.email || dna.email || user.email || '';
+  var phone = identity.phone || dna.phone || '';
+  var location = identity.location || dna.locations || dna.location || '';
+  var linkedin = identity.linkedin || dna.linkedin || '';
+  var currentTitle = identity.current_title || dna.title || '';
+  var targetTitle = identity.target_title || dna.next_move || '';
+
+  if (!currentTitle && roles.length) {
+    var cr = roles.find(function(r){ return r.is_current; }) || roles[0];
+    if (cr) currentTitle = cr.title || cr.title_canonical || '';
+  }
+
+  var allSkillNames = [];
+  if (bpSkills.length) {
+    allSkillNames = bpSkills.map(function(s){ return typeof s === 'string' ? s : s.name || ''; }).filter(Boolean);
+  } else if (skills.length) {
+    allSkillNames = skills.map(function(s){ return typeof s === 'string' ? s : s.name || s.display_name || ''; }).filter(Boolean);
+  } else if (dna.skills) {
+    allSkillNames = Array.isArray(dna.skills) ? dna.skills : [];
+  }
+
+  var paper = document.getElementById('resume-paper');
+
+  if (!name && !roles.length && !allSkillNames.length && !careerHistory.length) {
+    paper.innerHTML = '<div class="empty-state"><h2>No resume data yet</h2><p>Upload your resume or complete the Career Discovery to build your professional profile.</p><a href="coach.html?mode=discovery" class="btn primary">Start Career Discovery</a></div>';
+    document.getElementById('resume-loading').style.display = 'none';
+    return;
+  }
+
+  var html = '';
+
+  html += '<h1 style="margin:0" class="rname">' + esc(name || 'Your Name') + '</h1>';
+  if (currentTitle) html += '<div class="rrole">' + esc(currentTitle) + (targetTitle ? ' | ' + esc(targetTitle) + ' Aspirant' : '') + '</div>';
+
+  var contactParts = [];
+  if (email) contactParts.push('<span>' + esc(email) + '</span>');
+  if (phone) contactParts.push('<span>' + esc(phone) + '</span>');
+  if (location) contactParts.push('<span>' + esc(location) + '</span>');
+  if (linkedin) contactParts.push('<span>' + esc(linkedin) + '</span>');
+  if (contactParts.length) html += '<div class="contact">' + contactParts.join('') + '</div>';
+
+  if (summary) {
+    html += '<div class="sec"><div class="sec-h"><span class="t">Professional Summary</span></div>';
+    html += '<p class="body">' + esc(summary) + '</p></div>';
+  }
+
+  if (allSkillNames.length) {
+    html += '<div class="sec"><div class="sec-h"><span class="t">Core Competencies</span></div>';
+    html += '<div class="chips">' + allSkillNames.slice(0,12).map(function(s){ return '<span class="chip">' + esc(s) + '</span>'; }).join('') + '</div></div>';
+  }
+
+  var workItems = [];
+  if (roles.length) {
+    roles.forEach(function(r){
+      workItems.push({
+        company: r.employer || '',
+        title: r.title || r.title_canonical || '',
+        seniority: r.seniority || r.seniority_band || '',
+        start: r.start_date || '',
+        isCurrent: r.is_current || false,
+        responsibilities: [],
+        achievements: []
+      });
+    });
+  } else if (careerHistory.length) {
+    careerHistory.forEach(function(ch){
+      workItems.push({
+        company: ch.company || ch.employer || '',
+        title: ch.title || ch.role || '',
+        seniority: '',
+        start: ch.start || ch.start_date || '',
+        end: ch.end || ch.end_date || '',
+        isCurrent: ch.is_current || false,
+        responsibilities: ch.responsibilities || ch.bullets || [],
+        achievements: ch.achievements || []
+      });
+    });
+  }
+
+  if (workItems.length) {
+    html += '<div class="sec"><div class="sec-h"><span class="t">Work Experience</span></div>';
+    workItems.forEach(function(w, idx){
+      html += '<div class="job' + (idx > 0 ? '" style="margin-top:18px' : '') + '">';
+      html += '<div style="display:flex;justify-content:space-between;align-items:flex-start"><div>';
+      html += '<div class="co">' + esc(w.company || 'Company') + '</div>';
+      html += '<div class="r">' + esc(w.title) + '</div>';
+      var dateStr = '';
+      if (w.start) dateStr = w.start + (w.isCurrent ? ' - Present' : (w.end ? ' - ' + w.end : ''));
+      if (dateStr) html += '<div class="when">' + esc(dateStr) + '</div>';
+      html += '</div>';
+      if (w.isCurrent) html += '<span class="tag g">Current</span>';
+      html += '</div>';
+
+      if (w.responsibilities.length || w.achievements.length) {
+        html += '<div class="cols"><div>';
+        if (w.responsibilities.length) {
+          html += '<div class="k">Key Responsibilities</div><ul>';
+          w.responsibilities.slice(0,4).forEach(function(r){ html += '<li>' + esc(r) + '</li>'; });
+          html += '</ul>';
+        }
+        html += '</div><div>';
+        if (w.achievements.length) {
+          html += '<div class="k">Achievements</div><ul>';
+          w.achievements.slice(0,4).forEach(function(a){ html += '<li>' + esc(typeof a === 'string' ? a : a.description || '') + '</li>'; });
+          html += '</ul>';
+        }
+        html += '</div></div>';
+      }
+      html += '</div>';
+    });
+    html += '</div>';
+  }
+
+  if (education.length || certifications.length) {
+    html += '<div class="sec"><div class="sec-h"><span class="t">Education &amp; Certifications</span></div>';
+    education.forEach(function(ed){
+      html += '<div style="margin-bottom:8px"><b style="font-size:13px">' + esc(ed.degree || ed.qualification || '') + '</b>';
+      if (ed.institution) html += '<div class="tiny muted">' + esc(ed.institution) + (ed.year ? ' &middot; ' + esc(ed.year) : '') + '</div>';
+      html += '</div>';
+    });
+    if (certifications.length) {
+      html += '<div class="chips" style="margin-top:8px">' + certifications.map(function(c){
+        return '<span class="chip">' + esc(typeof c === 'string' ? c : c.name || c.title || '') + '</span>';
+      }).join('') + '</div>';
+    }
+    html += '</div>';
+  }
+
+  paper.innerHTML = html;
+
+  var completeness = (gp && gp.completeness_pct) || 0;
+  if (!completeness) {
+    var filled = 0;
+    if (name) filled += 15;
+    if (summary) filled += 15;
+    if (allSkillNames.length) filled += 20;
+    if (workItems.length) filled += 30;
+    if (education.length) filled += 10;
+    if (contactParts.length >= 2) filled += 10;
+    completeness = Math.min(100, filled);
+  }
+  document.getElementById('s-completeness').innerHTML = completeness + '<small>/100</small>';
+  document.getElementById('s-skills').textContent = allSkillNames.length;
+  document.getElementById('s-pct').textContent = completeness + '%';
+  document.getElementById('s-bar').style.width = completeness + '%';
+
+  document.getElementById('r-roles').textContent = roles.length || workItems.length;
+  document.getElementById('r-skills').textContent = allSkillNames.length;
+  document.getElementById('r-achievements').textContent = achievements.length;
+  document.getElementById('r-education').textContent = education.length + certifications.length;
+
+  var gaps = [];
+  if (!summary) gaps.push({icon: '!', type: 'err', title: 'Missing Professional Summary', desc: 'Add a summary to improve ATS matching.'});
+  if (allSkillNames.length < 5) gaps.push({icon: '+', type: '', title: 'Add More Skills', desc: 'Listing 8+ skills improves job matching accuracy.'});
+  if (workItems.length < 2) gaps.push({icon: '+', type: '', title: 'Add Work Experience', desc: 'More roles help build a complete career narrative.'});
+  if (!education.length) gaps.push({icon: '+', type: '', title: 'Add Education', desc: 'Include your degrees and certifications.'});
+
+  if (gaps.length) {
+    document.getElementById('gaps-list').innerHTML = gaps.map(function(g){
+      return '<div class="gap' + (g.type === 'err' ? ' err' : '') + '"><div class="ic">' + g.icon + '</div><div><div class="t">' + esc(g.title) + '</div><div class="d">' + esc(g.desc) + '</div></div></div>';
+    }).join('');
+  }
+
+  if (currentTitle && allSkillNames.length) {
+    document.getElementById('ai-tip').innerHTML = '<b>&#x2726; AI TIP</b><div style="margin-top:6px">Your ' + esc(currentTitle) + ' profile has ' + allSkillNames.length + ' skills mapped. ' + (completeness >= 80 ? 'Great coverage! Consider adding quantified achievements to stand out.' : 'Add more details to strengthen your resume score.') + '</div>';
+  }
+})();
+</script>
+</body>
+</html>
