@@ -2035,7 +2035,7 @@ def test_browser_delete_my_data_confirms_calls_api_cleans_local_state_and_shows_
             )
             assert state["calls"] == [
                 {
-                    "url": "http://localhost:8000/user/person-delete-123",
+                    "url": "http://localhost:8001/career-dna/person-delete-123",
                     "method": "DELETE",
                 }
             ]

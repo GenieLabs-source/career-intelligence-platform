@@ -122,3 +122,88 @@ CREATE TABLE IF NOT EXISTS consent_records (
 );
 
 CREATE INDEX IF NOT EXISTS consent_person_idx ON consent_records (person_id);
+
+-- ── Starity AI Coach tables ──
+
+CREATE TABLE IF NOT EXISTS coaching_plans (
+    id             UUID         DEFAULT uuid_generate_v4() PRIMARY KEY,
+    person_id      TEXT         NOT NULL,
+    title          TEXT,
+    horizon        TEXT,                       -- e.g. "30 days" | "1 week sprint"
+    plan           JSONB        NOT NULL,       -- {summary, action_points:[{title,why,due_date,status}]}
+    status         TEXT         NOT NULL DEFAULT 'active',  -- active|completed|archived
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS followup_preferences (
+    person_id      TEXT         PRIMARY KEY,
+    consent        BOOLEAN      NOT NULL DEFAULT FALSE,
+    channel        TEXT         NOT NULL DEFAULT 'webapp',  -- webapp|whatsapp
+    frequency      TEXT         NOT NULL DEFAULT 'weekly',  -- daily|every_2_days|weekly|biweekly
+    whatsapp_number TEXT,
+    next_due_at    TIMESTAMPTZ,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS followup_outbox (
+    id             UUID         DEFAULT uuid_generate_v4() PRIMARY KEY,
+    person_id      TEXT         NOT NULL,
+    channel        TEXT         NOT NULL,
+    body           TEXT         NOT NULL,
+    status         TEXT         NOT NULL DEFAULT 'pending',  -- pending|sent|failed
+    scheduled_for  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    sent_at        TIMESTAMPTZ,
+    error          TEXT,
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    person_id            TEXT         PRIMARY KEY,
+    plan                 TEXT         NOT NULL,           -- premium | pro
+    status               TEXT         NOT NULL DEFAULT 'active',  -- active | expired | cancelled
+    razorpay_order_id    TEXT,
+    razorpay_payment_id  TEXT,
+    amount_paise         INTEGER,
+    currency             TEXT         DEFAULT 'INR',
+    started_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    expires_at           TIMESTAMPTZ,
+    updated_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    id            UUID         DEFAULT uuid_generate_v4() PRIMARY KEY,
+    person_id     TEXT         NOT NULL,
+    kind          TEXT         NOT NULL,            -- resume | evidence | audio
+    filename      TEXT,
+    content_type  TEXT,
+    storage_key   TEXT         NOT NULL,
+    size          BIGINT,
+    status        TEXT         NOT NULL DEFAULT 'pending',  -- pending | stored
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS profiles (
+    person_id       TEXT         PRIMARY KEY,
+    identity        JSONB        NOT NULL DEFAULT '{}',
+    career_history  JSONB        NOT NULL DEFAULT '[]',
+    skills          JSONB        NOT NULL DEFAULT '[]',
+    development_gaps JSONB       NOT NULL DEFAULT '[]',
+    career_map      JSONB        NOT NULL DEFAULT '{}',
+    scores          JSONB        NOT NULL DEFAULT '{}',
+    behavioral      JSONB        NOT NULL DEFAULT '{}',
+    education       JSONB        NOT NULL DEFAULT '[]',
+    evidence        JSONB        NOT NULL DEFAULT '{}',
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS usage_events (
+    id            UUID         DEFAULT uuid_generate_v4() PRIMARY KEY,
+    person_id     TEXT         NOT NULL,
+    metric        TEXT         NOT NULL,
+    amount        INTEGER      NOT NULL DEFAULT 1,
+    occurred_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
