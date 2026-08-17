@@ -3,23 +3,23 @@ environment  = "production"
 aws_region   = "us-east-1"
 
 # First apply: false. Push immutable images, then change to true.
-deploy_services     = false
-enable_voice_service = true
+deploy_services      = false
+enable_voice_service = false
 
 image_tags = {
-  brain-api    = "replace-with-git-sha"
+  brain-api   = "replace-with-git-sha"
   career-dna  = "replace-with-git-sha"
   voice-agent = "replace-with-git-sha"
 }
 
-ecs_cpu          = 512
-ecs_memory       = 1024
+ecs_cpu           = 512
+ecs_memory        = 1024
 ecs_desired_count = 1
 
-enable_ecs_autoscaling  = false
+enable_ecs_autoscaling    = false
 enable_container_insights = false
 ecs_max_capacity = {
-  brain-api    = 3
+  brain-api   = 3
   career-dna  = 1
   voice-agent = 3
 }
