@@ -24,7 +24,9 @@ from .ingestion.discovery_pipeline import (
     send_message,
     complete_discovery,
     get_session_status,
+    redo_last_question,
 )
+from .ingestion.phase1_pipeline import ingest_phase1
 from .ingestion.file_parser import detect_format, extract_text_from_bytes, MAX_BYTES, SUPPORTED_MIME
 from .ingestion.outcome_pipeline import (
     record_outcome,
@@ -1927,3 +1929,51 @@ async def tombstone_person(
         "persistence": persistence,
         "postgres_tables_purged": purged_tables,
     }
+
+
+# ── Ported from Updated-Starity-Merged ────────────────────────────────────────
+# Their ui/product/signup.html posts to /career-dna/ingest/phase1 and
+# ui/product/coach.html posts to /career-dna/discovery/{id}/redo. Both pages
+# ship on this branch, so without these two endpoints they 404 at runtime.
+
+class Phase1Request(BaseModel):
+    person_id: str
+    career_stage: str = ""
+    motivators: list[str] = []
+    next_move: str = ""
+    work_setup: str = ""
+    risk_tolerance: float = 5
+    salary_target: float = 0
+    locations: str = ""
+    name: str = ""
+    title: str = ""
+    company: str = ""
+
+
+@app.post("/career-dna/ingest/phase1")
+async def ingest_phase1_endpoint(req: Phase1Request) -> dict[str, Any]:
+    try:
+        return await ingest_phase1(
+            person_id=req.person_id,
+            career_stage=req.career_stage,
+            motivators=req.motivators or None,
+            next_move=req.next_move,
+            work_setup=req.work_setup,
+            risk_tolerance=req.risk_tolerance,
+            salary_target=req.salary_target,
+            locations=req.locations,
+            name=req.name,
+            title=req.title,
+            company=req.company,
+        )
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
+
+
+@app.post("/career-dna/discovery/{session_id}/redo")
+async def discovery_redo(session_id: str) -> dict[str, Any]:
+    """Undo the last answer and re-present the previous question."""
+    try:
+        return await redo_last_question(session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
