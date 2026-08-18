@@ -4,8 +4,18 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Resume Optimizer · Career Intelligence</title>
+<script>
+if (
+  !['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname)
+  || new URLSearchParams(window.location.search).get('demo') !== '1'
+) {
+  window.location.replace('index.html');
+}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Resume Optimizer (ResumeEditor) — screen 2 of the Profile section. Brand system.
+     DEMO data; CTO binds Career DNA (evidence, scores, work repository) via career_dna_service. -->
 <style>
   :root{
     --bg:#FAFAF8; --card:#fff; --ink:#1A1614; --sub:#5A5653; --faint:#9A9490;
@@ -19,10 +29,14 @@
   a{color:inherit;text-decoration:none}
   .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
   .side{background:var(--card);border-right:.5px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh}
-  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 16px}
+  .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 16px} .logo b{color:var(--r);font-size:18px;letter-spacing:-.02em} .logo span{display:block;font-size:11px;color:var(--faint);margin-top:1px}
+  .prof-mini{display:flex;gap:9px;align-items:center;margin-top:16px;padding:9px;border:.5px solid var(--line);border-radius:9px}
+  .prof-mini .pic{width:30px;height:30px;border-radius:7px;background:linear-gradient(135deg,#7D1739,#C8849A)}
+  .prof-mini b{font-size:12.5px} .prof-mini .pl{font-size:9.5px;color:var(--r);font-weight:700;letter-spacing:.04em}
   .side nav{margin-top:16px;display:flex;flex-direction:column;gap:3px}
   .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px}
   .side a:hover{background:var(--line2)} .side a.on{background:var(--r50);color:var(--r-d);font-weight:600}
+  .side a svg{width:17px;height:17px}
   .side .grow{flex:1}
   .pro{background:#200A13;color:#fff;text-align:center;padding:10px;border-radius:9px;font-weight:600;font-size:13px}
   .side .logout{color:var(--faint);font-size:13px;margin-top:10px;padding:8px 11px}
@@ -45,7 +59,9 @@
   .link{color:var(--r-d);font-weight:600;font-size:12px;cursor:pointer}
   .bar{height:6px;border-radius:6px;background:var(--line2);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--r)}
 
+  /* editor toolbar */
   .toolbar{display:flex;gap:8px;margin-bottom:14px}
+  /* resume paper */
   .paper{padding:26px 28px}
   .rname{font-size:20px;font-weight:700} .rrole{color:var(--r-d);font-weight:600;font-size:13px}
   .contact{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--sub);margin-top:6px}
@@ -55,6 +71,22 @@
   .chip.add{background:none;border:1px dashed var(--r400,#C8849A);color:var(--r-d)}
   p.body{font-size:12.5px;line-height:1.6;color:var(--sub);margin:0}
 
+  /* evidence panel */
+  .evid{border:.5px solid var(--line);border-radius:10px;padding:14px;margin-top:14px;background:var(--bg)}
+  .evid .hr{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  .evid .acts{display:flex;gap:6px}
+  .stat4{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:8px}
+  .st{border:.5px solid var(--line);border-radius:8px;padding:9px;text-align:center;background:var(--card)}
+  .st .v{font-size:16px;font-weight:700} .st .l{font-size:9.5px;color:var(--faint);margin-top:1px}
+  .st.hl{background:var(--r);color:#fff;border-color:var(--r)} .st.hl .l{color:rgba(255,255,255,.75)}
+  .stat4b{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+  .st2{text-align:center;font-size:11px} .st2 .v{font-weight:700;font-size:13px} .st2 .l{color:var(--faint);font-size:9px}
+  .esplit{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+  .ecard{border:.5px solid var(--line);border-radius:8px;padding:10px;background:var(--card);margin-bottom:8px}
+  .ecard .t{font-weight:600;font-size:12px} .ecard .m{font-size:10.5px;color:var(--faint);margin-top:2px}
+  .exline{display:flex;justify-content:space-between;font-size:11.5px;padding:5px 0}
+
+  /* work exp */
   .job{margin-top:8px} .job .co{font-weight:700;font-size:14px} .job .r{color:var(--r-d);font-weight:600;font-size:12.5px}
   .job .when{font-size:11px;color:var(--faint);margin-top:2px}
   .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:10px}
@@ -62,7 +94,10 @@
   .cols li{font-size:12px;color:var(--sub);margin-bottom:5px;line-height:1.45}
   ul{margin:0;padding-left:16px}
   .impact{background:var(--b50);border-radius:8px;padding:9px 12px;margin-top:10px;display:flex;justify-content:space-between;align-items:center;font-size:12px}
+  .improve{background:#1A1614;color:#eee;border-radius:8px;padding:10px 12px;margin-top:8px;font-size:11.5px}
+  .improve .cur{color:#b8b2ad;font-style:italic} .improve .new{margin-top:4px}
 
+  /* right sidebar */
   .rs{display:flex;flex-direction:column;gap:14px}
   .rs .card{padding:15px}
   .hub .row{display:flex;justify-content:space-between;align-items:flex-end}
@@ -75,18 +110,12 @@
   .repo .r{border:.5px solid var(--line);border-radius:7px;padding:9px;text-align:center} .repo .r .v{font-size:16px;font-weight:700} .repo .r .l{font-size:9px;color:var(--faint)}
   .tip{background:#200A13;color:#eee;border-radius:10px;padding:13px;font-size:11.5px;line-height:1.5}
   .tip b{color:#fff}
-
-  .empty-state{text-align:center;padding:60px 30px;color:var(--sub)}
-  .empty-state h2{font-size:18px;color:var(--ink);margin:0 0 8px}
-  .empty-state p{font-size:13px;max-width:400px;margin:0 auto 16px}
-  .empty-state .btn{margin-top:8px}
-  .loading{text-align:center;padding:40px;color:var(--faint);font-size:13px}
 </style>
 </head>
 <body>
 <div class="app">
   <aside class="side">
-    <div class="logo"><img src="starity-logo.png" alt="Starity" style="height:38px;width:auto"></div>
+    <div class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="flex:none"><path d="M12 0L13.8 8.2L20.5 3.5L15.8 10.2L24 12L15.8 13.8L20.5 20.5L13.8 15.8L12 24L10.2 15.8L3.5 20.5L8.2 13.8L0 12L8.2 10.2L3.5 3.5L10.2 8.2Z" fill="url(#sg)"/><defs><linearGradient id="sg" x1="0" y1="0" x2="24" y2="24"><stop stop-color="#E8234A"/><stop offset="1" stop-color="#F5A623"/></linearGradient></defs></svg><div><b>Starity</b><span>Connecting People To Opportunity</span></div></div>
     <nav>
       <a href="profile.html" class="on">Professional Profile</a>
       <a href="coach.html">Coach</a>
@@ -95,7 +124,7 @@
     </nav>
     <div class="grow"></div>
     <div class="pro">Upgrade to Pro</div>
-    <a class="logout" href="#">&#8614; Logout</a>
+    <a class="logout" href="#">↦ Logout</a>
   </aside>
 
   <div>
@@ -105,255 +134,134 @@
         <a href="resume.html" class="on">Resume Optimizer</a>
         <a href="analytics.html">Career Analytics</a>
       </div>
-      <div class="search">Search insights...</div>
+      <div class="search">Search insights…</div>
       <div class="av"></div>
     </div>
 
     <div class="wrap">
+      <!-- MAIN -->
       <div>
         <div class="toolbar">
-          <button class="btn" id="btn-pdf">&#x2913; PDF</button>
-          <button class="btn b" id="btn-optimize">&#x2726; AI Optimize</button>
-          <div style="margin-left:auto" class="tiny faint" id="save-status"></div>
+          <button class="btn">⤓ PDF</button><button class="btn b">✦ AI Finalize</button>
+          <div style="margin-left:auto" class="tiny faint">Editing Version 2.4 · Last saved 2m ago</div>
         </div>
-        <div class="card paper" id="resume-paper">
-          <div class="loading" id="resume-loading">Loading your resume...</div>
+        <div class="card paper">
+          <h1 style="margin:0" class="rname">Sarah Mitchell</h1>
+          <div class="rrole">Senior Product Marketing Manager | Head of Product Marketing Aspirant</div>
+          <div class="contact"><span>✉ sarah.mitchell@example.com</span><span>☎ +91 98765 43210</span><span>📍 Mumbai / Bangalore, India</span><span>in linkedin.com/in/sarahmitchell</span></div>
+
+          <div class="sec">
+            <div class="sec-h"><span class="t">Professional Summary</span><span class="flex" style="display:flex;gap:10px;align-items:center"><span class="tag g">✓ Ready Signal</span><span class="link">Improve Section</span></span></div>
+            <p class="body">Senior Product Marketing Manager with 8+ years of experience driving GTM strategy and growth for B2B SaaS platforms. Proven expertise in product positioning, cross-functional leadership, and scaling marketing teams. Specialized in transforming data-driven insights into scalable revenue pipelines across enterprise SaaS portfolios.</p>
+          </div>
+
+          <div class="sec">
+            <div class="sec-h"><span class="t">Core Competencies</span><span class="flex" style="display:flex;gap:10px;align-items:center"><span class="link">✎ Edit</span><span class="link">+ Add Skill</span></span></div>
+            <div class="chips"><span class="chip">GTM Strategy</span><span class="chip">Product Marketing</span><span class="chip">Positioning &amp; Messaging</span><span class="chip">Cross-functional Leadership</span><span class="chip">B2B SaaS</span><span class="chip add">+ Suggested: Enterprise Sales Enablement</span></div>
+          </div>
+
+          <!-- evidence panel -->
+          <div class="evid">
+            <div class="hr"><div><b style="font-size:13px">Experience Evidence</b><div class="tiny faint">Transform your work into verified career intelligence</div></div>
+              <div class="acts"><button class="btn b">↑ Upload Evidence</button><button class="btn">Import Files</button></div></div>
+            <div style="display:flex;gap:6px;margin-bottom:8px"><button class="btn" style="font-size:11px">＋ Add Link</button><button class="btn" style="font-size:11px">⟳ Sync Drive</button></div>
+            <div class="stat4">
+              <div class="st"><div class="v">87</div><div class="l">Total Assets</div></div>
+              <div class="st"><div class="v">34</div><div class="l">Validated</div></div>
+              <div class="st"><div class="v">142</div><div class="l">Enhancements</div></div>
+              <div class="st"><div class="v">29</div><div class="l">Enhancements</div></div>
+              <div class="st hl"><div class="v">91%</div><div class="l">Trust Score</div></div>
+            </div>
+            <div class="stat4b">
+              <div class="st2"><div class="v">18</div><div class="l">Presentations</div></div>
+              <div class="st2"><div class="v">12</div><div class="l">Case Studies</div></div>
+              <div class="st2"><div class="v">22</div><div class="l">Projects</div></div>
+              <div class="st2"><div class="v">14</div><div class="l">Reports</div></div>
+              <div class="st2"><div class="v">7</div><div class="l">Awards</div></div>
+            </div>
+            <div class="esplit">
+              <div><div class="lbl" style="margin-bottom:6px">Latest Evidence &amp; Verification</div>
+                <div class="ecard"><div class="flex" style="display:flex;justify-content:space-between"><span class="t">FY25 GTM Strategy Deck</span><span class="tag b">85% Conf</span></div><div class="m">Presentation · 2 days ago · Strategy Thinking, Revenue Ownership</div></div>
+                <div class="ecard"><div class="t">Q3 Business Review <span class="link" style="float:right">Add To Score</span></div><div class="m">Executive Presentation</div></div>
+                <div class="ecard"><div class="t" style="color:var(--green)">Achievement Verification ✓</div><div class="m">"Generated ₹12 Cr pipeline contribution…" · Linked to 3 assets</div></div>
+              </div>
+              <div><div class="lbl" style="margin-bottom:6px">AI Signal Extraction</div>
+                <div class="exline"><span>Strategic Thinking</span><b>92%</b></div><div class="bar"><i style="width:92%"></i></div>
+                <div class="exline" style="margin-top:6px"><span>Leadership</span><b>88%</b></div><div class="bar"><i style="width:88%"></i></div>
+                <div class="exline" style="margin-top:6px;color:var(--r-d)"><span>Missing from Resume: Executive Communication</span><span class="link">+ Add</span></div>
+                <div class="improve" style="margin-top:8px"><b style="color:#fff">Career Trajectory</b> · Ownership 84% → 91% <span style="color:#7fd1b9">+7% Growth</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- work experience -->
+          <div class="sec">
+            <div class="sec-h"><span class="t">Work Experience</span><span class="flex" style="display:flex;gap:10px;align-items:center"><span class="link">✎ Edit</span><span class="link">+ Add Experience</span></span></div>
+            <div class="job">
+              <div class="flex" style="display:flex;justify-content:space-between;align-items:flex-start"><div><div class="co">CloudEdge Technologies</div><div class="r">Senior Product Marketing Manager</div><div class="when">Jan 2024 – Present · 1 year, 6 months</div></div><div style="display:flex;gap:8px;align-items:center"><span class="link">✎ Edit</span><span class="tag r">✦ AI Optimized</span></div></div>
+              <div class="cols">
+                <div><div class="k">Key Responsibilities</div><ul><li>Own GTM strategy across enterprise SaaS portfolio.</li><li>Lead product positioning and competitive intelligence for 3 product lines.</li><li>Manage ₹20 Cr pipeline ownership and cross-functional revenue targets.</li></ul></div>
+                <div><div class="k">Core Achievements</div><ul><li>Built ₹40 Cr cross-functional revenue pipeline.</li><li>Launched 6 product campaigns with 87% leadership readiness score.</li></ul></div>
+              </div>
+              <div class="impact"><span><b>Business Impact Highlight</b> — ₹20 Cr pipeline ownership with Top 15% PMM performance rating.</span><span class="tag b">Supporting Evidence (2)</span></div>
+              <div class="improve"><b>Improve Bullet Point</b> <span style="float:right;color:#b8b2ad">Dismiss</span><div class="cur">Current: "Managed product marketing campaigns."</div><div class="new">"Orchestrated 6 enterprise product launches generating ₹40 Cr cross-functional pipeline within 18 months." <span class="tag r" style="float:right">Apply</span></div></div>
+            </div>
+            <div class="job" style="margin-top:18px">
+              <div class="flex" style="display:flex;justify-content:space-between;align-items:flex-start"><div><div class="co">GrowthStack</div><div class="r">Marketing Lead (Growth)</div><div class="when">Mar 2021 – Dec 2023 · 2 years, 10 months</div></div><span class="link">✎ Edit</span></div>
+              <div class="cols">
+                <div><div class="k">Key Responsibilities</div><ul><li>Scaled marketing team from 2 to 15 members.</li><li>Owned demand generation and content marketing strategy.</li><li>Built marketing automation and analytics infrastructure.</li></ul></div>
+                <div><div class="k">Core Achievements</div><ul><li>Increased organic traffic by 300% in 18 months.</li><li>Reduced customer acquisition cost (CAC) by 32%.</li></ul></div>
+              </div>
+              <div class="impact"><span><b>Business Impact Highlight</b> — Scaled team 2→15 while reducing CAC 32% and growing organic traffic 300%.</span><span class="tag b">Supporting Evidence (3)</span></div>
+            </div>
+            <div class="job" style="margin-top:18px">
+              <div class="flex" style="display:flex;justify-content:space-between;align-items:flex-start"><div><div class="co">Scaletronix</div><div class="r">Product Associate</div><div class="when">Jun 2019 – Feb 2021 · 1 year, 9 months</div></div><span class="link">✎ Edit</span></div>
+              <div class="cols">
+                <div><div class="k">Key Responsibilities</div><ul><li>Led feature discovery for analytics dashboards.</li><li>Conducted user research with 50k+ DAU product.</li><li>Coordinated cross-functional sprints with engineering.</li></ul></div>
+                <div><div class="k">Core Achievements</div><ul><li>Shipped analytics dashboard used by 50k+ daily active users.</li><li>Established user feedback loop improving feature adoption 28%.</li></ul></div>
+              </div>
+              <div class="impact"><span><b>Business Impact Highlight</b> — Built analytics product serving 50k+ DAUs, foundation for product marketing career.</span><span class="tag b">Supporting Evidence (1)</span></div>
+            </div>
+          </div>
+
+          <div class="sec">
+            <div class="sec-h"><span class="t">Education &amp; Certifications</span><span class="flex" style="display:flex;gap:10px;align-items:center"><span class="link">✎ Edit</span><span class="link">+ Add Section</span></span></div>
+            <div class="flex" style="display:flex;justify-content:space-between"><div><b style="font-size:13px">B.Tech in Computer Science</b><div class="tiny muted">BITS Pilani · 2015 – 2019</div></div><div style="display:flex;gap:8px;align-items:center"><span class="link">✎ Edit</span><span class="tiny faint">Pilani, IN</span></div></div>
+            <div class="chips" style="margin-top:8px"><span class="chip">Google Analytics Certified</span><span class="chip">HubSpot Product Marketing</span><span class="chip">Pragmatic Institute PMC</span></div>
+          </div>
+
+          <div style="text-align:center;margin-top:20px"><button class="btn" style="border-style:dashed">＋ Add New Resume Section</button></div>
         </div>
       </div>
 
-      <div class="rs" id="sidebar">
+      <!-- RIGHT SIDEBAR -->
+      <div class="rs">
         <div class="card hub">
-          <div class="lbl">Resume Score</div>
-          <div class="row" style="margin-top:8px">
-            <div><div class="tiny faint">Completeness</div><div class="score" id="s-completeness">--<small>/100</small></div></div>
-            <div style="text-align:right"><div class="tiny faint">Skills</div><b id="s-skills">--</b></div>
-          </div>
-          <div style="display:flex;justify-content:space-between;margin-top:12px;font-size:12px"><span>Profile Completeness</span><b id="s-pct">--%</b></div>
-          <div class="bar"><i id="s-bar" style="width:0%"></i></div>
-        </div>
-        <div class="card" id="gaps-card">
-          <div class="lbl" style="margin-bottom:10px">Suggestions</div>
-          <div id="gaps-list"><div class="tiny faint">Upload your resume to get AI-powered suggestions.</div></div>
+          <div class="lbl">Analytics Hub</div>
+          <div class="row" style="margin-top:8px"><div><div class="tiny faint">Resume Score</div><div class="score">91<small>/100</small></div></div><div style="text-align:right"><div class="tiny faint">Market</div><b style="color:var(--green)">Top 14%</b></div></div>
+          <div class="flex" style="display:flex;justify-content:space-between;margin-top:12px;font-size:12px"><span>ATS Match</span><b>94%</b></div><div class="bar"><i style="width:94%"></i></div>
         </div>
         <div class="card">
-          <div class="row" style="margin-bottom:10px"><div class="lbl">Career DNA Nodes</div></div>
-          <div class="repo" id="repo-stats">
-            <div class="r"><div class="v" id="r-roles">0</div><div class="l">Roles</div></div>
-            <div class="r"><div class="v" id="r-skills">0</div><div class="l">Skills</div></div>
-            <div class="r"><div class="v" id="r-achievements">0</div><div class="l">Achievements</div></div>
-            <div class="r"><div class="v" id="r-education">0</div><div class="l">Education</div></div>
+          <div class="lbl" style="margin-bottom:10px">Critical Gaps</div>
+          <div class="gap err"><div class="ic">▲</div><div><div class="t">Enterprise Leadership</div><div class="d">Add mentions of budget management or TDCs for this role tier.</div></div></div>
+          <div class="gap"><div class="ic">◐</div><div><div class="t">AI Product Experience</div><div class="d">Highlight LLM integration or AI initiatives mentioned in JD.</div></div></div>
+        </div>
+        <div class="card"><div class="row"><div class="lbl">Peer Benchmarking</div><span class="link">›</span></div></div>
+        <div class="card">
+          <div class="row" style="margin-bottom:10px"><div class="lbl">Work Repository</div><span class="link">˄</span></div>
+          <div class="repo">
+            <div class="r"><div class="v">22</div><div class="l">Projects</div></div>
+            <div class="r"><div class="v">12</div><div class="l">Case Studies</div></div>
+            <div class="r"><div class="v">18</div><div class="l">Presentations</div></div>
+            <div class="r"><div class="v">04</div><div class="l">Publications</div></div>
+            <div class="r"><div class="v">05</div><div class="l">Rewards/Awards</div></div>
+            <div class="r"><div class="v">08</div><div class="l">Links</div></div>
           </div>
         </div>
-        <div class="tip" id="ai-tip"><b>&#x2726; AI TIP</b><div style="margin-top:6px">Upload your resume to get personalized career intelligence and optimization suggestions.</div></div>
+        <div class="tip"><b>✦ AI PRO-TIP</b><div style="margin-top:6px">"Quantifying your GTM impact at CloudEdge boosted your score by 18 points. Add enterprise sales enablement experience to close your biggest gap."</div></div>
       </div>
     </div>
   </div>
 </div>
-
-<script>
-(async function(){
-  var API = '';
-  var DNA_API = '';
-  var pid = localStorage.getItem('starity_person_id') || localStorage.getItem('gc_uid') || '';
-  var dna = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
-  var user = JSON.parse(localStorage.getItem('starity_user') || '{}');
-
-  function esc(s){ var d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
-
-  var bp = null, gp = null;
-
-  if (pid) {
-    try {
-      var res = await fetch(API + '/brain/profile/' + encodeURIComponent(pid));
-      if (res.ok) { var d = await res.json(); if (d && d.profile) bp = d.profile; else if (d && d.person_id) bp = d; }
-    } catch(e) {}
-    try {
-      var res2 = await fetch(DNA_API + '/career-dna/' + encodeURIComponent(pid));
-      if (res2.ok) gp = await res2.json();
-    } catch(e) {}
-  }
-
-  if (!bp && dna.brain_profile) bp = dna.brain_profile;
-  if (!gp && dna.backend_profile) gp = dna.backend_profile;
-
-  var identity = (bp && bp.identity) || {};
-  var roles = (gp && gp.roles) || [];
-  var skills = (gp && gp.skills) || [];
-  var achievements = (gp && gp.achievements) || [];
-  var education = (gp && gp.education) || [];
-  var certifications = (gp && gp.certifications) || [];
-  var careerHistory = (bp && bp.career_history) || dna.work_history || [];
-  var bpSkills = (bp && bp.skills) || [];
-  var summary = (bp && bp.professional_summary) || identity.summary || dna.summary || '';
-
-  var name = identity.name || dna.name || user.name || '';
-  var email = identity.email || dna.email || user.email || '';
-  var phone = identity.phone || dna.phone || '';
-  var location = identity.location || dna.locations || dna.location || '';
-  var linkedin = identity.linkedin || dna.linkedin || '';
-  var currentTitle = identity.current_title || dna.title || '';
-  var targetTitle = identity.target_title || dna.next_move || '';
-
-  if (!currentTitle && roles.length) {
-    var cr = roles.find(function(r){ return r.is_current; }) || roles[0];
-    if (cr) currentTitle = cr.title || cr.title_canonical || '';
-  }
-
-  var allSkillNames = [];
-  if (bpSkills.length) {
-    allSkillNames = bpSkills.map(function(s){ return typeof s === 'string' ? s : s.name || ''; }).filter(Boolean);
-  } else if (skills.length) {
-    allSkillNames = skills.map(function(s){ return typeof s === 'string' ? s : s.name || s.display_name || ''; }).filter(Boolean);
-  } else if (dna.skills) {
-    allSkillNames = Array.isArray(dna.skills) ? dna.skills : [];
-  }
-
-  var paper = document.getElementById('resume-paper');
-
-  if (!name && !roles.length && !allSkillNames.length && !careerHistory.length) {
-    paper.innerHTML = '<div class="empty-state"><h2>No resume data yet</h2><p>Upload your resume or complete the Career Discovery to build your professional profile.</p><a href="coach.html?mode=discovery" class="btn primary">Start Career Discovery</a></div>';
-    document.getElementById('resume-loading').style.display = 'none';
-    return;
-  }
-
-  var html = '';
-
-  html += '<h1 style="margin:0" class="rname">' + esc(name || 'Your Name') + '</h1>';
-  if (currentTitle) html += '<div class="rrole">' + esc(currentTitle) + (targetTitle ? ' | ' + esc(targetTitle) + ' Aspirant' : '') + '</div>';
-
-  var contactParts = [];
-  if (email) contactParts.push('<span>' + esc(email) + '</span>');
-  if (phone) contactParts.push('<span>' + esc(phone) + '</span>');
-  if (location) contactParts.push('<span>' + esc(location) + '</span>');
-  if (linkedin) contactParts.push('<span>' + esc(linkedin) + '</span>');
-  if (contactParts.length) html += '<div class="contact">' + contactParts.join('') + '</div>';
-
-  if (summary) {
-    html += '<div class="sec"><div class="sec-h"><span class="t">Professional Summary</span></div>';
-    html += '<p class="body">' + esc(summary) + '</p></div>';
-  }
-
-  if (allSkillNames.length) {
-    html += '<div class="sec"><div class="sec-h"><span class="t">Core Competencies</span></div>';
-    html += '<div class="chips">' + allSkillNames.slice(0,12).map(function(s){ return '<span class="chip">' + esc(s) + '</span>'; }).join('') + '</div></div>';
-  }
-
-  var workItems = [];
-  if (roles.length) {
-    roles.forEach(function(r){
-      workItems.push({
-        company: r.employer || '',
-        title: r.title || r.title_canonical || '',
-        seniority: r.seniority || r.seniority_band || '',
-        start: r.start_date || '',
-        isCurrent: r.is_current || false,
-        responsibilities: [],
-        achievements: []
-      });
-    });
-  } else if (careerHistory.length) {
-    careerHistory.forEach(function(ch){
-      workItems.push({
-        company: ch.company || ch.employer || '',
-        title: ch.title || ch.role || '',
-        seniority: '',
-        start: ch.start || ch.start_date || '',
-        end: ch.end || ch.end_date || '',
-        isCurrent: ch.is_current || false,
-        responsibilities: ch.responsibilities || ch.bullets || [],
-        achievements: ch.achievements || []
-      });
-    });
-  }
-
-  if (workItems.length) {
-    html += '<div class="sec"><div class="sec-h"><span class="t">Work Experience</span></div>';
-    workItems.forEach(function(w, idx){
-      html += '<div class="job' + (idx > 0 ? '" style="margin-top:18px' : '') + '">';
-      html += '<div style="display:flex;justify-content:space-between;align-items:flex-start"><div>';
-      html += '<div class="co">' + esc(w.company || 'Company') + '</div>';
-      html += '<div class="r">' + esc(w.title) + '</div>';
-      var dateStr = '';
-      if (w.start) dateStr = w.start + (w.isCurrent ? ' - Present' : (w.end ? ' - ' + w.end : ''));
-      if (dateStr) html += '<div class="when">' + esc(dateStr) + '</div>';
-      html += '</div>';
-      if (w.isCurrent) html += '<span class="tag g">Current</span>';
-      html += '</div>';
-
-      if (w.responsibilities.length || w.achievements.length) {
-        html += '<div class="cols"><div>';
-        if (w.responsibilities.length) {
-          html += '<div class="k">Key Responsibilities</div><ul>';
-          w.responsibilities.slice(0,4).forEach(function(r){ html += '<li>' + esc(r) + '</li>'; });
-          html += '</ul>';
-        }
-        html += '</div><div>';
-        if (w.achievements.length) {
-          html += '<div class="k">Achievements</div><ul>';
-          w.achievements.slice(0,4).forEach(function(a){ html += '<li>' + esc(typeof a === 'string' ? a : a.description || '') + '</li>'; });
-          html += '</ul>';
-        }
-        html += '</div></div>';
-      }
-      html += '</div>';
-    });
-    html += '</div>';
-  }
-
-  if (education.length || certifications.length) {
-    html += '<div class="sec"><div class="sec-h"><span class="t">Education &amp; Certifications</span></div>';
-    education.forEach(function(ed){
-      html += '<div style="margin-bottom:8px"><b style="font-size:13px">' + esc(ed.degree || ed.qualification || '') + '</b>';
-      if (ed.institution) html += '<div class="tiny muted">' + esc(ed.institution) + (ed.year ? ' &middot; ' + esc(ed.year) : '') + '</div>';
-      html += '</div>';
-    });
-    if (certifications.length) {
-      html += '<div class="chips" style="margin-top:8px">' + certifications.map(function(c){
-        return '<span class="chip">' + esc(typeof c === 'string' ? c : c.name || c.title || '') + '</span>';
-      }).join('') + '</div>';
-    }
-    html += '</div>';
-  }
-
-  paper.innerHTML = html;
-
-  var completeness = (gp && gp.completeness_pct) || 0;
-  if (!completeness) {
-    var filled = 0;
-    if (name) filled += 15;
-    if (summary) filled += 15;
-    if (allSkillNames.length) filled += 20;
-    if (workItems.length) filled += 30;
-    if (education.length) filled += 10;
-    if (contactParts.length >= 2) filled += 10;
-    completeness = Math.min(100, filled);
-  }
-  document.getElementById('s-completeness').innerHTML = completeness + '<small>/100</small>';
-  document.getElementById('s-skills').textContent = allSkillNames.length;
-  document.getElementById('s-pct').textContent = completeness + '%';
-  document.getElementById('s-bar').style.width = completeness + '%';
-
-  document.getElementById('r-roles').textContent = roles.length || workItems.length;
-  document.getElementById('r-skills').textContent = allSkillNames.length;
-  document.getElementById('r-achievements').textContent = achievements.length;
-  document.getElementById('r-education').textContent = education.length + certifications.length;
-
-  var gaps = [];
-  if (!summary) gaps.push({icon: '!', type: 'err', title: 'Missing Professional Summary', desc: 'Add a summary to improve ATS matching.'});
-  if (allSkillNames.length < 5) gaps.push({icon: '+', type: '', title: 'Add More Skills', desc: 'Listing 8+ skills improves job matching accuracy.'});
-  if (workItems.length < 2) gaps.push({icon: '+', type: '', title: 'Add Work Experience', desc: 'More roles help build a complete career narrative.'});
-  if (!education.length) gaps.push({icon: '+', type: '', title: 'Add Education', desc: 'Include your degrees and certifications.'});
-
-  if (gaps.length) {
-    document.getElementById('gaps-list').innerHTML = gaps.map(function(g){
-      return '<div class="gap' + (g.type === 'err' ? ' err' : '') + '"><div class="ic">' + g.icon + '</div><div><div class="t">' + esc(g.title) + '</div><div class="d">' + esc(g.desc) + '</div></div></div>';
-    }).join('');
-  }
-
-  if (currentTitle && allSkillNames.length) {
-    document.getElementById('ai-tip').innerHTML = '<b>&#x2726; AI TIP</b><div style="margin-top:6px">Your ' + esc(currentTitle) + ' profile has ' + allSkillNames.length + ' skills mapped. ' + (completeness >= 80 ? 'Great coverage! Consider adding quantified achievements to stand out.' : 'Add more details to strengthen your resume score.') + '</div>';
-  }
-})();
-</script>
 </body>
 </html>

@@ -730,12 +730,16 @@ async def test_resume_memory_sync_does_not_grant_behavioral_consent(monkeypatch)
             }],
             "skills": [{"skill_raw": "Python"}],
         },
+        resume_event_id="resume-fingerprint-1",
     )
 
     assert semantic_calls[0]["person_id"] == "resume-person"
     assert semantic_calls[0]["replace_source"] is True
     assert episodic_calls[0]["turn_type"] == "resume_uploaded"
     assert episodic_calls[0]["content"]["skills_count"] == 1
+    assert episodic_calls[0]["idempotency_key"] == (
+        "resume_uploaded:resume-fingerprint-1"
+    )
 
 
 def _prepare_archetype_route(monkeypatch):

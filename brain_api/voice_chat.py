@@ -3,12 +3,12 @@ from __future__ import annotations
 import os
 from typing import AsyncIterator
 
+from settings import settings
+
 from .llm_client import stream_chat
 
-# Fast model for live voice turns. Opus is too slow for real-time; Sonnet is the
-# quality/latency sweet spot. Override via env. (Canonical Anthropic id — the
-# llm_client maps it to the right OpenRouter slug.)
-VOICE_MODEL = os.environ.get("VOICE_MODEL", "claude-sonnet-4-6")
+# Voice uses the shared reasoning tier unless explicitly overridden.
+VOICE_MODEL = os.environ.get("VOICE_MODEL") or settings.model_for("reasoning")
 VOICE_MAX_TOKENS = int(os.environ.get("VOICE_MAX_TOKENS", "300"))
 
 # Voice-optimized personality. Same Mentor soul as the text agent, but tuned for
@@ -80,14 +80,16 @@ def system_for_mode(mode: str | None) -> str:
 
 async def stream_voice_reply(
     *, message: str, conversation_history: list, career_dna_summary: str,
-    mode: str | None = None, model: str | None = None,
+    person_id: str, mode: str | None = None,
 ) -> AsyncIterator[str]:
-    """Stream the coach's spoken reply token-by-token using the plan-tier model."""
+    """Yield the governed coach reply through the provider-compatible SSE facade."""
     messages = build_messages(message, conversation_history, career_dna_summary)
     async for delta in stream_chat(
-        model=model or VOICE_MODEL,
+        model=VOICE_MODEL,
         system=system_for_mode(mode),
         messages=messages,
+        person_id=person_id,
+        request_type="mentor_session",
         max_tokens=VOICE_MAX_TOKENS,
     ):
         yield delta

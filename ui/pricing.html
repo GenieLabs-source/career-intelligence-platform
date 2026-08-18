@@ -15,7 +15,6 @@
   .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
   @media(max-width:820px){.app{grid-template-columns:1fr}.side{display:none}}
   .side{background:var(--card);border-right:.5px solid var(--line);padding:18px 14px;display:flex;flex-direction:column}
-  .logo{display:flex;align-items:center;gap:10px}
   .logo b{color:var(--r);font-size:18px;letter-spacing:-.02em}.logo span{display:block;font-size:11px;color:var(--faint)}
   .side nav{margin-top:22px;display:flex;flex-direction:column;gap:3px}
   .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px;text-decoration:none}
@@ -44,14 +43,6 @@
   .cfgrow{display:flex;gap:8px;margin-top:10px;font-size:11px;color:var(--faint)}
   .cfgrow input{border:.5px solid var(--line);border-radius:6px;padding:5px 8px;font-family:inherit;font-size:11px}
   .wrap{max-width:1060px}
-  .toggle-row{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:22px}
-  .toggle-row span{font-size:14px;font-weight:600;color:var(--sub);cursor:pointer}
-  .toggle-row span.on{color:var(--ink)}
-  .toggle{width:48px;height:26px;border-radius:13px;background:var(--line);position:relative;cursor:pointer;transition:.2s}
-  .toggle.annual{background:var(--green)}
-  .toggle::after{content:'';position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}
-  .toggle.annual::after{left:25px}
-  .save-badge{font-size:11px;background:var(--green50);color:var(--green);padding:2px 8px;border-radius:20px;font-weight:700}
   .feats .div{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);font-weight:700;padding:12px 0 4px;border-top:.5px solid var(--line);margin-top:6px}
   .feats li.hi{color:var(--ink);font-weight:600}
   /* comparison matrix */
@@ -68,14 +59,29 @@
   table.mx td.grp{background:var(--bg);font-weight:700;color:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;padding:8px 16px}
   table.mx td.feat{color:var(--ink);font-weight:500}
   .yes{color:var(--green);font-weight:700} .no{color:var(--faint)} .val{color:var(--ink);font-weight:600;font-size:12px}
+  .mobile-nav{display:none}
+
+  @media(max-width:820px){
+    html,body{width:100%;overflow-x:hidden}
+    .app{grid-template-columns:minmax(0,1fr)}
+    .side{display:none!important}
+    .wrap{width:100%;min-width:0;padding:0 14px 48px}
+    .mobile-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;margin:0 -14px 22px;padding:7px 8px;background:var(--card);border-bottom:.5px solid var(--line);position:sticky;top:0;z-index:12}
+    .mobile-nav a{min-width:0;padding:7px 2px;border-radius:7px;color:var(--sub);font-size:11px;font-weight:600;text-align:center;text-decoration:none;white-space:nowrap}
+    .mobile-nav a[aria-current="page"]{background:var(--r50);color:var(--r-d)}
+    h1{font-size:23px}
+    .plans{grid-template-columns:1fr}
+    .cfgrow{align-items:flex-start;flex-direction:column}
+    .cfgrow input{width:100%}
+  }
 </style>
 </head>
 <body>
 <div class="app">
   <aside class="side">
-    <div class="logo"><img src="starity-logo.png" alt="Starity" style="height:38px;width:auto"></div>
+    <div class="logo"><b>Starity</b><span>Career Intelligence</span></div>
     <nav>
-      <a href="profile.html">Professional Profile</a>
+      <a href="index.html">Professional Profile</a>
       <a href="coach.html">Coach</a>
       <a href="roadmap.html">Roadmap &amp; Accountability</a>
       <a href="coach.html?panel=settings" class="on">Settings</a>
@@ -84,16 +90,16 @@
   </aside>
 
   <div class="wrap">
+    <nav class="mobile-nav" aria-label="Primary">
+      <a href="index.html">Profile</a>
+      <a href="coach.html">Coach</a>
+      <a href="roadmap.html">Roadmap</a>
+      <a href="settings.html">Settings</a>
+      <a href="pricing.html" aria-current="page">Plans</a>
+    </nav>
     <h1>Plans &amp; Billing</h1>
     <div class="lede">Upgrade to unlock the full Career Intelligence suite and unlimited coaching.</div>
     <div class="cfgbanner" id="cfgBanner">⚠️ Payments are in <b>test setup</b> — Razorpay keys aren't configured yet, so checkout is disabled. Add <code>RAZORPAY_KEY_ID/SECRET</code> to enable.</div>
-
-    <div class="toggle-row">
-      <span class="on" id="lblMonthly">Monthly</span>
-      <div class="toggle" id="billingToggle"></div>
-      <span id="lblAnnual">Annual</span>
-      <span class="save-badge">Save 20%</span>
-    </div>
 
     <div class="plans">
       <div class="plan">
@@ -208,28 +214,58 @@
     <div class="note">
       Payments are processed securely by <b>Razorpay</b>. Your card details never touch our servers.
       Every purchase is verified server-side by cryptographic signature before a plan is activated.
-      <div class="cfgrow">API <input id="api" value="" size="22"/> · User <input id="uid" value="" size="14"/></div>
+      <div class="cfgrow">API <input id="api" value="http://localhost:8000" size="22"/> · User <input id="uid" value="" size="14"/></div>
     </div>
   </div>
 </div>
 
+<script src="starity-api.js"></script>
 <script>
 const $=s=>document.querySelector(s);
-const api=()=>$('#api').value.replace(/\/$/,''), uid=()=>$('#uid').value.trim();
-['api','uid'].forEach(id=>{const k='pay_'+id; if(localStorage.getItem(k))$('#'+id).value=localStorage.getItem(k);
-  $('#'+id).addEventListener('change',()=>localStorage.setItem(k,$('#'+id).value));});
-if(!$('#uid').value){ const sp=localStorage.getItem('starity_person_id'); if(sp) $('#uid').value=sp; }
-// URL params (?api=&user=) so one link configures everything
 const _qp=new URLSearchParams(location.search);
-if(_qp.get('api')){ $('#api').value=_qp.get('api'); localStorage.setItem('pay_api',_qp.get('api')); }
-if(_qp.get('user')){ $('#uid').value=_qp.get('user'); localStorage.setItem('pay_uid',_qp.get('user')); }
+const IS_LOCAL_DEMO=StarityAPI.isLocalDemo();
+const api=()=>IS_LOCAL_DEMO?$('#api').value.replace(/\/$/,''):StarityAPI.base('brain');
+const uid=()=>$('#uid').value.trim();
+if(IS_LOCAL_DEMO){
+  ['api','uid'].forEach(id=>{const k='pay_'+id; if(localStorage.getItem(k))$('#'+id).value=localStorage.getItem(k);
+    $('#'+id).addEventListener('change',()=>localStorage.setItem(k,$('#'+id).value));});
+  if(_qp.get('api')){ $('#api').value=_qp.get('api'); localStorage.setItem('pay_api',_qp.get('api')); }
+  if(_qp.get('user')){
+    $('#uid').value=_qp.get('user');
+    localStorage.setItem('starity_person_id',_qp.get('user'));
+    localStorage.setItem('pay_uid',_qp.get('user'));
+  }
+}else{
+  $('.cfgrow').style.display='none';
+}
+if(!$('#uid').value){
+  const storedPersonId=localStorage.getItem('starity_person_id')||localStorage.getItem('gc_uid')||'';
+  $('#uid').value=storedPersonId||(IS_LOCAL_DEMO?'demo-junior-1':'');
+}
+function renderIdentityRequired(){
+  document.body.dataset.identityState='required';
+  const state=document.createElement('div');
+  state.className='cfgbanner';
+  state.id='identityRequired';
+  state.style.display='block';
+  state.innerHTML='<b>Sign in to manage a plan.</b> An authenticated Professional Profile is required before Starity can load billing status or start checkout.';
+  $('.lede').insertAdjacentElement('afterend',state);
+  document.querySelectorAll('.buy[data-plan]').forEach(button=>button.disabled=true);
+}
+if(!uid()) renderIdentityRequired();
+async function jsonResponse(r){
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.detail||data.error||`Request failed (${r.status})`);
+  return data;
+}
 
 async function refresh(){
+  if(!uid()){renderIdentityRequired();return;}
   try{
-    const p=await (await fetch(api()+'/billing/plans')).json();
+    const p=await jsonResponse(await StarityAPI.request(api()+'/billing/plans'));
     if(!p.configured) $('#cfgBanner').style.display='block';
     (p.plans||[]).forEach(pl=>{ const el=$('#'+pl.id+'Price'); if(el) el.innerHTML=pl.price+'<small> /month</small>'; });
-    const s=await (await fetch(api()+'/billing/status/'+encodeURIComponent(uid()))).json();
+    const s=await jsonResponse(await StarityAPI.request(api()+'/billing/status/'+encodeURIComponent(uid())));
     $('#status').innerHTML = s.plan && s.plan!=='free'
       ? `Your plan: <b>${s.plan.toUpperCase()}</b> · ${s.status}${s.expires_at?` · renews ${new Date(s.expires_at).toLocaleDateString()}`:''}`
       : 'Your plan: <b>Free</b>';
@@ -237,17 +273,18 @@ async function refresh(){
 }
 
 async function buy(plan){
+  if(!uid()){renderIdentityRequired();return;}
   try{
-    const r=await fetch(api()+'/billing/order',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user_id:uid(),plan})});
+    const r=await StarityAPI.request(api()+'/billing/order',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user_id:uid(),plan})});
     if(r.status===503){ alert('Payments not configured yet — add your Razorpay keys.'); return; }
-    const o=await r.json();
+    const o=await jsonResponse(r);
     if(!o.key_id){ alert('Order error: '+JSON.stringify(o)); return; }
     const rzp=new Razorpay({
       key:o.key_id, order_id:o.order_id, amount:o.amount, currency:o.currency,
       name:'Starity', description:plan.toUpperCase()+' plan',
       handler:async(resp)=>{
-        const v=await (await fetch(api()+'/billing/verify',{method:'POST',headers:{'content-type':'application/json'},
-          body:JSON.stringify({user_id:uid(),plan,razorpay_order_id:resp.razorpay_order_id,razorpay_payment_id:resp.razorpay_payment_id,razorpay_signature:resp.razorpay_signature})})).json();
+        const v=await jsonResponse(await StarityAPI.request(api()+'/billing/verify',{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({user_id:uid(),plan,razorpay_order_id:resp.razorpay_order_id,razorpay_payment_id:resp.razorpay_payment_id,razorpay_signature:resp.razorpay_signature})}));
         if(v.verified){ alert('Payment verified — '+plan.toUpperCase()+' activated!'); refresh(); }
         else alert('Payment could not be verified.');
       },
@@ -256,39 +293,8 @@ async function buy(plan){
     rzp.open();
   }catch(e){ alert('Could not start checkout: '+(e.message||e)); }
 }
-let isAnnual = false;
-const planPrices = {
-  starter:  { monthly: '₹299',   annual: '₹2,870',  mo_annual: '₹239' },
-  premium:  { monthly: '₹999',   annual: '₹9,590',  mo_annual: '₹799' },
-  pro:      { monthly: '₹1,999', annual: '₹19,190', mo_annual: '₹1,599' },
-};
-function updatePrices(){
-  for(const [id,p] of Object.entries(planPrices)){
-    const el=$('#'+id+'Price');
-    if(!el) continue;
-    if(isAnnual){
-      el.innerHTML = p.annual+'<small> /year</small>';
-    } else {
-      el.innerHTML = p.monthly+'<small> /month</small>';
-    }
-  }
-  document.querySelectorAll('.annual').forEach(el=>{
-    el.style.display = isAnnual ? 'none' : '';
-  });
-  document.querySelectorAll('.buy[data-plan]').forEach(b=>{
-    const base = b.dataset.plan.replace('_annual','');
-    b.dataset.plan = isAnnual ? base+'_annual' : base;
-  });
-  $('#lblMonthly').classList.toggle('on', !isAnnual);
-  $('#lblAnnual').classList.toggle('on', isAnnual);
-  $('#billingToggle').classList.toggle('annual', isAnnual);
-}
-$('#billingToggle').onclick = () => { isAnnual=!isAnnual; updatePrices(); };
-$('#lblMonthly').onclick = () => { isAnnual=false; updatePrices(); };
-$('#lblAnnual').onclick = () => { isAnnual=true; updatePrices(); };
-
 document.querySelectorAll('.buy[data-plan]').forEach(b=>b.onclick=()=>buy(b.dataset.plan));
-refresh();
+if(uid()) refresh();
 </script>
 </body>
 </html>

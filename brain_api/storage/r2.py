@@ -52,3 +52,30 @@ class R2Storage(StorageProvider):
 
     def delete(self, *, key: str) -> None:
         self._c().delete_object(Bucket=self.bucket, Key=key)
+
+    def delete_prefixes(self, *, prefixes: list[str]) -> int:
+        client = self._c()
+        deleted = 0
+        for prefix in prefixes:
+            while True:
+                page = client.list_objects_v2(
+                    Bucket=self.bucket,
+                    Prefix=prefix,
+                    MaxKeys=1000,
+                )
+                objects = [
+                    {"Key": item["Key"]}
+                    for item in page.get("Contents", [])
+                    if item.get("Key")
+                ]
+                if not objects:
+                    break
+                response = client.delete_objects(
+                    Bucket=self.bucket,
+                    Delete={"Objects": objects, "Quiet": True},
+                )
+                errors = response.get("Errors") or []
+                if errors:
+                    raise RuntimeError("object prefix deletion was incomplete")
+                deleted += len(objects)
+        return deleted

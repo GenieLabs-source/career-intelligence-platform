@@ -139,7 +139,7 @@ _TITLE_MODIFIER_TOKENS = {"independent"}
 
 _SOURCE_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
 _MIN_SOURCE_TOKEN_COVERAGE = 0.60
-_MIN_SOURCE_UNIT_COVERAGE = 0.60
+_MIN_SOURCE_UNIT_COVERAGE = 0.80
 
 
 def correlate_extraction_to_cv(

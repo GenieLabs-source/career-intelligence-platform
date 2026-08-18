@@ -216,13 +216,12 @@ async def get_full_profile(person_id: str) -> dict:
         for a in _merge_achievement_rows(role_achievements, legacy_achievements)
     ]
 
-    # ── Goals / Aspirations ─────────────────────────────────────────────────────
+    # ── Goals ──────────────────────────────────────────────────────────────────
     goals = await run_query("""
         MATCH (p:Person {id: $pid})-[rel]->(g)
-        WHERE type(rel) IN ['HAS_GOAL', 'ASPIRES_TO']
+        WHERE type(rel) = 'HAS_GOAL'
         WITH properties(g) AS gp
         RETURN gp['description'] AS description, gp['target_role'] AS target_role,
-               gp['next_move'] AS next_move,
                gp['timeline_years'] AS timeline_years,
                gp['target_timeline_months'] AS target_timeline_months,
                gp['target_industries'] AS target_industries,
@@ -252,10 +251,10 @@ async def get_full_profile(person_id: str) -> dict:
                mp['confidence'] AS confidence
         ORDER BY strength DESC
     """, {"pid": person_id})
-    # ── Work Style / Behavioral Profile ─────────────────────────────────────────
+    # ── Work Style ─────────────────────────────────────────────────────────────
     work_style = await run_query("""
         MATCH (p:Person {id: $pid})-[rel]->(ws)
-        WHERE type(rel) IN ['HAS_WORK_STYLE', 'HAS_BEHAVIORAL_PROFILE']
+        WHERE type(rel) = 'HAS_WORK_STYLE'
         WITH properties(ws) AS wsp
         RETURN wsp['dimension'] AS dimension, wsp['value'] AS value,
                wsp['description'] AS description,
@@ -270,10 +269,10 @@ async def get_full_profile(person_id: str) -> dict:
                wsp['confidence'] AS confidence
     """, {"pid": person_id})
 
-    # ── Constraints / Personal Constraints ────────────────────────────────────
+    # ── Constraints ────────────────────────────────────────────────────────────
     constraints = await run_query("""
         MATCH (p:Person {id: $pid})-[rel]->(c)
-        WHERE type(rel) IN ['HAS_CONSTRAINT', 'CONSTRAINED_BY']
+        WHERE type(rel) = 'HAS_CONSTRAINT'
         WITH properties(c) AS cp
         RETURN cp['type'] AS type, cp['description'] AS description,
                cp['is_hard'] AS is_hard,
@@ -367,20 +366,6 @@ async def get_full_profile(person_id: str) -> dict:
         for row in additional_evidence_rows
     ]
 
-    # ── Career Stage (Phase 1) ────────────────────────────────────────────────
-    career_stage_rows = await run_query("""
-        MATCH (p:Person {id: $pid})-[:IN_CAREER_STAGE]->(cs:CareerStage)
-        RETURN cs.stage AS stage, cs.source AS source
-    """, {"pid": person_id})
-    career_stage = career_stage_rows[0]["stage"] if career_stage_rows else None
-
-    # ── Salary Expectation (Phase 1) ──────────────────────────────────────────
-    salary_rows = await run_query("""
-        MATCH (p:Person {id: $pid})-[:HAS_SALARY_EXPECTATION]->(se:SalaryExpectation)
-        RETURN se.target_lpa AS target_lpa, se.currency AS currency, se.source AS source
-    """, {"pid": person_id})
-    salary_expectation = salary_rows[0] if salary_rows else None
-
     # ── DNA score summary ──────────────────────────────────────────────────────
     total_nodes = (
         len(roles) + len(skills) + len(education) + len(achievements) +
@@ -393,8 +378,6 @@ async def get_full_profile(person_id: str) -> dict:
         "person_id": person_id,
         "current_resume_fingerprint": current_resume_fingerprint,
         "completeness_pct": completeness,
-        "career_stage": career_stage,
-        "salary_expectation": salary_expectation,
         "roles": roles,
         "skills": skills,
         "education": education,

@@ -26,3 +26,7 @@ class StorageProvider(ABC):
     @abstractmethod
     def delete(self, *, key: str) -> None:
         """Permanently remove an object."""
+
+    @abstractmethod
+    def delete_prefixes(self, *, prefixes: list[str]) -> int:
+        """Delete every object under the supplied private prefixes."""
