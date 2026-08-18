@@ -90,7 +90,7 @@ class Config:
         if cls.VOICE_PROVIDER == "elevenlabs":
             return bool(cls.ELEVENLABS_API_KEY and cls.ELEVENLABS_AGENT_ID)
         if cls.VOICE_PROVIDER == "google":
-            return bool(cls.GOOGLE_APPLICATION_CREDENTIALS)
+            return bool(cls.GOOGLE_APPLICATION_CREDENTIALS or cls.GOOGLE_PROJECT_ID)
         return False
 
 

@@ -46,6 +46,17 @@ resource "aws_service_discovery_service" "service" {
   }
 
   health_check_custom_config {}
+
+  # AWS no longer returns HealthCheckCustomConfig (its only field,
+  # FailureThreshold, is deprecated), so every refresh reads the block back as
+  # absent and plans to add it — and that attribute is ForceNew. The live
+  # services are type DNS_HTTP, which is only possible when the custom health
+  # check config is present, so this is a provider read-back gap rather than
+  # real drift. Replacing would require deregistering the ECS tasks to free the
+  # Cloud Map service, i.e. downtime to rebuild something identical.
+  lifecycle {
+    ignore_changes = [health_check_custom_config]
+  }
 }
 
 locals {

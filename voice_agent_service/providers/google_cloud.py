@@ -36,7 +36,7 @@ class GoogleCloudProvider(VoiceProvider):
         return self._stt_client
 
     def ready(self) -> bool:
-        return bool(config.GOOGLE_APPLICATION_CREDENTIALS)
+        return bool(config.GOOGLE_APPLICATION_CREDENTIALS or config.GOOGLE_PROJECT_ID)
 
     async def create_session(
         self, *, session_id: str, user_id: str, metadata: dict[str, Any] | None = None
