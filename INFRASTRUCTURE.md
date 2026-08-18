@@ -207,6 +207,12 @@ existing_neo4j_secret_arn = "arn:aws:secretsmanager:ap-south-1:849076101268:secr
 | `alarm_email` | CloudWatch alarm notifications | Same as above |
 | `budget_alert_email` | AWS budget alerts | Same as above |
 
+Voice deployment is controlled in both infrastructure and CI. Keep
+`enable_voice_service = false` in `terraform.tfvars` and leave the GitHub
+repository variable `ENABLE_VOICE_SERVICE` unset (or set it to `false`) to omit
+the voice-agent ECS service, image build, and deployment. Set both values to
+`true` when voice support is ready to be enabled.
+
 ### About `google_client_id`
 
 This is for **user authentication** ("Sign in with Google" button). It's a free credential from Google Cloud Console — not related to hosting on GCP.

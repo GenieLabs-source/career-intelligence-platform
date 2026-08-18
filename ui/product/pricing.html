@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Plans & Billing · Career Intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<style>
+  :root{ --bg:#FAFAF8;--card:#fff;--ink:#1A1614;--sub:#5A5653;--faint:#9A9490;--line:#E8E4DE;
+    --r:#7D1739;--r-d:#93274C;--r50:#FBF0F3;--b:#2C4A6E;--green:#286B3A;--green50:#EBF4EE;
+    --font:'DM Sans',system-ui,sans-serif;--sh:0 1px 2px rgba(26,22,20,.04),0 12px 30px -18px rgba(26,22,20,.22);}
+  *{box-sizing:border-box} body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink)}
+  .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+  @media(max-width:820px){.app{grid-template-columns:1fr}.side{display:none}}
+  .side{background:var(--card);border-right:.5px solid var(--line);padding:18px 14px;display:flex;flex-direction:column}
+  .logo{display:flex;align-items:center;gap:10px}
+  .logo b{color:var(--r);font-size:18px;letter-spacing:-.02em}.logo span{display:block;font-size:11px;color:var(--faint)}
+  .side nav{margin-top:22px;display:flex;flex-direction:column;gap:3px}
+  .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px;text-decoration:none}
+  .side a:hover{background:var(--r50)} .side a.on{background:var(--r50);color:var(--r-d);font-weight:600}
+  .side .grow{flex:1}
+  .wrap{padding:40px 32px 60px;max-width:960px}
+  h1{font-size:26px;letter-spacing:-.02em;margin:0} .lede{color:var(--sub);margin:8px 0 26px;font-size:14.5px}
+  .cfgbanner{background:#FEF5E7;border:.5px solid #EDD5A8;color:#8A5C16;border-radius:10px;padding:10px 14px;font-size:12.5px;margin-bottom:20px;display:none}
+  .plans{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  @media(max-width:1060px){.plans{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:620px){.plans{grid-template-columns:1fr}}
+  .plan{background:var(--card);border:.5px solid var(--line);border-radius:14px;padding:22px;box-shadow:var(--sh);display:flex;flex-direction:column}
+  .plan.feat{border:1.5px solid var(--r);position:relative}
+  .plan.feat::before{content:"Most popular";position:absolute;top:-10px;left:22px;background:var(--r);color:#fff;font-size:10px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:.03em}
+  .plan h3{margin:0;font-size:16px}.plan .tag{color:var(--sub);font-size:12.5px;margin-top:3px}
+  .price{margin:16px 0 2px;font-size:30px;font-weight:700;letter-spacing:-.02em}.price small{font-size:13px;color:var(--faint);font-weight:500}
+  .annual{font-size:11.5px;color:var(--green);font-weight:600;margin-bottom:6px}
+  .feats{list-style:none;padding:0;margin:14px 0 20px;flex:1}
+  .feats li{position:relative;padding:6px 0 6px 22px;font-size:13px;color:var(--sub);line-height:1.4}
+  .feats li i{position:absolute;left:0;top:6px;color:var(--green);font-style:normal}
+  .buy{border:none;border-radius:9px;padding:11px;font-weight:600;font-size:13.5px;cursor:pointer;font-family:inherit;width:100%}
+  .buy.prim{background:var(--r);color:#fff} .buy.prim:hover{opacity:.9}
+  .buy.ghost{background:var(--card);color:var(--r);border:.5px solid var(--r)} .buy.cur{background:var(--green50);color:var(--green);cursor:default}
+  .status{margin-top:22px;font-size:13px;color:var(--sub)} .status b{color:var(--ink)}
+  .note{margin-top:26px;font-size:12px;color:var(--faint);line-height:1.6}
+  .cfgrow{display:flex;gap:8px;margin-top:10px;font-size:11px;color:var(--faint)}
+  .cfgrow input{border:.5px solid var(--line);border-radius:6px;padding:5px 8px;font-family:inherit;font-size:11px}
+  .wrap{max-width:1060px}
+  .feats .div{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);font-weight:700;padding:12px 0 4px;border-top:.5px solid var(--line);margin-top:6px}
+  .feats li.hi{color:var(--ink);font-weight:600}
+  /* comparison matrix */
+  .section-h{font-size:19px;font-weight:700;letter-spacing:-.01em;margin:46px 0 6px}
+  .section-sub{color:var(--sub);font-size:13px;margin-bottom:16px}
+  .mtable-wrap{overflow-x:auto;border:.5px solid var(--line);border-radius:14px;box-shadow:var(--sh);background:var(--card)}
+  table.mx{width:100%;border-collapse:collapse;font-size:13px;min-width:560px}
+  table.mx th,table.mx td{padding:12px 16px;border-bottom:.5px solid var(--line);text-align:left}
+  table.mx thead th{background:var(--r50);color:var(--r-d);font-weight:700;font-size:12.5px;position:sticky;top:0}
+  table.mx thead th.c,table.mx td.c{text-align:center}
+  table.mx thead th.pop{color:#fff;background:var(--r)}
+  table.mx tbody tr:hover{background:var(--bg)}
+  table.mx tr:last-child td{border-bottom:none}
+  table.mx td.grp{background:var(--bg);font-weight:700;color:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;padding:8px 16px}
+  table.mx td.feat{color:var(--ink);font-weight:500}
+  .yes{color:var(--green);font-weight:700} .no{color:var(--faint)} .val{color:var(--ink);font-weight:600;font-size:12px}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="logo"><img src="starity-logo.png" alt="Starity" style="height:38px;width:auto"></div>
+    <nav>
+      <a href="profile.html">Professional Profile</a>
+      <a href="coach.html">Coach</a>
+      <a href="roadmap.html">Roadmap &amp; Accountability</a>
+      <a href="coach.html?panel=settings" class="on">Settings</a>
+    </nav>
+    <div class="grow"></div>
+  </aside>
+
+  <div class="wrap">
+    <h1>Plans &amp; Billing</h1>
+    <div class="lede">Upgrade to unlock the full Career Intelligence suite and unlimited coaching.</div>
+    <div class="cfgbanner" id="cfgBanner">⚠️ Payments are in <b>test setup</b> — Razorpay keys aren't configured yet, so checkout is disabled. Add <code>RAZORPAY_KEY_ID/SECRET</code> to enable.</div>
+
+    <div class="plans">
+      <div class="plan">
+        <h3>Free</h3><div class="tag">Meet your coach</div>
+        <div class="price">₹0<small> /forever</small></div>
+        <ul class="feats">
+          <li><i>✓</i> AI career coach chat — 10/day</li>
+          <li class="hi"><i>✓</i> Voice coach — <b>15 minutes</b>/month</li>
+          <li><i>✓</i> Remembers you across chat &amp; voice</li>
+          <li><i>✓</i> Coach grounded in your Career DNA</li>
+          <li><i>✓</i> Guided onboarding deep-dive</li>
+          <li><i>✓</i> Your evidence library</li>
+          <li><i>✓</i> Fast coaching model (Haiku)</li>
+        </ul>
+        <button class="buy cur" id="freeBtn">Current plan</button>
+      </div>
+
+      <div class="plan">
+        <h3>Starter</h3><div class="tag">Get serious about your career</div>
+        <div class="price" id="starterPrice">₹299<small> /month</small></div>
+        <div class="annual">or ₹2,868/year — save 20%</div>
+        <ul class="feats">
+          <li class="hi"><i>✓</i> Coach chat — <b>30/day</b></li>
+          <li class="hi"><i>✓</i> Voice coach — <b>60 minutes</b>/month</li>
+          <li><i>✓</i> Smarter coaching model (Sonnet)</li>
+          <li><i>✓</i> Cross-channel memory</li>
+          <li class="div">Know yourself</li>
+          <li class="hi"><i>✓</i> Full Professional Profile</li>
+          <li><i>✓</i> Career forecast + readiness metrics</li>
+          <li><i>✓</i> Skills Intelligence</li>
+          <li><i>✓</i> Resume Optimizer</li>
+          <li class="div">Plan ahead</li>
+          <li class="hi"><i>✓</i> 1 active roadmap with dated steps</li>
+        </ul>
+        <button class="buy ghost" data-plan="starter">Upgrade to Starter</button>
+      </div>
+
+      <div class="plan feat">
+        <h3>Premium</h3><div class="tag">For active job seekers</div>
+        <div class="price" id="premiumPrice">₹999<small> /month</small></div>
+        <div class="annual">or ₹9,588/year — save 20%</div>
+        <ul class="feats">
+          <li class="hi"><i>✓</i> Everything in Starter</li>
+          <li class="hi"><i>✓</i> <b>Unlimited</b> coach chat</li>
+          <li class="hi"><i>✓</i> Voice coach — <b>180 minutes</b>/month</li>
+          <li><i>✓</i> Most advanced coaching model (Opus)</li>
+          <li><i>✓</i> Live market research in coaching</li>
+          <li class="div">Plan &amp; stay on track</li>
+          <li class="hi"><i>✓</i> Unlimited roadmaps</li>
+          <li class="hi"><i>✓</i> WhatsApp accountability follow-ups</li>
+          <li class="div">Understand yourself deeper</li>
+          <li><i>✓</i> Future Career Intelligence</li>
+        </ul>
+        <button class="buy prim" data-plan="premium">Upgrade to Premium</button>
+      </div>
+
+      <div class="plan">
+        <h3>Pro</h3><div class="tag">Full career intelligence</div>
+        <div class="price" id="proPrice">₹1,999<small> /month</small></div>
+        <div class="annual">or ₹19,188/year — save 20%</div>
+        <ul class="feats">
+          <li class="hi"><i>✓</i> Everything in Premium</li>
+          <li class="hi"><i>✓</i> <b>Unlimited</b> voice coaching</li>
+          <li><i>✓</i> Opus + live research on every query</li>
+          <li class="div">See the market, and yourself</li>
+          <li class="hi"><i>✓</i> How Recruiters See You</li>
+          <li class="hi"><i>✓</i> Career Analytics report</li>
+          <li class="hi"><i>✓</i> Market Intelligence — salary &amp; demand</li>
+          <li><i>✓</i> Career Map</li>
+          <li><i>✓</i> Work Style &amp; Personality</li>
+        </ul>
+        <button class="buy ghost" data-plan="pro">Upgrade to Pro</button>
+      </div>
+    </div>
+
+    <!-- Comparison matrix -->
+    <div class="section-h">Compare every feature</div>
+    <div class="section-sub">Everything you get, side by side.</div>
+    <div class="mtable-wrap">
+      <table class="mx">
+        <thead><tr><th>Feature</th><th class="c">Free</th><th class="c">Starter</th><th class="c pop">Premium</th><th class="c">Pro</th></tr></thead>
+        <tbody>
+          <tr><td class="grp" colspan="5">Coaching</td></tr>
+          <tr><td class="feat">Text chat coach</td><td class="c val">10/day</td><td class="c val">30/day</td><td class="c val">Unlimited</td><td class="c val">Unlimited</td></tr>
+          <tr><td class="feat">Voice coach</td><td class="c val">15 min/mo</td><td class="c val">60 min/mo</td><td class="c val">180 min/mo</td><td class="c val">Unlimited</td></tr>
+          <tr><td class="feat">Cross-channel memory</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Career DNA grounding</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Onboarding deep-dive</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Evidence Vault</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Coaching model</td><td class="c val">Haiku</td><td class="c val">Sonnet</td><td class="c val">Opus</td><td class="c val">Opus</td></tr>
+          <tr><td class="feat">Live market research</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="grp" colspan="5">Plan &amp; accountability</td></tr>
+          <tr><td class="feat">Roadmap &amp; timeline</td><td class="c no">—</td><td class="c val">1 active</td><td class="c val">Unlimited</td><td class="c val">Unlimited</td></tr>
+          <tr><td class="feat">WhatsApp follow-ups</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="grp" colspan="5">Career intelligence</td></tr>
+          <tr><td class="feat">Professional Profile</td><td class="c no">—</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Career forecast + metrics</td><td class="c no">—</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Skills Intelligence</td><td class="c no">—</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Resume Optimizer</td><td class="c no">—</td><td class="c yes">✓</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Future Career Intelligence</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">How Recruiters See You</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Career Analytics report</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Market Intelligence</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Career Map</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td></tr>
+          <tr><td class="feat">Work Style &amp; Personality</td><td class="c no">—</td><td class="c no">—</td><td class="c no">—</td><td class="c yes">✓</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="status" id="status"></div>
+
+    <div class="note">
+      Payments are processed securely by <b>Razorpay</b>. Your card details never touch our servers.
+      Every purchase is verified server-side by cryptographic signature before a plan is activated.
+      <div class="cfgrow">API <input id="api" value="" size="22"/> · User <input id="uid" value="" size="14"/></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const api=()=>$('#api').value.replace(/\/$/,''), uid=()=>$('#uid').value.trim();
+['api','uid'].forEach(id=>{const k='pay_'+id; if(localStorage.getItem(k))$('#'+id).value=localStorage.getItem(k);
+  $('#'+id).addEventListener('change',()=>localStorage.setItem(k,$('#'+id).value));});
+if(!$('#uid').value){ const sp=localStorage.getItem('starity_person_id'); if(sp) $('#uid').value=sp; }
+// URL params (?api=&user=) so one link configures everything
+const _qp=new URLSearchParams(location.search);
+if(_qp.get('api')){ $('#api').value=_qp.get('api'); localStorage.setItem('pay_api',_qp.get('api')); }
+if(_qp.get('user')){ $('#uid').value=_qp.get('user'); localStorage.setItem('pay_uid',_qp.get('user')); }
+
+async function refresh(){
+  try{
+    const p=await (await fetch(api()+'/billing/plans')).json();
+    if(!p.configured) $('#cfgBanner').style.display='block';
+    (p.plans||[]).forEach(pl=>{ const el=$('#'+pl.id+'Price'); if(el) el.innerHTML=pl.price+'<small> /month</small>'; });
+    const s=await (await fetch(api()+'/billing/status/'+encodeURIComponent(uid()))).json();
+    $('#status').innerHTML = s.plan && s.plan!=='free'
+      ? `Your plan: <b>${s.plan.toUpperCase()}</b> · ${s.status}${s.expires_at?` · renews ${new Date(s.expires_at).toLocaleDateString()}`:''}`
+      : 'Your plan: <b>Free</b>';
+  }catch(e){ $('#status').textContent='(could not reach billing service)'; }
+}
+
+async function buy(plan){
+  try{
+    const r=await fetch(api()+'/billing/order',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user_id:uid(),plan})});
+    if(r.status===503){ alert('Payments not configured yet — add your Razorpay keys.'); return; }
+    const o=await r.json();
+    if(!o.key_id){ alert('Order error: '+JSON.stringify(o)); return; }
+    const rzp=new Razorpay({
+      key:o.key_id, order_id:o.order_id, amount:o.amount, currency:o.currency,
+      name:'Starity', description:plan.toUpperCase()+' plan',
+      handler:async(resp)=>{
+        const v=await (await fetch(api()+'/billing/verify',{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({user_id:uid(),plan,razorpay_order_id:resp.razorpay_order_id,razorpay_payment_id:resp.razorpay_payment_id,razorpay_signature:resp.razorpay_signature})})).json();
+        if(v.verified){ alert('Payment verified — '+plan.toUpperCase()+' activated!'); refresh(); }
+        else alert('Payment could not be verified.');
+      },
+      theme:{color:'#7D1739'},
+    });
+    rzp.open();
+  }catch(e){ alert('Could not start checkout: '+(e.message||e)); }
+}
+document.querySelectorAll('.buy[data-plan]').forEach(b=>b.onclick=()=>buy(b.dataset.plan));
+refresh();
+</script>
+</body>
+</html>

@@ -226,3 +226,31 @@ async def write_turn(person_id: str, *, role: str, text: str, surface: str,
         pass
     finally:
         await conn.close()
+
+
+# ── Ported from Updated-Starity-Merged ──
+
+async def set_profile(person_id: str, summary: str) -> bool:
+    """Store a text summary into the profiles table identity section (upsert)."""
+    if not person_id:
+        return False
+    try:
+        conn = await connect()
+    except Exception:
+        return False
+    try:
+        await conn.execute(
+            """
+            INSERT INTO profiles (person_id, identity)
+            VALUES ($1, jsonb_build_object('summary', $2::text))
+            ON CONFLICT (person_id)
+            DO UPDATE SET identity = profiles.identity || jsonb_build_object('summary', $2::text),
+                          updated_at = now()
+            """,
+            person_id, summary,
+        )
+        return True
+    except Exception:
+        return False
+    finally:
+        await conn.close()

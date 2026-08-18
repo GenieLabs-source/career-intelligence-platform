@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re as _re
 import math
 import uuid
 from typing import Any
@@ -1116,3 +1117,56 @@ def _append_discovery_singleton(
         """,
         {"person_id": person_id, "properties": node_properties},
     ))
+
+
+async def redo_last_question(session_id: str) -> dict[str, Any]:
+    """Remove the last user+assistant exchange and return the previous question.
+
+    Ported from Updated-Starity-Merged. Their version drove a separate
+    redis-backed session store; this uses the in-process session helpers the
+    rest of this module already uses, so redo shares state with
+    start_discovery/send_message instead of reading a second store.
+    """
+    async with _get_session_lock(session_id):
+        session = _get_session(session_id)
+        if not session:
+            raise ValueError(f"Session {session_id} not found or expired")
+        if session["status"] != "active":
+            raise ValueError(f"Session {session_id} is {session['status']}")
+
+        msgs = session["messages"]
+        # Initial exchange plus at least one user/assistant pair is required.
+        if len(msgs) < 4:
+            raise ValueError("No previous answer to redo")
+
+        if msgs[-1]["role"] == "assistant" and msgs[-2]["role"] == "user":
+            msgs = msgs[:-2]
+        session["messages"] = msgs
+        session["turn_count"] = max(1, session["turn_count"] - 1)
+        session["extraction_ready"] = False
+        _set_session(session_id, session)
+
+        last_question = ""
+        for m in reversed(msgs):
+            if m["role"] == "assistant":
+                last_question = m["content"]
+                break
+
+        display = last_question
+        highlight = None
+        hl_match = _re.search(r'\{"highlight_section":\s*"([^"]+)"\}', display)
+        if hl_match:
+            highlight = hl_match.group(1)
+            display = display.replace(hl_match.group(0), "").strip()
+
+        result: dict[str, Any] = {
+            "session_id": session_id,
+            "message": display,
+            "turn": session["turn_count"],
+            "max_turns": MAX_TURNS,
+            "status": "active",
+            "redo": True,
+        }
+        if highlight:
+            result["highlight_section"] = highlight
+        return result

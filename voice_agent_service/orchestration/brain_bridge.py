@@ -281,3 +281,95 @@ async def chat_completions(
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(_sse(), media_type="text/event-stream")
+
+
+# ── Ported from Updated-Starity-Merged ──
+
+def _extract_mode(body: dict[str, Any]) -> str | None:
+    """Extract voice mode from ElevenLabs dynamic_variables or custom_llm_extra_body."""
+    for key in ("custom_llm_extra_body", "extra_body", "dynamic_variables"):
+        d = body.get(key)
+        if isinstance(d, dict) and d.get("mode"):
+            return d["mode"]
+    return None
+
+
+async def _discovery_start(person_id: str, voice_session_id: str) -> dict:
+    """Start a new discovery session via career_dna_service."""
+    career_dna = await get_career_dna_summary(person_id)
+    has_resume = career_dna and career_dna != "No Career DNA available yet."
+
+    body: dict[str, Any] = {"person_id": person_id}
+    if has_resume:
+        body["career_dna_summary"] = career_dna
+
+    url = f"{config.CAREER_DNA_SERVICE_URL}/career-dna/discovery/start"
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.post(url, json=body)
+        resp.raise_for_status()
+        result = resp.json()
+
+    _discovery_sessions[voice_session_id] = {
+        "discovery_session_id": result["session_id"],
+        "person_id": person_id,
+        "turn": result.get("turn", 1),
+        "max_turns": result.get("max_turns", 15),
+    }
+    return result
+
+
+async def _discovery_message(voice_session_id: str, user_message: str) -> dict:
+    """Send a user message to an active discovery session."""
+    state = _discovery_sessions.get(voice_session_id)
+    if not state:
+        raise ValueError("No active discovery session")
+
+    discovery_sid = state["discovery_session_id"]
+    url = f"{config.CAREER_DNA_SERVICE_URL}/career-dna/discovery/{discovery_sid}/message"
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.post(url, json={"message": user_message})
+        resp.raise_for_status()
+        result = resp.json()
+
+    state["turn"] = result.get("turn", state["turn"] + 1)
+    state["max_turns"] = result.get("max_turns", state["max_turns"])
+
+    if result.get("extraction_ready") or result.get("status") == "ready_to_complete":
+        try:
+            await _discovery_complete(voice_session_id)
+        except Exception as exc:
+            logger.warning("auto-complete discovery failed: %s", exc)
+
+    return result
+
+
+async def _discovery_complete(voice_session_id: str) -> dict:
+    """Complete a discovery session — triggers extraction and Neo4j write."""
+    state = _discovery_sessions.get(voice_session_id)
+    if not state:
+        raise ValueError("No active discovery session")
+
+    discovery_sid = state["discovery_session_id"]
+    url = f"{config.CAREER_DNA_SERVICE_URL}/career-dna/discovery/{discovery_sid}/complete"
+    async with httpx.AsyncClient(timeout=60) as client:
+        resp = await client.post(url)
+        resp.raise_for_status()
+        result = resp.json()
+
+    logger.info("discovery completed for person=%s session=%s",
+                state["person_id"], discovery_sid)
+    return result
+
+
+async def _handle_discovery(
+    person_id: str, voice_session_id: str, message: str
+) -> str:
+    """Route a voice turn through the discovery pipeline, return the AI's response text."""
+    state = _discovery_sessions.get(voice_session_id)
+
+    if not state:
+        result = await _discovery_start(person_id, voice_session_id)
+        return result.get("message", "Let's start your career discovery.")
+
+    result = await _discovery_message(voice_session_id, message)
+    return result.get("message", "Could you say that again?")

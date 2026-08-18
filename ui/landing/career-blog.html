@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Career Blog — Expert Career Advice &amp; Insights | Starity</title>
+  <meta name="description" content="Expert career advice, salary negotiation scripts, interview strategies, resume tips, and AI career insights. Actionable guides to accelerate your career growth in 2026.">
+  <meta name="keywords" content="career blog, career advice, career tips, salary negotiation, interview tips, resume guide, career growth, AI career coach, career planning 2026">
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+  <link rel="canonical" href="https://starity.co/career-blog">
+  <meta name="theme-color" content="#1A050D">
+  <meta name="author" content="Starity Technologies Pvt. Ltd.">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Starity">
+  <meta property="og:title" content="Career Blog — Expert Career Advice &amp; Insights | Starity">
+  <meta property="og:description" content="Expert career advice, salary negotiation scripts, interview strategies, and AI career insights to accelerate your career growth.">
+  <meta property="og:url" content="https://starity.co/career-blog">
+  <meta property="og:locale" content="en_US">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Career Blog — Expert Career Advice | Starity">
+  <meta name="twitter:description" content="Actionable career advice, interview strategies, salary negotiation tips, and AI career insights.">
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Blog",
+    "name": "Starity Career Blog",
+    "url": "https://starity.co/career-blog",
+    "description": "Expert career advice, salary negotiation strategies, interview tips, and AI-powered career insights.",
+    "publisher": {
+      "@type": "Organization",
+      "name": "Starity Technologies Pvt. Ltd.",
+      "url": "https://starity.co"
+    }
+  }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;1,700&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Manrope', sans-serif;
+      background: #0D0508;
+      color: rgba(249,241,243,0.82);
+      line-height: 1.75;
+      font-size: 15px;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: #FF6090; text-decoration: none; transition: color .18s; }
+    a:hover { color: #fff; }
+
+    /* Nav */
+    .pg-nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 20px 7%; position: sticky; top: 0; z-index: 100;
+      background: rgba(13,5,8,0.92); backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(249,241,243,0.06);
+    }
+    .pg-nav-logo {
+      font-family: 'Playfair Display', serif; font-weight: 800;
+      font-size: 20px; color: #fff; text-decoration: none;
+    }
+    .pg-nav-links { display: flex; gap: 24px; align-items: center; }
+    .pg-nav-links a { font-size: 13.5px; color: rgba(249,241,243,0.6); }
+    .pg-nav-links a:hover { color: #fff; }
+    .pg-nav-cta {
+      background: #C6093F; color: #fff; padding: 8px 20px;
+      border-radius: 8px; font-size: 13px; font-weight: 600;
+      transition: background .2s;
+    }
+    .pg-nav-cta:hover { background: #E0104A; color: #fff; }
+
+    /* Header */
+    .pg-header {
+      padding: clamp(60px,10vh,100px) 7% clamp(40px,6vh,64px);
+      text-align: center; position: relative;
+    }
+    .pg-header::before {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse 60% 50% at 50% 0%, rgba(198,9,63,0.12) 0%, transparent 70%);
+    }
+    .pg-header-label {
+      font-family: 'JetBrains Mono', monospace; font-size: 10px;
+      letter-spacing: .18em; text-transform: uppercase;
+      color: rgba(249,241,243,0.38); margin-bottom: 16px;
+    }
+    .pg-header h1 {
+      font-family: 'Playfair Display', serif; font-weight: 800;
+      font-size: clamp(32px,5vw,52px); color: #fff;
+      margin-bottom: 14px; position: relative;
+    }
+    .pg-header p {
+      font-size: 16px; color: rgba(249,241,243,0.55);
+      max-width: 560px; margin: 0 auto;
+    }
+
+    /* Featured */
+    .blog-featured {
+      max-width: 1120px; margin: 0 auto;
+      padding: 0 7% 48px;
+    }
+    .blog-featured-card {
+      display: grid; grid-template-columns: 1fr 1fr;
+      background: rgba(249,241,243,0.03);
+      border: 1px solid rgba(249,241,243,0.06);
+      border-radius: 16px; overflow: hidden;
+      transition: border-color .25s;
+      text-decoration: none; color: inherit;
+    }
+    .blog-featured-card:hover { border-color: rgba(198,9,63,0.35); color: inherit; }
+    .blog-featured-img {
+      min-height: 320px;
+      background-size: cover; background-position: center;
+    }
+    .blog-featured-body { padding: 40px; display: flex; flex-direction: column; justify-content: center; }
+
+    /* Cards */
+    .blog-grid {
+      max-width: 1120px; margin: 0 auto;
+      padding: 0 7% clamp(64px,10vh,120px);
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 32px;
+    }
+    .blog-card {
+      background: rgba(249,241,243,0.03);
+      border: 1px solid rgba(249,241,243,0.06);
+      border-radius: 14px; overflow: hidden;
+      transition: border-color .25s, transform .25s;
+      text-decoration: none; color: inherit;
+      display: flex; flex-direction: column;
+    }
+    .blog-card:hover {
+      border-color: rgba(198,9,63,0.35);
+      transform: translateY(-3px);
+      color: inherit;
+    }
+    .blog-card-img {
+      height: 200px;
+      background-size: cover; background-position: center;
+      border-bottom: 1px solid rgba(249,241,243,0.06);
+    }
+    .blog-card-body { padding: 24px; flex: 1; display: flex; flex-direction: column; }
+    .blog-card-tag {
+      font-family: 'JetBrains Mono', monospace; font-size: 9px;
+      letter-spacing: .15em; text-transform: uppercase;
+      color: #FF6090; margin-bottom: 10px;
+    }
+    .blog-card-title {
+      font-family: 'Playfair Display', serif; font-weight: 700;
+      font-size: 19px; color: #fff; line-height: 1.35;
+      margin-bottom: 10px;
+    }
+    .blog-card-excerpt {
+      font-size: 13.5px; color: rgba(249,241,243,0.52);
+      line-height: 1.65; margin-bottom: 16px; flex: 1;
+    }
+    .blog-card-footer {
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .blog-card-meta {
+      font-size: 12px; color: rgba(249,241,243,0.30);
+    }
+    .blog-read-more {
+      font-size: 13px; font-weight: 600; color: #FF6090;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .blog-read-more::after { content: '\2192'; }
+
+    /* Footer */
+    /* Universal Footer */
+    #site-footer { background:#0D0508; color:rgba(249,241,243,0.72); padding:clamp(64px,9vh,100px) 7% 0; position:relative; overflow:hidden; }
+    #site-footer::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse 60% 40% at 20% 0%, rgba(198,9,63,0.10) 0%, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 100%, rgba(198,9,63,0.06) 0%, transparent 70%); }
+    .ft-inner { position:relative; z-index:1; max-width:1120px; margin:0 auto; }
+    .ft-top { display:grid; grid-template-columns:280px repeat(2,1fr); gap:clamp(28px,4vw,52px); padding-bottom:clamp(48px,7vh,72px); border-bottom:1px solid rgba(249,241,243,0.08); }
+    .ft-tagline { font-size:13px; line-height:1.6; color:rgba(249,241,243,0.52); margin-bottom:22px; }
+    .ft-social { display:flex; gap:10px; }
+    .ft-soc { width:34px; height:34px; border-radius:50%; border:1px solid rgba(249,241,243,0.14); display:flex; align-items:center; justify-content:center; color:rgba(249,241,243,0.52); font-size:13px; text-decoration:none; transition:border-color .2s, color .2s; }
+    .ft-soc:hover { border-color:rgba(198,9,63,0.70); color:#FF6090; }
+    .ft-col-head { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:rgba(249,241,243,0.38); margin-bottom:16px; }
+    .ft-col ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:9px; }
+    .ft-col a { font-size:13.5px; color:rgba(249,241,243,0.62); text-decoration:none; transition:color .18s; }
+    .ft-col a:hover { color:#FFFFFF; }
+    .ft-bottom { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:22px 0 24px; }
+    .ft-copy { font-size:12px; color:rgba(249,241,243,0.30); }
+    .ft-legal { display:flex; gap:20px; }
+    .ft-legal a { font-size:12px; color:rgba(249,241,243,0.30); text-decoration:none; transition:color .18s; }
+    .ft-legal a:hover { color:rgba(249,241,243,0.65); }
+    .ft-badge { display:flex; align-items:center; gap:7px; background:rgba(249,241,243,0.05); border:1px solid rgba(249,241,243,0.10); border-radius:999px; padding:5px 14px; font-size:11px; color:rgba(249,241,243,0.38); }
+    .ft-badge-dot { width:6px; height:6px; border-radius:50%; background:#25D366; box-shadow:0 0 6px rgba(37,211,102,0.6); }
+    @media(max-width:900px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-brand { grid-column:1/-1; } }
+    @media(max-width:520px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-bottom { flex-direction:column; align-items:flex-start; } }
+
+    @media(max-width:768px) {
+      .blog-featured-card { grid-template-columns: 1fr; }
+      .blog-featured-img { min-height: 220px; }
+      .pg-nav-links { display: none; }
+      .blog-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="pg-nav">
+    <a href="index.html" class="pg-nav-logo"><img src="logo.png" alt="Starity" style="height:36px;width:auto;display:block;"></a>
+    <div class="pg-nav-links">
+      <a href="index.html">Home</a>
+      <a href="career-blog.html" style="color:#fff;">Blog</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contact.html">Contact</a>
+      <a href="index.html#s7-cta" class="pg-nav-cta">Start Free Session</a>
+    </div>
+  </nav>
+
+  <header class="pg-header">
+    <div class="pg-header-label">Resources</div>
+    <h1>Career Blog</h1>
+    <p>Expert insights, actionable strategies, and industry trends to help you navigate every stage of your career journey.</p>
+  </header>
+
+  <!-- Featured Post -->
+  <section class="blog-featured">
+    <a href="blog-career-dna.html" class="blog-featured-card">
+      <div class="blog-featured-img" style="background-image:url('https://images.unsplash.com/photo-1552664730-d307ca884978?w=800&h=500&fit=crop')" role="img" aria-label="Team strategy session discussing career planning"></div>
+      <div class="blog-featured-body">
+        <div class="blog-card-tag">Featured</div>
+        <div class="blog-card-title" style="font-size:26px;">What Is Career DNA and Why It Changes Everything About Career Planning</div>
+        <div class="blog-card-excerpt" style="font-size:14px;">Traditional career advice treats everyone the same. Career DNA is different &mdash; it's a living profile of your skills, strengths, values, and goals that evolves as you grow. Here's how it works and why it matters.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jul 30, 2026 &middot; 10 min read</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+  </section>
+
+  <!-- Blog Grid -->
+  <section class="blog-grid">
+
+    <a href="blog-career-transition.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=640&h=400&fit=crop')" role="img" aria-label="Professional contemplating a career change"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">Career Growth</div>
+        <div class="blog-card-title">5 Signs You're Ready for a Career Transition (And How to Start)</div>
+        <div class="blog-card-excerpt">Feeling stuck isn't failure &mdash; it's a signal. Learn the five indicators that it's time to pivot and the framework to plan transitions without burning bridges.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jul 28, 2026 &middot; 8 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="blog-salary-negotiation.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1554224155-6726b3ff858f?w=640&h=400&fit=crop')" role="img" aria-label="Financial planning and salary negotiation"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">Salary</div>
+        <div class="blog-card-title">Salary Negotiation: The Script That Got 200+ Professionals a 30% Raise</div>
+        <div class="blog-card-excerpt">The exact framework, objection handlers, and timing strategies used by professionals who successfully negotiated significantly higher offers.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jul 22, 2026 &middot; 12 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="blog-ai-job-market.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1485827404703-89b55fcc595e?w=640&h=400&fit=crop')" role="img" aria-label="Artificial intelligence and the future of work"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">AI &amp; Careers</div>
+        <div class="blog-card-title">How AI Is Reshaping Job Markets in 2026 &mdash; and What to Do About It</div>
+        <div class="blog-card-excerpt">Which skills are gaining value, which roles are evolving, and how to stay ahead as AI transforms every industry.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jul 15, 2026 &middot; 10 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="blog-90-day-plan.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1484480974693-6ca0a78fb36b?w=640&h=400&fit=crop')" role="img" aria-label="Planning and goal setting with a checklist"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">Career Planning</div>
+        <div class="blog-card-title">The 90-Day Career Plan: From Confusion to Clarity</div>
+        <div class="blog-card-excerpt">Most career plans fail because they're too vague. This 90-day blueprint breaks your goals into weekly actions with built-in checkpoints.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jul 8, 2026 &middot; 9 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="blog-resume-mistakes.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1586281380349-632531db7ed4?w=640&h=400&fit=crop')" role="img" aria-label="Resume and career documents on a desk"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">Resumes</div>
+        <div class="blog-card-title">Why 78% of Resumes Get Rejected in 6 Seconds (And How to Fix Yours)</div>
+        <div class="blog-card-excerpt">What recruiters actually look at in their 6-second scan, what triggers instant rejection, and the format that wins interviews.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jul 1, 2026 &middot; 7 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="blog-interview-storytelling.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1573497019940-1c28c88b4f3e?w=640&h=400&fit=crop')" role="img" aria-label="Professional woman in an interview setting"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">Interviews</div>
+        <div class="blog-card-title">The STAR Method Is Dead. Here's What Top Interviewers Actually Want.</div>
+        <div class="blog-card-excerpt">Behavioral interviews have evolved beyond cookie-cutter STAR answers. Discover the storytelling framework that makes interviewers remember you.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jun 24, 2026 &middot; 11 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="blog-career-growth.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1521737711867-e3b97375f902?w=640&h=400&fit=crop')" role="img" aria-label="Team collaboration and professional growth"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">Early Career</div>
+        <div class="blog-card-title">First Job to Dream Job: A Realistic Timeline for Career Growth</div>
+        <div class="blog-card-excerpt">Overnight success is a myth. Here's what the actual trajectory looks like for professionals who reached senior roles &mdash; and the milestones that mattered most.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jun 17, 2026 &middot; 8 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="blog-remote-work.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1593642632559-0c6d3fc62b89?w=640&h=400&fit=crop')" role="img" aria-label="Professional working from a home office"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">Remote Work</div>
+        <div class="blog-card-title">Remote vs. Hybrid vs. Office: How to Choose What's Right for Your Career Stage</div>
+        <div class="blog-card-excerpt">The work-from-anywhere debate isn't one-size-fits-all. Your ideal setup depends on your career stage, goals, and growth needs.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jun 10, 2026 &middot; 6 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+    <a href="blog-t-shaped.html" class="blog-card">
+      <div class="blog-card-img" style="background-image:url('https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=640&h=400&fit=crop')" role="img" aria-label="Professional learning new skills on a laptop"></div>
+      <div class="blog-card-body">
+        <div class="blog-card-tag">Skills</div>
+        <div class="blog-card-title">The T-Shaped Professional: Why Depth + Breadth Wins in 2026</div>
+        <div class="blog-card-excerpt">Specialists get hired, generalists get promoted &mdash; but T-shaped professionals do both. Learn how to build strategic breadth without losing your edge.</div>
+        <div class="blog-card-footer">
+          <div class="blog-card-meta">Jun 3, 2026 &middot; 9 min</div>
+          <span class="blog-read-more">Read Article</span>
+        </div>
+      </div>
+    </a>
+
+  </section>
+
+    <footer id="site-footer" aria-label="Site footer">
+    <div class="ft-inner">
+      <div class="ft-top">
+        <div class="ft-brand">
+          <img src="logo.png" alt="Starity" style="height:38px;width:auto;margin-bottom:12px;display:block;">
+          <p class="ft-tagline">AI-powered career coaching that builds your Career DNA, remembers your journey, and grows with you. From career planning to offer letter.</p>
+          <div class="ft-social">
+            <a href="https://www.linkedin.com/company/starity/" class="ft-soc" aria-label="LinkedIn" target="_blank" rel="noopener">in</a>
+            <a href="https://www.instagram.com/starity.co/" class="ft-soc" aria-label="Instagram" target="_blank" rel="noopener"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="5"/><circle cx="17.5" cy="6.5" r="1.5"/></svg></a>
+          </div>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Resources</div>
+          <ul>
+            <li><a href="career-blog.html">Career Blog</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+          </ul>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Support</div>
+          <ul>
+            <li><a href="faq.html">FAQ</a></li>
+            <li><a href="contact.html">Contact</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="terms.html">Terms of Service</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="ft-bottom">
+        <span class="ft-copy">&copy; 2026 Starity Technologies Pvt. Ltd. All rights reserved.</span>
+        <div class="ft-legal">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>

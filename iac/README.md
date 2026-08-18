@@ -20,6 +20,12 @@ The stack defaults `deploy_services` to `false`. This is intentional: Terraform
 must create ECR repositories before the application images can be pushed. Enabling
 the ECS services before the images exist causes Fargate deployment failures.
 
+The voice-agent service is disabled by default. Set `enable_voice_service = true`
+in `terraform.tfvars` and the GitHub repository variable
+`ENABLE_VOICE_SERVICE=true` only when voice support should be deployed. Leaving
+the repository variable unset or setting it to any other value skips the voice
+image build and ECS deployment in CI.
+
 The current application storage adapter is named `R2Storage`. Terraform grants the
 ECS task role least-privilege S3 access and supplies the S3 bucket and endpoint, but
 the adapter still requires explicit access keys and hardcodes the signing region as

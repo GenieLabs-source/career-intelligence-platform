@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terms of Service | Starity</title>
+  <meta name="description" content="Starity Terms of Service — the agreement governing your use of our AI career coaching platform.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://starity.co/terms">
+  <meta name="theme-color" content="#1A050D">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Manrope', sans-serif;
+      background: #0D0508;
+      color: rgba(249,241,243,0.82);
+      line-height: 1.75;
+      font-size: 15px;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: #FF6090; text-decoration: none; transition: color .18s; }
+    a:hover { color: #fff; }
+
+    .policy-header {
+      padding: clamp(40px,8vh,80px) 7% clamp(32px,5vh,56px);
+      text-align: center;
+      position: relative;
+    }
+    .policy-header::before {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse 60% 50% at 50% 0%, rgba(198,9,63,0.12) 0%, transparent 70%);
+    }
+    .policy-header .logo {
+      font-family: 'Playfair Display', serif; font-weight: 800;
+      font-size: 22px; color: #fff; letter-spacing: -.01em;
+      text-decoration: none; display: inline-block; margin-bottom: 32px;
+    }
+    .policy-header h1 {
+      font-family: 'Playfair Display', serif; font-weight: 800;
+      font-size: clamp(28px,4vw,42px); color: #fff;
+      margin-bottom: 10px; position: relative;
+    }
+    .policy-header .date {
+      font-size: 13px; color: rgba(249,241,243,0.38);
+    }
+
+    .policy-body {
+      max-width: 740px; margin: 0 auto;
+      padding: 0 7% clamp(64px,10vh,120px);
+    }
+    .policy-body h2 {
+      font-family: 'Playfair Display', serif; font-weight: 700;
+      font-size: clamp(18px,2.5vw,22px); color: #fff;
+      margin: 40px 0 14px;
+    }
+    .policy-body h3 {
+      font-size: 15px; font-weight: 600; color: rgba(249,241,243,0.92);
+      margin: 28px 0 8px;
+    }
+    .policy-body p { margin-bottom: 14px; }
+    .policy-body ul, .policy-body ol {
+      margin: 0 0 14px 24px;
+    }
+    .policy-body li { margin-bottom: 6px; }
+    /* Universal Footer */
+    #site-footer { background:#0D0508; color:rgba(249,241,243,0.72); padding:clamp(64px,9vh,100px) 7% 0; position:relative; overflow:hidden; }
+    #site-footer::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse 60% 40% at 20% 0%, rgba(198,9,63,0.10) 0%, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 100%, rgba(198,9,63,0.06) 0%, transparent 70%); }
+    .ft-inner { position:relative; z-index:1; max-width:1120px; margin:0 auto; }
+    .ft-top { display:grid; grid-template-columns:280px repeat(2,1fr); gap:clamp(28px,4vw,52px); padding-bottom:clamp(48px,7vh,72px); border-bottom:1px solid rgba(249,241,243,0.08); }
+    .ft-tagline { font-size:13px; line-height:1.6; color:rgba(249,241,243,0.52); margin-bottom:22px; }
+    .ft-social { display:flex; gap:10px; }
+    .ft-soc { width:34px; height:34px; border-radius:50%; border:1px solid rgba(249,241,243,0.14); display:flex; align-items:center; justify-content:center; color:rgba(249,241,243,0.52); font-size:13px; text-decoration:none; transition:border-color .2s, color .2s; }
+    .ft-soc:hover { border-color:rgba(198,9,63,0.70); color:#FF6090; }
+    .ft-col-head { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:rgba(249,241,243,0.38); margin-bottom:16px; }
+    .ft-col ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:9px; }
+    .ft-col a { font-size:13.5px; color:rgba(249,241,243,0.62); text-decoration:none; transition:color .18s; }
+    .ft-col a:hover { color:#FFFFFF; }
+    .ft-bottom { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:22px 0 24px; }
+    .ft-copy { font-size:12px; color:rgba(249,241,243,0.30); }
+    .ft-legal { display:flex; gap:20px; }
+    .ft-legal a { font-size:12px; color:rgba(249,241,243,0.30); text-decoration:none; transition:color .18s; }
+    .ft-legal a:hover { color:rgba(249,241,243,0.65); }
+    .ft-badge { display:flex; align-items:center; gap:7px; background:rgba(249,241,243,0.05); border:1px solid rgba(249,241,243,0.10); border-radius:999px; padding:5px 14px; font-size:11px; color:rgba(249,241,243,0.38); }
+    .ft-badge-dot { width:6px; height:6px; border-radius:50%; background:#25D366; box-shadow:0 0 6px rgba(37,211,102,0.6); }
+    @media(max-width:900px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-brand { grid-column:1/-1; } }
+    @media(max-width:520px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-bottom { flex-direction:column; align-items:flex-start; } }
+  </style>
+</head>
+<body>
+
+  <header class="policy-header">
+    <a href="index.html" class="logo"><img src="logo.png" alt="Starity" style="height:36px;width:auto;display:block;"></a>
+    <h1>Terms of Service</h1>
+    <p class="date">Effective Date: August 1, 2026</p>
+  </header>
+
+  <main class="policy-body">
+
+    <p>These Terms of Service ("Terms") govern your use of the Starity platform and services provided by Starity Technologies Pvt. Ltd. ("Starity", "we", "us", or "our"). By accessing or using Starity at <a href="https://starity.co">starity.co</a>, you agree to be bound by these Terms.</p>
+
+    <h2>1. Acceptance of Terms</h2>
+    <p>By creating an account or using any part of the Starity platform, you confirm that you are at least 16 years old and agree to these Terms. If you are using Starity on behalf of an organization, you represent that you have authority to bind that organization to these Terms.</p>
+
+    <h2>2. Description of Service</h2>
+    <p>Starity is an AI-powered career coaching platform that provides:</p>
+    <ul>
+      <li>Career DNA profiling — an AI-generated analysis of your skills, strengths, values, and goals.</li>
+      <li>Personalized career plans with actionable milestones.</li>
+      <li>AI coaching sessions via voice and chat.</li>
+      <li>Resume analysis, interview preparation, and salary intelligence.</li>
+      <li>Weekly accountability check-ins via WhatsApp, email, or in-app.</li>
+      <li>Progress tracking and career growth analytics.</li>
+    </ul>
+    <p>Starity is an AI tool designed to assist your career development. It is not a substitute for professional career counseling, legal advice, financial advice, or mental health services.</p>
+
+    <h2>3. Account Registration</h2>
+    <ul>
+      <li>You must provide accurate and complete information when creating an account.</li>
+      <li>You are responsible for maintaining the confidentiality of your account credentials.</li>
+      <li>You are responsible for all activities that occur under your account.</li>
+      <li>You must notify us immediately at <a href="mailto:hello@starity.co">hello@starity.co</a> if you suspect unauthorized access to your account.</li>
+    </ul>
+
+    <h2>4. User Conduct</h2>
+    <p>When using Starity, you agree not to:</p>
+    <ul>
+      <li>Use the platform for any unlawful purpose or in violation of any applicable laws.</li>
+      <li>Attempt to reverse-engineer, decompile, or extract the underlying AI models or algorithms.</li>
+      <li>Use automated scripts, bots, or scrapers to access the platform.</li>
+      <li>Share your account credentials with others or allow unauthorized access.</li>
+      <li>Upload malicious content, viruses, or harmful code.</li>
+      <li>Harass, abuse, or attempt to exploit the AI coaching system.</li>
+      <li>Misrepresent AI-generated content (e.g., career plans, resumes) as human-authored professional advice when sharing externally.</li>
+    </ul>
+
+    <h2>5. Intellectual Property</h2>
+
+    <h3>5.1 Our Property</h3>
+    <p>The Starity platform, including its design, code, AI models, branding, content, and documentation, is owned by Starity Technologies Pvt. Ltd. and protected by intellectual property laws. You may not copy, modify, distribute, or create derivative works without our written permission.</p>
+
+    <h3>5.2 Your Content</h3>
+    <p>You retain ownership of the content you provide (resumes, career information, coaching conversations). By using Starity, you grant us a limited, non-exclusive license to use this content solely to provide and improve our services. We will not share your identifiable content publicly without your consent.</p>
+
+    <h3>5.3 AI-Generated Content</h3>
+    <p>Career plans, analyses, and recommendations generated by Starity's AI are provided for your personal use. You may use them freely for your career development. However, we do not guarantee the accuracy, completeness, or suitability of AI-generated content for any specific purpose.</p>
+
+    <h2>6. Subscriptions and Payments</h2>
+    <ul>
+      <li>Starity may offer free and paid subscription plans. Pricing and features for each plan are described on our website.</li>
+      <li>Paid subscriptions are billed in advance on a recurring basis (monthly or annually) unless otherwise stated.</li>
+      <li>All payments are processed by our third-party payment provider. We do not store your full payment card information.</li>
+      <li>You may cancel your subscription at any time. Cancellation takes effect at the end of the current billing period.</li>
+      <li>Refunds are provided at our discretion. Contact <a href="mailto:hello@starity.co">hello@starity.co</a> for refund requests.</li>
+    </ul>
+
+    <h2>7. Free Trial and Promotions</h2>
+    <p>We may offer free trials or promotional access from time to time. Free trial terms will be specified at the time of the offer. We reserve the right to modify or discontinue free trials at any time without notice.</p>
+
+    <h2>8. Limitation of Liability</h2>
+    <p>To the maximum extent permitted by law:</p>
+    <ul>
+      <li>Starity is provided "as is" and "as available" without warranties of any kind, express or implied.</li>
+      <li>We do not guarantee that AI coaching recommendations will lead to specific career outcomes, job offers, salary increases, or promotions.</li>
+      <li>We are not liable for any indirect, incidental, special, consequential, or punitive damages arising from your use of the platform.</li>
+      <li>Our total liability for any claim related to the service shall not exceed the amount you paid us in the 12 months preceding the claim.</li>
+    </ul>
+
+    <h2>9. Disclaimer</h2>
+    <p>Starity's AI coaching is informational and educational in nature. It does not constitute:</p>
+    <ul>
+      <li>Professional career counseling or employment advice.</li>
+      <li>Legal, financial, tax, or investment advice.</li>
+      <li>Mental health or psychological counseling.</li>
+      <li>A guarantee of employment, salary, or career advancement.</li>
+    </ul>
+    <p>You should exercise your own judgment and seek professional advice where appropriate.</p>
+
+    <h2>10. Privacy</h2>
+    <p>Your use of Starity is also governed by our <a href="privacy.html">Privacy Policy</a>, which describes how we collect, use, and protect your personal information. By using the platform, you consent to the practices described in the Privacy Policy.</p>
+
+    <h2>11. Termination</h2>
+    <ul>
+      <li>You may terminate your account at any time by contacting us or using the account settings.</li>
+      <li>We may suspend or terminate your account if you violate these Terms, engage in fraudulent activity, or misuse the platform.</li>
+      <li>Upon termination, your right to use the platform ceases immediately. We will delete your personal data in accordance with our Privacy Policy.</li>
+    </ul>
+
+    <h2>12. Modifications to the Service</h2>
+    <p>We reserve the right to modify, suspend, or discontinue any part of Starity at any time, with or without notice. We will make reasonable efforts to notify users of significant changes that affect their use of the service.</p>
+
+    <h2>13. Changes to These Terms</h2>
+    <p>We may update these Terms from time to time. We will notify you of material changes by posting the updated Terms on this page and updating the "Effective Date" above. Your continued use of Starity after changes constitutes acceptance of the revised Terms. If you do not agree with the updated Terms, you should stop using the platform.</p>
+
+    <h2>14. Governing Law</h2>
+    <p>These Terms are governed by and construed in accordance with the laws of India. Any disputes arising from these Terms or your use of Starity shall be subject to the exclusive jurisdiction of the courts in Bengaluru, India.</p>
+
+    <h2>15. Severability</h2>
+    <p>If any provision of these Terms is found to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.</p>
+
+    <h2>16. Contact Us</h2>
+    <p>If you have questions about these Terms, contact us at:</p>
+    <p>
+      Starity Technologies Pvt. Ltd.<br>
+      Email: <a href="mailto:hello@starity.co">hello@starity.co</a><br>
+      Website: <a href="https://starity.co">starity.co</a>
+    </p>
+
+  </main>
+
+    <footer id="site-footer" aria-label="Site footer">
+    <div class="ft-inner">
+      <div class="ft-top">
+        <div class="ft-brand">
+          <img src="logo.png" alt="Starity" style="height:38px;width:auto;margin-bottom:12px;display:block;">
+          <p class="ft-tagline">AI-powered career coaching that builds your Career DNA, remembers your journey, and grows with you. From career planning to offer letter.</p>
+          <div class="ft-social">
+            <a href="https://www.linkedin.com/company/starity/" class="ft-soc" aria-label="LinkedIn" target="_blank" rel="noopener">in</a>
+            <a href="https://www.instagram.com/starity.co/" class="ft-soc" aria-label="Instagram" target="_blank" rel="noopener"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="5"/><circle cx="17.5" cy="6.5" r="1.5"/></svg></a>
+          </div>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Resources</div>
+          <ul>
+            <li><a href="career-blog.html">Career Blog</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+          </ul>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Support</div>
+          <ul>
+            <li><a href="faq.html">FAQ</a></li>
+            <li><a href="contact.html">Contact</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="terms.html">Terms of Service</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="ft-bottom">
+        <span class="ft-copy">&copy; 2026 Starity Technologies Pvt. Ltd. All rights reserved.</span>
+        <div class="ft-legal">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>

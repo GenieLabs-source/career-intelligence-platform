@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pricing | Starity</title>
+  <meta name="description" content="Starity pricing plans — Free, Starter, Premium and Pro. AI career coaching with Career DNA, personalized plans, and weekly accountability.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://starity.co/pricing">
+  <meta name="theme-color" content="#1A050D">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;1,700&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Manrope', sans-serif; background: #0D0508; color: rgba(249,241,243,0.82); line-height: 1.75; font-size: 15px; -webkit-font-smoothing: antialiased; }
+    a { color: #FF6090; text-decoration: none; transition: color .18s; }
+    a:hover { color: #fff; }
+
+    .pg-nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 7%; position: sticky; top: 0; z-index: 100; background: rgba(13,5,8,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(249,241,243,0.06); }
+    .pg-nav-logo { font-family: 'Playfair Display', serif; font-weight: 800; font-size: 20px; color: #fff; text-decoration: none; }
+    .pg-nav-links { display: flex; gap: 24px; align-items: center; }
+    .pg-nav-links a { font-size: 13.5px; color: rgba(249,241,243,0.6); }
+    .pg-nav-links a:hover { color: #fff; }
+    .pg-nav-cta { background: #C6093F; color: #fff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; transition: background .2s; }
+    .pg-nav-cta:hover { background: #E0104A; color: #fff; }
+
+    .pg-header { padding: clamp(60px,10vh,100px) 7% clamp(40px,6vh,64px); text-align: center; position: relative; }
+    .pg-header::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 60% 50% at 50% 0%, rgba(198,9,63,0.12) 0%, transparent 70%); }
+    .pg-header h1 { font-family: 'Playfair Display', serif; font-weight: 800; font-size: clamp(32px,5vw,52px); color: #fff; margin-bottom: 14px; position: relative; }
+    .pg-header h1 em { font-style: italic; color: #C6093F; }
+    .pg-header p { font-size: 16px; color: rgba(249,241,243,0.55); max-width: 540px; margin: 0 auto; position: relative; }
+
+    /* ── Pricing Cards ── */
+    .pricing-wrap { max-width: 1140px; margin: 0 auto; padding: 0 7% clamp(48px,6vh,80px); }
+    .pricing-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin-bottom: clamp(56px,8vh,96px); }
+
+    .plan-card {
+      background: rgba(249,241,243,0.04);
+      border: 1px solid rgba(249,241,243,0.10);
+      border-radius: 16px;
+      padding: 28px 24px 24px;
+      display: flex; flex-direction: column;
+      position: relative;
+      transition: border-color .25s, box-shadow .25s;
+    }
+    .plan-card:hover { border-color: rgba(198,9,63,0.30); }
+    .plan-card.plan-popular {
+      border-color: #C6093F;
+      box-shadow: 0 0 0 1px #C6093F, 0 8px 32px rgba(198,9,63,0.18);
+    }
+
+    .plan-badge {
+      position: absolute; top: -12px; left: 50%; transform: translateX(-50%);
+      background: #C6093F; color: #fff;
+      font-family: 'Manrope', sans-serif; font-size: 10px; font-weight: 700;
+      letter-spacing: .06em; text-transform: uppercase;
+      padding: 4px 14px; border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .plan-name { font-family: 'Playfair Display', serif; font-weight: 800; font-size: 22px; color: #fff; margin-bottom: 4px; }
+    .plan-desc { font-size: 12.5px; color: rgba(249,241,243,0.42); margin-bottom: 16px; line-height: 1.4; }
+
+    .plan-price { margin-bottom: 4px; }
+    .plan-price-amount { font-family: 'Playfair Display', serif; font-weight: 800; font-size: clamp(32px,3.5vw,42px); color: #fff; }
+    .plan-price-period { font-size: 14px; color: rgba(249,241,243,0.42); }
+    .plan-annual { font-size: 11.5px; color: rgba(249,241,243,0.35); margin-bottom: 20px; }
+    .plan-annual strong { color: #C6093F; font-weight: 600; }
+
+    .plan-features { flex: 1; margin-bottom: 20px; }
+    .plan-section-label {
+      font-family: 'JetBrains Mono', monospace; font-size: 8px;
+      letter-spacing: .14em; text-transform: uppercase;
+      color: rgba(249,241,243,0.30); margin: 14px 0 8px;
+    }
+    .plan-section-label:first-child { margin-top: 0; }
+
+    .plan-feat {
+      display: flex; align-items: flex-start; gap: 8px;
+      font-size: 12.5px; color: rgba(249,241,243,0.62);
+      padding: 3px 0; line-height: 1.45;
+    }
+    .plan-feat-check { color: #C6093F; font-size: 13px; flex-shrink: 0; margin-top: 1px; }
+    .plan-feat strong { color: rgba(249,241,243,0.85); font-weight: 600; }
+
+    .plan-btn {
+      display: block; width: 100%; text-align: center;
+      padding: 12px 20px; border-radius: 10px;
+      font-family: 'Manrope', sans-serif; font-size: 14px; font-weight: 600;
+      text-decoration: none; transition: all .2s;
+      border: 1px solid rgba(249,241,243,0.14); color: rgba(249,241,243,0.72);
+      background: transparent; cursor: pointer;
+    }
+    .plan-btn:hover { border-color: rgba(198,9,63,0.50); color: #fff; background: rgba(198,9,63,0.08); }
+    .plan-btn-primary {
+      background: #C6093F; color: #fff; border-color: #C6093F;
+      box-shadow: 0 4px 18px rgba(198,9,63,0.30);
+    }
+    .plan-btn-primary:hover { background: #E0104A; border-color: #E0104A; color: #fff; transform: translateY(-1px); box-shadow: 0 6px 24px rgba(198,9,63,0.40); }
+    .plan-btn-current {
+      background: rgba(249,241,243,0.06); color: rgba(249,241,243,0.42);
+      border-color: rgba(249,241,243,0.10); cursor: default;
+    }
+    .plan-btn-current:hover { background: rgba(249,241,243,0.06); color: rgba(249,241,243,0.42); border-color: rgba(249,241,243,0.10); transform: none; box-shadow: none; }
+
+    /* ── Comparison Table ── */
+    .compare-section { margin-bottom: clamp(48px,6vh,80px); }
+    .compare-header { margin-bottom: 24px; }
+    .compare-header h2 { font-family: 'Playfair Display', serif; font-weight: 800; font-size: clamp(22px,3vw,32px); color: #fff; margin-bottom: 6px; }
+    .compare-header p { font-size: 13px; color: rgba(249,241,243,0.42); }
+
+    .compare-table { width: 100%; border-collapse: collapse; }
+    .compare-table th, .compare-table td {
+      padding: 10px 14px; text-align: center;
+      font-size: 12.5px; border-bottom: 1px solid rgba(249,241,243,0.06);
+    }
+    .compare-table th { font-family: 'Manrope', sans-serif; font-weight: 700; color: rgba(249,241,243,0.50); font-size: 12px; }
+    .compare-table th:first-child { text-align: left; color: #C6093F; font-weight: 700; }
+    .compare-table td:first-child { text-align: left; color: rgba(249,241,243,0.72); font-weight: 500; }
+    .compare-table td { color: rgba(249,241,243,0.55); }
+
+    .compare-table thead th {
+      padding: 14px; background: #110810;
+      border-bottom: 2px solid rgba(198,9,63,0.15);
+      position: sticky; top: 56px; z-index: 10;
+    }
+    .compare-table thead th.th-popular {
+      background: #1a0a14; color: #fff; border-radius: 8px 8px 0 0;
+    }
+    .ct-group {
+      font-family: 'JetBrains Mono', monospace; font-size: 9px;
+      letter-spacing: .14em; text-transform: uppercase;
+      color: rgba(249,241,243,0.28); padding: 18px 14px 8px !important;
+      text-align: left !important; border-bottom: 1px solid rgba(249,241,243,0.08) !important;
+    }
+    .ct-check { color: #C6093F; font-size: 14px; }
+    .ct-dash { color: rgba(249,241,243,0.18); }
+
+    /* ── Payment note ── */
+    .payment-note {
+      text-align: center; padding: 20px 0; margin-bottom: 20px;
+      font-size: 11.5px; color: rgba(249,241,243,0.30); line-height: 1.6;
+    }
+
+    /* ── Universal Footer ── */
+    #site-footer { background:#0D0508; color:rgba(249,241,243,0.72); padding:clamp(64px,9vh,100px) 7% 0; position:relative; overflow:hidden; }
+    #site-footer::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse 60% 40% at 20% 0%, rgba(198,9,63,0.10) 0%, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 100%, rgba(198,9,63,0.06) 0%, transparent 70%); }
+    .ft-inner { position:relative; z-index:1; max-width:1120px; margin:0 auto; }
+    .ft-top { display:grid; grid-template-columns:280px repeat(2,1fr); gap:clamp(28px,4vw,52px); padding-bottom:clamp(48px,7vh,72px); border-bottom:1px solid rgba(249,241,243,0.08); }
+    .ft-tagline { font-size:13px; line-height:1.6; color:rgba(249,241,243,0.52); margin-bottom:22px; }
+    .ft-social { display:flex; gap:10px; }
+    .ft-soc { width:34px; height:34px; border-radius:50%; border:1px solid rgba(249,241,243,0.14); display:flex; align-items:center; justify-content:center; color:rgba(249,241,243,0.52); font-size:13px; text-decoration:none; transition:border-color .2s, color .2s; }
+    .ft-soc:hover { border-color:rgba(198,9,63,0.70); color:#FF6090; }
+    .ft-col-head { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:rgba(249,241,243,0.38); margin-bottom:16px; }
+    .ft-col ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:9px; }
+    .ft-col a { font-size:13.5px; color:rgba(249,241,243,0.62); text-decoration:none; transition:color .18s; }
+    .ft-col a:hover { color:#FFFFFF; }
+    .ft-bottom { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:22px 0 24px; }
+    .ft-copy { font-size:12px; color:rgba(249,241,243,0.30); }
+    .ft-legal { display:flex; gap:20px; }
+    .ft-legal a { font-size:12px; color:rgba(249,241,243,0.30); text-decoration:none; transition:color .18s; }
+    .ft-legal a:hover { color:rgba(249,241,243,0.65); }
+    @media(max-width:900px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-brand { grid-column:1/-1; } }
+    @media(max-width:520px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-bottom { flex-direction:column; align-items:flex-start; } }
+
+    /* ── Responsive ── */
+    @media (max-width: 900px) {
+      .pricing-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 560px) {
+      .pricing-grid { grid-template-columns: 1fr; max-width: 380px; margin-left: auto; margin-right: auto; }
+      .compare-table { font-size: 11px; }
+      .compare-table th, .compare-table td { padding: 8px 6px; }
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="pg-nav">
+    <a href="index.html" class="pg-nav-logo"><img src="logo.png" alt="Starity" style="height:36px;width:auto;display:block;"></a>
+    <div class="pg-nav-links">
+      <a href="index.html">Home</a>
+      <a href="career-blog.html">Blog</a>
+      <a href="contact.html">Contact</a>
+      <a href="#" class="pg-nav-cta">Start Free Session</a>
+    </div>
+  </nav>
+
+  <header class="pg-header">
+    <h1>Plans & <em>Pricing</em></h1>
+    <p>Upgrade to unlock the full Career Intelligence suite and unlimited coaching.</p>
+  </header>
+
+  <main class="pricing-wrap">
+
+    <!-- ── Plan Cards ── -->
+    <div class="pricing-grid">
+
+      <!-- FREE -->
+      <div class="plan-card">
+        <div class="plan-name">Free</div>
+        <div class="plan-desc">Meet your coach</div>
+        <div class="plan-price">
+          <span class="plan-price-amount">&#8377;0</span>
+          <span class="plan-price-period">/forever</span>
+        </div>
+        <div class="plan-annual">&nbsp;</div>
+        <div class="plan-features">
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> AI career coach chat &mdash; 10/day</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Voice coach &mdash; 15 minutes/month</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Remembers you across chat &amp; voice</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Coach grounded in your Career DNA</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Guided onboarding deep-dive</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Your evidence library</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Fast coaching model (Haiku)</div>
+        </div>
+        <a href="#" class="plan-btn plan-btn-current">Current plan</a>
+      </div>
+
+      <!-- STARTER -->
+      <div class="plan-card">
+        <div class="plan-name">Starter</div>
+        <div class="plan-desc">Get serious about your career</div>
+        <div class="plan-price">
+          <span class="plan-price-amount">&#8377;299</span>
+          <span class="plan-price-period">/month</span>
+        </div>
+        <div class="plan-annual">or &#8377;2,868/year &mdash; <strong>save 20%</strong></div>
+        <div class="plan-features">
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Coach chat &mdash; 30/day</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Voice coach &mdash; 60 minutes/month</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Smarter coaching model (Sonnet)</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Cross-channel memory</div>
+          <div class="plan-section-label">Know Yourself</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Full Professional Profile</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Career forecast + readiness metrics</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Skills Intelligence</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Resume Optimizer</div>
+          <div class="plan-section-label">Plan Ahead</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> 1 active roadmap with dated steps</div>
+        </div>
+        <a href="#" class="plan-btn">Upgrade to Starter</a>
+      </div>
+
+      <!-- PREMIUM -->
+      <div class="plan-card plan-popular">
+        <div class="plan-badge">Most popular</div>
+        <div class="plan-name">Premium</div>
+        <div class="plan-desc">For active job seekers</div>
+        <div class="plan-price">
+          <span class="plan-price-amount">&#8377;999</span>
+          <span class="plan-price-period">/month</span>
+        </div>
+        <div class="plan-annual">or &#8377;9,588/year &mdash; <strong>save 20%</strong></div>
+        <div class="plan-features">
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Everything in Starter</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Unlimited coach chat</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Voice coach &mdash; 180 minutes/month</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Most advanced coaching model (Opus)</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Live market research in coaching</div>
+          <div class="plan-section-label">Plan &amp; Stay on Track</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Unlimited roadmaps</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>WhatsApp accountability follow-ups</strong></div>
+          <div class="plan-section-label">Understand Yourself Deeper</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Future Career Intelligence</div>
+        </div>
+        <a href="#" class="plan-btn plan-btn-primary">Upgrade to Premium</a>
+      </div>
+
+      <!-- PRO -->
+      <div class="plan-card">
+        <div class="plan-name">Pro</div>
+        <div class="plan-desc">Full career intelligence</div>
+        <div class="plan-price">
+          <span class="plan-price-amount">&#8377;1,999</span>
+          <span class="plan-price-period">/month</span>
+        </div>
+        <div class="plan-annual">or &#8377;19,188/year &mdash; <strong>save 20%</strong></div>
+        <div class="plan-features">
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Everything in Premium</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Unlimited voice coaching</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Opus + live research on every query</div>
+          <div class="plan-section-label">See the Market, and Yourself</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>How Recruiters See You</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Career Analytics report</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> <strong>Market Intelligence &mdash; salary &amp; demand</strong></div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Career Map</div>
+          <div class="plan-feat"><span class="plan-feat-check">&#10003;</span> Work Style &amp; Personality</div>
+        </div>
+        <a href="#" class="plan-btn">Upgrade to Pro</a>
+      </div>
+
+    </div>
+
+    <!-- ── Compare Every Feature ── -->
+    <div class="compare-section">
+      <div class="compare-header">
+        <h2>Compare every feature</h2>
+        <p>Everything you get, side by side.</p>
+      </div>
+
+      <div style="overflow-x:auto;">
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>Feature</th>
+            <th>Free</th>
+            <th>Starter</th>
+            <th class="th-popular">Premium</th>
+            <th>Pro</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- COACHING -->
+          <tr><td colspan="5" class="ct-group">Coaching</td></tr>
+          <tr>
+            <td>Text chat coach</td>
+            <td>10/day</td>
+            <td>30/day</td>
+            <td>Unlimited</td>
+            <td>Unlimited</td>
+          </tr>
+          <tr>
+            <td>Voice coach</td>
+            <td>15 min/mo</td>
+            <td>60 min/mo</td>
+            <td>180 min/mo</td>
+            <td>Unlimited</td>
+          </tr>
+          <tr>
+            <td>Cross-channel memory</td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Career DNA grounding</td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Onboarding deep-dive</td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Evidence Vault</td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Coaching model</td>
+            <td>Haiku</td>
+            <td>Sonnet</td>
+            <td>Opus</td>
+            <td>Opus</td>
+          </tr>
+          <tr>
+            <td>Live market research</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+
+          <!-- PLAN & ACCOUNTABILITY -->
+          <tr><td colspan="5" class="ct-group">Plan &amp; Accountability</td></tr>
+          <tr>
+            <td>Roadmap &amp; timeline</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td>1 active</td>
+            <td>Unlimited</td>
+            <td>Unlimited</td>
+          </tr>
+          <tr>
+            <td>WhatsApp follow-ups</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+
+          <!-- CAREER INTELLIGENCE -->
+          <tr><td colspan="5" class="ct-group">Career Intelligence</td></tr>
+          <tr>
+            <td>Professional Profile</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Career forecast + metrics</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Skills Intelligence</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Resume Optimizer</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Future Career Intelligence</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>How Recruiters See You</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Career Analytics report</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Market Intelligence</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Career Map</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+          <tr>
+            <td>Work Style &amp; Personality</td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-dash">&mdash;</span></td>
+            <td><span class="ct-check">&#10003;</span></td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+
+    <div class="payment-note">
+      Payments are processed securely by <strong>Razorpay</strong>. Your card details never touch our servers.<br>
+      Every purchase is verified server-side by cryptographic signature before a plan is activated.
+    </div>
+
+  </main>
+
+  <footer id="site-footer" aria-label="Site footer">
+    <div class="ft-inner">
+      <div class="ft-top">
+        <div class="ft-brand">
+          <img src="logo.png" alt="Starity" style="height:38px;width:auto;margin-bottom:12px;display:block;">
+          <p class="ft-tagline">AI-powered career coaching that builds your Career DNA, remembers your journey, and grows with you. From career planning to offer letter.</p>
+          <div class="ft-social">
+            <a href="https://www.linkedin.com/company/starity/" class="ft-soc" aria-label="LinkedIn" target="_blank" rel="noopener">in</a>
+            <a href="https://www.instagram.com/starity.co/" class="ft-soc" aria-label="Instagram" target="_blank" rel="noopener"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="5"/><circle cx="17.5" cy="6.5" r="1.5"/></svg></a>
+          </div>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Resources</div>
+          <ul>
+            <li><a href="career-blog.html">Career Blog</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+          </ul>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Support</div>
+          <ul>
+            <li><a href="faq.html">FAQ</a></li>
+            <li><a href="contact.html">Contact</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="terms.html">Terms of Service</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="ft-bottom">
+        <span class="ft-copy">&copy; 2026 Starity Technologies Pvt. Ltd. All rights reserved.</span>
+        <div class="ft-legal">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>

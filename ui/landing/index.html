@@ -1,173 +1,4077 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Starity — Your career deserves better</title>
-  <meta name="description" content="AI-powered career coaching that transforms stress into strategy. Scroll to begin your journey." />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Starity | AI Career Coach | Personalized Career Guidance & Planning</title>
+  <meta name="description" content="Starity is your AI career coach that builds your Career DNA, creates personalized career plans, and keeps you accountable weekly. Start a free 15-min coaching session. Voice or chat.">
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+  <link rel="canonical" href="https://starity.co/">
+  <meta name="theme-color" content="#1A050D">
+  <meta name="author" content="Starity Technologies Pvt. Ltd.">
+  <meta name="keywords" content="ai career coach, career coaching, career guidance, career planning, career DNA, job search help, interview preparation, resume builder, salary negotiation, career change, career development, personalized career plan, ai coaching platform, career growth, career transition">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Starity">
+  <meta property="og:title" content="Starity | AI Career Coach That Remembers You">
+  <meta property="og:description" content="Build your Career DNA, get a personalized career plan, and stay accountable with weekly AI coaching. Free 15-min session. Voice or chat.">
+  <meta property="og:url" content="https://starity.co/">
+  <meta property="og:image" content="https://starity.co/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Starity | AI Career Coach That Remembers You">
+  <meta name="twitter:description" content="Build your Career DNA, get a personalized career plan, and stay accountable with weekly AI coaching.">
+  <meta name="twitter:image" content="https://starity.co/og-image.jpg">
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "Starity",
+    "url": "https://starity.co",
+    "description": "AI-powered career coaching platform that builds your Career DNA, creates personalized career plans, and provides weekly accountability coaching via voice or chat.",
+    "applicationCategory": "BusinessApplication",
+    "operatingSystem": "Web",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD",
+      "description": "Free 15-minute career coaching session"
+    },
+    "creator": {
+      "@type": "Organization",
+      "name": "Starity Technologies Pvt. Ltd.",
+      "url": "https://starity.co"
+    },
+    "featureList": [
+      "AI Career Coaching",
+      "Career DNA Analysis",
+      "Personalized Career Planning",
+      "Resume Building",
+      "Interview Preparation",
+      "Salary Intelligence",
+      "Job Matching",
+      "Weekly Accountability Check-ins",
+      "WhatsApp Coaching Integration"
+    ]
+  }
+  </script>
+
+  <!-- FAQ Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is Starity?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Starity is an AI career coach that builds your Career DNA, a comprehensive profile of your skills, strengths, values, and goals, then creates a personalized career plan and keeps you accountable with weekly coaching sessions via voice, chat, or WhatsApp."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is Career DNA?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Career DNA is Starity's proprietary career intelligence framework that maps 17 dimensions of your professional identity, from hard skills and experience to personality traits, work style, and career goals, giving your AI coach the full picture of who you are, not just what your resume says."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Starity free to use?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes, Starity offers a free 15-minute career coaching session to get started. Upload your resume, share your ambitions, and get your personalized Career DNA and career plan. No credit card required."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How is Starity different from ChatGPT for career advice?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Unlike generic AI chatbots, Starity remembers your career history, tracks your progress weekly, follows up via WhatsApp, and builds a living Career DNA that evolves as you grow. It's coaching, not just conversation."
+        }
+      }
+    ]
+  }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;0,900;1,700;1,800&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
   <style>
-    :root, .sw-root {
-      --sw-bg: #0D0D0D;
-      --sw-ink: rgba(255,255,255,0.92);
-      --sw-ink-soft: rgba(255,255,255,0.55);
-      --sw-accent: #B2003B;
-      --sw-font-display: 'Hanken Grotesk', system-ui, sans-serif;
-      --sw-font-body: 'Manrope', system-ui, sans-serif;
+    /* ─── RESET ─────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --crimson:          #C6093F;
+      --crimson-bright:   #E8153F;
+      --dark:             #1A050D;
+      --dark-ink:         #F9F1F3;
+      --dark-ink-muted:   rgba(249, 241, 243, 0.62);
+      --hero-rose:        #9A6070;
+      --spring:           cubic-bezier(.16, 1, .3, 1);
     }
 
-    @font-face { font-family: 'Hanken Grotesk'; src: url('assets/fonts/HankenGrotesk-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
-    @font-face { font-family: 'Hanken Grotesk'; src: url('assets/fonts/HankenGrotesk-SemiBold.ttf') format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
-    @font-face { font-family: 'Manrope'; src: url('assets/fonts/Manrope-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
-    @font-face { font-family: 'Manrope'; src: url('assets/fonts/Manrope-Medium.ttf') format('truetype'); font-weight: 500; font-style: normal; font-display: swap; }
-    @font-face { font-family: 'Manrope'; src: url('assets/fonts/Manrope-SemiBold.ttf') format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
+    html { scroll-behavior: auto; }
 
-    /* Override engine defaults for dark Starity theme */
-    .sw-root .sw-brand__mark {
-      width: 32px; height: 32px; border-radius: 0; background: none;
-      box-shadow: none; overflow: hidden;
+    body {
+      font-family: 'Manrope', sans-serif;
+      background: #000;
+      color: var(--dark-ink);
+      overflow-x: hidden;
     }
-    .sw-root .sw-brand__mark img { width: 100%; height: 100%; object-fit: contain; }
-    .sw-root .sw-brand__name { font-size: 1.25rem; letter-spacing: -0.01em; }
 
-    /* Dark theme overrides */
-    .sw-root .sw-copylayer::before {
-      background: linear-gradient(90deg, rgba(13,13,13,0.92) 0%, rgba(13,13,13,0.7) 30%, rgba(13,13,13,0.3) 55%, transparent 100%);
+    /* ─── S0: NAV ────────────────────────────────────────────────────── */
+    #s0-nav {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 200;
+      height: 64px;
+      padding: 0 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(249, 246, 247, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(60, 13, 30, 0.10);
+      opacity: 0;
+      transform: translateY(-14px);
+      pointer-events: none;
+      transition: opacity 0.5s var(--spring), transform 0.5s var(--spring);
     }
-    @media (max-width: 860px) {
-      .sw-root .sw-copylayer::before {
-        background: linear-gradient(0deg, rgba(13,13,13,0.95) 8%, rgba(13,13,13,0.6) 42%, transparent 100%);
+    #s0-nav.visible {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .nav-logo {
+      font-family: 'Playfair Display', serif;
+      font-weight: 700;
+      font-size: 19px;
+      letter-spacing: -0.01em;
+      color: var(--dark);
+      text-decoration: none;
+    }
+    .nav-cta {
+      background: var(--crimson);
+      color: #fff;
+      border: none;
+      border-radius: 999px;
+      padding: 10px 24px;
+      font-family: 'Manrope', sans-serif;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.25s ease, transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .nav-cta:hover {
+      background: var(--crimson-bright);
+      transform: translateY(-2px);
+    }
+
+    /* ─── S1: HERO OUTER (scroll runway) ────────────────────────────── */
+    #s1-hero {
+      position: relative;
+      height: 480vh;
+      z-index: 1;
+    }
+
+    /* Sticky viewport pin */
+    #s1-sticky {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: #000;
+    }
+
+    /* Full-bleed video */
+    #hero-video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      filter: brightness(75%);
+      will-change: filter;
+    }
+
+    /* ─── LAYER A: Initial black overlay (fades OUT) ─────────────────── */
+    #hero-init-overlay {
+      position: absolute;
+      inset: 0;
+      background: #000;
+      opacity: 0.30;
+      pointer-events: none;
+      will-change: opacity;
+    }
+
+    /* ─── LAYER B: Initial copy (fades OUT) ──────────────────────────── */
+    #hero-init-copy {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0;
+      text-align: center;
+      padding: 0 clamp(24px, 6vw, 64px);
+      pointer-events: none;
+      will-change: opacity;
+    }
+
+    #hero-headline {
+      font-family: 'Playfair Display', serif;
+      font-weight: 700;
+      font-size: clamp(42px, 5.8vw, 72px);
+      color: #fff;
+      letter-spacing: -0.02em;
+      line-height: 1.08;
+      max-width: 680px;
+    }
+
+    #hero-subhead {
+      font-family: 'Manrope', sans-serif;
+      font-weight: 400;
+      font-size: clamp(16px, 1.8vw, 21px);
+      color: rgba(255, 255, 255, 0.90);
+      max-width: 500px;
+      line-height: 1.6;
+      margin-top: 18px;
+    }
+
+    /* Scroll indicator */
+    #scroll-indicator {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      margin-top: 52px;
+    }
+
+    .scroll-arrow {
+      display: block;
+      font-size: 18px;
+      color: rgba(255, 255, 255, 0.70);
+      line-height: 1;
+      animation: floatArrow 2.6s ease-in-out infinite;
+    }
+
+    .scroll-label {
+      font-family: 'Manrope', sans-serif;
+      font-weight: 500;
+      font-size: clamp(12px, 1.2vw, 14px);
+      color: rgba(255, 255, 255, 0.70);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    @keyframes floatArrow {
+      0%, 100% { transform: translateY(0);   opacity: 0.70; }
+      50%       { transform: translateY(7px); opacity: 0.40; }
+    }
+
+    /* ─── LAYER C: Story overlay (#1A050D, fades IN) ─────────────────── */
+    #hero-story-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--dark);
+      opacity: 0;
+      pointer-events: none;
+      will-change: opacity;
+    }
+
+    /* ─── LAYER D: Story copy (stagger reveals) ──────────────────────── */
+    #hero-story-copy {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 0 clamp(24px, 8vw, 96px);
+      pointer-events: none;
+    }
+
+    .story-line {
+      display: block;
+      font-family: 'Playfair Display', serif;
+      font-weight: 800;
+      font-size: clamp(32px, 6.2vw, 78px);
+      color: var(--dark-ink);
+      line-height: 1.06;
+      letter-spacing: -0.035em;
+      opacity: 0;
+      transform: translateY(28px);
+      will-change: opacity, transform;
+    }
+
+    #story-line-2 {
+      font-style: italic;
+      font-weight: 700;
+      font-size: clamp(22px, 4vw, 44px);
+      color: var(--hero-rose);
+      margin-top: 18px;
+      margin-bottom: 14px;
+    }
+
+    #story-line-3 em {
+      font-style: italic;
+      color: var(--crimson-bright);
+    }
+
+    #story-sub {
+      font-family: 'Manrope', sans-serif;
+      font-weight: 400;
+      font-size: clamp(15px, 1.6vw, 19px);
+      color: var(--dark-ink-muted);
+      max-width: 460px;
+      line-height: 1.6;
+      margin-top: 24px;
+      opacity: 0;
+      transform: translateY(20px);
+      will-change: opacity, transform;
+    }
+
+    #story-cta {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      margin-top: 36px;
+      opacity: 0;
+      transform: translateY(16px);
+      will-change: opacity, transform;
+    }
+
+    .btn-primary {
+      display: inline-block;
+      background: var(--crimson);
+      color: #fff;
+      border-radius: 999px;
+      padding: 16px 40px;
+      font-family: 'Manrope', sans-serif;
+      font-weight: 700;
+      font-size: 16px;
+      text-decoration: none;
+      box-shadow: 0 4px 18px rgba(198, 9, 63, 0.32);
+      pointer-events: auto;
+      transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.25s ease;
+    }
+    .btn-primary:hover {
+      background: var(--crimson-bright);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 28px rgba(198, 9, 63, 0.45);
+    }
+    .btn-primary:active {
+      transform: translateY(0);
+    }
+
+    .cta-meta {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 500;
+      color: rgba(249, 241, 243, 0.40);
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    /* ─── S2: STUCK — CARD FAN ──────────────────────────────────────── */
+    #s2-stuck {
+      position: relative;
+      height: 300vh;
+      background: #FDFBFC;
+      z-index: 1;
+    }
+    #s2-sticky {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: #FDFBFC;
+    }
+
+    /* Heading */
+    #s2-head {
+      position: absolute;
+      top: 29%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      pointer-events: none;
+      will-change: opacity, transform;
+      z-index: 10;
+      opacity: 0;
+    }
+    #s2-eyebrow {
+      display: block;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--crimson);
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      margin-bottom: 16px;
+    }
+    #s2-title {
+      font-family: 'Playfair Display', serif;
+      font-weight: 800;
+      font-size: clamp(40px, 6.2vw, 76px);
+      color: var(--dark);
+      letter-spacing: -0.028em;
+      line-height: 1.04;
+    }
+    #s2-title em { font-style: italic; color: var(--crimson); }
+
+    /* Fan anchor — zero-size, cards absolute within it */
+    #s2-fan-wrap {
+      position: absolute;
+      top: 60%;
+      left: 50%;
+      width: 0;
+      height: 0;
+    }
+
+    /* Cards */
+    .s2-card {
+      position: absolute;
+      top: 0; left: 0;
+      width: 200px;
+      height: 264px;
+      background: linear-gradient(148deg, rgba(198,9,63,.04) 0%, #fff 42%);
+      border: 1px solid rgba(198,9,63,.08);
+      border-radius: 16px;
+      box-shadow:
+        0 2px 6px  rgba(26,5,13,.04),
+        0 8px 28px rgba(26,5,13,.09),
+        0 24px 52px rgba(26,5,13,.05);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 28px 22px;
+      gap: 16px;
+      transform: translate(-50%, -50%);
+      will-change: transform, opacity;
+      opacity: 0;
+    }
+    .s2-card-num {
+      position: absolute;
+      top: 15px; right: 17px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 500;
+      color: rgba(198,9,63,.32);
+      letter-spacing: .04em;
+    }
+    .s2-card-icon {
+      width: 46px; height: 46px;
+      color: var(--crimson);
+      flex-shrink: 0;
+    }
+    .s2-card-icon svg { width: 100%; height: 100%; }
+    .s2-card-text {
+      font-family: 'Playfair Display', serif;
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--dark);
+      text-align: center;
+      line-height: 1.48;
+      letter-spacing: -.01em;
+    }
+
+    /* Accent stripe at card bottom */
+    .s2-card::after {
+      content: '';
+      position: absolute;
+      bottom: 0; left: 20%; right: 20%;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: linear-gradient(90deg, transparent, rgba(198,9,63,.18), transparent);
+    }
+
+    /* Resolution */
+    #s2-resolution {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      will-change: opacity, transform;
+      z-index: 20;
+      padding: 0 clamp(24px, 6vw, 60px);
+      width: 100%;
+    }
+    #s2-res-main {
+      font-family: 'Playfair Display', serif;
+      font-weight: 800;
+      font-style: italic;
+      font-size: clamp(42px, 8vw, 96px);
+      color: var(--dark);
+      line-height: 1.03;
+      letter-spacing: -.04em;
+    }
+    #s2-res-main em { color: var(--crimson); font-style: italic; }
+    #s2-res-sub {
+      font-family: 'Manrope', sans-serif;
+      font-weight: 400;
+      font-size: clamp(14px, 1.5vw, 17px);
+      color: rgba(26,5,13,.50);
+      margin: 22px auto 0;
+      line-height: 1.6;
+      max-width: 500px;
+      opacity: 0;
+      will-change: opacity;
+    }
+    #s2-res-sub em { font-style: italic; color: var(--crimson); font-weight: 500; }
+
+    /* S2 mobile */
+    @media (max-width: 600px) {
+      .s2-card { width: 150px; height: 200px; padding: 20px 14px; gap: 10px; }
+      .s2-card-text { font-size: 13px; }
+      .s2-card-icon { width: 34px; height: 34px; }
+    }
+
+    /* ─── S3: CAREER DNA REVEAL ─────────────────────────────────────── */
+    #s3-dna {
+      position: relative;
+      height: 450vh;
+      background: #1A050D;
+      z-index: 1;
+    }
+    #s3-sticky {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: #1A050D;
+    }
+    /* Scene 1 — 10% Headline */
+    #s3-scene1 {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      will-change: opacity, transform;
+      z-index: 20;
+      width: 90%;
+    }
+    #s3-headline {
+      font-family: 'Playfair Display', serif;
+      font-weight: 800;
+      font-size: clamp(22px, 3.2vw, 42px);
+      color: rgba(249,241,243,0.88);
+      line-height: 1.30;
+      letter-spacing: -0.02em;
+    }
+    #s3-hl-pre, #s3-hl-post {
+      display: block;
+      opacity: 0;
+    }
+    #s3-pct {
+      display: block;
+      font-size: clamp(80px, 16vw, 160px);
+      font-weight: 900;
+      color: #C6093F;
+      line-height: 0.88;
+      letter-spacing: -0.05em;
+      text-shadow: 0 0 80px rgba(198,9,63,0.45), 0 0 160px rgba(198,9,63,0.18);
+    }
+    /* Scene 2 — Resume card */
+    #s3-resume-wrap {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      opacity: 0;
+      will-change: opacity, transform;
+      z-index: 12;
+    }
+    #s3-resume-card {
+      width: 340px;
+      padding: 0;
+      background: rgba(249,241,243,0.06);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid rgba(249,241,243,0.14);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.40), 0 20px 60px rgba(0,0,0,0.35), 0 0 0 0.5px rgba(249,241,243,0.06);
+    }
+    .s3-r-head {
+      padding: 20px 22px 18px;
+      border-bottom: 1px solid rgba(249,241,243,0.08);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .s3-r-avatar {
+      width: 44px; height: 44px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, rgba(198,9,63,0.5), rgba(198,9,63,0.2));
+      border: 1px solid rgba(198,9,63,0.35);
+      display: flex; align-items: center; justify-content: center;
+      font-family: 'Playfair Display', serif;
+      font-weight: 700; font-size: 15px;
+      color: rgba(249,241,243,0.92);
+      flex-shrink: 0;
+    }
+    .s3-r-name {
+      font-family: 'Playfair Display', serif;
+      font-weight: 700;
+      font-size: 16px;
+      color: rgba(249,241,243,0.92);
+      letter-spacing: -0.01em;
+    }
+    .s3-r-role {
+      font-family: 'Manrope', sans-serif;
+      font-size: 11px;
+      font-weight: 500;
+      color: rgba(249,241,243,0.48);
+      margin-top: 2px;
+    }
+    .s3-r-contact {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 8px;
+      color: rgba(249,241,243,0.28);
+      margin-top: 4px;
+      letter-spacing: 0.01em;
+    }
+    .s3-r-section {
+      padding: 14px 22px;
+      border-bottom: 1px solid rgba(249,241,243,0.06);
+    }
+    .s3-r-section:last-child { border-bottom: none; }
+    .s3-r-lbl {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 8px;
+      color: rgba(198,9,63,0.72);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      margin-bottom: 9px;
+    }
+    .s3-r-entry { margin-bottom: 8px; }
+    .s3-r-entry:last-child { margin-bottom: 0; }
+    .s3-r-entry-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 3px;
+    }
+    .s3-r-co {
+      font-family: 'Manrope', sans-serif;
+      font-weight: 600;
+      font-size: 11.5px;
+      color: rgba(249,241,243,0.82);
+    }
+    .s3-r-date {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 8.5px;
+      color: rgba(249,241,243,0.30);
+    }
+    .s3-r-jobtitle {
+      font-family: 'Manrope', sans-serif;
+      font-size: 10.5px;
+      color: rgba(249,241,243,0.48);
+      margin-bottom: 4px;
+    }
+    .s3-r-bullet {
+      font-family: 'Manrope', sans-serif;
+      font-size: 10px;
+      color: rgba(249,241,243,0.38);
+      line-height: 1.55;
+      padding-left: 10px;
+      position: relative;
+    }
+    .s3-r-bullet::before {
+      content: '·';
+      position: absolute; left: 2px;
+      color: rgba(198,9,63,0.55);
+    }
+    .s3-r-tags {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .s3-r-tags span {
+      font-family: 'Manrope', sans-serif;
+      font-size: 9.5px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border: 1px solid rgba(249,241,243,0.15);
+      border-radius: 999px;
+      color: rgba(249,241,243,0.52);
+    }
+    /* Scene 3 — Chips */
+    #s3-chips-wrap {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 0;
+      height: 0;
+      z-index: 10;
+    }
+    .s3-chip {
+      position: absolute;
+      top: 0; left: 0;
+      transform: translate(-50%, -50%);
+      font-family: 'Manrope', sans-serif;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 13px;
+      border-radius: 999px;
+      white-space: nowrap;
+      opacity: 0;
+      will-change: transform, opacity;
+      letter-spacing: 0.005em;
+    }
+    .s3-chip-resume {
+      background: rgba(249,241,243,0.07);
+      border: 1px solid rgba(249,241,243,0.19);
+      color: rgba(249,241,243,0.76);
+    }
+    .s3-chip-insight {
+      background: rgba(198,9,63,0.14);
+      border: 1px solid rgba(198,9,63,0.33);
+      color: rgba(249,241,243,0.90);
+    }
+    /* Scene 4 — DNA Canvas */
+    #s3-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      will-change: opacity;
+      z-index: 6;
+    }
+    /* Scene 5 — Final copy */
+    #s3-final-copy {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      will-change: opacity, transform;
+      z-index: 18;
+      padding: clamp(36px, 5vw, 60px) clamp(40px, 7vw, 90px);
+      width: auto;
+      max-width: min(640px, 88vw);
+      background: radial-gradient(ellipse 110% 120% at 50% 50%, rgba(26,5,13,0.82) 30%, rgba(26,5,13,0.55) 68%, transparent 100%);
+      border-radius: 16px;
+    }
+    #s3-final-hl {
+      font-family: 'Playfair Display', serif;
+      font-weight: 800;
+      font-size: clamp(34px, 5.5vw, 68px);
+      color: rgba(249,241,243,0.93);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+    }
+    #s3-final-hl em {
+      font-style: italic;
+      color: #C6093F;
+      text-shadow: 0 0 40px rgba(198,9,63,0.35);
+    }
+    #s3-final-sub {
+      font-family: 'Manrope', sans-serif;
+      font-weight: 400;
+      font-size: clamp(13px, 1.4vw, 17px);
+      color: rgba(249,241,243,0.44);
+      margin: 16px auto 0;
+      line-height: 1.6;
+      max-width: 460px;
+    }
+
+    /* ─── REDUCED MOTION ─────────────────────────────────────────────── */
+    @media (prefers-reduced-motion: reduce) {
+      .scroll-arrow                      { animation: none !important; }
+      #hero-init-overlay                 { opacity: 0 !important; }
+      #hero-init-copy                    { opacity: 0 !important; }
+      #hero-story-overlay                { opacity: 1 !important; }
+      .story-line, #story-sub, #story-cta {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      #hero-video                        { filter: brightness(90%) !important; }
+      #s0-nav {
+        opacity: 1 !important;
+        transform: none !important;
+        pointer-events: auto !important;
       }
     }
 
-    .sw-root .sw-copy__title {
-      text-shadow: 0 2px 24px rgba(0,0,0,0.6);
+    /* ─── S4: HOW IT WORKS ── */
+    #s4-how {
+      background: #F4F3F1;
+      padding: clamp(72px,9vh,110px) 7% clamp(48px,6vh,80px);
+      position: relative; z-index: 20;
     }
-    .sw-root .sw-copy__body {
-      text-shadow: 0 1px 16px rgba(0,0,0,0.5);
-      color: rgba(255,255,255,0.78);
+    .s4-wrap { max-width: 1100px; margin: 0 auto; }
+    .s4-header { text-align: center; margin-bottom: clamp(48px,6vh,72px); }
+    .s4-header-eyebrow {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase;
+      color: #C6093F; margin-bottom: 14px;
     }
-    .sw-root .sw-copy__tags li {
-      color: rgba(255,255,255,0.85);
-      background: rgba(178,0,59,0.18);
-      border-color: rgba(178,0,59,0.35);
+    .s4-header-h2 {
+      font-family: 'Playfair Display', serif;
+      font-weight: 800; font-size: clamp(28px,4vw,52px);
+      color: #1A050D; line-height: 1.08; letter-spacing: -0.025em;
+      margin-bottom: 12px;
+    }
+    .s4-header-h2 em { font-style: italic; color: #C6093F; }
+    .s4-header-sub {
+      font-family: 'Manrope', sans-serif; font-size: clamp(14px,1.3vw,17px);
+      color: rgba(26,5,13,0.45); line-height: 1.6;
+    }
+    .s4-body {
+      display: grid; grid-template-columns: minmax(280px,380px) 1fr;
+      gap: clamp(24px,3vw,48px); align-items: stretch;
+    }
+    /* ── LEFT: Steps card ── */
+    .s4-steps-card {
+      background: #fff; border-radius: 16px;
+      box-shadow: 0 1px 4px rgba(26,5,13,0.04), 0 8px 24px rgba(26,5,13,0.06);
+      padding: clamp(20px,3vh,32px) clamp(18px,2.5vw,28px);
+    }
+    /* New step items inside card */
+    .s4-new-step {
+      display: flex; gap: 14px; align-items: flex-start;
+      padding: 16px 0; cursor: pointer;
+      border-bottom: 1px solid rgba(26,5,13,0.06);
+      transition: background 0.2s;
+    }
+    .s4-new-step:last-child { border-bottom: none; }
+    .s4-ns-num {
+      width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600;
+      border: 1.5px solid rgba(26,5,13,0.14); color: rgba(26,5,13,0.30);
+      background: transparent; transition: all 0.3s ease;
+    }
+    .s4-new-step.s4-ns-active .s4-ns-num {
+      background: #C6093F; border-color: #C6093F; color: #fff;
+      box-shadow: 0 0 0 4px rgba(198,9,63,0.10);
+    }
+    .s4-ns-ico {
+      flex-shrink: 0; color: rgba(26,5,13,0.22); transition: color 0.25s; margin-top: 2px;
+    }
+    .s4-new-step.s4-ns-active .s4-ns-ico { color: #C6093F; }
+    .s4-ns-body { flex: 1; min-width: 0; }
+    .s4-ns-title {
+      font-family: 'Manrope', sans-serif; font-weight: 700;
+      font-size: clamp(13px,1.2vw,15px); color: rgba(26,5,13,0.30);
+      display: flex; align-items: center; gap: 6px;
+      transition: color 0.25s; line-height: 1.3;
+    }
+    .s4-new-step.s4-ns-active .s4-ns-title { color: #1A050D; }
+    .s4-ns-title .s4-ns-arr { margin-left: auto; color: #C6093F; font-size: 14px; flex-shrink: 0; }
+    .s4-ns-desc {
+      font-family: 'Manrope', sans-serif; font-size: 12.5px;
+      color: rgba(26,5,13,0.42); line-height: 1.55; margin-top: 4px;
+    }
+    .s4-new-step.s4-ns-active .s4-ns-desc { color: rgba(26,5,13,0.55); }
+    /* Override #s4-right for new grid */
+    #s4-right { padding: 0; background: transparent; }
+    #s4-browser { height: 100%; min-height: 480px; }
+    /* New CTA */
+    .s4-new-cta { text-align: center; margin-top: clamp(40px,5vh,64px); }
+    .s4-new-cta-btn {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 16px 40px; border-radius: 999px;
+      background: #C6093F; color: #fff; border: none;
+      font-family: 'Manrope', sans-serif; font-weight: 700; font-size: 16px;
+      cursor: pointer; box-shadow: 0 4px 18px rgba(198,9,63,0.32);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .s4-new-cta-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 28px rgba(198,9,63,0.45); }
+    .s4-new-cta-sub {
+      font-family: 'Manrope', sans-serif; font-size: 12.5px;
+      color: rgba(26,5,13,0.38); margin-top: 12px;
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    @media(max-width:860px) {
+      .s4-body { grid-template-columns: 1fr; }
+    }
+    /* ── RIGHT PANEL ── */
+    #s4-right {
+      display: flex; align-items: stretch; justify-content: center;
+      padding: 0;
+      background: transparent;
+    }
+    #s4-browser {
+      width: 100%;
+      background: #fff; border-radius: 16px;
+      box-shadow: 0 1px 3px rgba(26,5,13,0.04), 0 10px 32px rgba(26,5,13,0.10), 0 36px 72px rgba(26,5,13,0.07);
+      display: flex; flex-direction: column;
+      height: 100%; min-height: 480px; overflow: hidden;
+    }
+    #s4-bbar {
+      display: flex; align-items: center; gap: 6px; padding: 10px 16px;
+      background: #ECEAEE; border-bottom: 1px solid rgba(0,0,0,0.07); flex-shrink: 0;
+    }
+    .s4-bdot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
+    .s4-bdot-r { background: #FF5F57; }
+    .s4-bdot-y { background: #FEBC2E; }
+    .s4-bdot-g { background: #28C840; }
+    #s4-burl {
+      margin: 0 auto; display: flex; align-items: center; gap: 5px;
+      background: rgba(0,0,0,0.05); padding: 3px 12px 3px 8px; border-radius: 5px;
+    }
+    #s4-burl-txt { font-family:'JetBrains Mono',monospace; font-size:10px; color:rgba(0,0,0,0.35); }
+    #s4-bbody { position: relative; flex: 1; overflow: hidden; }
+    /* Individual screens */
+    .s4-screen {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      opacity: 0; pointer-events: none; overflow: hidden;
+      transform: translateX(22px);
+      transition: opacity 0.36s cubic-bezier(.16,1,.3,1), transform 0.36s cubic-bezier(.16,1,.3,1);
+    }
+    .s4-screen.s4-sc-active { opacity: 1; transform: translateX(0); pointer-events: auto; }
+    .s4-screen.s4-sc-exit   { opacity: 0; transform: translateX(-22px); }
+    /* Shared screen header */
+    .s4-schdr {
+      display: flex; align-items: flex-start; justify-content: space-between;
+      padding: 16px 20px 12px; flex-shrink: 0;
+      border-bottom: 1px solid rgba(26,5,13,0.07);
+    }
+    .s4-sctit { font-family:'Playfair Display',serif; font-weight:700; font-size:clamp(14px,1.6vw,19px); color:#1A050D; margin-bottom:3px; }
+    .s4-scsub { font-family:'Manrope',sans-serif; font-size:11.5px; color:rgba(26,5,13,0.42); line-height:1.4; }
+    .s4-scstep { font-family:'Manrope',sans-serif; font-size:11px; font-weight:700; color:#C6093F; white-space:nowrap; flex-shrink:0; }
+    /* Shared screen nav bar */
+    .s4-snav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 20px; border-top: 1px solid rgba(26,5,13,0.07);
+      flex-shrink: 0; background: #fff;
+    }
+    .s4-snbk {
+      display: flex; align-items: center; gap: 5px;
+      font-family:'Manrope',sans-serif; font-size:12.5px; font-weight:600;
+      color:rgba(26,5,13,0.42); background:none; border:none; cursor:pointer; padding:6px 10px; border-radius:6px;
+      transition:color .2s,background .2s;
+    }
+    .s4-snbk:hover { color:#1A050D; background:rgba(26,5,13,0.04); }
+    .s4-sndots { display:flex; gap:5px; align-items:center; }
+    .s4-sndot { width:6px; height:6px; border-radius:50%; background:rgba(26,5,13,0.14); transition:all 0.2s; }
+    .s4-sndot.s4-sdon { background:#C6093F; width:18px; border-radius:3px; }
+    .s4-sncont {
+      display:flex; align-items:center; gap:5px;
+      font-family:'Manrope',sans-serif; font-size:12.5px; font-weight:700;
+      color:#fff; background:#C6093F; border:none; cursor:pointer;
+      padding:7px 18px; border-radius:7px;
+      box-shadow:0 3px 10px rgba(198,9,63,0.30);
+      transition:transform .2s,box-shadow .2s;
+    }
+    .s4-sncont:hover { transform:translateY(-1px); box-shadow:0 5px 16px rgba(198,9,63,0.42); }
+    /* Screen scroll area */
+    .s4-sscroll { flex:1; overflow-y:auto; overflow-x:hidden; }
+
+    /* ══ SCREEN 1: UPLOAD ══ */
+    .s4-up-outer {
+      display:flex; flex-direction:column; align-items:center; justify-content:center;
+      padding:20px; min-height:100%;
+    }
+    .s4-up-zone {
+      width:100%; position:relative; border:1.5px dashed rgba(198,9,63,0.25); border-radius:14px;
+      padding:24px 20px 20px; display:flex; flex-direction:column; align-items:center;
+      background:rgba(198,9,63,0.018); overflow:hidden;
+    }
+    /* floating file icons */
+    .s4-file { position:absolute; border-radius:8px; padding:5px 8px; display:flex; align-items:center; gap:3px; font-family:'JetBrains Mono',monospace; font-size:9px; font-weight:700; box-shadow:0 4px 14px rgba(0,0,0,0.12); transform:rotate(-6deg); }
+    .s4-file-pdf { background:#fff; color:#E53935; top:12px; left:40px; transform:rotate(-12deg); }
+    .s4-file-docx { background:#fff; color:#1565C0; top:20px; left:140px; transform:rotate(5deg); }
+    .s4-file-txt { background:#fff; color:#555; top:14px; right:50px; transform:rotate(8deg); }
+    .s4-up-circ {
+      width:58px; height:58px; border-radius:50%; background:#fff; margin:10px 0 14px;
+      display:flex; align-items:center; justify-content:center;
+      box-shadow:0 3px 14px rgba(198,9,63,0.18), 0 0 0 6px rgba(198,9,63,0.07);
+      color:#C6093F; font-size:22px; flex-shrink:0; position:relative; z-index:1;
+    }
+    .s4-up-h { font-family:'Playfair Display',serif; font-weight:700; font-size:clamp(16px,2vw,22px); color:#1A050D; text-align:center; margin-bottom:5px; position:relative; z-index:1; }
+    .s4-up-h span { color:#C6093F; }
+    .s4-up-sub { font-family:'Manrope',sans-serif; font-size:12px; color:rgba(26,5,13,0.40); text-align:center; margin-bottom:14px; position:relative; z-index:1; }
+    .s4-up-divider { display:flex; align-items:center; gap:8px; width:100%; margin:2px 0 12px; position:relative; z-index:1; }
+    .s4-up-divider::before,.s4-up-divider::after { content:''; flex:1; height:1px; background:rgba(26,5,13,0.10); }
+    .s4-up-divider span { font-family:'JetBrains Mono',monospace; font-size:8.5px; letter-spacing:.08em; color:rgba(26,5,13,0.30); white-space:nowrap; }
+    .s4-up-btns { display:flex; gap:10px; margin-bottom:0; position:relative; z-index:1; width:100%; justify-content:center; }
+    .s4-up-btn {
+      display:flex; align-items:center; gap:7px; padding:8px 18px; border-radius:8px;
+      border:1px solid rgba(26,5,13,0.14); background:#fff;
+      font-family:'Manrope',sans-serif; font-size:12.5px; font-weight:600; color:#1A050D;
+      cursor:default; box-shadow:0 1px 4px rgba(26,5,13,0.05);
+    }
+    .s4-up-sec {
+      display:flex; justify-content:center; gap:clamp(10px,2vw,24px); margin-top:12px;
+      padding-top:12px; border-top:1px solid rgba(26,5,13,0.07); width:100%;
+    }
+    .s4-up-sec span { display:flex; align-items:center; gap:5px; font-family:'Manrope',sans-serif; font-size:10px; color:rgba(26,5,13,0.42); }
+
+    /* ══ SCREEN 2: AMBITIONS ══ */
+    .s4-amb-body { padding:16px 20px; }
+    .s4-amb-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:9px; margin-bottom:12px; }
+    .s4-amb-card {
+      border:1px solid rgba(26,5,13,0.10); border-radius:10px; padding:14px 12px 12px;
+      display:flex; flex-direction:column; gap:6px; cursor:default;
+      transition:border-color 0.2s,box-shadow 0.2s; background:#fff;
+    }
+    .s4-amb-card:hover { border-color:rgba(198,9,63,0.30); box-shadow:0 2px 8px rgba(198,9,63,0.08); }
+    .s4-amb-ico { font-size:20px; color:rgba(26,5,13,0.55); }
+    .s4-amb-t { font-family:'Manrope',sans-serif; font-weight:700; font-size:11.5px; color:#1A050D; line-height:1.3; }
+    .s4-amb-d { font-family:'Manrope',sans-serif; font-size:10px; color:rgba(26,5,13,0.42); line-height:1.42; }
+    .s4-amb-ta {
+      width:100%; border:1px solid rgba(26,5,13,0.12); border-radius:8px; padding:10px 12px;
+      font-family:'Manrope',sans-serif; font-size:11.5px; color:rgba(26,5,13,0.35);
+      resize:none; height:60px; outline:none; background:#fafafa;
+      box-sizing:border-box;
+    }
+    .s4-amb-taftr { display:flex; justify-content:flex-end; font-family:'JetBrains Mono',monospace; font-size:9px; color:rgba(26,5,13,0.25); margin-top:3px; }
+
+    /* ══ SCREEN 3: CAREER DNA ══ */
+    .s4-dna-body { flex:1; display:grid; grid-template-columns:1fr 160px; gap:0; overflow:hidden; }
+    .s4-dna-left { position:relative; display:flex; flex-direction:column; }
+    .s4-dna-diag { position:relative; flex:1; min-height:0; }
+    .s4-dna-svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+    .s4-dna-center {
+      position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+      width:80px; height:80px; background:#fff; border-radius:50%;
+      border:2px solid rgba(26,5,13,0.08);
+      box-shadow:0 2px 12px rgba(26,5,13,0.10);
+      display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; z-index:2;
+    }
+    .s4-dna-star { font-size:16px; color:#C6093F; line-height:1; }
+    .s4-dna-cl { font-family:'Manrope',sans-serif; font-size:7.5px; color:rgba(26,5,13,0.45); line-height:1.2; margin-top:1px; }
+    .s4-dna-cl2 { font-family:'Manrope',sans-serif; font-size:7.5px; font-weight:700; color:#1A050D; line-height:1.2; }
+    /* DNA node chips */
+    .s4-dna-node {
+      position:absolute; background:#fff; border:1px solid rgba(26,5,13,0.09);
+      border-radius:8px; padding:5px 8px; display:flex; align-items:center; gap:5px;
+      box-shadow:0 2px 8px rgba(26,5,13,0.07); z-index:2; white-space:nowrap;
+    }
+    .s4-dna-node-ico { font-size:12px; color:rgba(26,5,13,0.55); flex-shrink:0; }
+    .s4-dna-node-info .s4-dna-nv { font-family:'Manrope',sans-serif; font-weight:700; font-size:10px; color:#1A050D; line-height:1.2; }
+    .s4-dna-node-info .s4-dna-ns { font-family:'Manrope',sans-serif; font-size:8.5px; color:rgba(26,5,13,0.42); }
+    /* DNA progress area */
+    .s4-dna-prog { padding:10px 14px; border-top:1px solid rgba(26,5,13,0.06); flex-shrink:0; }
+    .s4-dna-prog-row { display:flex; align-items:center; gap:7px; margin-bottom:5px; }
+    .s4-dna-prog-ico { font-size:10px; color:#C6093F; }
+    .s4-dna-prog-txt { font-family:'Manrope',sans-serif; font-size:10.5px; color:rgba(26,5,13,0.50); flex:1; }
+    .s4-dna-prog-pct { font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:700; color:#1A050D; }
+    .s4-dna-ptrack { height:5px; background:rgba(26,5,13,0.08); border-radius:3px; overflow:hidden; }
+    .s4-dna-pfill { height:100%; background:linear-gradient(90deg,#C6093F,rgba(198,9,63,0.55)); border-radius:3px; width:0; transition:width 1.1s cubic-bezier(.16,1,.3,1) 0.3s; }
+    .s4-screen.s4-sc-active .s4-dna-pfill { width:68%; }
+    /* DNA right sidebar */
+    .s4-dna-right { border-left:1px solid rgba(26,5,13,0.07); padding:14px 12px; overflow-y:auto; }
+    .s4-dna-what { font-family:'Manrope',sans-serif; font-size:10.5px; font-weight:700; color:#1A050D; margin-bottom:10px; }
+    .s4-dw-item { display:flex; align-items:flex-start; gap:7px; margin-bottom:10px; }
+    .s4-dw-ico { width:22px; height:22px; border-radius:6px; background:rgba(26,5,13,0.05); display:flex; align-items:center; justify-content:center; font-size:11px; flex-shrink:0; margin-top:1px; }
+    .s4-dw-body .s4-dw-t { font-family:'Manrope',sans-serif; font-size:10px; font-weight:700; color:#1A050D; margin-bottom:1px; }
+    .s4-dw-body .s4-dw-d { font-family:'Manrope',sans-serif; font-size:9px; color:rgba(26,5,13,0.42); line-height:1.38; }
+    .s4-dw-bar { height:2.5px; background:rgba(26,5,13,0.08); border-radius:2px; overflow:hidden; margin-top:4px; }
+    .s4-dw-fill { height:100%; background:#C6093F; border-radius:2px; width:0; transition:width 0.9s cubic-bezier(.16,1,.3,1) 0.4s; }
+    .s4-screen.s4-sc-active .s4-dw-fill { width:var(--dw); }
+    /* DNA badges */
+    .s4-dna-badges { display:flex; gap:14px; padding:9px 14px 0; border-top:1px solid rgba(26,5,13,0.06); }
+    .s4-dna-badge { display:flex; align-items:center; gap:4px; font-family:'Manrope',sans-serif; font-size:9px; color:rgba(26,5,13,0.38); }
+
+    /* ══ SCREEN 4: PLAN ══ */
+    .s4-plan-body { padding:14px 20px; overflow-y:auto; flex:1; }
+    /* Goal card */
+    .s4-plan-goalcard {
+      display:flex; align-items:stretch; gap:12px; background:#fff;
+      border:1px solid rgba(26,5,13,0.09); border-radius:10px; padding:12px 14px;
+      margin-bottom:14px; box-shadow:0 1px 6px rgba(26,5,13,0.04);
+    }
+    .s4-plan-goal-ico { width:40px; height:40px; border-radius:10px; background:rgba(198,9,63,0.10); display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0; }
+    .s4-plan-goal-txt { flex:1; }
+    .s4-plan-goal-lbl { font-family:'JetBrains Mono',monospace; font-size:8px; letter-spacing:.08em; color:rgba(26,5,13,0.36); margin-bottom:2px; }
+    .s4-plan-goal-desc { font-family:'Manrope',sans-serif; font-size:11px; color:rgba(26,5,13,0.55); }
+    .s4-plan-metab { display:flex; flex-direction:column; align-items:flex-start; gap:0; padding:0 12px; border-left:1px solid rgba(26,5,13,0.07); }
+    .s4-plan-metab-l { font-family:'JetBrains Mono',monospace; font-size:7.5px; letter-spacing:.06em; color:rgba(26,5,13,0.36); }
+    .s4-plan-metab-v { font-family:'Manrope',sans-serif; font-size:11px; font-weight:700; color:#C6093F; }
+    .s4-plan-metab-s { font-family:'Manrope',sans-serif; font-size:9px; color:rgba(26,5,13,0.36); }
+    .s4-plan-score-wrap { display:flex; flex-direction:column; align-items:center; gap:0; flex-shrink:0; }
+    .s4-plan-score-l { font-family:'JetBrains Mono',monospace; font-size:7.5px; letter-spacing:.06em; color:rgba(26,5,13,0.36); margin-bottom:3px; }
+    .s4-plan-score-ring { position:relative; width:52px; height:52px; }
+    .s4-plan-score-ring svg { transform:rotate(-90deg); }
+    .s4-plan-score-txt { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+    .s4-plan-score-pct { font-family:'Playfair Display',serif; font-weight:800; font-size:14px; color:#C6093F; line-height:1; }
+    .s4-plan-score-gr { font-family:'Manrope',sans-serif; font-size:7.5px; color:#C6093F; }
+    /* Roadmap phases */
+    .s4-plan-rmap-hdr { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:10px; }
+    .s4-plan-rmap-t { font-family:'Manrope',sans-serif; font-weight:700; font-size:12px; color:#1A050D; }
+    .s4-plan-rmap-m { font-family:'JetBrains Mono',monospace; font-size:8.5px; color:rgba(26,5,13,0.35); }
+    .s4-plan-phases { display:flex; align-items:flex-start; gap:0; margin-bottom:14px; }
+    .s4-plan-phase { display:flex; flex-direction:column; align-items:center; text-align:center; flex:1; position:relative; }
+    .s4-plan-phase:not(:last-child)::after {
+      content:''; position:absolute; top:19px; left:calc(50% + 20px); right:0;
+      height:1.5px; background:rgba(26,5,13,0.14); border-top:1.5px dashed rgba(26,5,13,0.18);
+    }
+    .s4-plan-phico { width:38px; height:38px; border-radius:50%; background:rgba(26,5,13,0.05); display:flex; align-items:center; justify-content:center; font-size:16px; margin-bottom:5px; }
+    .s4-plan-phnum { font-family:'JetBrains Mono',monospace; font-size:7.5px; letter-spacing:.06em; color:rgba(26,5,13,0.35); margin-bottom:2px; }
+    .s4-plan-phtit { font-family:'Manrope',sans-serif; font-weight:700; font-size:10px; color:#1A050D; margin-bottom:2px; line-height:1.2; }
+    .s4-plan-phmo { font-family:'Manrope',sans-serif; font-size:9px; color:#C6093F; }
+    /* Focus areas + What's Next */
+    .s4-plan-bot { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    .s4-plan-focus-t,.s4-plan-next-t { font-family:'Manrope',sans-serif; font-weight:700; font-size:11px; color:#1A050D; margin-bottom:8px; }
+    .s4-plan-frow { margin-bottom:7px; }
+    .s4-plan-flbl { display:flex; justify-content:space-between; font-family:'Manrope',sans-serif; font-size:10.5px; color:rgba(26,5,13,0.55); margin-bottom:3px; }
+    .s4-plan-fpct { font-weight:600; color:rgba(26,5,13,0.65); }
+    .s4-plan-ftrk { height:4px; background:rgba(26,5,13,0.07); border-radius:2px; overflow:hidden; }
+    .s4-plan-ffill { height:100%; border-radius:2px; width:0; transition:width 1s cubic-bezier(.16,1,.3,1) 0.2s; }
+    .s4-screen.s4-sc-active .s4-plan-ffill { width:var(--pw); }
+    .s4-plan-nitem { display:flex; align-items:flex-start; gap:7px; margin-bottom:8px; }
+    .s4-plan-nnum { width:18px; height:18px; border-radius:50%; background:#C6093F; color:#fff; display:flex; align-items:center; justify-content:center; font-family:'JetBrains Mono',monospace; font-size:9px; font-weight:700; flex-shrink:0; margin-top:1px; }
+    .s4-plan-ntit { font-family:'Manrope',sans-serif; font-size:10.5px; font-weight:700; color:#1A050D; }
+    .s4-plan-ndes { font-family:'Manrope',sans-serif; font-size:9.5px; color:rgba(26,5,13,0.42); }
+    .s4-plan-nstar { display:flex; align-items:flex-start; gap:7px; margin-top:10px; padding-top:10px; border-top:1px solid rgba(26,5,13,0.07); }
+    .s4-plan-nstar-ico { color:#C6093F; font-size:11px; flex-shrink:0; margin-top:2px; }
+    .s4-plan-nstar-txt { font-family:'Manrope',sans-serif; font-size:9.5px; color:rgba(26,5,13,0.45); line-height:1.45; }
+
+    /* ══ SCREEN 5: ACCOUNTABILITY ══ */
+    .s4-acc-body { padding:14px 20px; overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px; }
+    .s4-acc-date { font-family:'Manrope',sans-serif; font-size:10.5px; color:rgba(26,5,13,0.42); display:flex; align-items:center; gap:5px; }
+    .s4-acc-glance-t { font-family:'Manrope',sans-serif; font-size:11px; font-weight:700; color:#1A050D; margin-bottom:8px; }
+    .s4-acc-stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:2px; }
+    .s4-acc-stat { background:#fff; border:1px solid rgba(26,5,13,0.08); border-radius:8px; padding:10px 9px; text-align:center; }
+    .s4-acc-stat-ico { font-size:15px; margin-bottom:3px; }
+    .s4-acc-stat-v { font-family:'Playfair Display',serif; font-weight:800; font-size:clamp(13px,1.5vw,18px); color:#1A050D; line-height:1; }
+    .s4-acc-stat-l { font-family:'Manrope',sans-serif; font-size:9px; color:rgba(26,5,13,0.42); margin-top:3px; line-height:1.3; }
+    .s4-acc-stat-bar { height:2.5px; border-radius:2px; margin-top:5px; }
+    /* Main 2-col */
+    .s4-acc-main { display:grid; grid-template-columns:1fr 140px; gap:12px; flex:1; }
+    .s4-acc-table { }
+    .s4-acc-table-t { font-family:'Manrope',sans-serif; font-size:11px; font-weight:700; color:#1A050D; margin-bottom:7px; }
+    .s4-acc-table-hdr { display:grid; grid-template-columns:1fr 60px 72px; gap:6px; padding:0 0 5px; border-bottom:1px solid rgba(26,5,13,0.08); }
+    .s4-acc-table-hdr span { font-family:'JetBrains Mono',monospace; font-size:8px; letter-spacing:.06em; color:rgba(26,5,13,0.32); }
+    .s4-acc-row { display:grid; grid-template-columns:1fr 60px 72px; gap:6px; padding:6px 0; border-bottom:1px solid rgba(26,5,13,0.04); align-items:center; }
+    .s4-acc-task { font-family:'Manrope',sans-serif; font-size:10px; color:rgba(26,5,13,0.55); }
+    .s4-acc-task-sub { font-family:'Manrope',sans-serif; font-size:8.5px; color:rgba(26,5,13,0.30); }
+    .s4-acc-status { display:flex; align-items:center; justify-content:center; }
+    .s4-acc-sts { width:17px; height:17px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:9px; }
+    .s4-acc-sts-ok { background:rgba(40,200,64,0.12); color:#28C840; }
+    .s4-acc-sts-wip { background:rgba(254,188,46,0.15); color:#E8A900; }
+    .s4-acc-sts-nd { background:rgba(26,5,13,0.06); color:rgba(26,5,13,0.30); }
+    .s4-acc-prog { }
+    .s4-acc-ptrk { height:3.5px; background:rgba(26,5,13,0.07); border-radius:2px; overflow:hidden; margin-top:2px; }
+    .s4-acc-pfill { height:100%; border-radius:2px; width:0; transition:width 0.9s cubic-bezier(.16,1,.3,1) 0.3s; }
+    .s4-screen.s4-sc-active .s4-acc-pfill { width:var(--aw); }
+    .s4-acc-ppct { font-family:'JetBrains Mono',monospace; font-size:8.5px; color:rgba(26,5,13,0.40); }
+    .s4-acc-view { display:flex; align-items:center; gap:4px; margin-top:8px; font-family:'Manrope',sans-serif; font-size:10.5px; font-weight:600; color:#C6093F; cursor:default; }
+    /* Right sidebar: coach + next + confidence */
+    .s4-acc-side { display:flex; flex-direction:column; gap:10px; }
+    .s4-acc-coach { background:#fff; border:1px solid rgba(26,5,13,0.08); border-radius:8px; padding:10px; }
+    .s4-acc-coach-t { font-family:'Manrope',sans-serif; font-size:10.5px; font-weight:700; color:#1A050D; margin-bottom:8px; display:flex; justify-content:space-between; }
+    .s4-acc-coach-inner { display:flex; gap:7px; }
+    .s4-acc-coach-av { width:28px; height:28px; border-radius:50%; background:linear-gradient(135deg,#C6093F,#702); flex-shrink:0; overflow:hidden; display:flex; align-items:center; justify-content:center; font-size:14px; }
+    .s4-acc-coach-msg { font-family:'Manrope',sans-serif; font-size:9.5px; color:rgba(26,5,13,0.55); line-height:1.45; }
+    .s4-acc-coach-sig { font-family:'Manrope',sans-serif; font-size:9px; font-weight:700; color:#C6093F; margin-top:5px; }
+    .s4-acc-next { background:#fff; border:1px solid rgba(26,5,13,0.08); border-radius:8px; padding:10px; }
+    .s4-acc-next-t { font-family:'Manrope',sans-serif; font-size:10.5px; font-weight:700; color:#1A050D; margin-bottom:7px; }
+    .s4-acc-nitem { display:flex; align-items:flex-start; gap:6px; margin-bottom:6px; }
+    .s4-acc-nchk { width:14px; height:14px; border:1.5px solid rgba(26,5,13,0.18); border-radius:3px; flex-shrink:0; margin-top:1px; }
+    .s4-acc-nttl { font-family:'Manrope',sans-serif; font-size:9.5px; font-weight:700; color:#1A050D; }
+    .s4-acc-ndte { font-family:'Manrope',sans-serif; font-size:8.5px; color:rgba(26,5,13,0.38); }
+    .s4-acc-conf { background:#fff; border:1px solid rgba(26,5,13,0.08); border-radius:8px; padding:10px; }
+    .s4-acc-conf-t { font-family:'Manrope',sans-serif; font-size:10px; font-weight:700; color:#1A050D; margin-bottom:3px; }
+    .s4-acc-conf-s { font-family:'Manrope',sans-serif; font-size:9px; color:rgba(26,5,13,0.40); margin-bottom:8px; }
+    .s4-acc-conf-nums { display:flex; gap:5px; margin-bottom:4px; }
+    .s4-acc-conf-n {
+      width:24px; height:24px; border-radius:6px; border:1.5px solid rgba(26,5,13,0.14);
+      display:flex; align-items:center; justify-content:center;
+      font-family:'JetBrains Mono',monospace; font-size:10px; color:rgba(26,5,13,0.45);
+    }
+    .s4-acc-conf-n.s4-conf-sel { background:#C6093F; border-color:#C6093F; color:#fff; box-shadow:0 2px 8px rgba(198,9,63,0.30); }
+    .s4-acc-conf-lbls { display:flex; justify-content:space-between; font-family:'Manrope',sans-serif; font-size:8.5px; color:rgba(26,5,13,0.30); }
+
+
+    /* ─── S6 WHAT YOU GET — LIGHT ORBIT ───────────────────────────── */
+
+    #s6-whatyouget {
+      background: #F9F6F7;
+      padding: clamp(72px,9vh,110px) 7% clamp(48px,6vh,80px);
+      overflow: hidden; position: relative; z-index:20;
+    }
+    #s6-whatyouget::before {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      background-image:
+        linear-gradient(rgba(198,9,63,0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(198,9,63,0.04) 1px, transparent 1px);
+      background-size: 54px 54px;
+    }
+    #s6-header {
+      text-align: center; max-width: 640px; margin: 0 auto clamp(48px,6vh,72px);
+      position: relative; z-index: 1;
+    }
+    #s6-eyebrow {
+      font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 500; letter-spacing: .18em;
+      text-transform: uppercase; color: #C6093F; margin-bottom: 14px;
+    }
+    #s6-h2 {
+      font-family: 'Playfair Display', serif; font-weight: 800;
+      font-size: clamp(28px,4.2vw,52px); color: #1A050D;
+      letter-spacing: -.025em; line-height: 1.08; margin-bottom: 14px;
+    }
+    #s6-h2 em { color: #C6093F; font-style: italic; }
+    #s6-sub {
+      font-family: 'Manrope', sans-serif; font-size: clamp(13px,1.4vw,16px);
+      color: rgba(26,5,13,0.48); line-height: 1.6;
     }
 
-    /* CTA button — crimson gradient */
-    .sw-root .sw-btn--primary {
-      background: linear-gradient(135deg, #B2003B 0%, #86002C 100%);
-      color: #fff;
-      box-shadow: 0 4px 20px rgba(178,0,59,0.4);
-      transition: transform 0.2s, box-shadow 0.2s;
+    /* Orbit container */
+    #s6-orbit-wrap {
+      position: relative; margin: 0 auto;
+      width: min(740px, 92vw); height: min(740px, 92vw);
+      z-index: 1;
     }
-    .sw-root .sw-btn--primary:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 8px 30px rgba(178,0,59,0.5);
-    }
-    .sw-root .sw-btn--ghost {
-      color: rgba(255,255,255,0.85);
-      border-color: rgba(255,255,255,0.2);
+    #s6-svg {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      overflow: visible; pointer-events: none; z-index: 2;
     }
 
-    /* Top CTA */
-    .sw-root .sw-topcta {
-      background: linear-gradient(135deg, #B2003B 0%, #86002C 100%);
-      box-shadow: 0 2px 12px rgba(178,0,59,0.3);
+    /* Radial glow behind orbit */
+    #s6-glow-bg {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%,-50%);
+      width: 56%; height: 56%; border-radius: 50%;
+      background: radial-gradient(circle, rgba(198,9,63,0.08) 0%, transparent 70%);
+      pointer-events: none; z-index: 1;
+      animation: s6glowpulse 3.5s ease-in-out infinite;
+    }
+    @keyframes s6glowpulse {
+      0%,100%{opacity:.55; transform:translate(-50%,-50%) scale(.90);}
+      50%{opacity:1; transform:translate(-50%,-50%) scale(1.10);}
     }
 
-    /* Scrollbar */
-    .sw-root .sw-scrollbar { background: rgba(178,0,59,0.12); }
-    .sw-root .sw-scrollbar span { background: linear-gradient(90deg, #B2003B, #C23665); }
-
-    /* Nav pills — glass on dark */
-    .sw-root .sw-nav {
-      background: rgba(255,255,255,0.06);
-      border-color: rgba(255,255,255,0.08);
-      backdrop-filter: blur(12px);
+    /* Center DNA orb */
+    #s6-center {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+      display: flex; flex-direction: column; align-items: center; z-index: 10;
     }
-    .sw-root .sw-nav__item { color: rgba(255,255,255,0.5); }
-    .sw-root .sw-nav__item:hover { color: rgba(255,255,255,0.85); }
-    .sw-root .sw-nav__item.is-active { color: #fff; background: #B2003B; }
-
-    /* Route dots */
-    .sw-root .sw-route__label {
-      background: rgba(13,13,13,0.8);
-      border-color: rgba(178,0,59,0.2);
-      color: rgba(255,255,255,0.85);
-      backdrop-filter: blur(8px);
+    #s6-orb-glow {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+      width: 230px; height: 230px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(198,9,63,0.10) 0%, transparent 65%);
+      animation: s6glowpulse 2.8s ease-in-out infinite;
+      pointer-events: none;
+    }
+    #s6-dna { border-radius: 50%; display: block; position: relative; z-index: 2; }
+    #s6-cring-1 {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+      width: 176px; height: 176px; border-radius: 50%;
+      border: 1px dashed rgba(198,9,63,0.30);
+      animation: s6rotcw 9s linear infinite; pointer-events: none;
+    }
+    #s6-cring-2 {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+      width: 216px; height: 216px; border-radius: 50%;
+      border: 1.5px solid transparent;
+      border-top-color: rgba(198,9,63,0.55);
+      border-right-color: rgba(198,9,63,0.14);
+      animation: s6rotccw 5.5s linear infinite; pointer-events: none;
+    }
+    @keyframes s6rotcw  { to { transform: translate(-50%,-50%) rotate(360deg);  } }
+    @keyframes s6rotccw { to { transform: translate(-50%,-50%) rotate(-360deg); } }
+    #s6-clbl {
+      font-family: 'JetBrains Mono', monospace; font-size: 8px;
+      letter-spacing: .14em; text-transform: uppercase;
+      color: rgba(198,9,63,0.60); margin-top: 10px; position: relative; z-index: 2;
+    }
+    #s6-status {
+      font-family: 'JetBrains Mono', monospace; font-size: 7px;
+      letter-spacing: .10em; text-transform: uppercase;
+      color: rgba(198,9,63,0.35); margin-top: 3px; position: relative; z-index: 2;
     }
 
-    /* Hint */
-    .sw-root .sw-hint { color: rgba(255,255,255,0.4); }
-    .sw-root .sw-hint i { border-color: rgba(255,255,255,0.2); }
-    .sw-root .sw-hint i::after { background: #B2003B; }
+    /* Orbital cards */
+    .s6-card {
+      position: absolute; width: min(178px, 22vw); z-index: 4; pointer-events: auto;
+    }
+    .s6-ci {
+      background: #fff;
+      border: 1px solid rgba(26,5,13,0.08);
+      border-radius: 12px;
+      padding: 15px 14px 13px;
+      position: relative; overflow: hidden;
+      box-shadow:
+        0 2px 8px rgba(26,5,13,0.05),
+        0 8px 28px rgba(26,5,13,0.06),
+        inset 0 1px 0 rgba(255,255,255,0.80);
+      transition: border-color .30s, box-shadow .30s, opacity .25s;
+      opacity: 0; cursor: default;
+    }
+    .s6-ci::before { display: none; }
+    .s6-ci::after {
+      content: ''; position: absolute; top: 0; left: 10%; right: 10%; height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(198,9,63,0.45), transparent);
+      opacity: 0; transition: opacity .30s;
+    }
+    .s6-card.s6-focused .s6-ci::after { opacity: 1; }
 
-    /* Atmosphere — dark tinted */
-    .sw-root .sw-sky__grad {
-      background: linear-gradient(178deg, rgba(178,0,59,0.06) 0%, #0D0D0D 50%, rgba(0,100,85,0.04) 100%);
+    /* Corner brackets */
+    .s6-br { position: absolute; width: 9px; height: 9px; }
+    .s6-br-tl { top:6px; left:6px; border-top:1.5px solid rgba(198,9,63,0.35); border-left:1.5px solid rgba(198,9,63,0.35); }
+    .s6-br-tr { top:6px; right:6px; border-top:1.5px solid rgba(198,9,63,0.35); border-right:1.5px solid rgba(198,9,63,0.35); }
+    .s6-br-bl { bottom:6px; left:6px; border-bottom:1.5px solid rgba(198,9,63,0.35); border-left:1.5px solid rgba(198,9,63,0.35); }
+    .s6-br-br { bottom:6px; right:6px; border-bottom:1.5px solid rgba(198,9,63,0.35); border-right:1.5px solid rgba(198,9,63,0.35); }
+
+    .s6-card-top { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+    .s6-ico {
+      width: 28px; height: 28px; border-radius: 7px;
+      background: rgba(198,9,63,0.08);
+      border: 1px solid rgba(198,9,63,0.18);
+      display: flex; align-items: center; justify-content: center;
     }
-    .sw-root .sw-sky__glow {
-      background: radial-gradient(60% 42% at 74% 16%, rgba(178,0,59,0.12), transparent 70%),
-                  radial-gradient(46% 34% at 50% 50%, rgba(255,255,255,0.02), transparent 70%);
+    .s6-ico svg { width: 13px; height: 13px; }
+    .s6-tag {
+      font-family: 'JetBrains Mono', monospace; font-size: 8px;
+      letter-spacing: .10em; color: rgba(198,9,63,0.45);
+    }
+    .s6-ch {
+      font-family: 'Playfair Display', serif; font-weight: 700; font-size: 12.5px;
+      color: #1A050D; letter-spacing: -.01em; margin-bottom: 5px;
+    }
+    .s6-cd {
+      font-family: 'Manrope', sans-serif; font-size: 10px;
+      line-height: 1.55; color: rgba(26,5,13,0.48);
     }
 
-    /* Particles — crimson tint */
-    .sw-root .sw-pt--dot::before {
-      background: radial-gradient(circle at 34% 30%, rgba(178,0,59,0.5), rgba(0,0,0,0.6) 82%);
+    /* Card reveal — glitch flicker */
+    @keyframes s6flicker {
+      0%   { opacity:0;   transform:scale(.86); }
+      12%  { opacity:.80; transform:scale(.98); }
+      24%  { opacity:.28; transform:scale(.99); }
+      38%  { opacity:.90; transform:scale(1); }
+      52%  { opacity:.55; transform:scale(1); }
+      65%  { opacity:1;   transform:scale(1); }
+      100% { opacity:1;   transform:scale(1); }
     }
-    .sw-root .sw-pt--ring::before {
-      border-color: rgba(178,0,59,0.3);
+    .s6-card.s6-in .s6-ci {
+      animation: s6flicker 0.72s cubic-bezier(.16,1,.3,1) both;
+    }
+
+    /* Dim / focus */
+    .s6-card.s6-dimmed .s6-ci { opacity: .30 !important; }
+    .s6-card.s6-focused .s6-ci {
+      border-color: rgba(198,9,63,0.35) !important;
+      box-shadow:
+        0 0 0 1px rgba(198,9,63,0.14),
+        0 4px 20px rgba(198,9,63,0.14),
+        0 12px 40px rgba(26,5,13,0.10),
+        inset 0 1px 0 rgba(255,255,255,0.90) !important;
+    }
+
+    /* Footer */
+    #s6-footer {
+      text-align: center; margin-top: clamp(48px,6vh,72px);
+      padding-top: clamp(32px,4vh,48px);
+      border-top: 1px solid rgba(26,5,13,0.08);
+      font-family: 'Playfair Display', serif;
+      font-size: clamp(18px,2.4vw,28px); font-weight: 700; font-style: italic;
+      color: rgba(26,5,13,0.60); letter-spacing: -.01em;
+      position: relative; z-index: 1;
+    }
+    #s6-footer em { color: #C6093F; }
+
+    /* Mobile: orbit → stack */
+    @media (max-width: 680px) {
+      #s6-orbit-wrap {
+        width: 100%; height: auto; display: flex;
+        flex-direction: column; align-items: center; gap: 12px;
+      }
+      #s6-svg { display: none; }
+      #s6-glow-bg { display: none; }
+      #s6-center { position: static; transform: none; margin-bottom: 16px; }
+      .s6-card { position: static; width: min(300px, 90vw); transform: none !important; }
+      .s6-ci { opacity: 1 !important; animation: none !important; }
+    }
+
+    /* ─── S7 WHY AI CAREER COACH ────────────────────────────────────── */
+    #s7-split {
+      background:#FFFFFF; position:relative; overflow:hidden; z-index:20;
+      padding:clamp(72px,9vh,110px) 7% clamp(48px,6vh,80px);
+      border-top:1px solid rgba(26,5,13,0.06);
+    }
+    .s7-inner { max-width:1100px; margin:0 auto; text-align:center; }
+    .s7-eyebrow {
+      font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:500;
+      letter-spacing:.18em; text-transform:uppercase;
+      color:#C6093F; margin-bottom:14px;
+    }
+    .s7-headline {
+      font-family:'Playfair Display',serif; font-weight:800;
+      font-size:clamp(28px,4.5vw,52px); color:#1A050D;
+      letter-spacing:-0.025em; line-height:1.08; margin-bottom:12px;
+    }
+    .s7-headline em { font-style:italic; color:#C6093F; }
+    .s7-subtitle {
+      font-family:'Manrope',sans-serif; font-size:clamp(13px,1.4vw,17px);
+      color:rgba(26,5,13,0.48); line-height:1.6; max-width:620px; margin:0 auto 36px;
+    }
+    /* CHAT WINDOWS */
+    .s7-windows {
+      display:grid; grid-template-columns:1fr 1px 1fr; gap:0;
+      text-align:left; max-width:1060px; margin:0 auto;
+    }
+    .s7-divider {
+      background:linear-gradient(180deg,transparent 0%,rgba(26,5,13,0.10) 15%,rgba(26,5,13,0.10) 85%,transparent 100%);
+    }
+    .s7-win {
+      display:flex; flex-direction:column;
+      border-radius:14px; overflow:hidden;
+      box-shadow:0 2px 20px rgba(26,5,13,0.06);
+      border:1px solid rgba(26,5,13,0.08);
+      background:#fff;
+    }
+    .s7-win-r {
+      border-color:rgba(198,9,63,0.12);
+      box-shadow:0 2px 24px rgba(198,9,63,0.06);
+    }
+    /* TITLE BAR */
+    .s7-titlebar {
+      display:flex; align-items:center; gap:8px;
+      padding:10px 16px;
+      border-bottom:1px solid rgba(26,5,13,0.06);
+      background:#FAFBFC;
+    }
+    .s7-win-r .s7-titlebar {
+      background:linear-gradient(90deg,#FDF6F8,#FAF5FF);
+      border-bottom-color:rgba(198,9,63,0.08);
+    }
+    .s7-dots { display:flex; gap:5px; }
+    .s7-dot {
+      width:8px; height:8px; border-radius:50%;
+    }
+    .s7-dot-r { background:#EF4444; }
+    .s7-dot-y { background:#F59E0B; }
+    .s7-dot-g { background:#22C55E; }
+    .s7-win-r .s7-dot-r { background:#C6093F; }
+    .s7-win-r .s7-dot-y { background:#E8204A; }
+    .s7-win-r .s7-dot-g { background:#22C55E; }
+    .s7-titlebar-name {
+      font-family:'Manrope',sans-serif; font-weight:600;
+      font-size:12px; color:rgba(26,5,13,0.55);
+      flex:1; text-align:center; margin-right:28px;
+    }
+    .s7-win-r .s7-titlebar-name { color:#C6093F; font-weight:700; }
+    /* MESSAGE AREA */
+    .s7-messages {
+      flex:1; padding:16px; display:flex; flex-direction:column; gap:14px;
+      min-height:380px; background:#fff;
+    }
+    .s7-win-r .s7-messages { background:linear-gradient(180deg,#FFFFFF 0%,#FFFBFC 100%); }
+    .s7-msg {
+      display:flex; gap:10px; align-items:flex-start;
+      opacity:0; transform:translateY(12px);
+      transition:opacity .5s ease, transform .5s ease;
+    }
+    .s7-msg.s7-msg-in { opacity:1; transform:none; }
+    /* AVATAR */
+    .s7-av {
+      width:30px; height:30px; border-radius:50%; flex-shrink:0; overflow:hidden;
+      background:#E8EAF0;
+    }
+    .s7-av img { width:100%; height:100%; object-fit:cover; }
+    .s7-av svg { width:100%; height:100%; }
+    .s7-av-bot {
+      background:rgba(26,5,13,0.06);
+      display:flex; align-items:center; justify-content:center;
+    }
+    .s7-av-bot svg { width:16px; height:16px; }
+    .s7-av-coach {
+      background:linear-gradient(135deg,#C6093F,#E8204A);
+      display:flex; align-items:center; justify-content:center;
+    }
+    .s7-av-coach svg { width:16px; height:16px; }
+    /* BUBBLES */
+    .s7-bub {
+      border-radius:0 12px 12px 12px; padding:10px 14px;
+      font-family:'Manrope',sans-serif; font-size:clamp(11px,1.1vw,12.5px); line-height:1.55;
+      max-width:92%;
+    }
+    .s7-bub-user {
+      border-radius:12px 0 12px 12px;
+      background:#EFF3FF; color:#1A050D;
+      margin-left:auto;
+    }
+    .s7-msg-user { flex-direction:row-reverse; }
+    .s7-bub-bot {
+      background:#F4F5F7; color:rgba(26,5,13,0.62);
+    }
+    .s7-bub-coach {
+      background:#FFF; border:1px solid rgba(198,9,63,0.08);
+      color:#1A050D;
+    }
+    .s7-bub-name {
+      font-weight:700; font-size:12px; margin-bottom:4px;
+    }
+    .s7-bub-bot .s7-bub-name { color:rgba(26,5,13,0.40); }
+    .s7-bub-coach .s7-bub-name { color:#C6093F; }
+    .s7-bub ol {
+      margin:8px 0 0; padding-left:18px;
+      font-size:clamp(10.5px,1vw,12px); line-height:1.5;
+    }
+    .s7-bub ol li { padding:2px 0; }
+    .s7-bub ol li::marker { color:rgba(26,5,13,0.30); }
+    /* Coach checklist */
+    .s7-cl { margin-top:8px; }
+    .s7-ci {
+      display:flex; align-items:flex-start; gap:7px;
+      font-family:'Manrope',sans-serif; font-size:clamp(10.5px,1vw,12px);
+      color:#1A050D; padding:3px 0; line-height:1.45;
+    }
+    .s7-ci strong { font-weight:700; }
+    .s7-ci-icon {
+      width:15px; height:15px; border-radius:50%; flex-shrink:0; margin-top:2px;
+      background:rgba(198,9,63,0.08); color:#C6093F;
+      display:flex; align-items:center; justify-content:center;
+      font-size:8px; font-weight:700;
+    }
+    /* INPUT BAR */
+    .s7-input {
+      display:flex; align-items:center; gap:8px;
+      padding:10px 14px;
+      border-top:1px solid rgba(26,5,13,0.06);
+      background:#FAFBFC;
+    }
+    .s7-win-r .s7-input { background:#FFFBFC; border-top-color:rgba(198,9,63,0.06); }
+    .s7-input-field {
+      flex:1; height:32px; border-radius:8px; padding:0 12px;
+      border:1px solid rgba(26,5,13,0.10); background:#fff;
+      font-family:'Manrope',sans-serif; font-size:11px; color:rgba(26,5,13,0.35);
+      display:flex; align-items:center;
+    }
+    .s7-win-r .s7-input-field { border-color:rgba(198,9,63,0.10); }
+    .s7-input-btn {
+      width:32px; height:32px; border-radius:8px; border:none;
+      background:rgba(26,5,13,0.06); display:flex; align-items:center; justify-content:center;
+      cursor:default;
+    }
+    .s7-win-r .s7-input-btn { background:rgba(198,9,63,0.08); }
+    .s7-input-btn svg { width:14px; height:14px; }
+    /* BOTTOM BAR */
+    .s7-bottom {
+      background:#F5F6F8; border-radius:12px; margin-top:28px;
+      padding:clamp(16px,2vh,24px) clamp(20px,3vw,32px);
+      display:flex; align-items:center; gap:clamp(16px,3vw,32px);
+      flex-wrap:wrap;
+    }
+    .s7-bottom-label {
+      font-family:'Playfair Display',serif; font-weight:700;
+      font-size:clamp(16px,1.6vw,20px); color:#1A050D;
+    }
+    .s7-bottom-items { display:flex; gap:clamp(16px,3vw,32px); flex:1; flex-wrap:wrap; }
+    .s7-bi {
+      display:flex; align-items:center; gap:8px;
+      font-family:'Manrope',sans-serif; font-size:clamp(10px,1vw,12.5px);
+      color:rgba(26,5,13,0.65); line-height:1.35;
+    }
+    .s7-bi-icon {
+      width:28px; height:28px; border-radius:8px; flex-shrink:0;
+      background:rgba(198,9,63,0.06);
+      display:flex; align-items:center; justify-content:center;
+    }
+    .s7-bi-icon svg { width:14px; height:14px; }
+    .s7-bottom-foot {
+      width:100%; text-align:center; margin-top:8px;
+      font-family:'Manrope',sans-serif; font-size:clamp(11px,1.1vw,13px);
+      color:rgba(26,5,13,0.40);
+    }
+    .s7-bottom-foot strong { color:#1A050D; font-weight:700; }
+    /* REVEAL */
+    .s7-reveal { opacity:0; transform:translateY(24px); transition:opacity .7s cubic-bezier(.16,1,.3,1), transform .7s cubic-bezier(.16,1,.3,1); }
+    .s7-reveal.s7-in { opacity:1; transform:none; }
+    @media(max-width:740px){
+      .s7-windows { grid-template-columns:1fr; gap:24px; }
+      .s7-divider { display:none; }
+      .s7-bottom-items { flex-direction:column; gap:10px; }
+    }
+    /* ─── S8 TRANSFORMATION ──────────────────────────────────────────── */
+    #s8-transform {
+      background:#FFFFFF; position:relative; overflow:hidden; z-index:20;
+      padding:clamp(72px,9vh,110px) 7% clamp(48px,6vh,80px);
+      border-top:1px solid rgba(26,5,13,0.07);
+    }
+    #s8-bg-canvas {
+      position:absolute; inset:0; pointer-events:none; z-index:0;
+    }
+    .s8-inner { position:relative; z-index:1; max-width:1100px; margin:0 auto; }
+
+    /* Eyebrow */
+    #s8-eye {
+      font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:500;
+      letter-spacing:.18em; text-transform:uppercase;
+      color:#C6093F; text-align:center;
+      margin-bottom:14px; opacity:0; transform:translateY(12px);
+      transition:opacity .55s, transform .55s;
+    }
+    #s8-eye.s8-in { opacity:1; transform:none; }
+
+    /* Headline above split */
+    #s8-headline {
+      font-family:'Playfair Display',serif; font-weight:800;
+      font-size:clamp(30px,4.5vw,56px); line-height:1.08; letter-spacing:-.025em;
+      color:rgba(26,5,13,0.92); text-align:center;
+      margin-bottom:clamp(48px,6vh,72px);
+      opacity:0; transform:translateY(16px);
+      transition:opacity .70s .08s cubic-bezier(.16,1,.3,1), transform .70s .08s cubic-bezier(.16,1,.3,1);
+    }
+    #s8-headline.s8-in { opacity:1; transform:none; }
+    #s8-headline em { color:#C6093F; font-style:italic; }
+
+    /* Split grid */
+    .s8-split {
+      display:grid; grid-template-columns:1fr 160px 1fr;
+      align-items:start; margin-bottom:clamp(52px,8vh,96px);
+      gap:0;
+    }
+
+    /* Before panel */
+    #s8-before {
+      background:#F7F3F4; border:1px solid rgba(26,5,13,0.08);
+      border-radius:20px 0 0 20px; padding:clamp(28px,3.5vw,44px);
+      text-align:right;
+    }
+    #s8-after {
+      background:#FFF8FA; border:1px solid rgba(198,9,63,0.14);
+      border-radius:0 20px 20px 0; padding:clamp(28px,3.5vw,44px);
+      text-align:left;
+    }
+
+    .s8-side-label {
+      font-family:'JetBrains Mono',monospace; font-size:9px;
+      letter-spacing:.18em; text-transform:uppercase; margin-bottom:24px;
+      display:block;
+    }
+    #s8-before .s8-side-label { color:rgba(26,5,13,0.32); }
+    #s8-after  .s8-side-label { color:rgba(198,9,63,0.60); }
+
+    .s8-stat {
+      margin-bottom:clamp(18px,2.8vh,30px);
+      opacity:0; transition:opacity .65s cubic-bezier(.16,1,.3,1), transform .65s cubic-bezier(.16,1,.3,1);
+    }
+    #s8-before .s8-stat { transform:translateX(20px); }
+    #s8-after  .s8-stat { transform:translateX(-20px); }
+    .s8-stat.s8-in { opacity:1; transform:none !important; }
+
+    .s8-stat-n {
+      font-family:'Playfair Display',serif; font-weight:800;
+      font-size:clamp(36px,5.5vw,64px); line-height:1.0; letter-spacing:-0.03em;
+    }
+    #s8-before .s8-stat-n { color:rgba(26,5,13,0.28); }
+    #s8-after  .s8-stat-n { color:#C6093F; }
+
+    .s8-stat-l {
+      font-family:'Manrope',sans-serif; font-size:12px;
+      font-weight:500; margin-top:3px;
+    }
+    #s8-before .s8-stat-l { color:rgba(26,5,13,0.40); }
+    #s8-after  .s8-stat-l { color:rgba(198,9,63,0.70); }
+
+    .s8-stat-n.s8-shake { animation:s8shake .55s cubic-bezier(.36,.07,.19,.97) both; }
+    @keyframes s8shake {
+      10%,90%{transform:translateX(-2px)} 20%,80%{transform:translateX(3px)}
+      30%,50%,70%{transform:translateX(-3px)} 40%,60%{transform:translateX(3px)}
+    }
+    .s8-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:18px; }
+    #s8-before .s8-tags { justify-content:flex-end; }
+    #s8-after  .s8-tags { justify-content:flex-start; }
+    .s8-tag {
+      font-family:'Manrope',sans-serif; font-size:11px; font-weight:600;
+      letter-spacing:.01em; padding:5px 13px; border-radius:999px;
+      opacity:0; transition:opacity .45s;
+    }
+    .s8-tag.s8-in { opacity:1; }
+    #s8-before .s8-tag { background:rgba(26,5,13,0.07); color:rgba(26,5,13,0.42); }
+    #s8-after  .s8-tag {
+      background:rgba(198,9,63,0.08); color:rgba(198,9,63,0.78);
+      border:1px solid rgba(198,9,63,0.18);
+    }
+
+    /* Center divider column */
+    #s8-center {
+      display:flex; flex-direction:column; align-items:center;
+      justify-content:center; align-self:stretch; position:relative;
+      background:#FFFFFF; border-top:1px solid rgba(26,5,13,0.08);
+      border-bottom:1px solid rgba(26,5,13,0.08);
+    }
+    #s8-node-wrap {
+      position:relative; width:80px; height:80px; flex-shrink:0;
+      z-index:1;
+    }
+    #s8-dna-canvas { display:block; }
+    .s8-nring {
+      position:absolute; border-radius:50%; top:50%; left:50%;
+    }
+    #s8-nr1 {
+      width:96px; height:96px; transform:translate(-50%,-50%);
+      border:1.5px dashed rgba(198,9,63,0.22);
+      animation:s8rcw 9s linear infinite;
+    }
+    #s8-nr2 {
+      width:118px; height:118px; transform:translate(-50%,-50%);
+      border:1.5px solid transparent; border-top-color:rgba(198,9,63,0.45);
+      animation:s8rccw 5.5s linear infinite;
+    }
+    @keyframes s8rcw  { to { transform:translate(-50%,-50%) rotate(360deg);  } }
+    @keyframes s8rccw { to { transform:translate(-50%,-50%) rotate(-360deg); } }
+
+    #s8-track-wrap {
+      position:absolute; top:0; bottom:0; left:50%; width:1px;
+      background:rgba(26,5,13,0.08);
+    }
+    #s8-track-fill {
+      position:absolute; top:0; left:0; right:0; height:0%;
+      background:linear-gradient(180deg,rgba(26,5,13,0.12),#C6093F);
+      transition:height 1.80s cubic-bezier(.16,1,.3,1);
+    }
+    #s8-node-lbl {
+      font-family:'JetBrains Mono',monospace; font-size:7px;
+      letter-spacing:.16em; color:rgba(198,9,63,0.50);
+      margin-top:8px; text-align:center; z-index:1;
+    }
+
+    /* VS badge */
+    #s8-vs {
+      position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+      width:40px; height:40px; border-radius:50%;
+      background:#FFFFFF; border:1.5px solid rgba(26,5,13,0.10);
+      box-shadow:0 2px 12px rgba(26,5,13,0.08);
+      display:flex; align-items:center; justify-content:center;
+      font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:700;
+      color:rgba(26,5,13,0.40); z-index:2;
+    }
+
+    /* Punchline */
+    #s8-punch {
+      text-align:center; opacity:0; transform:translateY(18px);
+      transition:opacity .80s .12s cubic-bezier(.16,1,.3,1), transform .80s .12s cubic-bezier(.16,1,.3,1);
+    }
+    #s8-punch.s8-in { opacity:1; transform:none; }
+    #s8-punch p {
+      font-family:'Playfair Display',serif; font-weight:700; font-style:italic;
+      font-size:clamp(22px,3.4vw,40px); color:rgba(26,5,13,0.78); line-height:1.3;
+    }
+    #s8-punch em { color:#C6093F; font-style:normal; }
+
+    /* CTA row below punchline */
+    #s8-cta {
+      margin-top:clamp(28px,4vh,44px); display:flex;
+      align-items:center; justify-content:center; gap:16px;
+      opacity:0; transform:translateY(14px);
+      transition:opacity .70s .30s cubic-bezier(.16,1,.3,1), transform .70s .30s cubic-bezier(.16,1,.3,1);
+    }
+    #s8-cta.s8-in { opacity:1; transform:none; }
+    #s8-cta-btn {
+      font-family:'Manrope',sans-serif; font-size:16px; font-weight:700;
+      background:#C6093F; color:#fff;
+      padding:16px 40px; border-radius:999px;
+      border:none; cursor:pointer; letter-spacing:.01em;
+      box-shadow:0 4px 18px rgba(198,9,63,0.32);
+      transition:transform .2s ease, box-shadow .2s ease;
+    }
+    #s8-cta-btn:hover { transform:translateY(-2px); box-shadow:0 8px 28px rgba(198,9,63,0.42); }
+    #s8-cta-note {
+      font-family:'Manrope',sans-serif; font-size:12px;
+      color:rgba(26,5,13,0.40);
+    }
+
+    @media(max-width:680px){
+      .s8-split { grid-template-columns:1fr; gap:0; }
+      #s8-before { border-radius:16px 16px 0 0; text-align:center; padding:24px; }
+      #s8-after  { border-radius:0 0 16px 16px; text-align:center; padding:24px; order:2; }
+      #s8-center { order:1; height:64px; flex-direction:row; border:none;
+                   border-left:1px solid rgba(26,5,13,0.08);
+                   border-right:1px solid rgba(26,5,13,0.08); }
+      #s8-before .s8-tags, #s8-after .s8-tags { justify-content:center; }
+      #s8-nr1, #s8-nr2, #s8-track-wrap, #s8-node-lbl { display:none; }
+      #s8-node-wrap { width:60px; height:60px; }
+    }
+
+    /* ─── FOOTER ─────────────────────────────────────────────────────── */
+    #site-footer {
+      background:#0D0508; color:rgba(249,241,243,0.72);
+      padding:clamp(64px,9vh,100px) 7% 0;
+      font-family:'Manrope',sans-serif;
+      position:relative; overflow:hidden;
+    }
+    #site-footer::before {
+      content:''; position:absolute; inset:0; pointer-events:none;
+      background:radial-gradient(ellipse 60% 40% at 20% 0%, rgba(198,9,63,0.10) 0%, transparent 70%),
+                 radial-gradient(ellipse 40% 30% at 80% 100%, rgba(198,9,63,0.06) 0%, transparent 70%);
+    }
+    .ft-inner { position:relative; z-index:1; max-width:1120px; margin:0 auto; }
+
+    /* Top row: brand + columns */
+    .ft-top {
+      display:grid; grid-template-columns:280px repeat(2,1fr);
+      gap:clamp(28px,4vw,52px); padding-bottom:clamp(48px,7vh,72px);
+      border-bottom:1px solid rgba(249,241,243,0.08);
+    }
+    .ft-brand { text-align:left; }
+    .ft-logo {
+      height:38px; width:auto; margin-bottom:12px; display:block;
+    }
+    .ft-tagline {
+      font-size:13px; line-height:1.6;
+      color:rgba(249,241,243,0.52); margin-bottom:22px;
+    }
+    .ft-social { display:flex; gap:10px; }
+    .ft-soc {
+      width:34px; height:34px; border-radius:50%;
+      border:1px solid rgba(249,241,243,0.14);
+      display:flex; align-items:center; justify-content:center;
+      color:rgba(249,241,243,0.52); font-size:13px;
+      text-decoration:none; transition:border-color .2s, color .2s;
+    }
+    .ft-soc:hover { border-color:rgba(198,9,63,0.70); color:#FF6090; }
+
+    .ft-col-head {
+      font-family:'JetBrains Mono',monospace; font-size:9px;
+      letter-spacing:.18em; text-transform:uppercase;
+      color:rgba(249,241,243,0.38); margin-bottom:16px;
+    }
+    .ft-col ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:9px; }
+    .ft-col a {
+      font-size:13.5px; color:rgba(249,241,243,0.62);
+      text-decoration:none; transition:color .18s;
+    }
+    .ft-col a:hover { color:#FFFFFF; }
+
+    /* Bottom bar */
+    .ft-bottom {
+      display:flex; align-items:center; justify-content:space-between;
+      flex-wrap:wrap; gap:12px;
+      padding:22px 0 24px;
+    }
+    .ft-copy {
+      font-size:12px; color:rgba(249,241,243,0.30);
+    }
+    .ft-legal { display:flex; gap:20px; }
+    .ft-legal a {
+      font-size:12px; color:rgba(249,241,243,0.30);
+      text-decoration:none; transition:color .18s;
+    }
+    .ft-legal a:hover { color:rgba(249,241,243,0.65); }
+    .ft-badge {
+      display:flex; align-items:center; gap:7px;
+      background:rgba(249,241,243,0.05); border:1px solid rgba(249,241,243,0.10);
+      border-radius:999px; padding:5px 14px;
+      font-size:11px; color:rgba(249,241,243,0.38);
+    }
+    .ft-badge-dot {
+      width:6px; height:6px; border-radius:50%;
+      background:#25D366; box-shadow:0 0 6px rgba(37,211,102,0.6);
+    }
+
+    @media(max-width:900px){
+      .ft-top { grid-template-columns:1fr 1fr; }
+      .ft-brand { grid-column:1/-1; }
+    }
+    @media(max-width:520px){
+      .ft-top { grid-template-columns:1fr 1fr; }
+      .ft-bottom { flex-direction:column; align-items:flex-start; }
+    }
+
+    /* ─── RESPONSIVE ─────────────────────────────────────────────────── */
+    @media (max-width: 768px) {
+      #s0-nav   { padding: 0 20px; }
+      #hero-init-copy { padding: 0 20px; }
+      #hero-story-copy { padding: 0 20px; }
     }
   </style>
 </head>
 <body>
-  <div id="top"></div>
-  <div id="world"></div>
 
-  <script src="scrub-engine.js"></script>
+  <!-- ═══════════════════════════ S0: NAV ═══════════════════════════ -->
+  <nav id="s0-nav" aria-label="Primary navigation">
+    <a href="/" class="nav-logo" aria-label="Starity AI Career Coach"><img src="Starity logo with Tagline_New.png" alt="Starity" style="height:36px;width:auto;display:block;"></a>
+    <a href="/product/signup.html" class="nav-cta" aria-label="Start free AI career coaching session">Start Free Session</a>
+  </nav>
+
+  <!-- ═══════════════════════════ S1: HERO ══════════════════════════ -->
+  <section id="s1-hero" aria-label="Hero">
+    <div id="s1-sticky">
+
+      <!-- Video — full-bleed, scrubbed by scroll -->
+      <video
+        id="hero-video"
+        muted
+        playsinline
+        preload="auto"
+        aria-hidden="true"
+      ></video>
+
+      <!-- Layer A: Initial black overlay (30% → fades out) -->
+      <div id="hero-init-overlay" aria-hidden="true"></div>
+
+      <!-- Layer B: Initial copy (fades out as user scrolls) -->
+      <div id="hero-init-copy">
+        <h1 id="hero-headline">Every career tells a story.</h1>
+        <p  id="hero-subhead">Keep scrolling to discover yours.</p>
+        <div id="scroll-indicator" aria-hidden="true">
+          <span class="scroll-arrow">↓</span>
+          <span class="scroll-label">Scroll to continue</span>
+        </div>
+      </div>
+
+      <!-- Layer C: Story dark overlay (#1A050D, fades in) -->
+      <div id="hero-story-overlay" aria-hidden="true"></div>
+
+      <!-- Layer D: Story copy — stagger reveals -->
+      <div id="hero-story-copy">
+        <span class="story-line" id="story-line-1">You've Been Applying for Jobs.</span>
+        <span class="story-line" id="story-line-2">But…</span>
+        <span class="story-line" id="story-line-3">Has Anyone Ever Understood <em>YOU?</em></span>
+        <p id="story-sub">
+          The AI career coach that starts with who you are,<br>not what you've done.
+        </p>
+        <div id="story-cta">
+          <a href="/product/signup.html" class="btn-primary" aria-label="Start your free AI career coaching session">Start Free Session</a>
+          <span class="cta-meta">15 min · Voice or Chat · No credit card</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ════════════════════ S2: STUCK — CARD FAN ════════════════════ -->
+  <section id="s2-stuck" aria-label="The Struggle Is Real">
+    <div id="s2-sticky">
+
+      <!-- Heading -->
+      <div id="s2-head">
+        <span id="s2-eyebrow">The Struggle Is Real</span>
+        <h2 id="s2-title">Feeling <em>stuck?</em></h2>
+      </div>
+
+      <!-- Card fan — 5 problem cards -->
+      <div id="s2-fan-wrap">
+
+        <div class="s2-card" data-i="0">
+          <span class="s2-card-num">01</span>
+          <div class="s2-card-icon">
+            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 11l12 4 12-8 12 4v26l-12-4-12 8-12-4V11z"/>
+              <circle cx="24" cy="24" r="3" fill="currentColor" stroke="none"/>
+              <line x1="24" y1="27" x2="24" y2="31"/>
+            </svg>
+          </div>
+          <p class="s2-card-text">Not sure what's<br>next for you?</p>
+        </div>
+
+        <div class="s2-card" data-i="1">
+          <span class="s2-card-num">02</span>
+          <div class="s2-card-icon">
+            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="24" cy="26" r="16"/>
+              <circle cx="24" cy="26" r="9"/>
+              <circle cx="24" cy="26" r="3" fill="currentColor" stroke="none"/>
+              <line x1="36" y1="10" x2="30" y2="16"/>
+              <polyline points="36,6 42,6 42,12" opacity=".45"/>
+            </svg>
+          </div>
+          <p class="s2-card-text">Applying hard,<br>hearing nothing?</p>
+        </div>
+
+        <div class="s2-card" data-i="2">
+          <span class="s2-card-num">03</span>
+          <div class="s2-card-icon">
+            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M24 38V14c-4-4-14-4-16-2v24c2-2 12-2 16 2z"/>
+              <path d="M24 14c4-4 14-4 16-2v24c-2-2-12-2-16 2z"/>
+              <line x1="12" y1="21" x2="20" y2="21" opacity=".45"/>
+              <line x1="12" y1="27" x2="18" y2="27" opacity=".45"/>
+            </svg>
+          </div>
+          <p class="s2-card-text">Unsure what<br>to learn next?</p>
+        </div>
+
+        <div class="s2-card" data-i="3">
+          <span class="s2-card-num">04</span>
+          <div class="s2-card-icon">
+            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="24" y1="7" x2="24" y2="41"/>
+              <path d="M32 15h-9a5 5 0 0 0 0 10h6a5 5 0 0 1 0 10H16"/>
+              <polyline points="20,38 14,44 8,38" opacity=".4"/>
+            </svg>
+          </div>
+          <p class="s2-card-text">Feeling underpaid<br>but afraid to ask?</p>
+        </div>
+
+        <div class="s2-card" data-i="4">
+          <span class="s2-card-num">05</span>
+          <div class="s2-card-icon">
+            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="24,5 28.5,17.5 42,17.5 31.5,26 35,39 24,31.5 13,39 16.5,26 6,17.5 19.5,17.5"/>
+              <line x1="24" y1="22" x2="24" y2="29" stroke-dasharray="2 3" opacity=".45"/>
+            </svg>
+          </div>
+          <p class="s2-card-text">Starting to lose<br>your confidence?</p>
+        </div>
+
+      </div><!-- /#s2-fan-wrap -->
+
+      <!-- Resolution — revealed after cards scatter -->
+      <div id="s2-resolution">
+        <p id="s2-res-main">You're not <em>alone.</em></p>
+        <p id="s2-res-sub">Thousands of professionals feel exactly this way.<br>
+        The problem isn't your effort. It's that no one has ever<br>
+        built a career coaching system around <em>you</em>.</p>
+      </div>
+
+    </div><!-- /#s2-sticky -->
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       S3 — CAREER DNA REVEAL
+       ═════════════════════════════════════════════════════════════════ -->
+  <section id="s3-dna" aria-label="Career DNA Reveal">
+    <div id="s3-sticky">
+
+      <!-- Scene 1: Counter → 10% Headline -->
+      <div id="s3-scene1">
+        <p id="s3-headline">
+          <span id="s3-hl-pre">Your resume is only</span>
+          <span id="s3-pct">0%</span>
+          <span id="s3-hl-post">of your story.</span>
+        </p>
+      </div>
+
+      <!-- Scene 2: Full resume card -->
+      <div id="s3-resume-wrap">
+        <div id="s3-resume-card">
+
+          <!-- Header -->
+          <div class="s3-r-head">
+            <div class="s3-r-avatar">AC</div>
+            <div>
+              <div class="s3-r-name">Alex Carter</div>
+              <div class="s3-r-role">Senior Product Manager</div>
+              <div class="s3-r-contact">alex.carter@gmail.com · San Francisco, CA</div>
+            </div>
+          </div>
+
+          <!-- Experience -->
+          <div class="s3-r-section">
+            <div class="s3-r-lbl">Experience</div>
+            <div class="s3-r-entry">
+              <div class="s3-r-entry-row">
+                <span class="s3-r-co">TechCorp Inc.</span>
+                <span class="s3-r-date">2021–Present</span>
+              </div>
+              <div class="s3-r-jobtitle">Senior Product Manager</div>
+              <div class="s3-r-bullet">Led 3 cross-functional launches · +40% ARR</div>
+              <div class="s3-r-bullet">Managed roadmap for 200k+ active users</div>
+            </div>
+            <div class="s3-r-entry">
+              <div class="s3-r-entry-row">
+                <span class="s3-r-co">StartupXYZ</span>
+                <span class="s3-r-date">2018–2021</span>
+              </div>
+              <div class="s3-r-jobtitle">Product Manager</div>
+              <div class="s3-r-bullet">0→1 B2B SaaS with 200+ enterprise clients</div>
+            </div>
+          </div>
+
+          <!-- Skills -->
+          <div class="s3-r-section">
+            <div class="s3-r-lbl">Skills</div>
+            <div class="s3-r-tags">
+              <span>Strategy</span><span>Analytics</span><span>Growth</span>
+              <span>Leadership</span><span>Agile</span><span>SQL</span>
+            </div>
+          </div>
+
+          <!-- Education -->
+          <div class="s3-r-section">
+            <div class="s3-r-lbl">Education</div>
+            <div class="s3-r-entry">
+              <div class="s3-r-entry-row">
+                <span class="s3-r-co">Stanford GSB</span>
+                <span class="s3-r-date">2018</span>
+              </div>
+              <div class="s3-r-jobtitle">MBA · Business Strategy</div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- Scene 3: 17 chips -->
+      <div id="s3-chips-wrap">
+        <div class="s3-chip s3-chip-resume" data-ci="0">Experience</div>
+        <div class="s3-chip s3-chip-resume" data-ci="1">Skills</div>
+        <div class="s3-chip s3-chip-resume" data-ci="2">Projects</div>
+        <div class="s3-chip s3-chip-resume" data-ci="3">Education</div>
+        <div class="s3-chip s3-chip-resume" data-ci="4">Achievements</div>
+        <div class="s3-chip s3-chip-insight" data-ci="5">Career Goals</div>
+        <div class="s3-chip s3-chip-insight" data-ci="6">Strengths</div>
+        <div class="s3-chip s3-chip-insight" data-ci="7">Work Style</div>
+        <div class="s3-chip s3-chip-insight" data-ci="8">Values</div>
+        <div class="s3-chip s3-chip-insight" data-ci="9">Personality</div>
+        <div class="s3-chip s3-chip-insight" data-ci="10">Motivation</div>
+        <div class="s3-chip s3-chip-insight" data-ci="11">Leadership</div>
+        <div class="s3-chip s3-chip-insight" data-ci="12">Market Fit</div>
+        <div class="s3-chip s3-chip-insight" data-ci="13">Salary Potential</div>
+        <div class="s3-chip s3-chip-insight" data-ci="14">Confidence</div>
+        <div class="s3-chip s3-chip-insight" data-ci="15">Communication</div>
+        <div class="s3-chip s3-chip-insight" data-ci="16">Decision Making</div>
+      </div>
+
+      <!-- Scene 4: DNA Canvas -->
+      <canvas id="s3-canvas"></canvas>
+
+      <!-- Scene 5: Final copy -->
+      <div id="s3-final-copy">
+        <p id="s3-final-hl">This is your<br><em>Career DNA.</em></p>
+        <p id="s3-final-sub">The full picture of who you are: skills, strengths, values, and potential.<br>Not just what your resume says.</p>
+      </div>
+
+    </div><!-- /#s3-sticky -->
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       S4 — HOW IT WORKS
+       ═════════════════════════════════════════════════════════════════ -->
+  <section id="s4-how" aria-label="How It Works">
+    <div class="s4-wrap">
+
+      <!-- Header -->
+      <div class="s4-header">
+        <p class="s4-header-eyebrow">HOW IT WORKS</p>
+        <h2 class="s4-header-h2">From conversation to <em>career clarity.</em></h2>
+        <p class="s4-header-sub">Your AI career coach in 5 simple steps.</p>
+      </div>
+
+      <!-- 2-col body -->
+      <div class="s4-body">
+
+        <!-- LEFT: Steps card -->
+        <div class="s4-steps-card">
+          <div class="s4-new-step s4-ns-active" data-step="0">
+            <div class="s4-ns-num">01</div>
+            <div class="s4-ns-ico">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="1" width="10" height="13" rx="1.5"/><path d="M9 1v4h3"/><path d="M4 7.5h6M4 10h4"/><circle cx="12.5" cy="12.5" r="2.5"/><path d="M12.5 11.2v1.3M11.5 12.5h2" stroke-width="1.2"/></svg>
+            </div>
+            <div class="s4-ns-body">
+              <div class="s4-ns-title">Upload your resume <span class="s4-ns-arr">›</span></div>
+              <div class="s4-ns-desc">Drop your CV or connect Google Drive. Starity reads between the lines — extracting what's implied, not just stated.</div>
+            </div>
+          </div>
+          <div class="s4-new-step" data-step="1">
+            <div class="s4-ns-num">02</div>
+            <div class="s4-ns-ico">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.5"/><path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14"/></svg>
+            </div>
+            <div class="s4-ns-body">
+              <div class="s4-ns-title">Share your ambitions <span class="s4-ns-arr">›</span></div>
+              <div class="s4-ns-desc">Tell us your goals, dreams and what you truly want.</div>
+            </div>
+          </div>
+          <div class="s4-new-step" data-step="2">
+            <div class="s4-ns-num">03</div>
+            <div class="s4-ns-ico">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M8 2c0 1.5-1.5 2-1.5 3.5S8 7.5 8 9s-1.5 2-1.5 3.5S8 14 8 14M8 2c0 1.5 1.5 2 1.5 3.5S8 7.5 8 9s1.5 2 1.5 3.5S8 14 8 14"/><path d="M3.5 5.5c1.1.4 2 1.5 2 3s-.9 2.6-2 3M12.5 5.5c-1.1.4-2 1.5-2 3s.9 2.6 2 3"/></svg>
+            </div>
+            <div class="s4-ns-body">
+              <div class="s4-ns-title">Build your Career DNA <span class="s4-ns-arr">›</span></div>
+              <div class="s4-ns-desc">AI-powered career analysis maps your skills, strengths, gaps and growth potential.</div>
+            </div>
+          </div>
+          <div class="s4-new-step" data-step="3">
+            <div class="s4-ns-num">04</div>
+            <div class="s4-ns-ico">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="1.5" y="4" width="13" height="9" rx="1"/><path d="M5 4V3a3 3 0 016 0v1"/><path d="M5 8h6M5 11h4"/></svg>
+            </div>
+            <div class="s4-ns-body">
+              <div class="s4-ns-title">Get your personalised plan <span class="s4-ns-arr">›</span></div>
+              <div class="s4-ns-desc">Receive a step-by-step roadmap tailored to your goals.</div>
+            </div>
+          </div>
+          <div class="s4-new-step" data-step="4">
+            <div class="s4-ns-num">05</div>
+            <div class="s4-ns-ico">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="2,12 5,9 8,10.5 14,4"/><polyline points="10,4 14,4 14,8"/></svg>
+            </div>
+            <div class="s4-ns-body">
+              <div class="s4-ns-title">Stay accountable, weekly <span class="s4-ns-arr">›</span></div>
+              <div class="s4-ns-desc">Weekly coaching check-ins via chat or WhatsApp keep you on track and growing.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: Browser mockup (original screens) -->
+    <div id="s4-right">
+      <div id="s4-browser">
+        <!-- Browser chrome -->
+        <div id="s4-bbar">
+          <div class="s4-bdot s4-bdot-r"></div>
+          <div class="s4-bdot s4-bdot-y"></div>
+          <div class="s4-bdot s4-bdot-g"></div>
+          <div id="s4-burl">
+            <svg width="9" height="10" viewBox="0 0 9 10" fill="none"><rect x="1" y="4" width="7" height="5.5" rx="1" stroke="currentColor" stroke-width="1"/><path d="M3 4V3a1.5 1.5 0 013 0v1" stroke="currentColor" stroke-width="1"/></svg>
+            <span id="s4-burl-txt">starity.app/upload</span>
+          </div>
+        </div>
+        <!-- Screens container -->
+        <div id="s4-bbody">
+
+          <!-- ── SCREEN 0: UPLOAD ── -->
+          <div class="s4-screen s4-sc-active" id="s4-sc0">
+            <div class="s4-schdr">
+              <div>
+                <div class="s4-sctit">Upload Your Resume</div>
+                <div class="s4-scsub">Drop your PDF or paste a link. We extract your full career history in seconds.</div>
+              </div>
+            </div>
+            <div class="s4-sscroll">
+              <div class="s4-up-outer">
+                <div class="s4-up-zone">
+                  <!-- floating file icons -->
+                  <div class="s4-file s4-file-pdf">
+                    <svg width="12" height="14" viewBox="0 0 12 14" fill="none"><rect width="12" height="14" rx="2" fill="#FFEBEE"/><path d="M7 0v4h4" stroke="#E53935" stroke-width="0.8"/><rect x="1" y="7" width="6" height="1" rx="0.5" fill="#E53935" opacity=".5"/><rect x="1" y="9" width="4" height="1" rx="0.5" fill="#E53935" opacity=".5"/></svg>
+                    PDF
+                  </div>
+                  <div class="s4-file s4-file-docx">
+                    <svg width="12" height="14" viewBox="0 0 12 14" fill="none"><rect width="12" height="14" rx="2" fill="#E3F2FD"/><path d="M7 0v4h4" stroke="#1565C0" stroke-width="0.8"/><rect x="1" y="7" width="6" height="1" rx="0.5" fill="#1565C0" opacity=".5"/></svg>
+                    DOCX
+                  </div>
+                  <div class="s4-file s4-file-txt">
+                    <svg width="12" height="14" viewBox="0 0 12 14" fill="none"><rect width="12" height="14" rx="2" fill="#F5F5F5"/><path d="M7 0v4h4" stroke="#666" stroke-width="0.8"/><rect x="1" y="7" width="6" height="1" rx="0.5" fill="#666" opacity=".4"/></svg>
+                    TXT
+                  </div>
+                  <div class="s4-up-circ">
+                    <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="#C6093F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 15V7M7.5 10.5l3.5-3.5 3.5 3.5"/><circle cx="11" cy="11" r="9" stroke-width="1.5" opacity=".25"/></svg>
+                  </div>
+                  <div class="s4-up-h">Drop <span>your resume</span> here</div>
+                  <p class="s4-up-sub">PDF, DOCX or paste a link &nbsp;·&nbsp; Max 5MB</p>
+                  <div class="s4-up-divider"><span>OR CONNECT DIRECTLY</span></div>
+                  <div class="s4-up-btns">
+                    <div class="s4-up-btn">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect width="16" height="16" rx="8" fill="#0A66C2"/><rect x="5.5" y="6.5" width="1.4" height="4" rx=".4" fill="#fff"/><rect x="5.5" y="4.5" width="1.4" height="1.4" rx=".7" fill="#fff"/><path d="M8.5 8.8c0-.7.4-1.1.95-1.1s.95.4.95 1.1V10.5H11.8V8.8c0-1.35-.7-2-1.7-2-.55 0-.95.25-1.15.55V6.9H7.3v3.6h1.2V8.8z" fill="#fff"/></svg>
+                      LinkedIn
+                    </div>
+                    <div class="s4-up-btn">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M14.5 8.15c0-.52-.05-1.02-.14-1.5H8v2.84h3.58a3.07 3.07 0 01-1.33 2.01v1.67h2.15c1.26-1.16 1.99-2.87 1.99-5.02z" fill="#4285F4"/><path d="M8 14.5c1.8 0 3.33-.6 4.44-1.63l-2.15-1.67c-.6.4-1.37.64-2.29.64-1.76 0-3.25-1.19-3.78-2.78H2v1.73A6.5 6.5 0 008 14.5z" fill="#34A853"/><path d="M4.22 9.06A3.87 3.87 0 014 8c0-.37.06-.73.22-.96V5.3H2A6.5 6.5 0 001.5 8c0 1.05.25 2.04.5 2.7l2.22-1.64z" fill="#FBBC05"/><path d="M8 3.5c.99 0 1.88.34 2.58 1.01l1.94-1.94A6.5 6.5 0 008 1.5a6.5 6.5 0 00-6 3.8l2.22 1.76C4.75 4.69 6.24 3.5 8 3.5z" fill="#EA4335"/></svg>
+                      Google Drive
+                    </div>
+                  </div>
+                  <div class="s4-up-sec">
+                    <span><svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M5.5 1L1.5 2.8V5.5c0 2.2 1.7 3.9 4 4.5 2.3-.6 4-2.3 4-4.5V2.8L5.5 1z"/></svg> Your data is 100% secure</span>
+                    <span><svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><rect x="2" y="5" width="7" height="5" rx="1"/><path d="M3.5 5V3.5a2 2 0 014 0V5"/></svg> Encrypted end-to-end</span>
+                    <span><svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><circle cx="5.5" cy="5.5" r="4"/><path d="M3.5 5.5l1.5 1.5 2.5-2.5"/></svg> No manual entry needed</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="s4-snav">
+              <button class="s4-snbk" style="visibility:hidden">← Back</button>
+              <div class="s4-sndots">
+                <div class="s4-sndot s4-sdon"></div><div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot"></div>
+              </div>
+              <button class="s4-sncont" data-cont="0">Continue →</button>
+            </div>
+          </div>
+
+          <!-- ── SCREEN 1: AMBITIONS ── -->
+          <div class="s4-screen" id="s4-sc1">
+            <div class="s4-schdr">
+              <div>
+                <div class="s4-sctit">What lights you up?</div>
+                <div class="s4-scsub">Share your ambitions so we can guide you better.</div>
+              </div>
+              <span class="s4-scstep">Step <strong>2</strong> of 5</span>
+            </div>
+            <div class="s4-sscroll">
+              <div class="s4-amb-body">
+                <div class="s4-amb-grid">
+                  <div class="s4-amb-card">
+                    <div class="s4-amb-ico">↗</div>
+                    <div class="s4-amb-t">Grow in my current field</div>
+                    <div class="s4-amb-d">I want to advance and reach the next level.</div>
+                  </div>
+                  <div class="s4-amb-card">
+                    <div class="s4-amb-ico">🧭</div>
+                    <div class="s4-amb-t">Switch my career</div>
+                    <div class="s4-amb-d">I want to move into a new domain or role.</div>
+                  </div>
+                  <div class="s4-amb-card">
+                    <div class="s4-amb-ico">🚀</div>
+                    <div class="s4-amb-t">Start something of my own</div>
+                    <div class="s4-amb-d">I want to build my own venture or business.</div>
+                  </div>
+                  <div class="s4-amb-card">
+                    <div class="s4-amb-ico">🌐</div>
+                    <div class="s4-amb-t">Work remotely / Globally</div>
+                    <div class="s4-amb-d">I want location freedom and global opportunities.</div>
+                  </div>
+                  <div class="s4-amb-card">
+                    <div class="s4-amb-ico">🧠</div>
+                    <div class="s4-amb-t">Learn &amp; Upskill</div>
+                    <div class="s4-amb-d">I want to learn the right skills for my dream career.</div>
+                  </div>
+                  <div class="s4-amb-card">
+                    <div class="s4-amb-ico">🤝</div>
+                    <div class="s4-amb-t">Make an impact</div>
+                    <div class="s4-amb-d">I want meaning, purpose and to create impact.</div>
+                  </div>
+                </div>
+                <textarea class="s4-amb-ta" placeholder="Tell us more about your ambitions...&#10;e.g., I want to become a Product Designer in a top tech company and earn 25 LPA in the next 2 years." readonly></textarea>
+                <div class="s4-amb-taftr">0/500</div>
+              </div>
+            </div>
+            <div class="s4-snav">
+              <button class="s4-snbk" data-back="1">← Back</button>
+              <div class="s4-sndots">
+                <div class="s4-sndot"></div><div class="s4-sndot s4-sdon"></div><div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot"></div>
+              </div>
+              <button class="s4-sncont" data-cont="1">Continue →</button>
+            </div>
+          </div>
+
+          <!-- ── SCREEN 2: CAREER DNA ── -->
+          <div class="s4-screen" id="s4-sc2">
+            <div class="s4-schdr">
+              <div>
+                <div class="s4-sctit">Building your Career DNA...</div>
+                <div class="s4-scsub">Analyzing your profile to understand you better.</div>
+              </div>
+              <span class="s4-scstep">Step <strong>3</strong> of 5</span>
+            </div>
+            <div class="s4-dna-body">
+              <!-- Left: diagram -->
+              <div class="s4-dna-left">
+                <div class="s4-dna-diag">
+                  <!-- SVG connector lines -->
+                  <svg class="s4-dna-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+                    <line x1="50" y1="50" x2="50" y2="13" stroke="rgba(198,9,63,0.22)" stroke-width="0.7" stroke-dasharray="2.5,1.5"/>
+                    <line x1="50" y1="50" x2="16" y2="28" stroke="rgba(198,9,63,0.22)" stroke-width="0.7" stroke-dasharray="2.5,1.5"/>
+                    <line x1="50" y1="50" x2="84" y2="28" stroke="rgba(198,9,63,0.22)" stroke-width="0.7" stroke-dasharray="2.5,1.5"/>
+                    <line x1="50" y1="50" x2="16" y2="68" stroke="rgba(198,9,63,0.22)" stroke-width="0.7" stroke-dasharray="2.5,1.5"/>
+                    <line x1="50" y1="50" x2="84" y2="68" stroke="rgba(198,9,63,0.22)" stroke-width="0.7" stroke-dasharray="2.5,1.5"/>
+                    <line x1="50" y1="50" x2="50" y2="85" stroke="rgba(198,9,63,0.22)" stroke-width="0.7" stroke-dasharray="2.5,1.5"/>
+                    <!-- dot markers on lines -->
+                    <circle cx="50" cy="30" r="1.5" fill="rgba(198,9,63,0.45)"/>
+                    <circle cx="30" cy="38" r="1.5" fill="rgba(198,9,63,0.45)"/>
+                    <circle cx="70" cy="38" r="1.5" fill="rgba(198,9,63,0.45)"/>
+                    <circle cx="30" cy="59" r="1.5" fill="rgba(198,9,63,0.45)"/>
+                    <circle cx="70" cy="59" r="1.5" fill="rgba(198,9,63,0.45)"/>
+                    <circle cx="50" cy="68" r="1.5" fill="rgba(198,9,63,0.45)"/>
+                  </svg>
+                  <!-- Center node -->
+                  <div class="s4-dna-center">
+                    <div class="s4-dna-star">✦</div>
+                    <div class="s4-dna-cl">Your</div>
+                    <div class="s4-dna-cl2">Career DNA</div>
+                  </div>
+                  <!-- 6 outer nodes -->
+                  <div class="s4-dna-node" style="top:2%;left:50%;transform:translateX(-50%)">
+                    <div class="s4-dna-node-ico">◇</div>
+                    <div class="s4-dna-node-info"><div class="s4-dna-nv">Skills</div><div class="s4-dna-ns">24 identified</div></div>
+                  </div>
+                  <div class="s4-dna-node" style="top:20%;left:3%">
+                    <div class="s4-dna-node-ico">♡</div>
+                    <div class="s4-dna-node-info"><div class="s4-dna-nv">Interests</div><div class="s4-dna-ns">7 areas</div></div>
+                  </div>
+                  <div class="s4-dna-node" style="top:20%;right:3%">
+                    <div class="s4-dna-node-ico">⚡</div>
+                    <div class="s4-dna-node-info"><div class="s4-dna-nv">Strengths</div><div class="s4-dna-ns">8 core</div></div>
+                  </div>
+                  <div class="s4-dna-node" style="top:60%;left:3%">
+                    <div class="s4-dna-node-ico">💼</div>
+                    <div class="s4-dna-node-info"><div class="s4-dna-nv">Experience</div><div class="s4-dna-ns">6.2 years</div></div>
+                  </div>
+                  <div class="s4-dna-node" style="top:60%;right:3%">
+                    <div class="s4-dna-node-ico">👤</div>
+                    <div class="s4-dna-node-info"><div class="s4-dna-nv">Personality</div><div class="s4-dna-ns">INTJ-T</div></div>
+                  </div>
+                  <div class="s4-dna-node" style="top:82%;left:50%;transform:translateX(-50%)">
+                    <div class="s4-dna-node-ico">🏆</div>
+                    <div class="s4-dna-node-info"><div class="s4-dna-nv">Achievements</div><div class="s4-dna-ns">12 mapped</div></div>
+                  </div>
+                </div>
+                <!-- Progress bar -->
+                <div class="s4-dna-prog">
+                  <div class="s4-dna-prog-row">
+                    <span class="s4-dna-prog-ico">✦</span>
+                    <span class="s4-dna-prog-txt">Analyzing your resume, experience, skills and more...</span>
+                    <span class="s4-dna-prog-pct">68%</span>
+                  </div>
+                  <div class="s4-dna-ptrack"><div class="s4-dna-pfill"></div></div>
+                </div>
+                <!-- Security badges -->
+                <div class="s4-dna-badges">
+                  <span class="s4-dna-badge"><svg width="9" height="10" viewBox="0 0 9 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M4.5 1L1 2.5V5c0 1.9 1.5 3.4 3.5 4C6 8.4 7.5 6.9 7.5 5V2.5L4.5 1z"/></svg> Your data is 100% secure</span>
+                  <span class="s4-dna-badge"><svg width="9" height="10" viewBox="0 0 9 10" fill="none" stroke="currentColor" stroke-width="1"><rect x="1.5" y="4.5" width="6" height="4.5" rx="0.8"/><path d="M2.8 4.5V3a1.7 1.7 0 013.4 0v1.5"/></svg> Encrypted end-to-end</span>
+                  <span class="s4-dna-badge">✦ AI-Powered · Human-Guided</span>
+                </div>
+              </div>
+              <!-- Right: What we're discovering -->
+              <div class="s4-dna-right">
+                <div class="s4-dna-what">What we're discovering</div>
+                <div class="s4-dw-item">
+                  <div class="s4-dw-ico">◇</div>
+                  <div class="s4-dw-body">
+                    <div class="s4-dw-t">Skills &amp; Competencies</div>
+                    <div class="s4-dw-d">Identifying your technical and soft skills</div>
+                    <div class="s4-dw-bar"><div class="s4-dw-fill" style="--dw:90%"></div></div>
+                  </div>
+                </div>
+                <div class="s4-dw-item">
+                  <div class="s4-dw-ico">◉</div>
+                  <div class="s4-dw-body">
+                    <div class="s4-dw-t">Strengths Analysis</div>
+                    <div class="s4-dw-d">Mapping your core strengths and natural advantages</div>
+                    <div class="s4-dw-bar"><div class="s4-dw-fill" style="--dw:75%"></div></div>
+                  </div>
+                </div>
+                <div class="s4-dw-item">
+                  <div class="s4-dw-ico">💼</div>
+                  <div class="s4-dw-body">
+                    <div class="s4-dw-t">Experience Mapping</div>
+                    <div class="s4-dw-d">Understanding your journey and key achievements</div>
+                    <div class="s4-dw-bar"><div class="s4-dw-fill" style="--dw:60%"></div></div>
+                  </div>
+                </div>
+                <div class="s4-dw-item">
+                  <div class="s4-dw-ico">★</div>
+                  <div class="s4-dw-body">
+                    <div class="s4-dw-t">Career Fit Score</div>
+                    <div class="s4-dw-d">Evaluating roles that match your DNA</div>
+                    <div class="s4-dw-bar"><div class="s4-dw-fill" style="--dw:40%"></div></div>
+                  </div>
+                </div>
+                <div style="margin-top:12px;padding:10px;background:rgba(198,9,63,0.04);border-radius:8px;border:1px solid rgba(198,9,63,0.08)">
+                  <div style="font-size:11px;display:flex;align-items:flex-start;gap:5px;color:rgba(26,5,13,0.45);font-family:'Manrope',sans-serif;line-height:1.45">
+                    <span style="color:#C6093F;font-size:13px;flex-shrink:0">💡</span>
+                    This helps us create a plan that's 100% you.
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="s4-snav">
+              <button class="s4-snbk" data-back="2">← Back</button>
+              <div class="s4-sndots">
+                <div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot s4-sdon"></div><div class="s4-sndot"></div><div class="s4-sndot"></div>
+              </div>
+              <button class="s4-sncont" data-cont="2">Continue →</button>
+            </div>
+          </div>
+
+          <!-- ── SCREEN 3: PLAN ── -->
+          <div class="s4-screen" id="s4-sc3">
+            <div class="s4-schdr">
+              <div>
+                <div class="s4-sctit">Your personalised career plan is ready!</div>
+                <div class="s4-scsub">A clear roadmap to help you reach your goals faster.</div>
+              </div>
+              <span class="s4-scstep">Step <strong>4</strong> of 5</span>
+            </div>
+            <div class="s4-plan-body">
+              <!-- Goal card -->
+              <div class="s4-plan-goalcard">
+                <div class="s4-plan-goal-ico">🎯</div>
+                <div class="s4-plan-goal-txt">
+                  <div class="s4-plan-goal-lbl">YOUR GOAL</div>
+                  <div class="s4-plan-goal-desc">Become a Product Designer in a top tech company</div>
+                </div>
+                <div class="s4-plan-metab" style="margin-left:8px">
+                  <div class="s4-plan-metab-l">TARGET ROLE</div>
+                  <div class="s4-plan-metab-v">Product Designer</div>
+                  <div class="s4-plan-metab-s">High Market Demand</div>
+                </div>
+                <div class="s4-plan-metab">
+                  <div class="s4-plan-metab-l">TIMELINE</div>
+                  <div class="s4-plan-metab-v">9–12 months</div>
+                  <div class="s4-plan-metab-s">Full-time plan</div>
+                </div>
+                <div class="s4-plan-score-wrap">
+                  <div class="s4-plan-score-l">CAREER FIT</div>
+                  <div class="s4-plan-score-ring">
+                    <svg width="52" height="52" viewBox="0 0 52 52">
+                      <circle cx="26" cy="26" r="21" fill="none" stroke="rgba(198,9,63,0.12)" stroke-width="5"/>
+                      <circle cx="26" cy="26" r="21" fill="none" stroke="#C6093F" stroke-width="5" stroke-dasharray="118 132" stroke-linecap="round" transform="rotate(-90 26 26)"/>
+                    </svg>
+                    <div class="s4-plan-score-txt">
+                      <span class="s4-plan-score-pct">86%</span>
+                      <span class="s4-plan-score-gr">Great Fit</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <!-- Roadmap -->
+              <div class="s4-plan-rmap-hdr">
+                <div class="s4-plan-rmap-t">Your 9–12 Month Roadmap</div>
+                <div class="s4-plan-rmap-m">4 Phases · 24 Milestones</div>
+              </div>
+              <div class="s4-plan-phases">
+                <div class="s4-plan-phase">
+                  <div class="s4-plan-phico">🎯</div>
+                  <div class="s4-plan-phnum">Phase 1</div>
+                  <div class="s4-plan-phtit">Foundation</div>
+                  <div class="s4-plan-phmo">Month 1 – 3</div>
+                </div>
+                <div class="s4-plan-phase">
+                  <div class="s4-plan-phico">📚</div>
+                  <div class="s4-plan-phnum">Phase 2</div>
+                  <div class="s4-plan-phtit">Skill Building</div>
+                  <div class="s4-plan-phmo">Month 4 – 6</div>
+                </div>
+                <div class="s4-plan-phase">
+                  <div class="s4-plan-phico">🚀</div>
+                  <div class="s4-plan-phnum">Phase 3</div>
+                  <div class="s4-plan-phtit">Portfolio &amp; Visibility</div>
+                  <div class="s4-plan-phmo">Month 7 – 9</div>
+                </div>
+                <div class="s4-plan-phase">
+                  <div class="s4-plan-phico">🏆</div>
+                  <div class="s4-plan-phnum">Phase 4</div>
+                  <div class="s4-plan-phtit">Job Search &amp; Grow</div>
+                  <div class="s4-plan-phmo">Month 10 – 12</div>
+                </div>
+              </div>
+              <!-- Bottom 2-col -->
+              <div class="s4-plan-bot">
+                <div>
+                  <div class="s4-plan-focus-t">Key Focus Areas</div>
+                  <div class="s4-plan-frow"><div class="s4-plan-flbl"><span>UI/UX Fundamentals</span><span class="s4-plan-fpct">90%</span></div><div class="s4-plan-ftrk"><div class="s4-plan-ffill" style="--pw:90%;background:linear-gradient(90deg,#FF8A65,#F4511E)"></div></div></div>
+                  <div class="s4-plan-frow"><div class="s4-plan-flbl"><span>Product Design Tools</span><span class="s4-plan-fpct">75%</span></div><div class="s4-plan-ftrk"><div class="s4-plan-ffill" style="--pw:75%;background:linear-gradient(90deg,#66BB6A,#388E3C)"></div></div></div>
+                  <div class="s4-plan-frow"><div class="s4-plan-flbl"><span>Portfolio Projects</span><span class="s4-plan-fpct">60%</span></div><div class="s4-plan-ftrk"><div class="s4-plan-ffill" style="--pw:60%;background:linear-gradient(90deg,#42A5F5,#1565C0)"></div></div></div>
+                  <div class="s4-plan-frow"><div class="s4-plan-flbl"><span>User Research</span><span class="s4-plan-fpct">45%</span></div><div class="s4-plan-ftrk"><div class="s4-plan-ffill" style="--pw:45%;background:linear-gradient(90deg,#AB47BC,#7B1FA2)"></div></div></div>
+                  <div class="s4-plan-frow"><div class="s4-plan-flbl"><span>Interview Preparation</span><span class="s4-plan-fpct">30%</span></div><div class="s4-plan-ftrk"><div class="s4-plan-ffill" style="--pw:30%;background:linear-gradient(90deg,#EF5350,#C62828)"></div></div></div>
+                </div>
+                <div>
+                  <div class="s4-plan-next-t">What's Next?</div>
+                  <div class="s4-plan-nitem"><div class="s4-plan-nnum">1</div><div><div class="s4-plan-ntit">Complete UI/UX Fundamentals course</div><div class="s4-plan-ndes">Recommended: Google UX Design Certificate</div></div></div>
+                  <div class="s4-plan-nitem"><div class="s4-plan-nnum">2</div><div><div class="s4-plan-ntit">Build your first portfolio project</div><div class="s4-plan-ndes">Apply learning in a real-world case study</div></div></div>
+                  <div class="s4-plan-nitem"><div class="s4-plan-nnum">3</div><div><div class="s4-plan-ntit">Get feedback from our AI Coach</div><div class="s4-plan-ndes">Improve and iterate with personalised feedback</div></div></div>
+                  <div class="s4-plan-nstar"><span class="s4-plan-nstar-ico">✦</span><span class="s4-plan-nstar-txt">We'll check in weekly and adjust your plan as you progress.</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="s4-snav">
+              <button class="s4-snbk" data-back="3">← Back</button>
+              <div class="s4-sndots">
+                <div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot s4-sdon"></div><div class="s4-sndot"></div>
+              </div>
+              <button class="s4-sncont" data-cont="3">Continue →</button>
+            </div>
+          </div>
+
+          <!-- ── SCREEN 4: ACCOUNTABILITY ── -->
+          <div class="s4-screen" id="s4-sc4">
+            <div class="s4-schdr">
+              <div>
+                <div class="s4-sctit">Weekly Check-in</div>
+                <div class="s4-scsub">Your growth is our priority. Let's review, reflect and move forward.</div>
+              </div>
+              <span class="s4-acc-date">Week of May 19 – 25, 2024 📅</span>
+            </div>
+            <div class="s4-acc-body">
+              <div>
+                <div class="s4-acc-glance-t">This Week at a Glance</div>
+                <div class="s4-acc-stats">
+                  <div class="s4-acc-stat">
+                    <div class="s4-acc-stat-ico">✅</div>
+                    <div class="s4-acc-stat-v">5<span style="font-size:11px;color:rgba(26,5,13,0.35)">/6</span></div>
+                    <div class="s4-acc-stat-l">Tasks Completed</div>
+                    <div class="s4-acc-stat-bar" style="background:linear-gradient(90deg,#28C840,#1A8A2A)"></div>
+                  </div>
+                  <div class="s4-acc-stat">
+                    <div class="s4-acc-stat-ico">🔥</div>
+                    <div class="s4-acc-stat-v">3</div>
+                    <div class="s4-acc-stat-l">Day Streak</div>
+                    <div class="s4-acc-stat-bar" style="background:linear-gradient(90deg,#FF9800,#E65100)"></div>
+                  </div>
+                  <div class="s4-acc-stat">
+                    <div class="s4-acc-stat-ico">⏱</div>
+                    <div class="s4-acc-stat-v">4.2<span style="font-size:9px;color:rgba(26,5,13,0.35)">hrs</span></div>
+                    <div class="s4-acc-stat-l">Time Invested</div>
+                    <div class="s4-acc-stat-bar" style="background:linear-gradient(90deg,#42A5F5,#1565C0)"></div>
+                  </div>
+                  <div class="s4-acc-stat">
+                    <div class="s4-acc-stat-ico">📊</div>
+                    <div class="s4-acc-stat-v">78<span style="font-size:11px;color:rgba(26,5,13,0.35)">%</span></div>
+                    <div class="s4-acc-stat-l">Overall Progress</div>
+                    <div class="s4-acc-stat-bar" style="background:linear-gradient(90deg,#AB47BC,#7B1FA2)"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="s4-acc-main">
+                <!-- Progress table -->
+                <div class="s4-acc-table">
+                  <div class="s4-acc-table-t">Your Progress</div>
+                  <div class="s4-acc-table-hdr"><span>TASK</span><span>STATUS</span><span>PROGRESS</span></div>
+                  <div class="s4-acc-row">
+                    <div><div class="s4-acc-task">Complete foundational skills</div><div class="s4-acc-task-sub">Week 1–2</div></div>
+                    <div class="s4-acc-status"><div class="s4-acc-sts s4-acc-sts-ok">✓</div></div>
+                    <div><div class="s4-acc-ppct">100%</div><div class="s4-acc-ptrk"><div class="s4-acc-pfill" style="--aw:100%;background:#28C840"></div></div></div>
+                  </div>
+                  <div class="s4-acc-row">
+                    <div><div class="s4-acc-task">Build a strong portfolio</div><div class="s4-acc-task-sub">Week 3–6</div></div>
+                    <div class="s4-acc-status"><div class="s4-acc-sts s4-acc-sts-ok">✓</div></div>
+                    <div><div class="s4-acc-ppct">85%</div><div class="s4-acc-ptrk"><div class="s4-acc-pfill" style="--aw:85%;background:#28C840"></div></div></div>
+                  </div>
+                  <div class="s4-acc-row">
+                    <div><div class="s4-acc-task">Gain relevant experience</div><div class="s4-acc-task-sub">Week 7–10</div></div>
+                    <div class="s4-acc-status"><div class="s4-acc-sts s4-acc-sts-wip">⏳</div></div>
+                    <div><div class="s4-acc-ppct">60%</div><div class="s4-acc-ptrk"><div class="s4-acc-pfill" style="--aw:60%;background:#FF9800"></div></div></div>
+                  </div>
+                  <div class="s4-acc-row">
+                    <div><div class="s4-acc-task">Optimize resume &amp; LinkedIn</div><div class="s4-acc-task-sub">Week 11</div></div>
+                    <div class="s4-acc-status"><div class="s4-acc-sts s4-acc-sts-ok">✓</div></div>
+                    <div><div class="s4-acc-ppct">100%</div><div class="s4-acc-ptrk"><div class="s4-acc-pfill" style="--aw:100%;background:#28C840"></div></div></div>
+                  </div>
+                  <div class="s4-acc-row">
+                    <div><div class="s4-acc-task">Prepare for interviews</div><div class="s4-acc-task-sub">Week 12</div></div>
+                    <div class="s4-acc-status"><div class="s4-acc-sts s4-acc-sts-nd">○</div></div>
+                    <div><div class="s4-acc-ppct">40%</div><div class="s4-acc-ptrk"><div class="s4-acc-pfill" style="--aw:40%;background:rgba(26,5,13,0.25)"></div></div></div>
+                  </div>
+                  <div class="s4-acc-view">View full plan →</div>
+                </div>
+                <!-- Sidebar -->
+                <div class="s4-acc-side">
+                  <div class="s4-acc-coach">
+                    <div class="s4-acc-coach-t">Coach's Note <span style="font-size:14px;color:rgba(26,5,13,0.20)">"</span></div>
+                    <div class="s4-acc-coach-inner">
+                      <div class="s4-acc-coach-av">👩</div>
+                      <div>
+                        <div class="s4-acc-coach-msg">Great job staying consistent! You're building real momentum. Let's focus on finishing your portfolio and mock interviews this week.</div>
+                        <div class="s4-acc-coach-sig">Your Coach</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="s4-acc-next">
+                    <div class="s4-acc-next-t">What's Next (This Week)</div>
+                    <div class="s4-acc-nitem"><div class="s4-acc-nchk"></div><div><div class="s4-acc-nttl">Finish portfolio case study</div><div class="s4-acc-ndte">Due May 22</div></div></div>
+                    <div class="s4-acc-nitem"><div class="s4-acc-nchk"></div><div><div class="s4-acc-nttl">Mock interview session</div><div class="s4-acc-ndte">Due May 24</div></div></div>
+                    <div class="s4-acc-nitem"><div class="s4-acc-nchk"></div><div><div class="s4-acc-nttl">Skill boost: Advanced Figma</div><div class="s4-acc-ndte">Due May 25</div></div></div>
+                  </div>
+                  <div class="s4-acc-conf">
+                    <div class="s4-acc-conf-t">Accountability Check-in</div>
+                    <div class="s4-acc-conf-s">How confident are you this week?</div>
+                    <div class="s4-acc-conf-nums">
+                      <div class="s4-acc-conf-n">1</div>
+                      <div class="s4-acc-conf-n">2</div>
+                      <div class="s4-acc-conf-n">3</div>
+                      <div class="s4-acc-conf-n s4-conf-sel">4</div>
+                      <div class="s4-acc-conf-n">5</div>
+                    </div>
+                    <div class="s4-acc-conf-lbls"><span>Not confident</span><span>Very confident</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="s4-snav">
+              <button class="s4-snbk" data-back="4">← Back</button>
+              <div class="s4-sndots">
+                <div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot"></div><div class="s4-sndot s4-sdon"></div>
+              </div>
+              <button class="s4-sncont" style="background:rgba(26,5,13,0.80);box-shadow:none">Get Started ✦</button>
+            </div>
+          </div>
+
+        </div><!-- /#s4-bbody -->
+      </div><!-- /#s4-browser -->
+    </div><!-- /#s4-right -->
+
+      </div><!-- /.s4-body -->
+
+      <!-- CTA -->
+      <div class="s4-new-cta">
+        <a href="/product/signup.html" class="s4-new-cta-btn" style="display:inline-block;text-decoration:none;color:inherit;">&#10024; Build my career DNA</a>
+        <p class="s4-new-cta-sub">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><rect x="2.5" y="5.5" width="8" height="6" rx="1"/><path d="M4 5.5V4a2.5 2.5 0 015 0v1.5"/></svg>
+          Secure. Private. Only you can access your data.
+        </p>
+      </div>
+
+    </div><!-- /.s4-wrap -->
+  </section>
+
+  <!-- S5 Accountability: removed -->
+
+
+  <!-- ════════════════════ S7: WHY AI CAREER COACH ════════════════════ -->
+  <section id="s7-split" aria-label="Why AI Career Coach">
+    <div class="s7-inner">
+
+      <p class="s7-eyebrow s7-reveal">Why AI Career Coach?</p>
+      <h2 class="s7-headline s7-reveal">Not Just Chat. <em>A Coach That Gets You.</em></h2>
+      <p class="s7-subtitle s7-reveal">General LLMs give you answers. AI Career Coach gives you clarity, strategy and action.</p>
+
+      <div class="s7-windows s7-reveal">
+
+        <!-- LEFT: Generic AI Chatbot -->
+        <div class="s7-win s7-win-l">
+          <div class="s7-titlebar">
+            <div class="s7-dots"><span class="s7-dot s7-dot-r"></span><span class="s7-dot s7-dot-y"></span><span class="s7-dot s7-dot-g"></span></div>
+            <div class="s7-titlebar-name">AI Chatbot</div>
+          </div>
+          <div class="s7-messages" id="s7-chat-l">
+            <div class="s7-msg s7-msg-user" data-delay="0">
+              <div class="s7-av"><svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="s7skin" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F5D0C5"/><stop offset="100%" stop-color="#E8B4A2"/></linearGradient><linearGradient id="s7hair" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2C1810"/><stop offset="100%" stop-color="#1A0E08"/></linearGradient></defs><circle cx="40" cy="40" r="40" fill="#F0E6E0"/><ellipse cx="40" cy="38" rx="16" ry="18" fill="url(#s7skin)"/><ellipse cx="40" cy="24" rx="17" ry="14" fill="url(#s7hair)"/><path d="M23 30 Q23 18 40 18 Q57 18 57 30 Q57 24 50 22 Q40 20 30 22 Q23 24 23 30Z" fill="url(#s7hair)"/><circle cx="34" cy="37" r="1.8" fill="#1A0E08"/><circle cx="46" cy="37" r="1.8" fill="#1A0E08"/><path d="M36 44 Q40 47 44 44" stroke="#C4887A" stroke-width="1.5" fill="none" stroke-linecap="round"/><rect x="20" y="62" width="40" height="20" rx="4" fill="#4A6FA5"/><rect x="32" y="58" width="16" height="8" rx="2" fill="url(#s7skin)"/></svg></div>
+              <div class="s7-bub s7-bub-user">Help me improve my resume for a Senior Marketing role.</div>
+            </div>
+            <div class="s7-msg" data-delay="800">
+              <div class="s7-av s7-av-bot"><svg viewBox="0 0 24 24" fill="none" stroke="rgba(26,5,13,0.35)" stroke-width="1.5"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg></div>
+              <div class="s7-bub s7-bub-bot">
+                <div class="s7-bub-name">AI Chatbot</div>
+                <div>Sure! Here are some tips for improving your resume:</div>
+                <ol>
+                  <li>Use strong action verbs like 'managed', 'led', 'developed'</li>
+                  <li>Quantify your achievements where possible</li>
+                  <li>Keep it to one or two pages</li>
+                  <li>Tailor your summary to the role</li>
+                  <li>Use a clean, professional format</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+          <div class="s7-input">
+            <div class="s7-input-field">Type a message...</div>
+            <div class="s7-input-btn"><svg viewBox="0 0 24 24" fill="none" stroke="rgba(26,5,13,0.30)" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></div>
+          </div>
+        </div>
+
+        <!-- DIVIDER -->
+        <div class="s7-divider"></div>
+
+        <!-- RIGHT: Starity AI Career Coach -->
+        <div class="s7-win s7-win-r">
+          <div class="s7-titlebar">
+            <div class="s7-dots"><span class="s7-dot s7-dot-r"></span><span class="s7-dot s7-dot-y"></span><span class="s7-dot s7-dot-g"></span></div>
+            <div class="s7-titlebar-name">Starity AI Career Coach</div>
+          </div>
+          <div class="s7-messages" id="s7-chat-r">
+            <div class="s7-msg s7-msg-user" data-delay="0">
+              <div class="s7-av"><svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><circle cx="40" cy="40" r="40" fill="#F0E6E0"/><ellipse cx="40" cy="38" rx="16" ry="18" fill="url(#s7skin)"/><ellipse cx="40" cy="24" rx="17" ry="14" fill="url(#s7hair)"/><path d="M23 30 Q23 18 40 18 Q57 18 57 30 Q57 24 50 22 Q40 20 30 22 Q23 24 23 30Z" fill="url(#s7hair)"/><circle cx="34" cy="37" r="1.8" fill="#1A0E08"/><circle cx="46" cy="37" r="1.8" fill="#1A0E08"/><path d="M36 44 Q40 47 44 44" stroke="#C4887A" stroke-width="1.5" fill="none" stroke-linecap="round"/><rect x="20" y="62" width="40" height="20" rx="4" fill="#4A6FA5"/><rect x="32" y="58" width="16" height="8" rx="2" fill="url(#s7skin)"/></svg></div>
+              <div class="s7-bub s7-bub-user">Help me improve my resume for a Senior Marketing role.</div>
+            </div>
+            <div class="s7-msg" data-delay="800">
+              <div class="s7-av s7-av-coach"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></div>
+              <div class="s7-bub s7-bub-coach">
+                <div class="s7-bub-name">Starity AI Career Coach</div>
+                <div>Got it, Ananya! I've analyzed your profile and researched JDs relevant to Senior Marketing Manager roles. Here are the improvements we need to make:</div>
+                <div class="s7-cl">
+                  <div class="s7-ci"><div class="s7-ci-icon">&#10003;</div><span>In our discovery conversation, we found your campaigns delivered <strong>32% engagement lift</strong>, <strong>2.1M reach</strong>, and you scaled the team from <strong>4 to 12</strong>. Adding these metrics will position you as a strong leader.</span></div>
+                  <div class="s7-ci"><div class="s7-ci-icon">&#10003;</div><span>Rewriting your summary to position you for <strong>Head of Marketing / Sr. Marketing Manager</strong> roles, highlighting your years of industry experience, cross-functional abilities, and international market exposure to set a clear narrative.</span></div>
+                  <div class="s7-ci"><div class="s7-ci-icon">&#10003;</div><span>Removing the outdated 2018 internship section. It's diluting your senior positioning.</span></div>
+                  <div class="s7-ci"><div class="s7-ci-icon">&#10003;</div><span>Based on JD research, optimizing your resume for ATS keywords: <strong>'brand strategy'</strong>, <strong>'P&amp;L ownership'</strong>, <strong>'cross-functional leadership'</strong>.</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="s7-input">
+            <div class="s7-input-field">Type a message...</div>
+            <div class="s7-input-btn"><svg viewBox="0 0 24 24" fill="none" stroke="#C6093F" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></div>
+          </div>
+        </div>
+
+      </div><!-- /.s7-windows -->
+
+      <!-- BOTTOM RESULTS BAR -->
+      <div class="s7-bottom s7-reveal">
+        <div class="s7-bottom-label">The Result?</div>
+        <div class="s7-bottom-items">
+          <div class="s7-bi">
+            <div class="s7-bi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#C6093F" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div>
+            <span>Sharper positioning<br>for better opportunities</span>
+          </div>
+          <div class="s7-bi">
+            <div class="s7-bi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#C6093F" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg></div>
+            <span>Focused job search<br>with higher interview chances</span>
+          </div>
+          <div class="s7-bi">
+            <div class="s7-bi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#C6093F" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div>
+            <span>Faster career<br>growth</span>
+          </div>
+          <div class="s7-bi">
+            <div class="s7-bi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#C6093F" stroke-width="2"><path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg></div>
+            <span>More confidence<br>in every decision</span>
+          </div>
+        </div>
+        <p class="s7-bottom-foot">Go beyond generic answers. Get a career coach that <strong>works for you</strong> - 24/7.</p>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ════════════════════ S6: WHAT YOU GET ════════════════════ -->
+  <section id="s6-whatyouget" aria-label="What You Get">
+
+    <div id="s6-header">
+      <p id="s6-eyebrow">What You Get</p>
+      <h2 id="s6-h2">Five pillars of your career,<br><em>all connected.</em></h2>
+      <p id="s6-sub">Most career tools solve one problem. Starity maps your entire career universe: career path, skills gap, resume, interview prep, and salary intel. All connected.</p>
+    </div>
+
+    <div id="s6-orbit-wrap">
+
+      <div id="s6-glow-bg"></div>
+
+      <!-- SVG: orbit rings + glowing connector lines (built by JS) -->
+      <svg id="s6-svg" aria-hidden="true"></svg>
+
+      <!-- Center: DNA canvas + rotating rings -->
+      <div id="s6-center">
+        <div id="s6-orb-glow"></div>
+        <canvas id="s6-dna" width="140" height="140"></canvas>
+        <div id="s6-cring-1"></div>
+        <div id="s6-cring-2"></div>
+        <p id="s6-clbl">Career DNA</p>
+        <p id="s6-status">● SYSTEM ACTIVE</p>
+      </div>
+
+      <!-- 6 orbital cards -->
+      <div class="s6-card" data-idx="0">
+        <div class="s6-ci">
+          <div class="s6-br s6-br-tl"></div><div class="s6-br s6-br-tr"></div>
+          <div class="s6-br s6-br-bl"></div><div class="s6-br s6-br-br"></div>
+          <div class="s6-card-top">
+            <div class="s6-ico"><svg viewBox="0 0 14 14" fill="none" stroke="#C6093F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1 7h12M9 3l4 4-4 4"/></svg></div>
+            <span class="s6-tag">01</span>
+          </div>
+          <div class="s6-ch">Career Path Planning</div>
+          <div class="s6-cd">Your personalized career roadmap from today to exactly where you want to be</div>
+        </div>
+      </div>
+
+      <div class="s6-card" data-idx="1">
+        <div class="s6-ci">
+          <div class="s6-br s6-br-tl"></div><div class="s6-br s6-br-tr"></div>
+          <div class="s6-br s6-br-bl"></div><div class="s6-br s6-br-br"></div>
+          <div class="s6-card-top">
+            <div class="s6-ico"><svg viewBox="0 0 14 14" fill="none" stroke="#C6093F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12V2M3 6l4-4 4 4"/></svg></div>
+            <span class="s6-tag">02</span>
+          </div>
+          <div class="s6-ch">Skills Gap Analysis</div>
+          <div class="s6-cd">What to learn next for career development, ranked by impact</div>
+        </div>
+      </div>
+
+      <div class="s6-card" data-idx="2">
+        <div class="s6-ci">
+          <div class="s6-br s6-br-tl"></div><div class="s6-br s6-br-tr"></div>
+          <div class="s6-br s6-br-bl"></div><div class="s6-br s6-br-br"></div>
+          <div class="s6-card-top">
+            <div class="s6-ico"><svg viewBox="0 0 14 14" fill="none" stroke="#C6093F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="1" width="10" height="12" rx="1.5"/><path d="M4 5h6M4 8h6M4 11h3"/></svg></div>
+            <span class="s6-tag">03</span>
+          </div>
+          <div class="s6-ch">AI Resume Builder</div>
+          <div class="s6-cd">Rebuilt for every role, tailored to each job in under 60 seconds</div>
+        </div>
+      </div>
+
+      <div class="s6-card" data-idx="3">
+        <div class="s6-ci">
+          <div class="s6-br s6-br-tl"></div><div class="s6-br s6-br-tr"></div>
+          <div class="s6-br s6-br-bl"></div><div class="s6-br s6-br-br"></div>
+          <div class="s6-card-top">
+            <div class="s6-ico"><svg viewBox="0 0 14 14" fill="none" stroke="#C6093F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2a1 1 0 011-1h8a1 1 0 011 1v7a1 1 0 01-1 1H5l-3 3V2z"/></svg></div>
+            <span class="s6-tag">04</span>
+          </div>
+          <div class="s6-ch">Interview Preparation</div>
+          <div class="s6-cd">AI-powered mock interviews until rejection is no longer an option</div>
+        </div>
+      </div>
+
+      <div class="s6-card" data-idx="4">
+        <div class="s6-ci">
+          <div class="s6-br s6-br-tl"></div><div class="s6-br s6-br-tr"></div>
+          <div class="s6-br s6-br-bl"></div><div class="s6-br s6-br-br"></div>
+          <div class="s6-card-top">
+            <div class="s6-ico"><svg viewBox="0 0 14 14" fill="none" stroke="#C6093F" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4"/><path d="M7 1v2M7 11v2M1 7h2M11 7h2"/></svg></div>
+            <span class="s6-tag">05</span>
+          </div>
+          <div class="s6-ch">Salary Intelligence</div>
+          <div class="s6-cd">Know your market worth and master salary negotiation</div>
+        </div>
+      </div>
+
+
+    </div><!-- /#s6-orbit-wrap -->
+
+    <p id="s6-footer">Most career tools solve one problem. Starity's AI career coach solves <em>all five.</em></p>
+
+  </section>
+
+  <!-- ════════════════════ S8: TRANSFORMATION ════════════════════ -->
+  <section id="s8-transform" aria-label="Before and After">
+    <canvas id="s8-bg-canvas"></canvas>
+    <div class="s8-inner">
+
+      <p id="s8-eye">Real Results</p>
+      <h2 id="s8-headline">This is what changes<br>when you have an <em>AI career coach</em>.</h2>
+
+      <div class="s8-split">
+
+        <!-- BEFORE -->
+        <div id="s8-before">
+          <span class="s8-side-label">Before Starity</span>
+          <div class="s8-stat" id="s8-b0">
+            <div class="s8-stat-n">200+</div>
+            <div class="s8-stat-l">Applications sent blindly</div>
+          </div>
+          <div class="s8-stat" id="s8-b1">
+            <div class="s8-stat-n">3</div>
+            <div class="s8-stat-l">Callbacks received</div>
+          </div>
+          <div class="s8-stat" id="s8-b2">
+            <div class="s8-stat-n" id="s8-shake-n">?</div>
+            <div class="s8-stat-l">No clear direction</div>
+          </div>
+          <div class="s8-tags">
+            <span class="s8-tag">Rejections</span>
+            <span class="s8-tag">Stress</span>
+            <span class="s8-tag">Confusion</span>
+          </div>
+        </div>
+
+        <!-- CENTER divider -->
+        <div id="s8-center">
+          <div id="s8-track-wrap"><div id="s8-track-fill"></div></div>
+          <div id="s8-node-wrap">
+            <canvas id="s8-dna-canvas" width="80" height="80"></canvas>
+            <div class="s8-nring" id="s8-nr1"></div>
+            <div class="s8-nring" id="s8-nr2"></div>
+          </div>
+          <div id="s8-node-lbl">CAREER DNA</div>
+          <div id="s8-vs">VS</div>
+        </div>
+
+        <!-- AFTER -->
+        <div id="s8-after">
+          <span class="s8-side-label">With Starity</span>
+          <div class="s8-stat" id="s8-a0">
+            <div class="s8-stat-n">+<span id="s8-a0n">0</span>%</div>
+            <div class="s8-stat-l">Salary potential increase</div>
+          </div>
+          <div class="s8-stat" id="s8-a1">
+            <div class="s8-stat-n"><span id="s8-a1n">0</span>×</div>
+            <div class="s8-stat-l">Interview success rate</div>
+          </div>
+          <div class="s8-stat" id="s8-a2">
+            <div class="s8-stat-n">✦ Fit</div>
+            <div class="s8-stat-l">Career alignment score</div>
+          </div>
+          <div class="s8-tags">
+            <span class="s8-tag">Confidence</span>
+            <span class="s8-tag">Momentum</span>
+            <span class="s8-tag">Direction</span>
+          </div>
+        </div>
+
+      </div><!-- /.s8-split -->
+
+      <div id="s8-punch">
+        <p>You finally know <em>where to aim.</em></p>
+      </div>
+
+      <div id="s8-cta">
+        <a href="/product/signup.html" id="s8-cta-btn" aria-label="Start your free AI career coaching session" style="display:inline-block;text-decoration:none;color:inherit;">Start Free Session</a>
+        <span id="s8-cta-note">No credit card · Cancel anytime</span>
+      </div>
+
+    </div><!-- /.s8-inner -->
+  </section>
+
+  <!-- ════════════════════ FOOTER ════════════════════ -->
+  <footer id="site-footer" aria-label="Site footer">
+    <div class="ft-inner">
+      <div class="ft-top">
+
+        <!-- Brand -->
+        <div class="ft-brand">
+          <img src="logo.png" alt="Starity" class="ft-logo" style="height:38px;width:auto;margin-bottom:12px;display:block;margin-left:-7px;">
+          <p class="ft-tagline">AI-powered career coaching that builds your Career DNA, remembers your journey, and grows with you. From career planning to offer letter.</p>
+          <div class="ft-social">
+            <a href="https://www.linkedin.com/company/starity/" class="ft-soc" aria-label="LinkedIn" target="_blank" rel="noopener">in</a>
+            <a href="https://www.instagram.com/starity.co/" class="ft-soc" aria-label="Instagram" target="_blank" rel="noopener"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="5"/><circle cx="17.5" cy="6.5" r="1.5"/></svg></a>
+          </div>
+        </div>
+
+        <!-- Resources -->
+        <div class="ft-col">
+          <div class="ft-col-head">Resources</div>
+          <ul>
+            <li><a href="career-blog.html">Career Blog</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+          </ul>
+        </div>
+
+        <!-- Support -->
+        <div class="ft-col">
+          <div class="ft-col-head">Support</div>
+          <ul>
+            <li><a href="faq.html">FAQ</a></li>
+            <li><a href="contact.html">Contact</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="terms.html">Terms of Service</a></li>
+          </ul>
+        </div>
+
+      </div><!-- /.ft-top -->
+
+      <div class="ft-bottom">
+        <span class="ft-copy">© 2026 Starity Technologies Pvt. Ltd. All rights reserved.</span>
+        <div class="ft-legal">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Service</a>
+        </div>
+      </div>
+
+    </div><!-- /.ft-inner -->
+  </footer>
+
+
   <script>
-    // Custom brand mark using the Starity star icon
-    const origMount = mountScrollWorld;
-    mountScrollWorld = function(container, config) {
-      origMount(container, config);
-      // Replace the generic brand mark with the Starity icon
-      const mark = container.querySelector('.sw-brand__mark');
-      if (mark) {
-        mark.innerHTML = '';
-        const img = document.createElement('img');
-        img.src = 'assets/starity-icon.png';
-        img.alt = 'Starity';
-        img.style.cssText = 'width:100%;height:100%;object-fit:contain;';
-        mark.appendChild(img);
-      }
-    };
+    /* ═══════════════════════════════════════════════════════════════════
+       STARITY — S1 HERO SCROLL ENGINE
 
-    mountScrollWorld(document.getElementById('world'), {
-      brand: { name: 'Starity', href: '#top' },
-      cta: { label: 'Start coaching', href: '/signup.html' },
-      hint: 'scroll to begin',
-      diveScroll: 3.0,
-      connScroll: 0.9,
-      crossfade: 0.5,
-      sections: [
-        {
-          id: 'hero', label: 'Your Career',
-          still: 'assets/hero-still.png',
-          clip: 'assets/vid/hero.mp4',
-          accent: '#B2003B',
-          scroll: 3.0,
-          linger: 0.4,
-          eyebrow: 'AI Career Coach',
-          title: 'Your career\ndeserves better.',
-          body: 'Stuck in a role that drains you? Starity\'s AI coach reads your career DNA and builds a strategy that actually fits — not another template.',
-          tags: ['Career DNA', 'AI Strategy', 'Real Coaching'],
-          cta: {
-            primary: { label: 'Get your career plan', href: '/signup.html' },
-            secondary: { label: 'How it works', href: '#hero' }
-          },
-        },
-      ],
-      connectors: [],
+       VIDEO SCRUB STRATEGY
+       ─────────────────────────────────────────────────────────────────
+       video.currentTime seeks are async. If you fire 60/sec they queue
+       up and fall further behind — that's the "stuck" feeling.
+       Fix: gate seeks with the `seeked` event. Only one seek in flight
+       at a time; always update to the LATEST target so we never chase
+       stale positions. On desktop also use requestVideoFrameCallback
+       when available (fires when frame is actually painted = zero lag).
+
+       SCROLL PHASES  (hero progress 0 → 1 over 480vh)
+       ──────────────────────────────────────────────────────────────────
+       0.00 – 0.08   Scroll hint fades out
+       0.00 – 0.15   Init overlay + copy fade OUT; video 75→100%
+       0.00 – 1.00   Video scrubs (linear, raw scroll — no lerp lag)
+       0.40 – 0.58   Story overlay (#1A050D) fades IN
+       0.55 – 0.68   Story line 1 (translateY 28→0)
+       0.62 – 0.74   Story line 2
+       0.68 – 0.80   Story line 3
+       0.76 – 0.87   Subheading
+       0.83 – 0.95   CTA
+       past hero     Nav + S2 fade in
+       ═══════════════════════════════════════════════════════════════════ */
+
+    // ── Elements ──────────────────────────────────────────────────────
+    const nav      = document.getElementById('s0-nav');
+    const heroSec  = document.getElementById('s1-hero');
+    const video    = document.getElementById('hero-video');
+    const initOvl  = document.getElementById('hero-init-overlay');
+    const initCopy = document.getElementById('hero-init-copy');
+    const scrollInd= document.getElementById('scroll-indicator');
+    const storyOvl = document.getElementById('hero-story-overlay');
+    const line1    = document.getElementById('story-line-1');
+    const line2    = document.getElementById('story-line-2');
+    const line3    = document.getElementById('story-line-3');
+    const storySub = document.getElementById('story-sub');
+    const storyCta = document.getElementById('story-cta');
+
+    // ── Config ────────────────────────────────────────────────────────
+    const VIDEO_SRC = './hero.mp4';
+    const LERP      = 0.14;   // CSS transitions only — NOT used for video
+
+    // ── Scroll state ──────────────────────────────────────────────────
+    let targetProg = 0;   // raw, updated on every scroll event
+    let smoothProg = 0;   // lerped, only for CSS
+    let heroRunway = 0;
+
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // ── Math ──────────────────────────────────────────────────────────
+    const lerp = (a, b, t) => a + (b - a) * t;
+    function ss(e0, e1, x) {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    }
+    function fade(el, a, ty = 0) {
+      el.style.opacity   = a;
+      el.style.transform = `translateY(${ty.toFixed(2)}px)`;
+    }
+
+    // ── Video seek gate ───────────────────────────────────────────────
+    // Never queue stale seeks. One seek in flight; always chase latest.
+    let vidReady    = false;
+    let seekBusy    = false;
+    let wantedTime  = 0;      // latest desired currentTime
+
+    function flushSeek() {
+      if (!vidReady || seekBusy) return;
+      const t = Math.min(wantedTime, video.duration - 0.001);
+      if (Math.abs(video.currentTime - t) < 0.001) return; // already there
+      seekBusy = true;
+      video.currentTime = t;
+    }
+
+    video.addEventListener('seeked', () => {
+      seekBusy = false;
+      flushSeek();           // immediately apply any position that arrived while we were busy
     });
+
+    // ── Video load & decoder warm-up ─────────────────────────────────
+    video.muted    = true;
+    video.src      = VIDEO_SRC;
+    video.preload  = 'auto';
+    video.load();
+
+    video.addEventListener('loadedmetadata', () => {
+      vidReady = true;
+      // Warm up the decoder (required for iOS Safari to allow seeking)
+      video.play().then(() => {
+        video.pause();
+        video.currentTime = 0;
+      }).catch(() => {});
+    }, { once: true });
+
+    // ── Measure runway ────────────────────────────────────────────────
+    function measure() {
+      heroRunway = heroSec.offsetHeight - window.innerHeight;
+    }
+    measure();
+    window.addEventListener('resize', measure, { passive: true });
+
+    // ── Scroll → targetProg ───────────────────────────────────────────
+    window.addEventListener('scroll', () => {
+      const scrolled = -heroSec.getBoundingClientRect().top;
+      targetProg  = Math.max(0, Math.min(1, scrolled / heroRunway));
+      // Update seek target immediately on scroll (don't wait for rAF)
+      if (vidReady && video.duration > 0) {
+        wantedTime = targetProg * video.duration;
+        flushSeek();
+      }
+    }, { passive: true });
+
+    // ── rAF loop — CSS animations only ───────────────────────────────
+    function tick() {
+      smoothProg = lerp(smoothProg, targetProg, LERP);
+      const p = smoothProg;
+
+      if (!prefersReduced) {
+
+        scrollInd.style.opacity = 1 - ss(0, 0.08, p);
+
+        const ia = 1 - ss(0, 0.15, p);
+        initOvl.style.opacity  = ia * 0.30;
+        initCopy.style.opacity = ia;
+
+        const bri = lerp(75, 100, ss(0, 0.15, p));
+        video.style.filter = `brightness(${bri.toFixed(1)}%)`;
+
+        storyOvl.style.opacity = ss(0.40, 0.58, p);
+
+        const f1 = ss(0.55, 0.68, p);
+        fade(line1, f1, lerp(28, 0, f1));
+
+        const f2 = ss(0.62, 0.74, p);
+        fade(line2, f2, lerp(28, 0, f2));
+
+        const f3 = ss(0.68, 0.80, p);
+        fade(line3, f3, lerp(28, 0, f3));
+
+        const fsub = ss(0.76, 0.87, p);
+        fade(storySub, fsub, lerp(20, 0, fsub));
+
+        const fcta = ss(0.83, 0.95, p);
+        fade(storyCta, fcta, lerp(16, 0, fcta));
+      }
+
+      // Nav + S2 — trigger once the hero bottom is halfway past viewport
+      const heroBtm  = heroSec.getBoundingClientRect().bottom;
+      const pastHero = heroBtm < window.innerHeight * 0.5;
+      nav.classList.toggle('visible', pastHero);
+
+      requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
+
+    /* ═══════════════════════════════════════════════════════════════════
+       S2 — STUCK: CARD FAN SCROLL ENGINE
+       Scroll phases (0 → 1 over 300vh):
+         0.00–0.12  Eyebrow + "Feeling stuck?" fades up
+         0.08–0.48  Cards fan from stacked center outward (center first)
+         0.54–0.76  Cards scatter/explode (outer cards first)
+         0.55–0.70  Heading fades out
+         0.68–0.90  "You're not alone." rises in
+         0.76–0.94  Sub-text fades in
+       ═══════════════════════════════════════════════════════════════════ */
+    {
+      const sec    = document.getElementById('s2-stuck');
+      const head   = document.getElementById('s2-head');
+      const cards  = [...document.querySelectorAll('.s2-card')];
+      const res    = document.getElementById('s2-resolution');
+      const resSub = document.getElementById('s2-res-sub');
+
+      // Fan geometry (spec: 178px, 17deg)
+      const FAN_X   = 178;
+      const FAN_ROT = 17;
+      const CTR     = 2;   // center card index
+
+      // Scatter vectors — from fully-fanned position
+      const SCATTER = [
+        { dx: -440, dy: -130, dr: -60 },
+        { dx: -240, dy: -270, dr: -30 },
+        { dx:   10, dy: -310, dr:   5 },
+        { dx:  250, dy: -260, dr:  32 },
+        { dx:  460, dy: -120, dr:  62 },
+      ];
+
+      let s2Raw = 0, s2Smooth = 0, s2Runway = 0;
+
+      function s2ss(e0, e1, x) {
+        const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+        return t * t * (3 - 2 * t);
+      }
+
+      function s2Measure() {
+        s2Runway = sec.offsetHeight - window.innerHeight;
+      }
+      s2Measure();
+      window.addEventListener('resize', s2Measure, { passive: true });
+
+      window.addEventListener('scroll', () => {
+        const scrolled = -sec.getBoundingClientRect().top;
+        s2Raw = Math.max(0, Math.min(1, scrolled / s2Runway));
+      }, { passive: true });
+
+      function s2Render(p) {
+        // ── Heading: up 0–0.12, hold, out 0.55–0.70 ─────────────────
+        const hIn  = s2ss(0.00, 0.12, p);
+        const hOut = s2ss(0.55, 0.70, p);
+        const hA   = hIn * (1 - hOut);
+        head.style.opacity   = hA;
+        head.style.transform =
+          `translate(-50%, calc(-50% + ${(lerp(22, 0, hIn) - lerp(0, 18, hOut)).toFixed(1)}px))`;
+
+        // ── Cards ─────────────────────────────────────────────────────
+        cards.forEach((card, i) => {
+          const off  = i - CTR;
+          const dist = Math.abs(off);
+
+          // Fan in: center card first, then outward (dist=0 earliest)
+          const fStart = 0.08 + dist * 0.05;
+          const fEnd   = fStart + 0.24;
+          const fT     = s2ss(fStart, fEnd, p);
+
+          const fanX   = off  * FAN_X;
+          const fanRot = off  * FAN_ROT;
+          // Spec: Y-drop = |offset| × (spacing × 0.17)
+          const fanY   = dist * (FAN_X * 0.17);
+
+          // Scatter out: outer cards exit first
+          const sc     = SCATTER[i];
+          const eStart = 0.54 + (2 - dist) * 0.04;
+          const eEnd   = eStart + 0.20;
+          const eT     = s2ss(eStart, eEnd, p);
+
+          const x   = fanX * fT + sc.dx * eT;
+          const y   = fanY * fT + sc.dy * eT;
+          const rot = fanRot * fT + (sc.dr - fanRot) * eT * fT;
+
+          // Fade in quickly as fan starts; fade out on scatter
+          const fadeIn  = Math.min(1, fT * 5);
+          const opacity = fadeIn * (1 - eT);
+
+          card.style.opacity   = opacity;
+          card.style.transform =
+            `translate(calc(-50% + ${x.toFixed(1)}px), calc(-50% + ${y.toFixed(1)}px)) rotate(${rot.toFixed(2)}deg)`;
+          card.style.zIndex    = 10 - dist;
+        });
+
+        // ── Resolution: main 0.68–0.90, sub 0.76–0.94 ────────────────
+        const rA  = s2ss(0.68, 0.90, p);
+        const rY  = lerp(38, 0, rA);
+        res.style.opacity   = rA;
+        res.style.transform =
+          `translate(-50%, calc(-50% + ${rY.toFixed(1)}px))`;
+        resSub.style.opacity = s2ss(0.76, 0.94, p);
+      }
+
+      function s2Raf() {
+        s2Smooth = lerp(s2Smooth, s2Raw, 0.10);
+        s2Render(s2Smooth);
+        requestAnimationFrame(s2Raf);
+      }
+      requestAnimationFrame(s2Raf);
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════
+       S3 — CAREER DNA REVEAL SCROLL ENGINE
+       ═════════════════════════════════════════════════════════════════ */
+    {
+      const sec        = document.getElementById('s3-dna');
+      const scene1     = document.getElementById('s3-scene1');
+      const resumeWrap = document.getElementById('s3-resume-wrap');
+      const chips      = [...document.querySelectorAll('.s3-chip')];
+      const cvs        = document.getElementById('s3-canvas');
+      const finalCopy  = document.getElementById('s3-final-copy');
+      const ctx        = cvs.getContext('2d');
+
+      let W = 0, H = 0;
+      function s3ResizeCanvas() {
+        W = cvs.width  = cvs.offsetWidth;
+        H = cvs.height = cvs.offsetHeight;
+      }
+      s3ResizeCanvas();
+      window.addEventListener('resize', s3ResizeCanvas, { passive: true });
+
+      /* Node definitions: px/py are proportions of canvas W/H */
+      const NODES = [
+        { label: 'Experience',      type: 'resume',  px: 0.38, py: 0.44 },
+        { label: 'Skills',          type: 'resume',  px: 0.52, py: 0.36 },
+        { label: 'Projects',        type: 'resume',  px: 0.64, py: 0.44 },
+        { label: 'Education',       type: 'resume',  px: 0.43, py: 0.57 },
+        { label: 'Achievements',    type: 'resume',  px: 0.60, py: 0.57 },
+        { label: 'Career Goals',    type: 'insight', px: 0.20, py: 0.27 },
+        { label: 'Strengths',       type: 'insight', px: 0.50, py: 0.17 },
+        { label: 'Work Style',      type: 'insight', px: 0.81, py: 0.27 },
+        { label: 'Values',          type: 'insight', px: 0.14, py: 0.50 },
+        { label: 'Personality',     type: 'insight', px: 0.27, py: 0.70 },
+        { label: 'Motivation',      type: 'insight', px: 0.50, py: 0.77 },
+        { label: 'Leadership',      type: 'insight', px: 0.73, py: 0.70 },
+        { label: 'Market Fit',      type: 'insight', px: 0.86, py: 0.50 },
+        { label: 'Salary Potential',type: 'insight', px: 0.79, py: 0.34 },
+        { label: 'Confidence',      type: 'insight', px: 0.33, py: 0.19 },
+        { label: 'Communication',   type: 'insight', px: 0.67, py: 0.19 },
+        { label: 'Decision Making', type: 'insight', px: 0.51, py: 0.50 },
+      ];
+
+      const EDGES = [
+        [0,1],[1,2],[0,3],[2,4],[3,4],[3,1],      // inter-resume
+        [0,5],[0,8],[0,14],[1,6],[1,15],[1,16],    // resume→insight
+        [2,7],[2,13],[2,15],[3,5],[3,14],
+        [4,10],[4,11],[4,12],
+        [5,6],[6,7],[7,13],[8,9],[9,10],           // insight→insight
+        [10,11],[11,12],[12,13],[6,14],[7,15],
+        [5,8],[9,16],[10,16],[11,7],
+      ];
+
+      /* 36 particles distributed across edges */
+      const PARTS = Array.from({ length: 36 }, (_, i) => ({
+        edge:  i % EDGES.length,
+        t:     Math.random(),
+        speed: 0.0008 + Math.random() * 0.0014,
+        dir:   Math.random() > 0.5 ? 1 : -1,
+      }));
+
+      /* Chip scatter vectors (px from center) */
+      const SCATTER = [
+        { tx:-310, ty:-100 },{ tx:-160, ty: 95 },{ tx: -50, ty:-195 },
+        { tx: 130, ty: 145 },{ tx: 285, ty: -75 },{ tx:-385, ty:  55 },
+        { tx:-225, ty:-175 },{ tx: 345, ty:-155 },{ tx:-410, ty: 195 },
+        { tx:-175, ty: 275 },{ tx:   5, ty: 305 },{ tx: 195, ty: 255 },
+        { tx: 385, ty: 175 },{ tx: 315, ty: -45 },{ tx: -95, ty:-265 },
+        { tx: 165, ty:-215 },{ tx: 100, ty:  75 },
+      ];
+
+      function s3ss(e0, e1, x) {
+        const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+        return t * t * (3 - 2 * t);
+      }
+
+      function nxy(node) {
+        return { x: node.px * W, y: node.py * H };
+      }
+
+      /* Draw one edge at progress t (0→1 = full line drawn) */
+      function drawEdge(a, b, t) {
+        if (t <= 0) return;
+        const f = nxy(a), g = nxy(b);
+        const isI = (a.type === 'insight' || b.type === 'insight');
+        ctx.beginPath();
+        ctx.moveTo(f.x, f.y);
+        ctx.lineTo(f.x + (g.x - f.x) * t, f.y + (g.y - f.y) * t);
+        ctx.strokeStyle = isI
+          ? `rgba(198,9,63,${0.12 + t * 0.14})`
+          : `rgba(249,241,243,${0.06 + t * 0.07})`;
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+      }
+
+      /* Draw one node at draw-progress t, with time for pulse */
+      function drawNode(node, t, time) {
+        if (t <= 0) return;
+        const { x, y } = nxy(node);
+        const pulse = 1 + 0.11 * Math.sin(time * 1.6 + node.px * 9.4);
+        const r = t * 7 * pulse;
+
+        if (node.type === 'insight' && t > 0.4) {
+          const grd = ctx.createRadialGradient(x, y, 0, x, y, r * 4);
+          grd.addColorStop(0, `rgba(198,9,63,${0.22 * t})`);
+          grd.addColorStop(1, 'rgba(198,9,63,0)');
+          ctx.beginPath();
+          ctx.arc(x, y, r * 4, 0, Math.PI * 2);
+          ctx.fillStyle = grd;
+          ctx.fill();
+        }
+
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(0, r), 0, Math.PI * 2);
+        if (node.type === 'insight') {
+          ctx.fillStyle = `rgba(198,9,63,${0.65 + 0.35 * t})`;
+          ctx.fill();
+        } else {
+          ctx.fillStyle = `rgba(249,241,243,${0.10 * t})`;
+          ctx.strokeStyle = `rgba(249,241,243,${0.52 * t})`;
+          ctx.lineWidth = 1;
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        if (t > 0.55) {
+          ctx.font = `10px 'JetBrains Mono', monospace`;
+          ctx.fillStyle = `rgba(249,241,243,${(t - 0.55) * 0.80})`;
+          ctx.textAlign = 'center';
+          ctx.fillText(node.label, x, y + r + 15);
+        }
+      }
+
+      function drawParticle(p) {
+        p.t += p.speed * p.dir;
+        if (p.t > 1) p.t = 0;
+        if (p.t < 0) p.t = 1;
+        const [ai, bi] = EDGES[p.edge];
+        const f = nxy(NODES[ai]), g = nxy(NODES[bi]);
+        const isI = (NODES[ai].type === 'insight' || NODES[bi].type === 'insight');
+        ctx.beginPath();
+        ctx.arc(
+          f.x + (g.x - f.x) * p.t,
+          f.y + (g.y - f.y) * p.t,
+          1.4, 0, Math.PI * 2
+        );
+        ctx.fillStyle = isI ? 'rgba(198,9,63,0.75)' : 'rgba(249,241,243,0.45)';
+        ctx.fill();
+      }
+
+      function renderCanvas(dp, time) {
+        ctx.clearRect(0, 0, W, H);
+        if (dp <= 0) return;
+
+        EDGES.forEach((e, i) => {
+          const s = (i / EDGES.length) * 0.62;
+          drawEdge(NODES[e[0]], NODES[e[1]], s3ss(s, s + 0.38, dp));
+        });
+
+        NODES.forEach((node, i) => {
+          const s = (i / NODES.length) * 0.44;
+          drawNode(node, s3ss(s, s + 0.26, dp), time);
+        });
+
+        if (dp > 0.28) PARTS.forEach(drawParticle);
+      }
+
+      let s3Raw = 0, s3Smooth = 0, s3Runway = 0, drawProg = 0;
+
+      function s3Measure() {
+        s3Runway = sec.offsetHeight - window.innerHeight;
+      }
+      s3Measure();
+      window.addEventListener('resize', s3Measure, { passive: true });
+
+      window.addEventListener('scroll', () => {
+        const scrolled = -sec.getBoundingClientRect().top;
+        s3Raw = Math.max(0, Math.min(1, scrolled / s3Runway));
+      }, { passive: true });
+
+      const pctEl   = document.getElementById('s3-pct');
+      const hlPre   = document.getElementById('s3-hl-pre');
+      const hlPost  = document.getElementById('s3-hl-post');
+
+      function s3Render(p, t) {
+        /* Scene 1 — counter then headline text */
+        const h1i  = s3ss(0.00, 0.08, p);   // scene fades in
+        const h1o  = s3ss(0.22, 0.32, p);   // scene exits upward
+        const h1a  = h1i * (1 - h1o);
+
+        // Counter: 0% → 10% as progress moves 0→0.09
+        const countVal = Math.round(s3ss(0.00, 0.09, p) * 10);
+        pctEl.textContent = countVal + '%';
+
+        // Surrounding text fades in AFTER counter lands at 10%
+        const textA = s3ss(0.08, 0.14, p) * (1 - h1o);
+        hlPre.style.opacity  = textA;
+        hlPost.style.opacity = textA;
+
+        scene1.style.opacity = h1a;
+        // Entry: slides up from below. Exit: continues sliding up.
+        const entryY = lerp(48, 0, h1i);
+        const exitY  = lerp(0, -52, h1o);
+        scene1.style.transform =
+          `translate(-50%, calc(-50% + ${(entryY + exitY).toFixed(1)}px))`;
+
+        /* Scene 2 — resume card: slides in from below, exits upward */
+        const r2i = s3ss(0.28, 0.42, p);
+        const r2o = s3ss(0.44, 0.57, p);
+        const r2a = r2i * (1 - r2o);
+        const fy  = Math.sin(t * 0.52) * 8 + lerp(70, 0, r2i) + lerp(0, -50, r2o);
+        const fr  = Math.sin(t * 0.35) * 1.4;
+        resumeWrap.style.opacity   = r2a;
+        resumeWrap.style.transform =
+          `translate(-50%, calc(-50% + ${fy.toFixed(2)}px)) rotate(${fr.toFixed(2)}deg)`;
+
+        /* Scene 3 — chips scatter from center then float */
+        const chipOut = s3ss(0.56, 0.70, p);
+        chips.forEach((chip, i) => {
+          const sc = SCATTER[i];
+          const si = s3ss(0.34 + i * 0.012, 0.54 + i * 0.010, p);
+          const cf = Math.sin(t * 0.42 + i * 0.72) * 7;
+          chip.style.opacity   = si * (1 - chipOut);
+          chip.style.transform =
+            `translate(calc(-50% + ${(sc.tx * si).toFixed(1)}px), calc(-50% + ${(sc.ty * si + cf).toFixed(1)}px))`;
+        });
+
+        /* Scene 4 — canvas */
+        drawProg          = s3ss(0.54, 0.90, p);
+        const canvasA     = s3ss(0.54, 0.68, p) * (1 - s3ss(0.90, 1.00, p));
+        cvs.style.opacity = canvasA;
+
+        /* Scene 5 — final copy */
+        const fci = s3ss(0.76, 0.90, p);
+        const fco = s3ss(0.90, 1.00, p);
+        finalCopy.style.opacity   = fci * (1 - fco);
+        finalCopy.style.transform =
+          `translate(-50%, calc(-50% + ${lerp(28, 0, fci).toFixed(1)}px))`;
+
+        /* Scene 6 — sticky exit fade */
+        document.getElementById('s3-sticky').style.opacity =
+          (1 - s3ss(0.90, 1.00, p) * 0.55).toFixed(3);
+      }
+
+      function s3Raf(now) {
+        s3Smooth = lerp(s3Smooth, s3Raw, 0.10);
+        const t  = now / 1000;
+        s3Render(s3Smooth, t);
+        renderCanvas(drawProg, t);
+        requestAnimationFrame(s3Raf);
+      }
+      requestAnimationFrame(s3Raf);
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════
+       S4 — HOW IT WORKS — NEW STEPS + ORIGINAL SCREENS
+       ═════════════════════════════════════════════════════════════════ */
+    {
+      const newSteps = [...document.querySelectorAll('.s4-new-step')];
+      const screens  = [0,1,2,3,4].map(i => document.getElementById('s4-sc'+i));
+      const urlTxt   = document.getElementById('s4-burl-txt');
+
+      const URLS = [
+        'starity.app/upload',
+        'starity.app/ambitions',
+        'starity.app/dna',
+        'starity.app/plan',
+        'starity.app/coach',
+      ];
+
+      let current = 0;
+
+      function goTo(n) {
+        n = Math.max(0, Math.min(4, n));
+        if (n === current) return;
+
+        const dir = n > current ? 1 : -1;
+        const old = screens[current];
+        old.style.transform = `translateX(${-100 * dir}%)`;
+        old.classList.remove('s4-sc-active');
+
+        const neo = screens[n];
+        neo.style.transition = 'none';
+        neo.style.transform  = `translateX(${100 * dir}%)`;
+        neo.classList.add('s4-sc-active');
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            neo.style.transition = '';
+            neo.style.transform  = 'translateX(0)';
+          });
+        });
+
+        newSteps.forEach((s, i) => s.classList.toggle('s4-ns-active', i === n));
+
+        if (urlTxt) urlTxt.textContent = URLS[n];
+        current = n;
+      }
+
+      newSteps.forEach((s, i) => s.addEventListener('click', () => goTo(i)));
+
+      document.querySelectorAll('.s4-sncont[data-cont]').forEach(btn => {
+        btn.addEventListener('click', () => goTo(+btn.dataset.cont + 1));
+      });
+      document.querySelectorAll('.s4-snbk[data-back]').forEach(btn => {
+        btn.addEventListener('click', () => goTo(+btn.dataset.back - 1));
+      });
+    }
+
+    /* S5 removed */
+
+    /* ═══════════════════════════════════════════════════════════════════
+       S6 — WHAT YOU GET: SCI-FI ORBIT DIAGRAM
+       Glowing energy lines · holographic cards · rotating SVG rings
+       Bidirectional particles · mouse parallax · hover interactivity
+    ═══════════════════════════════════════════════════════════════════ */
+    {
+      const section = document.getElementById('s6-whatyouget');
+      const wrap    = document.getElementById('s6-orbit-wrap');
+      const svgEl   = document.getElementById('s6-svg');
+      const cards   = [...document.querySelectorAll('.s6-card')];
+      const cis     = cards.map(c => c.querySelector('.s6-ci'));
+      const N = 5, RF = 0.376, C_GAP = 68, CARD_PULL = 88;
+
+      /* ── Mini DNA canvas (140×140) ── */
+      const dnaEl  = document.getElementById('s6-dna');
+      const dnaCtx = dnaEl.getContext('2d');
+      const W_DNA = 140, H_DNA = 140;
+      const DN = [
+        {x:.50,y:.13},{x:.83,y:.27},{x:.87,y:.60},
+        {x:.65,y:.86},{x:.35,y:.86},{x:.13,y:.60},
+        {x:.17,y:.27},{x:.50,y:.50}
+      ];
+      const DE = [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,0],[7,0],[7,2],[7,4],[7,6]];
+      const DP = DE.map((e,i) => ({ ei:i, t:i/DE.length, spd:.0024+Math.random()*.0020 }));
+
+      function drawDNA(t) {
+        dnaCtx.clearRect(0,0,W_DNA,H_DNA);
+        DE.forEach(([a,b]) => {
+          const na=DN[a], nb=DN[b];
+          const grd=dnaCtx.createLinearGradient(na.x*W_DNA,na.y*H_DNA,nb.x*W_DNA,nb.y*H_DNA);
+          grd.addColorStop(0,'rgba(198,9,63,0.50)');
+          grd.addColorStop(1,'rgba(198,9,63,0.15)');
+          dnaCtx.beginPath(); dnaCtx.moveTo(na.x*W_DNA,na.y*H_DNA); dnaCtx.lineTo(nb.x*W_DNA,nb.y*H_DNA);
+          dnaCtx.strokeStyle=grd; dnaCtx.lineWidth=1.2; dnaCtx.stroke();
+        });
+        DN.forEach((n,i) => {
+          const pulse=1+.32*Math.sin(t*1.5+i*.95);
+          const r=(i===7?6:3.5)*pulse;
+          dnaCtx.beginPath(); dnaCtx.arc(n.x*W_DNA,n.y*H_DNA,r*2.2,0,Math.PI*2);
+          const g=dnaCtx.createRadialGradient(n.x*W_DNA,n.y*H_DNA,0,n.x*W_DNA,n.y*H_DNA,r*2.2);
+          g.addColorStop(0,i===7?'rgba(198,9,63,0.50)':'rgba(198,9,63,0.28)');
+          g.addColorStop(1,'transparent');
+          dnaCtx.fillStyle=g; dnaCtx.fill();
+          dnaCtx.beginPath(); dnaCtx.arc(n.x*W_DNA,n.y*H_DNA,r,0,Math.PI*2);
+          dnaCtx.fillStyle=i===7?'#C6093F':'rgba(198,9,63,0.82)'; dnaCtx.fill();
+        });
+        DP.forEach(p => {
+          p.t=(p.t+p.spd)%1;
+          const [a,b]=DE[p.ei]; const na=DN[a],nb=DN[b];
+          const px=(na.x+(nb.x-na.x)*p.t)*W_DNA, py=(na.y+(nb.y-na.y)*p.t)*H_DNA;
+          dnaCtx.beginPath(); dnaCtx.arc(px,py,2,0,Math.PI*2);
+          dnaCtx.fillStyle='rgba(255,60,100,0.92)'; dnaCtx.fill();
+        });
+      }
+
+      /* ── Orbit state ── */
+      let lineBaseEls=[], lineGlowEls=[], lineData=[];
+      let dotEls=[], dots=[];
+      let ringEl1, ringEl2, ringEl3;
+      let ring1Off=0, ring2Off=0, ring3Off=0;
+      let s6t=0, revealed=false;
+      let tMX=0, tMY=0, mouseX=0, mouseY=0;
+
+      function buildOrbit() {
+        if (window.innerWidth < 680) return;
+        const W=wrap.offsetWidth, cx=W/2, cy=W/2, R=W*RF;
+
+        cards.forEach((card,i) => {
+          const a=-Math.PI/2+(i/N)*2*Math.PI;
+          card.style.left = (cx+R*Math.cos(a))+'px';
+          card.style.top  = (cy+R*Math.sin(a))+'px';
+          card.style.transform='translate(-50%,-50%)';
+        });
+
+        svgEl.innerHTML='';
+
+        /* SVG glow filters */
+        const defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
+        defs.innerHTML=`
+          <filter id="s6glow" x="-60%" y="-60%" width="220%" height="220%">
+            <feGaussianBlur stdDeviation="3.5" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>`;
+        svgEl.appendChild(defs);
+
+        /* Outer dashed orbit ring */
+        const orbitRing=document.createElementNS('http://www.w3.org/2000/svg','circle');
+        orbitRing.setAttribute('cx',cx); orbitRing.setAttribute('cy',cy);
+        orbitRing.setAttribute('r',R); orbitRing.setAttribute('fill','none');
+        orbitRing.setAttribute('stroke','rgba(26,5,13,0.07)');
+        orbitRing.setAttribute('stroke-width','1');
+        orbitRing.setAttribute('stroke-dasharray','4 9');
+        svgEl.appendChild(orbitRing);
+
+        /* Three rotating rings (dashoffset driven in rAF) */
+        const ringSpecs=[
+          {r:R*.28, dash:'7 5',  stroke:'rgba(198,9,63,0.28)', sw:'1.5'},
+          {r:R*.40, dash:'11 8', stroke:'rgba(198,9,63,0.12)', sw:'1'},
+          {r:R*.54, dash:'5 9',  stroke:'rgba(198,9,63,0.20)', sw:'1.2'},
+        ];
+        const ringEls=ringSpecs.map(spec=>{
+          const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+          c.setAttribute('cx',cx); c.setAttribute('cy',cy);
+          c.setAttribute('r',spec.r); c.setAttribute('fill','none');
+          c.setAttribute('stroke',spec.stroke);
+          c.setAttribute('stroke-width',spec.sw);
+          c.setAttribute('stroke-dasharray',spec.dash);
+          svgEl.appendChild(c);
+          return c;
+        });
+        ringEl1=ringEls[0]; ringEl2=ringEls[1]; ringEl3=ringEls[2];
+        ring1Off=0; ring2Off=0; ring3Off=0;
+
+        /* Connector lines + particles */
+        lineBaseEls=[]; lineGlowEls=[]; lineData=[];
+        dotEls=[]; dots=[];
+        for (let i=0;i<N;i++) {
+          const a=-Math.PI/2+(i/N)*2*Math.PI;
+          const cos=Math.cos(a), sin=Math.sin(a);
+          const x1=cx+C_GAP*cos, y1=cy+C_GAP*sin;
+          const x2=cx+(R-CARD_PULL)*cos, y2=cy+(R-CARD_PULL)*sin;
+          const len=Math.hypot(x2-x1,y2-y1);
+
+          const lineBase=document.createElementNS('http://www.w3.org/2000/svg','line');
+          lineBase.setAttribute('x1',x1); lineBase.setAttribute('y1',y1);
+          lineBase.setAttribute('x2',x2); lineBase.setAttribute('y2',y2);
+          lineBase.setAttribute('stroke','rgba(198,9,63,0.15)');
+          lineBase.setAttribute('stroke-width','2.5');
+          lineBase.style.strokeDasharray=len;
+          lineBase.style.strokeDashoffset=len;
+          svgEl.appendChild(lineBase);
+          lineBaseEls.push(lineBase);
+
+          const lineGlow=document.createElementNS('http://www.w3.org/2000/svg','line');
+          lineGlow.setAttribute('x1',x1); lineGlow.setAttribute('y1',y1);
+          lineGlow.setAttribute('x2',x2); lineGlow.setAttribute('y2',y2);
+          lineGlow.setAttribute('stroke','rgba(198,9,63,0.50)');
+          lineGlow.setAttribute('stroke-width','1');
+          lineGlow.setAttribute('filter','url(#s6glow)');
+          lineGlow.style.strokeDasharray=len;
+          lineGlow.style.strokeDashoffset=len;
+          svgEl.appendChild(lineGlow);
+          lineGlowEls.push(lineGlow);
+
+          lineData.push({x1,y1,x2,y2,len});
+
+          /* 3 particles per line: 2 outward + 1 inward */
+          for (let j=0;j<3;j++) {
+            const inward=(j===2);
+            const dot=document.createElementNS('http://www.w3.org/2000/svg','circle');
+            dot.setAttribute('r', inward?'1.6':'2.1');
+            dot.setAttribute('fill', inward?'rgba(255,120,150,0.72)':'rgba(198,9,63,0.90)');
+            dot.setAttribute('filter','url(#s6glow)');
+            dot.style.display='none';
+            svgEl.appendChild(dot);
+            dotEls.push(dot);
+            dots.push({
+              li:i, inward,
+              t: inward ? Math.random() : j*0.5,
+              spd: inward ? -(.0025+Math.random()*.0015) : (.0030+Math.random()*.0018)
+            });
+          }
+        }
+      }
+
+      /* ── Hover interactivity ── */
+      cis.forEach((ci,i) => {
+        ci.addEventListener('mouseenter', () => {
+          if (!revealed) return;
+          cards.forEach((c,j) => {
+            c.classList.toggle('s6-focused', j===i);
+            c.classList.toggle('s6-dimmed',  j!==i);
+          });
+          if (lineGlowEls[i]) {
+            lineGlowEls[i].setAttribute('stroke','rgba(255,60,100,0.95)');
+            lineBaseEls[i].setAttribute('stroke','rgba(198,9,63,0.50)');
+          }
+        });
+        ci.addEventListener('mouseleave', () => {
+          cards.forEach(c => { c.classList.remove('s6-focused'); c.classList.remove('s6-dimmed'); });
+          if (lineGlowEls[i]) {
+            lineGlowEls[i].setAttribute('stroke','rgba(198,9,63,0.50)');
+            lineBaseEls[i].setAttribute('stroke','rgba(198,9,63,0.15)');
+          }
+        });
+      });
+      section.addEventListener('mousemove', e => {
+        const r=wrap.getBoundingClientRect();
+        tMX=((e.clientX-r.left)/r.width-.5)*2;
+        tMY=((e.clientY-r.top)/r.height-.5)*2;
+      });
+      section.addEventListener('mouseleave', () => { tMX=0; tMY=0; });
+
+      /* ── Reveal ── */
+      function reveal() {
+        if (revealed) return;
+        revealed=true;
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          lineBaseEls.forEach((l,i)=>{
+            l.style.transition=`stroke-dashoffset .80s cubic-bezier(.16,1,.3,1) ${.04+i*.09}s`;
+            l.style.strokeDashoffset='0';
+          });
+          lineGlowEls.forEach((l,i)=>{
+            l.style.transition=`stroke-dashoffset .80s cubic-bezier(.16,1,.3,1) ${.04+i*.09}s`;
+            l.style.strokeDashoffset='0';
+          });
+        }));
+        cards.forEach((card,i) => {
+          setTimeout(()=>card.classList.add('s6-in'), 220+i*130);
+        });
+        setTimeout(()=>{ dotEls.forEach(d=>d.style.display=''); }, 1200);
+      }
+
+      const obs6=new IntersectionObserver(entries=>{
+        if(entries[0].isIntersecting){ reveal(); obs6.disconnect(); }
+      },{threshold:.15});
+      obs6.observe(section);
+
+      /* ── rAF loop ── */
+      function s6Loop() {
+        s6t+=.009;
+        drawDNA(s6t);
+
+        if (window.innerWidth>=680) {
+          const W=wrap.offsetWidth, cx=W/2, cy=W/2, R=W*RF;
+
+          /* Smooth mouse parallax */
+          mouseX=lerp(mouseX,tMX,.06);
+          mouseY=lerp(mouseY,tMY,.06);
+          wrap.style.transform=`perspective(1000px) rotateX(${-mouseY*3.5}deg) rotateY(${mouseX*3.5}deg)`;
+
+          /* Rotate rings via dashoffset */
+          ring1Off-=.12; ring2Off+=.08; ring3Off-=.055;
+          if(ringEl1) ringEl1.style.strokeDashoffset=ring1Off;
+          if(ringEl2) ringEl2.style.strokeDashoffset=ring2Off;
+          if(ringEl3) ringEl3.style.strokeDashoffset=ring3Off;
+
+          /* Float cards */
+          cards.forEach((card,i)=>{
+            const a=-Math.PI/2+(i/N)*2*Math.PI;
+            const fy=Math.sin(s6t+i*1.05)*5;
+            card.style.left=(cx+R*Math.cos(a))+'px';
+            card.style.top =(cy+R*Math.sin(a)+fy)+'px';
+          });
+
+          /* Flow particles */
+          if (revealed) {
+            dots.forEach((p,idx)=>{
+              p.t+=p.spd;
+              if (p.inward) { if(p.t<0) p.t=1; } else { if(p.t>1) p.t=0; }
+              const ld=lineData[p.li]; if(!ld) return;
+              const frac=Math.max(0,Math.min(1,p.t));
+              dotEls[idx].setAttribute('cx', ld.x1+(ld.x2-ld.x1)*frac);
+              dotEls[idx].setAttribute('cy', ld.y1+(ld.y2-ld.y1)*frac);
+            });
+          }
+        }
+
+        requestAnimationFrame(s6Loop);
+      }
+      requestAnimationFrame(s6Loop);
+
+      buildOrbit();
+      window.addEventListener('resize', buildOrbit);
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════
+       S7 — WHY AI CAREER COACH
+       Chat window · IntersectionObserver · animated message reveal
+    ═══════════════════════════════════════════════════════════════════ */
+    {
+      const reveals = document.querySelectorAll('#s7-split .s7-reveal');
+      if (reveals.length) {
+        const obs = new IntersectionObserver((entries) => {
+          entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('s7-in'); obs.unobserve(e.target); } });
+        }, { threshold: 0.15 });
+        reveals.forEach(el => obs.observe(el));
+      }
+      const chatL = document.getElementById('s7-chat-l');
+      const chatR = document.getElementById('s7-chat-r');
+      if (chatL && chatR) {
+        let s7fired = false;
+        const msgsL = chatL.querySelectorAll('.s7-msg');
+        const msgsR = chatR.querySelectorAll('.s7-msg');
+        const allMsgs = [];
+        const maxLen = Math.max(msgsL.length, msgsR.length);
+        for (let i = 0; i < maxLen; i++) {
+          if (i < msgsL.length) allMsgs.push(msgsL[i]);
+          if (i < msgsR.length) allMsgs.push(msgsR[i]);
+        }
+        const chatObs = new IntersectionObserver((entries) => {
+          entries.forEach(e => {
+            if (e.isIntersecting && !s7fired) {
+              s7fired = true;
+              let base = 300;
+              allMsgs.forEach((msg, idx) => {
+                const delay = base + idx * 500;
+                setTimeout(() => msg.classList.add('s7-msg-in'), delay);
+              });
+              chatObs.unobserve(e.target);
+            }
+          });
+        }, { threshold: 0.2 });
+        chatObs.observe(chatL.closest('.s7-windows'));
+      }
+    }
+
+    /* ═══════════════════════════════════════════════════════════════════
+       S8 — TRANSFORMATION
+       Static section · IntersectionObserver · count-up · ambient canvas
+    ═══════════════════════════════════════════════════════════════════ */
+    {
+      const section   = document.getElementById('s8-transform');
+      const eye       = document.getElementById('s8-eye');
+      const trackFill = document.getElementById('s8-track-fill');
+      const punch     = document.getElementById('s8-punch');
+      const shakeN    = document.getElementById('s8-shake-n');
+      const a0n       = document.getElementById('s8-a0n');
+      const a1n       = document.getElementById('s8-a1n');
+      const bStats    = [0,1,2].map(i=>document.getElementById('s8-b'+i));
+      const aStats    = [0,1,2].map(i=>document.getElementById('s8-a'+i));
+      const bTags     = document.querySelectorAll('#s8-before .s8-tag');
+      const aTags     = document.querySelectorAll('#s8-after .s8-tag');
+
+      /* ── Ambient particle background ── */
+      const bgC   = document.getElementById('s8-bg-canvas');
+      const bgCtx = bgC.getContext('2d');
+      let bgPts   = [];
+
+      function s8ResizeBg() {
+        bgC.width  = section.offsetWidth  || 1200;
+        bgC.height = section.offsetHeight ||  600;
+      }
+      s8ResizeBg();
+      window.addEventListener('resize', s8ResizeBg);
+
+      for (let i=0; i<48; i++) {
+        bgPts.push({
+          x:  Math.random() * bgC.width,
+          y:  Math.random() * bgC.height,
+          r:  0.8 + Math.random() * 1.6,
+          vx: (Math.random()-.5) * 0.16,
+          vy: (Math.random()-.5) * 0.10,
+          a:  Math.random() * Math.PI * 2
+        });
+      }
+
+      function s8DrawBg() {
+        requestAnimationFrame(s8DrawBg);
+        bgCtx.clearRect(0,0,bgC.width,bgC.height);
+        for (const p of bgPts) {
+          p.a  += 0.007;
+          p.x  += p.vx + Math.cos(p.a) * 0.07;
+          p.y  += p.vy + Math.sin(p.a) * 0.05;
+          if (p.x < 0) p.x = bgC.width;
+          if (p.x > bgC.width)  p.x = 0;
+          if (p.y < 0) p.y = bgC.height;
+          if (p.y > bgC.height) p.y = 0;
+          bgCtx.beginPath();
+          bgCtx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+          bgCtx.fillStyle = 'rgba(198,9,63,0.07)';
+          bgCtx.fill();
+        }
+      }
+      s8DrawBg();
+
+      /* ── DNA center node ── */
+      const dnaC   = document.getElementById('s8-dna-canvas');
+      const dnaCtx = dnaC.getContext('2d');
+      let   dnaT   = 0;
+
+      function s8DrawDna() {
+        requestAnimationFrame(s8DrawDna);
+        dnaT += 0.022;
+        const W=dnaC.width, H=dnaC.height, cx=W/2, cy=H/2;
+        dnaCtx.clearRect(0,0,W,H);
+        const grd = dnaCtx.createRadialGradient(cx,cy,0,cx,cy,cx);
+        grd.addColorStop(0,'rgba(198,9,63,0.20)');
+        grd.addColorStop(1,'rgba(198,9,63,0)');
+        dnaCtx.fillStyle = grd;
+        dnaCtx.fillRect(0,0,W,H);
+        const R=20;
+        for (let i=0; i<6; i++) {
+          const ang = (i/6)*Math.PI*2 + dnaT*0.38;
+          const nx  = cx + R*Math.cos(ang);
+          const ny  = cy + R*Math.sin(ang);
+          const pk  = 0.72 + 0.28*Math.sin(dnaT*1.5 + i);
+          dnaCtx.beginPath();
+          dnaCtx.moveTo(cx,cy); dnaCtx.lineTo(nx,ny);
+          dnaCtx.strokeStyle = `rgba(198,9,63,${(0.22*pk).toFixed(2)})`;
+          dnaCtx.lineWidth = 1;
+          dnaCtx.stroke();
+          dnaCtx.beginPath();
+          dnaCtx.arc(nx,ny, 3.5*pk, 0, Math.PI*2);
+          dnaCtx.fillStyle = `rgba(198,9,63,${(0.60*pk).toFixed(2)})`;
+          dnaCtx.fill();
+        }
+        const cp = 0.82 + 0.18*Math.sin(dnaT*2.1);
+        dnaCtx.beginPath();
+        dnaCtx.arc(cx,cy, 5.5*cp, 0, Math.PI*2);
+        dnaCtx.fillStyle = `rgba(198,9,63,${(0.92*cp).toFixed(2)})`;
+        dnaCtx.fill();
+      }
+      s8DrawDna();
+
+      /* ── Count-up ── */
+      function countUp(el, target, duration) {
+        const t0 = performance.now();
+        (function tick(now) {
+          const frac = Math.min((now - t0) / duration, 1);
+          el.textContent = Math.round(frac * target);
+          if (frac < 1) requestAnimationFrame(tick);
+        })(t0);
+      }
+
+      const headline  = document.getElementById('s8-headline');
+      const ctaRow    = document.getElementById('s8-cta');
+
+      /* ── Reveal on scroll-into-view ── */
+      let revealed = false;
+      new IntersectionObserver(entries => {
+        if (!entries[0].isIntersecting || revealed) return;
+        revealed = true;
+
+        eye.classList.add('s8-in');
+        setTimeout(() => headline && headline.classList.add('s8-in'), 80);
+
+        bStats.forEach((s,i) => setTimeout(() => {
+          s.classList.add('s8-in');
+          if (i === 2) setTimeout(() => shakeN.classList.add('s8-shake'), 380);
+        }, 280 + i * 130));
+
+        aStats.forEach((s,i) => setTimeout(() => {
+          s.classList.add('s8-in');
+          if (i === 0) countUp(a0n, 40, 1400);
+          if (i === 1) countUp(a1n,  3, 1000);
+        }, 380 + i * 140));
+
+        setTimeout(() => { if(trackFill) trackFill.style.height = '100%'; }, 320);
+
+        bTags.forEach((t,i) => setTimeout(() => t.classList.add('s8-in'), 700 + i*80));
+        aTags.forEach((t,i) => setTimeout(() => t.classList.add('s8-in'), 780 + i*80));
+
+        setTimeout(() => punch.classList.add('s8-in'), 980);
+        setTimeout(() => ctaRow && ctaRow.classList.add('s8-in'), 1150);
+
+      }, { threshold: 0.18 }).observe(section);
+    }
+
   </script>
+
 </body>
 </html>

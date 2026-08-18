@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Interview Prep Guide | Starity</title>
+  <meta name="description" content="Master every stage of the interview process. From behavioral questions to salary negotiation, prepare like a pro with Starity's complete interview guide.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://starity.co/interview-prep">
+  <meta name="theme-color" content="#1A050D">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;1,700&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Manrope', sans-serif;
+      background: #0D0508;
+      color: rgba(249,241,243,0.82);
+      line-height: 1.75;
+      font-size: 15px;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: #FF6090; text-decoration: none; transition: color .18s; }
+    a:hover { color: #fff; }
+
+    .pg-nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 20px 7%; position: sticky; top: 0; z-index: 100;
+      background: rgba(13,5,8,0.92); backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(249,241,243,0.06);
+    }
+    .pg-nav-logo { font-family: 'Playfair Display', serif; font-weight: 800; font-size: 20px; color: #fff; text-decoration: none; }
+    .pg-nav-links { display: flex; gap: 24px; align-items: center; }
+    .pg-nav-links a { font-size: 13.5px; color: rgba(249,241,243,0.6); }
+    .pg-nav-links a:hover { color: #fff; }
+    .pg-nav-cta { background: #C6093F; color: #fff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; transition: background .2s; }
+    .pg-nav-cta:hover { background: #E0104A; color: #fff; }
+
+    .pg-header {
+      padding: clamp(60px,10vh,100px) 7% clamp(40px,6vh,64px);
+      text-align: center; position: relative;
+    }
+    .pg-header::before {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse 60% 50% at 50% 0%, rgba(198,9,63,0.12) 0%, transparent 70%);
+    }
+    .pg-header-label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: rgba(249,241,243,0.38); margin-bottom: 16px; }
+    .pg-header h1 { font-family: 'Playfair Display', serif; font-weight: 800; font-size: clamp(32px,5vw,52px); color: #fff; margin-bottom: 14px; position: relative; }
+    .pg-header p { font-size: 16px; color: rgba(249,241,243,0.55); max-width: 560px; margin: 0 auto; }
+
+    .guide-body {
+      max-width: 740px; margin: 0 auto;
+      padding: 0 7% clamp(64px,10vh,120px);
+    }
+    .guide-body h2 {
+      font-family: 'Playfair Display', serif; font-weight: 700;
+      font-size: clamp(20px,3vw,26px); color: #fff;
+      margin: 48px 0 16px;
+    }
+    .guide-body h3 { font-size: 16px; font-weight: 600; color: rgba(249,241,243,0.92); margin: 32px 0 10px; }
+    .guide-body p { margin-bottom: 16px; }
+    .guide-body ul, .guide-body ol { margin: 0 0 16px 24px; }
+    .guide-body li { margin-bottom: 8px; }
+    .guide-body strong { color: rgba(249,241,243,0.95); }
+
+    .guide-tip {
+      background: rgba(198,9,63,0.08); border-left: 3px solid #C6093F;
+      border-radius: 0 10px 10px 0; padding: 18px 22px; margin: 24px 0; font-size: 14px;
+    }
+    .guide-tip-label { font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .15em; text-transform: uppercase; color: #FF6090; margin-bottom: 6px; }
+
+    .guide-qa {
+      background: rgba(249,241,243,0.03); border: 1px solid rgba(249,241,243,0.08);
+      border-radius: 10px; padding: 22px 24px; margin: 20px 0;
+    }
+    .guide-qa-q {
+      font-weight: 600; color: #fff; margin-bottom: 10px; font-size: 15px;
+    }
+    .guide-qa-a { font-size: 14px; color: rgba(249,241,243,0.68); }
+    .guide-qa-label { font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: rgba(249,241,243,0.30); margin-bottom: 4px; }
+
+    .stage-card {
+      display: grid; grid-template-columns: 56px 1fr; gap: 18px;
+      background: rgba(249,241,243,0.03); border: 1px solid rgba(249,241,243,0.06);
+      border-radius: 12px; padding: 24px; margin: 16px 0;
+    }
+    .stage-num {
+      width: 48px; height: 48px; border-radius: 50%;
+      background: rgba(198,9,63,0.15); color: #FF6090;
+      display: flex; align-items: center; justify-content: center;
+      font-family: 'Playfair Display', serif; font-weight: 700; font-size: 20px;
+    }
+    .stage-title { font-weight: 600; color: #fff; margin-bottom: 6px; }
+    .stage-desc { font-size: 14px; color: rgba(249,241,243,0.58); }
+
+    .guide-cta {
+      text-align: center; padding: 48px 0 0;
+      border-top: 1px solid rgba(249,241,243,0.08); margin-top: 48px;
+    }
+    .guide-cta h2 { margin-top: 0; }
+    .guide-cta-btn {
+      display: inline-block; background: #C6093F; color: #fff;
+      padding: 14px 36px; border-radius: 10px;
+      font-size: 15px; font-weight: 600; margin-top: 16px; transition: background .2s;
+    }
+    .guide-cta-btn:hover { background: #E0104A; color: #fff; }
+    /* Universal Footer */
+    #site-footer { background:#0D0508; color:rgba(249,241,243,0.72); padding:clamp(64px,9vh,100px) 7% 0; position:relative; overflow:hidden; }
+    #site-footer::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse 60% 40% at 20% 0%, rgba(198,9,63,0.10) 0%, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 100%, rgba(198,9,63,0.06) 0%, transparent 70%); }
+    .ft-inner { position:relative; z-index:1; max-width:1120px; margin:0 auto; }
+    .ft-top { display:grid; grid-template-columns:280px repeat(2,1fr); gap:clamp(28px,4vw,52px); padding-bottom:clamp(48px,7vh,72px); border-bottom:1px solid rgba(249,241,243,0.08); }
+    .ft-tagline { font-size:13px; line-height:1.6; color:rgba(249,241,243,0.52); margin-bottom:22px; }
+    .ft-social { display:flex; gap:10px; }
+    .ft-soc { width:34px; height:34px; border-radius:50%; border:1px solid rgba(249,241,243,0.14); display:flex; align-items:center; justify-content:center; color:rgba(249,241,243,0.52); font-size:13px; text-decoration:none; transition:border-color .2s, color .2s; }
+    .ft-soc:hover { border-color:rgba(198,9,63,0.70); color:#FF6090; }
+    .ft-col-head { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:rgba(249,241,243,0.38); margin-bottom:16px; }
+    .ft-col ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:9px; }
+    .ft-col a { font-size:13.5px; color:rgba(249,241,243,0.62); text-decoration:none; transition:color .18s; }
+    .ft-col a:hover { color:#FFFFFF; }
+    .ft-bottom { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:22px 0 24px; }
+    .ft-copy { font-size:12px; color:rgba(249,241,243,0.30); }
+    .ft-legal { display:flex; gap:20px; }
+    .ft-legal a { font-size:12px; color:rgba(249,241,243,0.30); text-decoration:none; transition:color .18s; }
+    .ft-legal a:hover { color:rgba(249,241,243,0.65); }
+    .ft-badge { display:flex; align-items:center; gap:7px; background:rgba(249,241,243,0.05); border:1px solid rgba(249,241,243,0.10); border-radius:999px; padding:5px 14px; font-size:11px; color:rgba(249,241,243,0.38); }
+    .ft-badge-dot { width:6px; height:6px; border-radius:50%; background:#25D366; box-shadow:0 0 6px rgba(37,211,102,0.6); }
+    @media(max-width:900px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-brand { grid-column:1/-1; } }
+    @media(max-width:520px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-bottom { flex-direction:column; align-items:flex-start; } }
+
+    @media(max-width:768px) {
+      .pg-nav-links { display: none; }
+      .stage-card { grid-template-columns: 1fr; }
+      .stage-num { margin-bottom: -8px; }
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="pg-nav">
+    <a href="index.html" class="pg-nav-logo"><img src="logo.png" alt="Starity" style="height:36px;width:auto;display:block;"></a>
+    <div class="pg-nav-links">
+      <a href="index.html">Home</a>
+      <a href="career-blog.html">Blog</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contact.html">Contact</a>
+      <a href="index.html#s7-cta" class="pg-nav-cta">Start Free Session</a>
+    </div>
+  </nav>
+
+  <header class="pg-header">
+    <div class="pg-header-label">Resources</div>
+    <h1>Interview Prep Guide</h1>
+    <p>From the first phone screen to the final offer negotiation &mdash; everything you need to walk into every interview with confidence.</p>
+  </header>
+
+  <main class="guide-body">
+
+    <h2>The Interview Pipeline</h2>
+    <p>Most companies follow a multi-stage process. Understanding what each stage evaluates helps you prepare the right material for the right moment.</p>
+
+    <div class="stage-card">
+      <div class="stage-num">1</div>
+      <div>
+        <div class="stage-title">Application &amp; Resume Screen</div>
+        <div class="stage-desc">ATS filters and recruiter quick-scan. Your resume does the talking. Tailor keywords for each role.</div>
+      </div>
+    </div>
+    <div class="stage-card">
+      <div class="stage-num">2</div>
+      <div>
+        <div class="stage-title">Recruiter Phone Screen (15&ndash;30 min)</div>
+        <div class="stage-desc">Fit check: motivation, salary expectations, timeline, basic qualifications. Keep answers concise and enthusiastic.</div>
+      </div>
+    </div>
+    <div class="stage-card">
+      <div class="stage-num">3</div>
+      <div>
+        <div class="stage-title">Hiring Manager Interview (45&ndash;60 min)</div>
+        <div class="stage-desc">Deep dive into your experience, problem-solving approach, and team fit. This is where storytelling wins.</div>
+      </div>
+    </div>
+    <div class="stage-card">
+      <div class="stage-num">4</div>
+      <div>
+        <div class="stage-title">Technical / Case / Skills Assessment</div>
+        <div class="stage-desc">Role-specific evaluation. Could be a coding challenge, case study, design exercise, or take-home assignment.</div>
+      </div>
+    </div>
+    <div class="stage-card">
+      <div class="stage-num">5</div>
+      <div>
+        <div class="stage-title">Final Round &amp; Offer</div>
+        <div class="stage-desc">Meet senior leadership, team members, or cross-functional partners. Often evaluates culture add and long-term potential.</div>
+      </div>
+    </div>
+
+    <h2>Behavioral Questions: The Framework</h2>
+    <p>Behavioral interviews assess how you've handled real situations. The best answers follow a structured narrative:</p>
+    <ol>
+      <li><strong>Situation:</strong> Set the scene in 1&ndash;2 sentences. Give enough context for the interviewer to understand the stakes.</li>
+      <li><strong>Task:</strong> What was your specific responsibility? What was expected of you?</li>
+      <li><strong>Action:</strong> What did you actually do? Be specific about your contribution, not the team's.</li>
+      <li><strong>Result:</strong> Quantify the outcome. Revenue, percentage improvement, time saved, customer impact.</li>
+      <li><strong>Reflection:</strong> What did you learn? How would you approach it differently? (This separates good from great.)</li>
+    </ol>
+
+    <div class="guide-tip">
+      <div class="guide-tip-label">Key Insight</div>
+      Prepare 6&ndash;8 stories from your career that cover: a leadership moment, a conflict resolution, a failure and recovery, a time you exceeded expectations, a cross-functional collaboration, and a time you made a decision with incomplete data. These stories can be adapted to answer almost any behavioral question.
+    </div>
+
+    <h2>Top 10 Questions &amp; How to Approach Them</h2>
+
+    <div class="guide-qa">
+      <div class="guide-qa-label">Question</div>
+      <div class="guide-qa-q">"Tell me about yourself."</div>
+      <div class="guide-qa-label">Approach</div>
+      <div class="guide-qa-a">This isn't your life story. Use the Present-Past-Future formula: what you do now (1 sentence), key highlights from your background (2&ndash;3 sentences), and why you're excited about this role (1 sentence). Keep it under 90 seconds.</div>
+    </div>
+
+    <div class="guide-qa">
+      <div class="guide-qa-label">Question</div>
+      <div class="guide-qa-q">"Why do you want to work here?"</div>
+      <div class="guide-qa-label">Approach</div>
+      <div class="guide-qa-a">Research the company's recent moves, mission, and product. Connect their goals to your skills and career direction. Show that you're not just looking for any job &mdash; you're choosing them deliberately.</div>
+    </div>
+
+    <div class="guide-qa">
+      <div class="guide-qa-label">Question</div>
+      <div class="guide-qa-q">"Tell me about a time you failed."</div>
+      <div class="guide-qa-label">Approach</div>
+      <div class="guide-qa-a">Choose a real failure (not a humble brag). Describe what happened, own your part, explain what you learned, and show how you applied that lesson since. Interviewers want self-awareness, not perfection.</div>
+    </div>
+
+    <div class="guide-qa">
+      <div class="guide-qa-label">Question</div>
+      <div class="guide-qa-q">"Where do you see yourself in 5 years?"</div>
+      <div class="guide-qa-label">Approach</div>
+      <div class="guide-qa-a">Align your trajectory with the role. Show ambition without implying you'll outgrow the position in months. Focus on skills you want to develop and impact you want to make, not specific titles.</div>
+    </div>
+
+    <div class="guide-qa">
+      <div class="guide-qa-label">Question</div>
+      <div class="guide-qa-q">"What's your expected salary?"</div>
+      <div class="guide-qa-label">Approach</div>
+      <div class="guide-qa-a">If possible, defer: "I'd like to learn more about the full scope of the role first." If pressed, give a researched range based on market data, not your current salary. Starity's salary research tool can help you benchmark.</div>
+    </div>
+
+    <h2>Before the Interview: Checklist</h2>
+    <ul>
+      <li>Research the company: products, recent news, competitors, culture, Glassdoor reviews.</li>
+      <li>Study the job description: identify the top 3 skills they need and prepare stories for each.</li>
+      <li>Research your interviewers on LinkedIn &mdash; find common ground.</li>
+      <li>Prepare 3&ndash;5 thoughtful questions to ask (about team dynamics, success metrics, growth trajectory).</li>
+      <li>Test your tech setup: camera, microphone, internet connection, quiet background (for virtual interviews).</li>
+      <li>Prepare your "tell me about yourself" answer and practice it aloud until it feels natural.</li>
+      <li>Have a printed copy of your resume (for in-person) or a digital copy open (for virtual).</li>
+    </ul>
+
+    <h2>After the Interview</h2>
+    <ul>
+      <li><strong>Send a thank-you email</strong> within 24 hours. Reference something specific from the conversation.</li>
+      <li><strong>Reflect and log:</strong> Write down what went well, what felt weak, and questions you weren't prepared for.</li>
+      <li><strong>Follow up:</strong> If you haven't heard back within their stated timeline, send one polite follow-up. Then wait.</li>
+      <li><strong>Don't stop applying:</strong> Even if the interview went well, keep your pipeline active. Multiple options give you leverage.</li>
+    </ul>
+
+    <div class="guide-tip">
+      <div class="guide-tip-label">Starity Tip</div>
+      Practice with Starity's AI coach before your real interview. Our voice coaching mode simulates real interview scenarios, gives you real-time feedback on your answers, and helps you refine your stories until they're sharp.
+    </div>
+
+    <div class="guide-cta">
+      <h2>Practice Your Interview with AI</h2>
+      <p>Starity simulates real interview scenarios with voice or chat. Get instant feedback on your answers, body language cues, and storytelling structure.</p>
+      <a href="index.html#s7-cta" class="guide-cta-btn">Start Mock Interview</a>
+    </div>
+
+  </main>
+
+    <footer id="site-footer" aria-label="Site footer">
+    <div class="ft-inner">
+      <div class="ft-top">
+        <div class="ft-brand">
+          <img src="logo.png" alt="Starity" style="height:38px;width:auto;margin-bottom:12px;display:block;">
+          <p class="ft-tagline">AI-powered career coaching that builds your Career DNA, remembers your journey, and grows with you. From career planning to offer letter.</p>
+          <div class="ft-social">
+            <a href="https://www.linkedin.com/company/starity/" class="ft-soc" aria-label="LinkedIn" target="_blank" rel="noopener">in</a>
+            <a href="https://www.instagram.com/starity.co/" class="ft-soc" aria-label="Instagram" target="_blank" rel="noopener"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="5"/><circle cx="17.5" cy="6.5" r="1.5"/></svg></a>
+          </div>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Resources</div>
+          <ul>
+            <li><a href="career-blog.html">Career Blog</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+          </ul>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Support</div>
+          <ul>
+            <li><a href="faq.html">FAQ</a></li>
+            <li><a href="contact.html">Contact</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="terms.html">Terms of Service</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="ft-bottom">
+        <span class="ft-copy">&copy; 2026 Starity Technologies Pvt. Ltd. All rights reserved.</span>
+        <div class="ft-legal">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>

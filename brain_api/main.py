@@ -4060,3 +4060,272 @@ async def whatsapp_inbound(
     # Ack immediately (Meta requires a fast 200), handle in the background.
     _asyncio.create_task(_handle())
     return {"status": "received"}
+
+# ── Ported from Updated-Starity-Merged ────────────────────────────────────────
+# Endpoints added on the Starity branch. Ported individually rather than by
+# taking their main.py wholesale, which would have dropped /ready,
+# /voice/session/start, /voice/session/end and /brain/followup/preview.
+# Dependencies verified present: auth.current_person, auth.AUTH_ENABLED,
+# coaching.db.connect, coaching.memory.set_profile, entitlements.usage.
+# feature_allowed, _fetch_full_career_dna_profile, _run_recruiter_brain.
+
+class ProfileRequest(_VBaseModel):
+    user_id: str
+    summary: str
+
+
+@app.get("/auth/me")
+async def auth_me(request: _BReq):
+    """Resolve the authenticated person from the token (or dev X-Person-Id header)."""
+    from .auth import current_person, AUTH_ENABLED
+    pid = await current_person(request)
+    return {"person_id": pid, "auth_enabled": AUTH_ENABLED}
+
+
+@app.post("/brain/profile")
+async def brain_set_profile(req: ProfileRequest):
+    """Set the person's Career DNA / background summary (stand-in for the graph in the demo)."""
+    from .coaching.memory import set_profile
+    return {"stored": await set_profile(req.user_id, req.summary)}
+
+
+@app.get("/brain/profile/{person_id}")
+async def brain_get_profile(person_id: str):
+    from .coaching.db import connect
+    from .entitlements.usage import feature_allowed
+    import json as _json
+
+    def _j(v, fallback=None):
+        if fallback is None:
+            fallback = {}
+        if v is None:
+            return fallback
+        if isinstance(v, str):
+            try:
+                return _json.loads(v)
+            except Exception:
+                return fallback
+        return v
+
+    try:
+        conn = await connect()
+        try:
+            row = await conn.fetchrow(
+                "SELECT identity, career_history, skills, development_gaps, "
+                "career_map, scores, behavioral, education, evidence "
+                "FROM profiles WHERE person_id=$1",
+                person_id,
+            )
+        finally:
+            await conn.close()
+        if row:
+            identity = _j(row["identity"], {})
+            career_history = _j(row["career_history"], [])
+            skills = _j(row["skills"], [])
+            gaps = _j(row["development_gaps"], [])
+            career_map = _j(row["career_map"], {})
+            scores = _j(row["scores"], {})
+            behavioral = _j(row["behavioral"], {})
+            education = _j(row["education"], [])
+            evidence = _j(row["evidence"], {})
+
+            parts = []
+            if identity.get("name"):
+                parts.append(f"{identity['name']}, {identity.get('current_title', '')} at {identity.get('current_company', '')}.")
+                if identity.get("location"):
+                    parts.append(f"Based in {identity['location']}.")
+                if identity.get("current_salary"):
+                    parts.append(f"Current: {identity['current_salary']//100000} LPA.")
+                if identity.get("target_title"):
+                    parts.append(f"Targeting: {identity['target_title']}.")
+            for role in (career_history if isinstance(career_history, list) else []):
+                end = role.get("end") or "present"
+                parts.append(f"{role.get('title','')} at {role.get('company','')} ({role.get('start','')}-{end}): {role.get('impact','')}")
+            if skills:
+                top = sorted(skills, key=lambda s: s.get("score", 0), reverse=True)[:5]
+                parts.append("Top skills: " + ", ".join(f"{s['name']} ({s['score']}%)" for s in top))
+            if gaps:
+                parts.append("Gaps: " + ", ".join(f"{g['area']} ({g['current_pct']}%→{g['target_pct']}%)" for g in gaps))
+            if career_map.get("target_role"):
+                parts.append(f"Target: {career_map['target_role']} ({career_map.get('readiness_pct','')}% ready, {career_map.get('timeline','')})")
+
+            summary = " ".join(parts) if parts else None
+            profile = {
+                "identity": identity,
+                "career_history": career_history,
+                "skills": skills if await feature_allowed(person_id, "skills_intelligence") else [],
+                "development_gaps": gaps,
+                "career_map": career_map if await feature_allowed(person_id, "career_map") else {},
+                "scores": scores,
+                "behavioral": behavioral if await feature_allowed(person_id, "work_style") else {},
+                "education": education,
+                "evidence": evidence,
+            }
+            if not await feature_allowed(person_id, "full_profile"):
+                profile = {"identity": identity, "career_history": career_history, "education": education}
+            return {
+                "person_id": person_id,
+                "summary": summary,
+                "profile": profile,
+            }
+    except Exception:
+        pass
+    return {"person_id": person_id, "summary": None, "profile": None}
+
+
+@app.get("/candidate/evidence/{person_id}")
+async def get_evidence(person_id: str):
+    """Return the evidence library from the user's Career DNA profile."""
+    from .coaching.db import connect
+    import json as _json
+
+    try:
+        conn = await connect()
+        try:
+            row = await conn.fetchrow(
+                "SELECT evidence, skills, career_history FROM profiles WHERE person_id=$1",
+                person_id,
+            )
+        finally:
+            await conn.close()
+
+        if not row:
+            return {"person_id": person_id, "evidence": [], "achievements": []}
+
+        def _j(v, fallback=None):
+            if fallback is None:
+                fallback = []
+            if v is None:
+                return fallback
+            if isinstance(v, str):
+                try:
+                    return _json.loads(v)
+                except Exception:
+                    return fallback
+            return v
+
+        evidence = _j(row["evidence"], [])
+        career_history = _j(row["career_history"], [])
+        skills = _j(row["skills"], [])
+
+        achievements = []
+        for role in (career_history if isinstance(career_history, list) else []):
+            impact = role.get("impact", "")
+            if impact:
+                achievements.append({
+                    "title": role.get("title", ""),
+                    "company": role.get("company", ""),
+                    "period": f"{role.get('start', '')}–{role.get('end', 'present')}",
+                    "impact": impact,
+                })
+
+        return {
+            "person_id": person_id,
+            "evidence": evidence if isinstance(evidence, list) else [evidence] if evidence else [],
+            "achievements": achievements,
+            "skill_evidence": [
+                {"skill": s.get("name", ""), "score": s.get("score", 0),
+                 "evidence": s.get("evidence", s.get("examples", []))}
+                for s in skills if s.get("evidence") or s.get("examples")
+            ],
+        }
+    except Exception:
+        return {"person_id": person_id, "evidence": [], "achievements": []}
+
+
+@app.post("/candidate/future-career")
+async def future_career(req: FutureCareerRequest):
+    """Project where a career could go in 3-10 years based on Career DNA."""
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(req.person_id, "future_career"):
+        raise HTTPException(status_code=403, detail="Future Career Intelligence requires Premium plan or above.")
+    import asyncio as _asyncio
+
+    async def _invoke(request_type: str, payload: dict) -> dict:
+        orch = OrchestratorRequest(
+            request_type=request_type,
+            user_id=req.person_id,
+            surface="web_app",
+            brain="candidate",
+            payload=payload,
+            max_cost_usd=app_settings.ai_max_invocation_cost_usd,
+        )
+        response = await invoke(orch)
+        return response.result
+
+    base = {
+        "current_role": req.current_role,
+        "target_role": req.target_role or "",
+        "location": req.location,
+        "career_dna_summary": req.career_dna_summary or "",
+    }
+
+    growth_task = _asyncio.create_task(_invoke("career_map", {**base, "max_years": req.years_ahead}))
+    pivot_task = _asyncio.create_task(_invoke("alternate_path", base))
+    salary_task = _asyncio.create_task(_invoke("salary_intelligence", {
+        **base, "target_role": req.target_role or req.current_role,
+    }))
+
+    growth, pivots, salary = await _asyncio.gather(
+        growth_task, pivot_task, salary_task, return_exceptions=True,
+    )
+
+    return {
+        "person_id": req.person_id,
+        "current_role": req.current_role,
+        "years_ahead": req.years_ahead,
+        "growth_trajectory": growth if not isinstance(growth, Exception) else {"error": str(growth)},
+        "alternate_paths": pivots if not isinstance(pivots, Exception) else {"error": str(pivots)},
+        "salary_projection": salary if not isinstance(salary, Exception) else {"error": str(salary)},
+    }
+
+
+@app.post("/candidate/market-intelligence")
+async def market_intelligence(req: MarketIntelRequest):
+    """Salary benchmarks, demand signals, and hiring trends for a role."""
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(req.person_id, "market_intel"):
+        raise HTTPException(status_code=403, detail="Market Intelligence requires Pro plan.")
+
+    orch = OrchestratorRequest(
+        request_type="salary_intelligence",
+        user_id=req.person_id,
+        surface="web_app",
+        brain="candidate",
+        payload={
+            "current_role": req.role,
+            "target_role": req.role,
+            "location": req.location,
+            "career_dna_summary": req.career_dna_summary or "",
+        },
+        max_cost_usd=app_settings.ai_max_invocation_cost_usd,
+    )
+    response = await invoke(orch)
+    return {
+        "person_id": req.person_id,
+        "role": req.role,
+        "location": req.location,
+        "intelligence": response.result,
+    }
+
+
+@app.get("/candidate/recruiter-view/{person_id}")
+async def candidate_recruiter_view(person_id: str):
+    """Show a candidate how recruiters would evaluate their profile."""
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(person_id, "recruiter_view"):
+        raise HTTPException(status_code=403, detail="Recruiter View requires Pro plan.")
+
+    profile_context = await _fetch_full_career_dna_profile(person_id)
+
+    result = await _run_recruiter_brain("candidate_eval", {
+        "person_id": person_id,
+        "candidate_summary": profile_context,
+        "job_title": "General evaluation",
+        "job_description": "Evaluate this candidate holistically for their target role based on their Career DNA.",
+    })
+
+    return {
+        "person_id": person_id,
+        "recruiter_perspective": result,
+    }

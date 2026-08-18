@@ -266,3 +266,10 @@ async def erase_person_data(person_id: str) -> int:
         return len(keys)
     finally:
         await r.aclose()
+
+
+# ── Ported from Updated-Starity-Merged ──
+
+async def coaching_model_for(person_id: str) -> str:
+    plan = await current_plan(person_id)
+    return model_for_plan(plan)

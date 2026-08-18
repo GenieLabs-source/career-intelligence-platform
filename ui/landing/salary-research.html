@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Salary Research Guide | Starity</title>
+  <meta name="description" content="Research salaries, understand compensation structures, and negotiate your worth. The complete salary intelligence guide by Starity.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://starity.co/salary-research">
+  <meta name="theme-color" content="#1A050D">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;1,700&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Manrope', sans-serif; background: #0D0508; color: rgba(249,241,243,0.82); line-height: 1.75; font-size: 15px; -webkit-font-smoothing: antialiased; }
+    a { color: #FF6090; text-decoration: none; transition: color .18s; }
+    a:hover { color: #fff; }
+
+    .pg-nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 7%; position: sticky; top: 0; z-index: 100; background: rgba(13,5,8,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(249,241,243,0.06); }
+    .pg-nav-logo { font-family: 'Playfair Display', serif; font-weight: 800; font-size: 20px; color: #fff; text-decoration: none; }
+    .pg-nav-links { display: flex; gap: 24px; align-items: center; }
+    .pg-nav-links a { font-size: 13.5px; color: rgba(249,241,243,0.6); }
+    .pg-nav-links a:hover { color: #fff; }
+    .pg-nav-cta { background: #C6093F; color: #fff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; transition: background .2s; }
+    .pg-nav-cta:hover { background: #E0104A; color: #fff; }
+
+    .pg-header { padding: clamp(60px,10vh,100px) 7% clamp(40px,6vh,64px); text-align: center; position: relative; }
+    .pg-header::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 60% 50% at 50% 0%, rgba(198,9,63,0.12) 0%, transparent 70%); }
+    .pg-header-label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: rgba(249,241,243,0.38); margin-bottom: 16px; }
+    .pg-header h1 { font-family: 'Playfair Display', serif; font-weight: 800; font-size: clamp(32px,5vw,52px); color: #fff; margin-bottom: 14px; position: relative; }
+    .pg-header p { font-size: 16px; color: rgba(249,241,243,0.55); max-width: 580px; margin: 0 auto; }
+
+    .guide-body { max-width: 740px; margin: 0 auto; padding: 0 7% clamp(64px,10vh,120px); }
+    .guide-body h2 { font-family: 'Playfair Display', serif; font-weight: 700; font-size: clamp(20px,3vw,26px); color: #fff; margin: 48px 0 16px; }
+    .guide-body h3 { font-size: 16px; font-weight: 600; color: rgba(249,241,243,0.92); margin: 32px 0 10px; }
+    .guide-body p { margin-bottom: 16px; }
+    .guide-body ul, .guide-body ol { margin: 0 0 16px 24px; }
+    .guide-body li { margin-bottom: 8px; }
+    .guide-body strong { color: rgba(249,241,243,0.95); }
+
+    .guide-tip { background: rgba(198,9,63,0.08); border-left: 3px solid #C6093F; border-radius: 0 10px 10px 0; padding: 18px 22px; margin: 24px 0; font-size: 14px; }
+    .guide-tip-label { font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .15em; text-transform: uppercase; color: #FF6090; margin-bottom: 6px; }
+
+    .salary-table { width: 100%; border-collapse: collapse; margin: 24px 0; font-size: 14px; }
+    .salary-table th { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: rgba(249,241,243,0.38); text-align: left; padding: 10px 14px; border-bottom: 1px solid rgba(249,241,243,0.10); }
+    .salary-table td { padding: 12px 14px; border-bottom: 1px solid rgba(249,241,243,0.05); color: rgba(249,241,243,0.72); }
+    .salary-table tr:hover td { background: rgba(249,241,243,0.02); }
+    .salary-table .sal-range { color: #FF6090; font-weight: 600; }
+    .table-wrap { overflow-x: auto; border: 1px solid rgba(249,241,243,0.06); border-radius: 10px; }
+
+    .comp-card { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 24px 0; }
+    .comp-item { background: rgba(249,241,243,0.03); border: 1px solid rgba(249,241,243,0.06); border-radius: 10px; padding: 20px; }
+    .comp-item-label { font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: rgba(249,241,243,0.38); margin-bottom: 6px; }
+    .comp-item-title { font-weight: 600; color: #fff; font-size: 15px; margin-bottom: 6px; }
+    .comp-item-desc { font-size: 13px; color: rgba(249,241,243,0.52); }
+
+    .guide-cta { text-align: center; padding: 48px 0 0; border-top: 1px solid rgba(249,241,243,0.08); margin-top: 48px; }
+    .guide-cta h2 { margin-top: 0; }
+    .guide-cta-btn { display: inline-block; background: #C6093F; color: #fff; padding: 14px 36px; border-radius: 10px; font-size: 15px; font-weight: 600; margin-top: 16px; transition: background .2s; }
+    .guide-cta-btn:hover { background: #E0104A; color: #fff; }
+    /* Universal Footer */
+    #site-footer { background:#0D0508; color:rgba(249,241,243,0.72); padding:clamp(64px,9vh,100px) 7% 0; position:relative; overflow:hidden; }
+    #site-footer::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse 60% 40% at 20% 0%, rgba(198,9,63,0.10) 0%, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 100%, rgba(198,9,63,0.06) 0%, transparent 70%); }
+    .ft-inner { position:relative; z-index:1; max-width:1120px; margin:0 auto; }
+    .ft-top { display:grid; grid-template-columns:280px repeat(2,1fr); gap:clamp(28px,4vw,52px); padding-bottom:clamp(48px,7vh,72px); border-bottom:1px solid rgba(249,241,243,0.08); }
+    .ft-tagline { font-size:13px; line-height:1.6; color:rgba(249,241,243,0.52); margin-bottom:22px; }
+    .ft-social { display:flex; gap:10px; }
+    .ft-soc { width:34px; height:34px; border-radius:50%; border:1px solid rgba(249,241,243,0.14); display:flex; align-items:center; justify-content:center; color:rgba(249,241,243,0.52); font-size:13px; text-decoration:none; transition:border-color .2s, color .2s; }
+    .ft-soc:hover { border-color:rgba(198,9,63,0.70); color:#FF6090; }
+    .ft-col-head { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:rgba(249,241,243,0.38); margin-bottom:16px; }
+    .ft-col ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:9px; }
+    .ft-col a { font-size:13.5px; color:rgba(249,241,243,0.62); text-decoration:none; transition:color .18s; }
+    .ft-col a:hover { color:#FFFFFF; }
+    .ft-bottom { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:22px 0 24px; }
+    .ft-copy { font-size:12px; color:rgba(249,241,243,0.30); }
+    .ft-legal { display:flex; gap:20px; }
+    .ft-legal a { font-size:12px; color:rgba(249,241,243,0.30); text-decoration:none; transition:color .18s; }
+    .ft-legal a:hover { color:rgba(249,241,243,0.65); }
+    .ft-badge { display:flex; align-items:center; gap:7px; background:rgba(249,241,243,0.05); border:1px solid rgba(249,241,243,0.10); border-radius:999px; padding:5px 14px; font-size:11px; color:rgba(249,241,243,0.38); }
+    .ft-badge-dot { width:6px; height:6px; border-radius:50%; background:#25D366; box-shadow:0 0 6px rgba(37,211,102,0.6); }
+    @media(max-width:900px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-brand { grid-column:1/-1; } }
+    @media(max-width:520px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-bottom { flex-direction:column; align-items:flex-start; } }
+
+    @media(max-width:768px) {
+      .pg-nav-links { display: none; }
+      .comp-card { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="pg-nav">
+    <a href="index.html" class="pg-nav-logo"><img src="logo.png" alt="Starity" style="height:36px;width:auto;display:block;"></a>
+    <div class="pg-nav-links">
+      <a href="index.html">Home</a>
+      <a href="career-blog.html">Blog</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contact.html">Contact</a>
+      <a href="index.html#s7-cta" class="pg-nav-cta">Start Free Session</a>
+    </div>
+  </nav>
+
+  <header class="pg-header">
+    <div class="pg-header-label">Resources</div>
+    <h1>Salary Research Guide</h1>
+    <p>Understand what you're worth, decode compensation structures, and negotiate with confidence backed by real market data.</p>
+  </header>
+
+  <main class="guide-body">
+
+    <h2>1. Why Salary Research Matters</h2>
+    <p>Professionals who research salary data before negotiating earn <strong>7&ndash;15% more</strong> on average than those who accept the first offer. Yet most people walk into negotiations with a vague sense of "what feels right" instead of real benchmarks.</p>
+    <p>Salary research isn't just about knowing a number &mdash; it's about understanding the <strong>total compensation landscape</strong>: base pay, bonuses, equity, benefits, and growth trajectory. Armed with this data, you negotiate from a position of informed confidence rather than guesswork.</p>
+
+    <h2>2. Understanding Total Compensation</h2>
+    <p>Your salary is just one piece. Modern compensation packages include multiple components:</p>
+
+    <div class="comp-card">
+      <div class="comp-item">
+        <div class="comp-item-label">Base Salary</div>
+        <div class="comp-item-title">Fixed Annual Pay</div>
+        <div class="comp-item-desc">Your guaranteed monthly/annual compensation. This is the anchor for all other calculations.</div>
+      </div>
+      <div class="comp-item">
+        <div class="comp-item-label">Variable Pay</div>
+        <div class="comp-item-title">Bonuses &amp; Incentives</div>
+        <div class="comp-item-desc">Performance bonuses (10&ndash;30% of base), signing bonuses, annual incentives, and commission structures.</div>
+      </div>
+      <div class="comp-item">
+        <div class="comp-item-label">Equity</div>
+        <div class="comp-item-title">ESOPs / RSUs / Stock Options</div>
+        <div class="comp-item-desc">Especially significant at startups and tech companies. Vesting schedules (typically 4 years) affect when you can access this value.</div>
+      </div>
+      <div class="comp-item">
+        <div class="comp-item-label">Benefits</div>
+        <div class="comp-item-title">Insurance, PF, Perks</div>
+        <div class="comp-item-desc">Health insurance, provident fund, meal allowances, learning budgets, remote work stipends. Can add 15&ndash;25% to your effective comp.</div>
+      </div>
+    </div>
+
+    <h2>3. Salary Benchmarks by Role (India, 2026)</h2>
+    <p>These ranges represent the 25th to 75th percentile for professionals in major metros (Bengaluru, Mumbai, Delhi NCR, Hyderabad). Actual compensation varies by company stage, industry, and individual negotiation.</p>
+
+    <div class="table-wrap">
+      <table class="salary-table">
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Experience</th>
+            <th>Annual CTC Range</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Software Engineer</td><td>0&ndash;2 years</td><td class="sal-range">&#8377;6L &ndash; &#8377;14L</td></tr>
+          <tr><td>Software Engineer</td><td>3&ndash;5 years</td><td class="sal-range">&#8377;14L &ndash; &#8377;30L</td></tr>
+          <tr><td>Senior Software Engineer</td><td>5&ndash;8 years</td><td class="sal-range">&#8377;25L &ndash; &#8377;55L</td></tr>
+          <tr><td>Product Manager</td><td>2&ndash;5 years</td><td class="sal-range">&#8377;18L &ndash; &#8377;40L</td></tr>
+          <tr><td>Senior Product Manager</td><td>5&ndash;10 years</td><td class="sal-range">&#8377;35L &ndash; &#8377;75L</td></tr>
+          <tr><td>Data Scientist</td><td>2&ndash;5 years</td><td class="sal-range">&#8377;15L &ndash; &#8377;35L</td></tr>
+          <tr><td>UX Designer</td><td>2&ndash;5 years</td><td class="sal-range">&#8377;12L &ndash; &#8377;28L</td></tr>
+          <tr><td>Marketing Manager</td><td>3&ndash;6 years</td><td class="sal-range">&#8377;12L &ndash; &#8377;30L</td></tr>
+          <tr><td>Business Analyst</td><td>1&ndash;4 years</td><td class="sal-range">&#8377;8L &ndash; &#8377;20L</td></tr>
+          <tr><td>Engineering Manager</td><td>8&ndash;12 years</td><td class="sal-range">&#8377;45L &ndash; &#8377;1Cr</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="guide-tip">
+      <div class="guide-tip-label">Important</div>
+      These are CTC (Cost to Company) figures, not take-home. CTC includes employer PF contribution, gratuity, insurance premiums, and variable pay. Your in-hand salary is typically 65&ndash;75% of CTC. Always ask for the CTC breakup before evaluating an offer.
+    </div>
+
+    <h2>4. Where to Research Salaries</h2>
+    <ul>
+      <li><strong>Glassdoor &amp; AmbitionBox:</strong> Self-reported salaries by company and role. Good for company-specific benchmarks but can be outdated.</li>
+      <li><strong>LinkedIn Salary Insights:</strong> Aggregated data from LinkedIn profiles. Useful for regional and industry comparisons.</li>
+      <li><strong>levels.fyi:</strong> Detailed compensation data for tech companies, including equity and bonus breakdowns.</li>
+      <li><strong>Your network:</strong> Trusted peers in similar roles are the most accurate source. Don't ask for exact numbers &mdash; ask for ranges.</li>
+      <li><strong>Starity's AI Coach:</strong> Get personalized salary benchmarks based on your Career DNA, role, experience, location, and target companies.</li>
+    </ul>
+
+    <h2>5. The Negotiation Framework</h2>
+
+    <h3>Step 1: Anchor High (But Reasonably)</h3>
+    <p>Your first number sets the anchor. Research shows that higher (but defensible) initial asks lead to better outcomes. Aim for the 75th percentile of your market range.</p>
+
+    <h3>Step 2: Use Data, Not Emotion</h3>
+    <p>Replace "I feel I deserve more" with "Based on market data for this role in this city with my experience level, the competitive range is X to Y." Numbers are harder to dismiss than feelings.</p>
+
+    <h3>Step 3: Negotiate the Full Package</h3>
+    <p>If base salary is fixed, negotiate other levers:</p>
+    <ul>
+      <li>Signing bonus (one-time, easier for companies to approve)</li>
+      <li>Early performance review (3&ndash;6 months instead of 12)</li>
+      <li>Additional equity/ESOPs</li>
+      <li>Learning and development budget</li>
+      <li>Remote work flexibility</li>
+      <li>Relocation assistance</li>
+    </ul>
+
+    <h3>Step 4: Get It in Writing</h3>
+    <p>Verbal promises mean nothing. Everything you negotiate should appear in the offer letter or a documented addendum. If they won't put it in writing, it's not part of your offer.</p>
+
+    <div class="guide-tip">
+      <div class="guide-tip-label">Script</div>
+      "Thank you for the offer &mdash; I'm excited about the role. Based on my research into market rates for [role] in [city], and considering my [X years] of experience in [specific skill], I was expecting something closer to [target number]. Is there flexibility in the base, or could we explore other parts of the package?"
+    </div>
+
+    <h2>6. Common Mistakes in Salary Negotiation</h2>
+    <ul>
+      <li><strong>Revealing your current salary first.</strong> In many jurisdictions, employers can't legally ask. Even where they can, you're not obligated. Redirect to your expectations.</li>
+      <li><strong>Accepting immediately.</strong> Always ask for 24&ndash;48 hours to review an offer. Urgency is a negotiation tactic.</li>
+      <li><strong>Only negotiating base salary.</strong> Total comp is what matters. A lower base with better equity, bonuses, or benefits can be worth significantly more.</li>
+      <li><strong>Being adversarial.</strong> Negotiation is collaborative. Frame everything as "working together to find the right number."</li>
+      <li><strong>Not negotiating at all.</strong> Most offers have 10&ndash;20% flexibility built in. Not asking leaves money on the table.</li>
+    </ul>
+
+    <h2>7. When to Walk Away</h2>
+    <p>Know your BATNA (Best Alternative to a Negotiated Agreement) before you start. If the offer falls below your minimum acceptable number and the company won't budge on any lever, it's better to walk away than to accept a package that breeds resentment. A good negotiation respects both sides.</p>
+
+    <div class="guide-cta">
+      <h2>Get Personalized Salary Intelligence</h2>
+      <p>Starity's AI coach benchmarks your compensation against real market data based on your role, experience, skills, and target companies. Know your number before you negotiate.</p>
+      <a href="index.html#s7-cta" class="guide-cta-btn">Start Free Session</a>
+    </div>
+
+  </main>
+
+    <footer id="site-footer" aria-label="Site footer">
+    <div class="ft-inner">
+      <div class="ft-top">
+        <div class="ft-brand">
+          <img src="logo.png" alt="Starity" style="height:38px;width:auto;margin-bottom:12px;display:block;">
+          <p class="ft-tagline">AI-powered career coaching that builds your Career DNA, remembers your journey, and grows with you. From career planning to offer letter.</p>
+          <div class="ft-social">
+            <a href="https://www.linkedin.com/company/starity/" class="ft-soc" aria-label="LinkedIn" target="_blank" rel="noopener">in</a>
+            <a href="https://www.instagram.com/starity.co/" class="ft-soc" aria-label="Instagram" target="_blank" rel="noopener"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="5"/><circle cx="17.5" cy="6.5" r="1.5"/></svg></a>
+          </div>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Resources</div>
+          <ul>
+            <li><a href="career-blog.html">Career Blog</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+          </ul>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Support</div>
+          <ul>
+            <li><a href="faq.html">FAQ</a></li>
+            <li><a href="contact.html">Contact</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="terms.html">Terms of Service</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="ft-bottom">
+        <span class="ft-copy">&copy; 2026 Starity Technologies Pvt. Ltd. All rights reserved.</span>
+        <div class="ft-legal">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>

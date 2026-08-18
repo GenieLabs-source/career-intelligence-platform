@@ -84,3 +84,10 @@ METERED = ("chat_daily", "roadmaps_total", "voice_minutes_monthly")
 
 def limit_for(plan: str, metric: str):
     return PLAN_LIMITS.get(plan, PLAN_LIMITS["free"]).get(metric)
+
+
+# ── Ported from Updated-Starity-Merged ──
+
+def model_for_plan(plan: str) -> str:
+    tier = PLAN_LIMITS.get(plan, PLAN_LIMITS["free"]).get("coaching_model", "haiku")
+    return MODEL_IDS.get(tier, MODEL_IDS["haiku"])

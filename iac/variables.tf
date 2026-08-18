@@ -41,7 +41,7 @@ variable "deploy_services" {
 variable "enable_voice_service" {
   description = "Run the voice-agent ECS service."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "ecr_repository_urls" {
