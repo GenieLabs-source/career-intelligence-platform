@@ -9,7 +9,7 @@ resource "aws_cloudfront_origin_access_control" "frontend" {
 resource "aws_cloudfront_function" "spa_rewrite" {
   name    = "${local.name}-spa-rewrite"
   runtime = "cloudfront-js-2.0"
-  comment = "Serve index.html for client-side application routes"
+  comment = "Front door: / serves the landing site; app routes fall back to index.html"
   publish = true
   code    = file("${path.module}/functions/spa-rewrite.js")
 }
