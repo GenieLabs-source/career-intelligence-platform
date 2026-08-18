@@ -9,6 +9,7 @@ Run with:
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 import uuid
@@ -31,6 +32,8 @@ from career_dna_service.ingestion.discovery_pipeline import (
 from ai_gateway import AIResponse, gateway
 import career_dna_service.ingestion.discovery_pipeline as discovery_pipeline
 
+_load_canonical_summary = discovery_pipeline._load_canonical_summary
+
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -42,6 +45,41 @@ def _require_paid_provider():
         pytest.skip("Set RUN_PAID_AI_TESTS=1 to allow paid provider calls")
     if not gateway.is_configured():
         pytest.skip("The selected AI provider is not configured")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_discovery_erasure_guard(monkeypatch):
+    @asynccontextmanager
+    async def allow_active_test_person(_person_id):
+        yield
+
+    monkeypatch.setattr(
+        discovery_pipeline.semantic_memory,
+        "person_ingestion_guard",
+        allow_active_test_person,
+    )
+    if os.environ.get("RUN_PAID_AI_TESTS") != "1":
+        async def no_canonical_summary(_person_id):
+            return ""
+
+        async def no_persistence(*_args, **_kwargs):
+            return None
+
+        monkeypatch.setattr(
+            discovery_pipeline,
+            "_load_canonical_summary",
+            no_canonical_summary,
+        )
+        monkeypatch.setattr(
+            discovery_pipeline,
+            "_persist_onboarding_evidence",
+            no_persistence,
+        )
+        monkeypatch.setattr(
+            discovery_pipeline,
+            "_persist_discovery_answer",
+            no_persistence,
+        )
 
 
 # ── Unit tests (no API calls) ──────────────────────────────────────────────────
@@ -74,6 +112,26 @@ class TestSessionManagement:
                 await complete_discovery(fake_id)
         finally:
             _sessions.pop(fake_id, None)
+
+
+@pytest.mark.asyncio
+async def test_canonical_summary_distinguishes_absent_profile_from_dependency_failure(
+    monkeypatch,
+):
+    from career_dna_service.graph.queries import profile
+
+    async def absent(_person_id):
+        raise profile.PersonNotFoundError("missing")
+
+    monkeypatch.setattr(profile, "get_career_narrative", absent)
+    assert await _load_canonical_summary("missing-person") == ""
+
+    async def unavailable(_person_id):
+        raise RuntimeError("neo4j unavailable")
+
+    monkeypatch.setattr(profile, "get_career_narrative", unavailable)
+    with pytest.raises(RuntimeError, match="neo4j unavailable"):
+        await _load_canonical_summary("dependency-failure-person")
 
 
 @pytest.mark.asyncio
@@ -268,6 +326,7 @@ async def test_discovery_graph_preserves_companies_and_does_not_invent_defaults(
             },
             "motivators": {"primary": ["mission impact"]},
             "constraints": {"location_locked": False},
+            "defining_story": "I learned to lead through a difficult migration.",
         },
         "session-lossless",
     )
@@ -292,7 +351,7 @@ async def test_discovery_graph_preserves_companies_and_does_not_invent_defaults(
     assert "locations" not in by_label["Constraint"]
     assert "WorkStyle" not in by_label
     assert len(batches) == 1
-    assert all(" = $properties" in query for query, _ in batches[0])
+    assert all(" += $properties" in query for query, _ in batches[0])
 
     await _write_discovery_to_graph(
         "discovery-lossless-person",
@@ -304,7 +363,7 @@ async def test_discovery_graph_preserves_companies_and_does_not_invent_defaults(
     )
 
     replacement_query, replacement_params = batches[1][0]
-    assert "SET g = $properties" in replacement_query
+    assert "SET g += $properties" in replacement_query
     assert replacement_params["properties"] == {
         "person_id": "discovery-lossless-person",
         "target_role": "Principal Engineer",
@@ -634,6 +693,92 @@ async def test_discovery_returns_and_aggregates_provider_usage(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_onboarding_answers_ground_ai_and_ignore_untrusted_caller_summary(
+    monkeypatch,
+):
+    calls = []
+    persisted = []
+    onboarding = {
+        "career_stage": "Growth Phase",
+        "motivators": ["Impact", "Learning"],
+        "risk_tolerance": 7,
+        "salary_target": 45,
+        "locations": "Pune, Remote",
+        "custom_answer": {"preferred_problem": "zero-to-one"},
+    }
+
+    class FakeGateway:
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            if kwargs["task"] == "extraction":
+                return AIResponse(
+                    text=json.dumps({
+                        "goals": {"target_role": "Product Lead"},
+                        "confidence": 0.86,
+                    }),
+                    provider="test-provider",
+                    model="extract-model",
+                )
+            return AIResponse(
+                text="What outcome would make this move worthwhile?",
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    async def canonical_summary(_person_id):
+        return "Canonical resume narrative"
+
+    async def persist_onboarding(person_id, answers):
+        persisted.append((person_id, answers))
+
+    async def fake_run_write_batch(_statements):
+        return None
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", FakeGateway())
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "_load_canonical_summary",
+        canonical_summary,
+    )
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "_persist_onboarding_evidence",
+        persist_onboarding,
+    )
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        fake_run_write_batch,
+    )
+
+    started = await discovery_pipeline.start_discovery(
+        "onboarding-lossless-person",
+        career_dna_summary="UNTRUSTED CALLER SUMMARY",
+        onboarding_answers=onboarding,
+    )
+    session_id = started["session_id"]
+    try:
+        _sessions[session_id]["turn_count"] = MIN_TURNS
+        completed = await discovery_pipeline.complete_discovery(session_id)
+
+        assert completed["status"] == "completed"
+        extraction_call = next(
+            call for call in calls if call["task"] == "extraction"
+        )
+        assert "Canonical resume narrative" in extraction_call["user"]
+        assert "UNTRUSTED CALLER SUMMARY" not in extraction_call["user"]
+        assert json.dumps(
+            onboarding,
+            ensure_ascii=True,
+            sort_keys=True,
+        ) in extraction_call["user"]
+
+        assert persisted == [("onboarding-lossless-person", onboarding)]
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
 async def test_discovery_parse_failure_returns_billed_usage(monkeypatch):
     session_id = "malformed-discovery"
     _sessions[session_id] = {
@@ -685,7 +830,10 @@ async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch)
             "target_role": "Staff Platform Engineer",
             "target_companies": ["Climate Works"],
         },
-        "motivators": {"primary": ["mission impact"]},
+        "motivators": {
+            "primary": ["mission impact"],
+            "drains": ["bureaucracy"],
+        },
         "work_style": {"collaboration": "small_team"},
         "risk_tolerance": "high",
         "constraints": {"location_locked": False},
@@ -748,20 +896,20 @@ async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch)
             replacement,
             "replacement-session",
         )
-        replaced = await get_full_profile(person_id)
+        merged = await get_full_profile(person_id)
 
-        assert len(replaced["goals"]) == 1
-        assert replaced["goals"][0]["target_role"] == "Principal Platform Engineer"
-        assert replaced["goals"][0]["target_companies"] is None
-        assert replaced["goals"][0]["source"] == "discovery_chat"
-        assert replaced["goals"][0]["session_id"] == "replacement-session"
-        assert replaced["goals"][0]["confidence"] == 0.93
-        assert len(replaced["motivators"]) == 1
-        assert replaced["motivators"][0]["primary_drivers"] == [
+        assert len(merged["goals"]) == 1
+        assert merged["goals"][0]["target_role"] == "Principal Platform Engineer"
+        assert merged["goals"][0]["target_companies"] == ["Climate Works"]
+        assert merged["goals"][0]["source"] == "discovery_chat"
+        assert merged["goals"][0]["session_id"] == "replacement-session"
+        assert merged["goals"][0]["confidence"] == 0.93
+        assert len(merged["motivators"]) == 1
+        assert merged["motivators"][0]["primary_drivers"] == [
             "technical autonomy"
         ]
-        assert replaced["motivators"][0]["drains"] is None
-        assert replaced["motivators"][0]["session_id"] == "replacement-session"
+        assert merged["motivators"][0]["drains"] == ["bureaucracy"]
+        assert merged["motivators"][0]["session_id"] == "replacement-session"
     finally:
         try:
             await run_write(

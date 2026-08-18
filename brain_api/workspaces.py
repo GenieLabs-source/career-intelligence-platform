@@ -35,6 +35,7 @@ _decision = DecisionEngine()
 # ── In-memory store (Redis-backed in production) ──────────────────────────────
 
 _workspaces: dict[str, dict] = {}
+_workspace_lock = asyncio.Lock()
 
 WORKSPACE_CONFIGS = {
     "offer_negotiation": {
@@ -169,7 +170,8 @@ async def create_workspace(req: WorkspaceCreateRequest) -> dict[str, Any]:
             }
         ],
     }
-    _workspaces[workspace_id] = workspace
+    async with _workspace_lock:
+        _workspaces[workspace_id] = workspace
 
     return {
         "workspace_id": workspace_id,
@@ -184,7 +186,8 @@ async def create_workspace(req: WorkspaceCreateRequest) -> dict[str, Any]:
 
 
 async def advance_workspace(workspace_id: str, req: WorkspaceAdvanceRequest) -> dict[str, Any]:
-    workspace = _workspaces.get(workspace_id)
+    async with _workspace_lock:
+        workspace = _workspaces.get(workspace_id)
     if not workspace:
         raise HTTPException(status_code=404, detail=f"Workspace {workspace_id} not found")
     if workspace["status"] == "closed":
@@ -241,7 +244,13 @@ async def advance_workspace(workspace_id: str, req: WorkspaceAdvanceRequest) -> 
     if not workspace["phases_remaining"]:
         workspace["status"] = "ready_to_close"
 
-    _workspaces[workspace_id] = workspace
+    async with _workspace_lock:
+        if workspace_id not in _workspaces:
+            raise HTTPException(
+                status_code=410,
+                detail="Workspace is unavailable because its owner was erased",
+            )
+        _workspaces[workspace_id] = workspace
 
     return {
         "workspace_id": workspace_id,
@@ -255,19 +264,50 @@ async def advance_workspace(workspace_id: str, req: WorkspaceAdvanceRequest) -> 
 
 
 async def get_workspace(workspace_id: str) -> dict[str, Any]:
-    workspace = _workspaces.get(workspace_id)
+    async with _workspace_lock:
+        workspace = _workspaces.get(workspace_id)
     if not workspace:
         raise HTTPException(status_code=404, detail=f"Workspace {workspace_id} not found")
     return workspace
 
 
 async def close_workspace(workspace_id: str) -> dict[str, Any]:
-    workspace = _workspaces.get(workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail=f"Workspace {workspace_id} not found")
-    workspace["status"] = "closed"
-    _workspaces[workspace_id] = workspace
+    async with _workspace_lock:
+        workspace = _workspaces.get(workspace_id)
+        if not workspace:
+            raise HTTPException(status_code=404, detail=f"Workspace {workspace_id} not found")
+        workspace["status"] = "closed"
+        _workspaces[workspace_id] = workspace
     return {"workspace_id": workspace_id, "status": "closed", "phases_completed": workspace["phases_completed"]}
+
+
+async def discard_workspace(
+    workspace_id: str,
+    *,
+    person_id: str | None = None,
+) -> bool:
+    """Remove a workspace created or changed across an erasure race."""
+    async with _workspace_lock:
+        workspace = _workspaces.get(workspace_id)
+        if workspace is None:
+            return False
+        if person_id is not None and str(workspace.get("user_id")) != person_id:
+            return False
+        del _workspaces[workspace_id]
+        return True
+
+
+async def erase_person_workspaces(person_id: str) -> int:
+    """Purge all process-local workspace context for one person."""
+    async with _workspace_lock:
+        workspace_ids = [
+            workspace_id
+            for workspace_id, workspace in _workspaces.items()
+            if str(workspace.get("user_id")) == person_id
+        ]
+        for workspace_id in workspace_ids:
+            del _workspaces[workspace_id]
+        return len(workspace_ids)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

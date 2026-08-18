@@ -4,12 +4,24 @@ import json
 import os
 from datetime import date
 
+from settings import settings
+
 from ..llm_client import get_llm_client
+from ..privacy_erasure import person_write_allowed
 from .db import connect
 
 _client = get_llm_client()
 
-PLAN_MODEL = os.environ.get("PLAN_MODEL", "claude-opus-4-8")
+PLAN_MODEL = os.environ.get("PLAN_MODEL") or settings.model_for("frontier")
+
+
+class PlanPersistenceUnavailable(RuntimeError):
+    """The generated plan could not be durably persisted."""
+
+
+class ErasedPlanSubject(PlanPersistenceUnavailable):
+    """The plan owner has an active privacy-erasure tombstone."""
+
 
 PLAN_SYSTEM = """You are a career strategist with 20 years of experience turning coaching conversations into battle-tested execution plans.
 
@@ -62,7 +74,8 @@ async def generate_plan(*, person_id: str, message: str, conversation_history: l
     )
     resp = await _client.messages.create(
         model=PLAN_MODEL, max_tokens=3000, system=PLAN_SYSTEM,
-        messages=[{"role": "user", "content": user}],
+        messages=[{"role": "user", "content": user}], task="frontier",
+        person_id=person_id, request_type="career_map",
     )
     text = resp.content[0].text
     try:
@@ -74,22 +87,34 @@ async def generate_plan(*, person_id: str, message: str, conversation_history: l
     return plan
 
 
-async def save_plan(person_id: str, plan: dict, *, session_id: str | None = None) -> str | None:
+async def save_plan(person_id: str, plan: dict, *, session_id: str | None = None) -> str:
     """Persist a new active plan. Multiple plans can be active simultaneously."""
     try:
         conn = await connect()
-    except Exception:
-        return None
+    except Exception as exc:
+        raise PlanPersistenceUnavailable("plan store is unavailable") from exc
     try:
-        row = await conn.fetchrow(
-            """
-            INSERT INTO coaching_plans (person_id, title, horizon, plan, status, session_id)
-            VALUES ($1, $2, $3, $4, 'active', $5) RETURNING id
-            """,
-            person_id, plan.get("title"), plan.get("horizon"), json.dumps(plan),
-            session_id,
-        )
-        return str(row["id"])
+        try:
+            async with conn.transaction():
+                if not await person_write_allowed(conn, person_id):
+                    raise ErasedPlanSubject("account has been erased")
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO coaching_plans (person_id, title, horizon, plan, status, session_id)
+                    VALUES ($1, $2, $3, $4, 'active', $5) RETURNING id
+                    """,
+                    person_id, plan.get("title"), plan.get("horizon"), json.dumps(plan),
+                    session_id,
+                )
+                if not row or not row["id"]:
+                    raise PlanPersistenceUnavailable(
+                        "plan store returned no durable identifier"
+                    )
+                return str(row["id"])
+        except (ErasedPlanSubject, PlanPersistenceUnavailable):
+            raise
+        except Exception as exc:
+            raise PlanPersistenceUnavailable("plan could not be persisted") from exc
     finally:
         await conn.close()
 
@@ -110,6 +135,21 @@ async def get_active_plan(person_id: str) -> dict | None:
         plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
         return {"id": str(row["id"]), "status": row["status"],
                 "updated_at": row["updated_at"].isoformat(), **plan}
+    finally:
+        await conn.close()
+
+
+async def get_plan_owner(plan_id: str) -> str | None:
+    try:
+        conn = await connect()
+    except Exception:
+        return None
+    try:
+        row = await conn.fetchrow(
+            "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
+            plan_id,
+        )
+        return str(row["person_id"]) if row else None
     finally:
         await conn.close()
 
@@ -149,11 +189,18 @@ async def update_plan_status(plan_id: str, status: str) -> bool:
     except Exception:
         return False
     try:
-        await conn.execute(
-            "UPDATE coaching_plans SET status=$1, updated_at=now() WHERE id=$2::uuid",
-            status, plan_id,
-        )
-        return True
+        async with conn.transaction():
+            person_id = await conn.fetchval(
+                "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
+                plan_id,
+            )
+            if not person_id or not await person_write_allowed(conn, str(person_id)):
+                return False
+            result = await conn.execute(
+                "UPDATE coaching_plans SET status=$1, updated_at=now() WHERE id=$2::uuid",
+                status, plan_id,
+            )
+            return result == "UPDATE 1"
     finally:
         await conn.close()
 
@@ -165,19 +212,27 @@ async def update_action_status(plan_id: str, action_index: int, status: str) -> 
     except Exception:
         return None
     try:
-        row = await conn.fetchrow(
-            "SELECT plan FROM coaching_plans WHERE id=$1::uuid", plan_id,
-        )
-        if not row:
-            return None
-        plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
-        aps = plan.get("action_points", [])
-        if 0 <= action_index < len(aps):
-            aps[action_index]["status"] = status
-            await conn.execute(
-                "UPDATE coaching_plans SET plan=$1, updated_at=now() WHERE id=$2::uuid",
-                json.dumps(plan), plan_id,
+        async with conn.transaction():
+            person_id = await conn.fetchval(
+                "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
+                plan_id,
             )
-        return plan
+            if not person_id or not await person_write_allowed(conn, str(person_id)):
+                return None
+            row = await conn.fetchrow(
+                "SELECT plan FROM coaching_plans WHERE id=$1::uuid FOR UPDATE",
+                plan_id,
+            )
+            if not row:
+                return None
+            plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
+            aps = plan.get("action_points", [])
+            if 0 <= action_index < len(aps):
+                aps[action_index]["status"] = status
+                await conn.execute(
+                    "UPDATE coaching_plans SET plan=$1, updated_at=now() WHERE id=$2::uuid",
+                    json.dumps(plan), plan_id,
+                )
+            return plan
     finally:
         await conn.close()

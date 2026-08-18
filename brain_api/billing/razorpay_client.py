@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+from urllib.parse import quote
 
 import httpx
 
@@ -29,6 +30,30 @@ async def create_order(*, amount_paise: int, currency: str, receipt: str, notes:
         )
         resp.raise_for_status()
         return resp.json()
+
+
+async def fetch_order(order_id: str) -> dict:
+    if not configured() or not order_id:
+        raise RuntimeError("Razorpay is not configured or the order id is missing.")
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(
+            f"{_BASE}/orders/{quote(order_id, safe='')}",
+            auth=(RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET),
+        )
+        response.raise_for_status()
+        return response.json()
+
+
+async def fetch_payment(payment_id: str) -> dict:
+    if not configured() or not payment_id:
+        raise RuntimeError("Razorpay is not configured or the payment id is missing.")
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(
+            f"{_BASE}/payments/{quote(payment_id, safe='')}",
+            auth=(RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET),
+        )
+        response.raise_for_status()
+        return response.json()
 
 
 def verify_payment_signature(*, order_id: str, payment_id: str, signature: str) -> bool:

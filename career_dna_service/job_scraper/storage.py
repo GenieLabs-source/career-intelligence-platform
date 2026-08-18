@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 import asyncpg
+from memory.semantic import PersonErasedError, person_erasure_hash
 
 _user = os.getenv("POSTGRES_USER", "brain")
 _pass = os.getenv("POSTGRES_PASSWORD", "brainsecret")
@@ -22,6 +23,17 @@ _port = os.getenv("POSTGRES_PORT", "5432")
 DSN = os.getenv("DATABASE_URL", f"postgresql://{_user}:{_pass}@{_host}:{_port}/{_db}")
 
 _pool: asyncpg.Pool | None = None
+
+_CREATE_PRIVACY_ERASURE_TOMBSTONES_SQL = """
+    CREATE TABLE IF NOT EXISTS privacy_erasure_tombstones (
+        subject_id_hash TEXT PRIMARY KEY,
+        erased_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+"""
+
+
+def _normalize_person_id(value: Any) -> str:
+    return str(value or "").strip() or "global"
 
 
 async def get_pool() -> asyncpg.Pool:
@@ -34,6 +46,9 @@ async def get_pool() -> asyncpg.Pool:
 async def init_tables() -> None:
     pool = await get_pool()
     async with pool.acquire() as conn:
+        # Career DNA starts before Brain in Docker, so establish the shared
+        # privacy barrier table before any standalone Career write can run.
+        await conn.execute(_CREATE_PRIVACY_ERASURE_TOMBSTONES_SQL)
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS job_search_configs (
                 id          SERIAL PRIMARY KEY,
@@ -149,12 +164,29 @@ async def get_existing_keys(person_id: str = "global") -> set[str]:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             "SELECT job_key FROM discovered_jobs WHERE person_id=$1",
-            person_id,
+            _normalize_person_id(person_id),
         )
     return {r["job_key"] for r in rows}
 
 
 _UPSERT_JOB_SQL = """
+    WITH erasure_lock AS MATERIALIZED (
+        SELECT pg_advisory_xact_lock(
+            hashtextextended('privacy-erasure-semantic:' || $1, 0)
+        )
+        WHERE $1 <> 'global'
+    ), allowed_write AS MATERIALIZED (
+        SELECT 1
+        WHERE $1 = 'global'
+        UNION ALL
+        SELECT 1
+        FROM erasure_lock
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM privacy_erasure_tombstones
+            WHERE subject_id_hash = $36
+        )
+    )
     INSERT INTO discovered_jobs (
         person_id, job_key, title, company, role, url, description, location,
         salary, date_posted, experience_years, job_type, required_skills, source,
@@ -162,7 +194,9 @@ _UPSERT_JOB_SQL = """
         career_dna_score, industry_score, salary_score, growth_score, top_reasons, match_source,
         match_trace_id, analysis_mode, ai_semantic_used, fallback_used, evidence_coverage, match_scored_at,
         via, thumbnail, contact_email, recruiter_name, recruiter_title
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29::jsonb,$30,$31,$32,$33,$34,$35)
+    )
+    SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29::jsonb,$30,$31,$32,$33,$34,$35
+    FROM allowed_write
     ON CONFLICT (person_id, job_key) DO UPDATE SET
         title             = EXCLUDED.title,
         company           = EXCLUDED.company,
@@ -206,8 +240,9 @@ _UPSERT_JOB_SQL = """
 
 
 def _job_values(job_data: dict) -> tuple[Any, ...]:
+    person_id = _normalize_person_id(job_data.get("person_id", "global"))
     return (
-        job_data.get("person_id", "global"),
+        person_id,
         job_data.get("job_key", ""),
         job_data.get("title", ""),
         job_data.get("company", ""),
@@ -244,11 +279,27 @@ def _job_values(job_data: dict) -> tuple[Any, ...]:
         job_data.get("contact_email"),
         job_data.get("recruiter_name"),
         job_data.get("recruiter_title"),
+        person_erasure_hash(person_id),
     )
 
 
 async def _upsert_job(conn: asyncpg.Connection, job_data: dict) -> bool:
     inserted = await conn.fetchval(_UPSERT_JOB_SQL, *_job_values(job_data))
+    if inserted is None:
+        erased = await conn.fetchval(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM privacy_erasure_tombstones
+                WHERE subject_id_hash = $1
+            )
+            """,
+            person_erasure_hash(
+                str(job_data.get("person_id", "global")).strip() or "global"
+            ),
+        )
+        if erased:
+            raise PersonErasedError("person has a durable erasure tombstone")
     return bool(inserted)
 
 
@@ -257,11 +308,23 @@ async def upsert_jobs(job_batch: list[dict]) -> int:
     if not job_batch:
         return 0
 
+    grouped: dict[str, list[dict]] = {}
+    for job_data in job_batch:
+        person_id = _normalize_person_id(job_data.get("person_id", "global"))
+        grouped.setdefault(person_id, []).append(job_data)
+
     pool = await get_pool()
+    inserted_count = 0
     async with pool.acquire() as conn:
         async with conn.transaction():
-            inserted = [await _upsert_job(conn, job_data) for job_data in job_batch]
-    return sum(inserted)
+            # Every transaction takes per-person advisory locks in the same
+            # order, preventing inverse-order batch deadlocks.
+            for person_id in sorted(grouped):
+                person_jobs = grouped[person_id]
+                inserted_count += sum(
+                    [await _upsert_job(conn, job_data) for job_data in person_jobs]
+                )
+    return inserted_count
 
 
 async def upsert_job(job_data: dict) -> bool:
@@ -277,13 +340,14 @@ async def get_jobs(
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
-    if not person_id.strip():
+    normalized_person_id = person_id.strip()
+    if not normalized_person_id:
         raise ValueError("person_id must not be blank")
     filters = ["match_score >= $1"]
     args: list[Any] = [min_score]
     idx = 2
     filters.append(f"person_id = ${idx}")
-    args.append(person_id)
+    args.append(normalized_person_id)
     idx += 1
     if source:
         filters.append(f"source = ${idx}")
