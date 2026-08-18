@@ -237,10 +237,11 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="../starity-api.js"></script>
 <script>
 const $=s=>document.querySelector(s);
-const api=()=>(localStorage.getItem("gc_api")||"").replace(/\/$/,"");
-const voiceApi=()=>(localStorage.getItem("gc_voiceapi")||"http://localhost:8002").replace(/\/$/,"");
+const api=()=>window.StarityAPI.base('brain');
+const voiceApi=()=>window.StarityAPI.base('voice');
 const uid=()=>localStorage.getItem("gc_uid")||"demo-junior-1";
 async function jpost(b,p,x){const r=await fetch((b||api())+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(x)});return r.json();}
 async function jget(p){const r=await fetch(api()+p);return r.json();}
@@ -352,7 +353,7 @@ async function loadSession(sessionId){
 let discoverySessionId = null;
 
 async function sendDiscoveryText(msg){
-  const dnaApi = (localStorage.getItem("gc_dnaapi") || "http://localhost:8001").replace(/\/$/,"");
+  const dnaApi = window.StarityAPI.base('careerDna');
   if(!discoverySessionId){
     const pid = localStorage.getItem("starity_person_id") || uid();
     const r = await fetch(dnaApi+"/career-dna/discovery/start",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({person_id:pid})});
@@ -377,7 +378,7 @@ async function sendDiscoveryText(msg){
 async function redoLastQuestion(btn){
   if(!discoverySessionId) return;
   btn.disabled = true;
-  const dnaApi = (localStorage.getItem("gc_dnaapi") || "http://localhost:8001").replace(/\/$/,"");
+  const dnaApi = window.StarityAPI.base('careerDna');
   try{
     const r = await fetch(dnaApi+"/career-dna/discovery/"+discoverySessionId+"/redo",{method:"POST"});
     const d = await r.json();
