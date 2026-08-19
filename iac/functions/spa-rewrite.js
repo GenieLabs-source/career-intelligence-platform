@@ -2,9 +2,17 @@ function handler(event) {
   var request = event.request;
   var uri = request.uri;
 
-  // The marketing site is the front door. Both "/" and "/landing" resolve to
-  // it; "/landing/" is handled by the directory rule below.
-  if (uri === '/' || uri === '/landing') {
+  // "/" serves the application shell. The marketing site lives on its own
+  // domain (starity.co); ui/landing/ is only a copy and must not take over
+  // the root of coach.starity.co.
+  if (uri === '/') {
+    request.uri = '/index.html';
+    return request;
+  }
+
+  // "/landing" without a trailing slash would otherwise fall through to the
+  // client-side-routing rule below and serve the app shell instead.
+  if (uri === '/landing') {
     request.uri = '/landing/index.html';
     return request;
   }
