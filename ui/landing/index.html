@@ -4086,8 +4086,8 @@
      CSRF cookie and returns the matching token plus the client id, then the
      credential is posted to /auth/google with that token. Nothing is trusted
      from localStorage; the server establishes the session. -->
-<div id="signin-overlay" role="dialog" aria-modal="true" aria-labelledby="signin-title" hidden
-     style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:24px">
+<div id="signin-overlay" role="dialog" aria-modal="true" aria-labelledby="signin-title"
+     style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:24px">
   <div style="background:#fff;border-radius:16px;padding:32px;max-width:380px;width:100%;text-align:center;font-family:inherit">
     <h2 id="signin-title" style="margin:0 0 8px;font-size:20px;color:#1A050D">Start your free session</h2>
     <p style="margin:0 0 20px;font-size:14px;color:#555">Sign in with Google to build your Career DNA.</p>
@@ -4103,6 +4103,20 @@
   var rendered = false;
 
   function overlay() { return document.getElementById('signin-overlay'); }
+  function show() { overlay().style.display = 'flex'; }
+  function hide() { overlay().style.display = 'none'; fail(''); }
+
+  // The SDK tag is async, so it may not have loaded when the visitor clicks.
+  function waitForGoogle(timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var started = Date.now();
+      (function poll() {
+        if (window.google && window.google.accounts && window.google.accounts.id) return resolve();
+        if (Date.now() - started > timeoutMs) return reject(new Error('Google sign-in did not load. Check your connection and retry.'));
+        setTimeout(poll, 100);
+      })();
+    });
+  }
   function fail(message) { document.getElementById('signin-error').textContent = message || ''; }
 
   async function loadConfig() {
@@ -4137,9 +4151,10 @@
 
   async function open(event) {
     if (event) event.preventDefault();
-    overlay().hidden = false;
+    show();
     try {
       await loadConfig();
+      await waitForGoogle(8000);
       if (!rendered) {
         window.google.accounts.id.initialize({
           client_id: config.google_client_id,
@@ -4156,12 +4171,12 @@
     }
   }
 
-  document.getElementById('signin-close').addEventListener('click', function () {
-    overlay().hidden = true;
-    fail('');
-  });
+  document.getElementById('signin-close').addEventListener('click', hide);
   overlay().addEventListener('click', function (event) {
-    if (event.target === overlay()) { overlay().hidden = true; fail(''); }
+    if (event.target === overlay()) hide();
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') hide();
   });
 
   // Every "Start Free Session" CTA opens sign-in. The href is kept so the link
