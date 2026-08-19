@@ -2,10 +2,11 @@ function handler(event) {
   var request = event.request;
   var uri = request.uri;
 
-  // "/" serves the landing page. The application shell stays reachable at its
-  // explicit path, /index.html, and client-side routes still fall back to it.
-  if (uri === '/' || uri === '/landing') {
-    request.uri = '/landing/index.html';
+  // This distribution serves the coach app on coach.starity.co. "/" must open
+  // the app's own entry page, never the parent site's landing page — the
+  // parent lives on starity.co and ui/landing/ is only a copy of it.
+  if (uri === '/') {
+    request.uri = '/index.html';
     return request;
   }
 
