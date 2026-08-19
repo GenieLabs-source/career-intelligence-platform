@@ -1,5 +1,13 @@
 from __future__ import annotations
 
+import os
+
+MODEL_IDS: dict[str, str] = {
+    "haiku": os.environ.get("AI_MODEL_TRIAGE", "anthropic/claude-haiku-4.5"),
+    "sonnet": os.environ.get("AI_MODEL_REASONING", "anthropic/claude-sonnet-4.6"),
+    "opus": os.environ.get("AI_MODEL_FRONTIER", "anthropic/claude-opus-4.8"),
+}
+
 PLAN_LIMITS: dict[str, dict[str, object]] = {
     "free": {
         "chat_daily": 10,
@@ -85,8 +93,6 @@ METERED = ("chat_daily", "roadmaps_total", "voice_minutes_monthly")
 def limit_for(plan: str, metric: str):
     return PLAN_LIMITS.get(plan, PLAN_LIMITS["free"]).get(metric)
 
-
-# ── Ported from Updated-Starity-Merged ──
 
 def model_for_plan(plan: str) -> str:
     tier = PLAN_LIMITS.get(plan, PLAN_LIMITS["free"]).get("coaching_model", "haiku")

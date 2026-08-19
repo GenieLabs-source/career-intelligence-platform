@@ -1,23 +1,21 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import math
 import os
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from ai_gateway import EmbeddingGateway, gateway
-from authn import SessionAuthMiddleware, SessionConfig, clear_session_cookie
 from settings import settings as app_settings
 
 from .graph.neo4j_client import close_driver, get_driver, initialize_schema
 from .graph.queries.trajectory import trajectory_query
 from .graph.queries.skill_gap import skill_gap_query
+from .ingestion.phase1_pipeline import ingest_phase1
 from .ingestion.resume_pipeline import ingest_resume, reserve_resume_upload_order
 from .ingestion.discovery_pipeline import (
     start_discovery,
@@ -26,7 +24,6 @@ from .ingestion.discovery_pipeline import (
     get_session_status,
     redo_last_question,
 )
-from .ingestion.phase1_pipeline import ingest_phase1
 from .ingestion.file_parser import detect_format, extract_text_from_bytes, MAX_BYTES, SUPPORTED_MIME
 from .ingestion.outcome_pipeline import (
     record_outcome,
@@ -44,17 +41,6 @@ from .job_scraper.api import router as jobs_router
 from .job_scraper.scheduler import start_scheduler, stop_scheduler
 from .job_scraper.storage import init_tables as init_job_tables
 from .privacy.mediator import grant_consent, list_consent, revoke_consent
-from .privacy.auth import (
-    auth_readiness,
-    authorize_person,
-    canonical_person_id,
-    ensure_person_not_erased,
-    google_session_configured,
-    require_internal,
-    require_privileged,
-    require_recruiter,
-)
-from memory import semantic as semantic_memory
 
 
 async def _startup():
@@ -79,7 +65,6 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Career DNA Service", version="1.0.0", lifespan=_lifespan)
-auth_session_config = SessionConfig.from_settings(app_settings)
 _cors_origins = [
     origin.strip()
     for origin in os.getenv(
@@ -89,16 +74,8 @@ _cors_origins = [
     if origin.strip()
 ]
 app.add_middleware(
-    SessionAuthMiddleware,
-    config=auth_session_config,
-    session_allowed=google_session_configured,
-    public_paths={"/health", "/ready", "/openapi.json"},
-    public_prefixes={"/docs", "/redoc"},
-)
-app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -160,57 +137,6 @@ def _person_erasure_lock_id(person_id: str) -> int:
     return int.from_bytes(digest, byteorder="big", signed=True)
 
 
-async def _runtime_dependency_readiness() -> dict[str, bool]:
-    async def postgres_ready() -> bool:
-        connection = None
-        try:
-            import asyncpg
-
-            connection = await asyncio.wait_for(
-                asyncpg.connect(_asyncpg_dsn()),
-                timeout=2,
-            )
-            return await asyncio.wait_for(
-                connection.fetchval("SELECT 1"),
-                timeout=2,
-            ) == 1
-        except Exception:
-            return False
-        finally:
-            if connection is not None:
-                await connection.close()
-
-    async def redis_ready() -> bool:
-        try:
-            from .cache import _get_redis
-
-            return bool(
-                await asyncio.wait_for(
-                    _get_redis().ping(),
-                    timeout=2,
-                )
-            )
-        except Exception:
-            return False
-
-    async def neo4j_ready() -> bool:
-        try:
-            await asyncio.wait_for(
-                get_driver().verify_connectivity(),
-                timeout=2,
-            )
-            return True
-        except Exception:
-            return False
-
-    postgres, redis, neo4j = await asyncio.gather(
-        postgres_ready(),
-        redis_ready(),
-        neo4j_ready(),
-    )
-    return {"postgres": postgres, "redis": redis, "neo4j": neo4j}
-
-
 def _graph_unavailable(exc: Exception) -> HTTPException:
     return HTTPException(
         status_code=503,
@@ -218,84 +144,24 @@ def _graph_unavailable(exc: Exception) -> HTTPException:
     )
 
 
-async def _require_graph_person_active(
-    person_id: str,
-    *,
-    require_identity: bool = False,
-) -> None:
-    """Reject graph tombstones while allowing writes that create new people."""
+async def _require_readable_person(person_id: str) -> None:
+    """Use Neo4j as the authority before returning any cached profile data."""
     from .graph.neo4j_client import run_query
 
     try:
         rows = await run_query(
             """
             MATCH (p:Person {id: $person_id})
-            RETURN p.deleted_at IS NOT NULL AS is_tombstoned
-            LIMIT 1
+            WHERE p.deleted_at IS NULL
+            RETURN 1 AS is_readable
             """,
             {"person_id": person_id},
         )
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
-    if rows and bool(rows[0]["is_tombstoned"]):
-        raise HTTPException(
-            status_code=410,
-            detail="This identity was erased and is no longer available",
-        )
-    if require_identity and not rows:
+    if not rows:
         raise HTTPException(status_code=404, detail="Person not found")
-
-
-async def _require_active_person(
-    person_id: str,
-    *,
-    require_identity: bool = False,
-) -> None:
-    person_id = _normalized_person_id(person_id)
-    await ensure_person_not_erased(person_id)
-    await _require_graph_person_active(
-        person_id,
-        require_identity=require_identity,
-    )
-
-
-async def _require_readable_person(person_id: str) -> None:
-    """Validate both durable and graph erasure state for profile reads."""
-    await _require_active_person(person_id, require_identity=True)
-
-
-@asynccontextmanager
-async def _person_read_guard(
-    person_id: str,
-    *,
-    require_identity: bool = False,
-):
-    """Validate erasure state both before and after a person-scoped read."""
-    await _require_active_person(person_id, require_identity=require_identity)
-    yield
-    await _require_active_person(person_id, require_identity=require_identity)
-
-
-async def _filter_active_person_rows(
-    rows: list[dict[str, Any]],
-    *,
-    person_id_key: str = "person_id",
-) -> list[dict[str, Any]]:
-    """Remove erased people from privileged multi-person result sets."""
-    visible = []
-    for row in rows:
-        person_id = str(row.get(person_id_key, "")).strip()
-        if not person_id:
-            continue
-        try:
-            await _require_active_person(person_id, require_identity=True)
-        except HTTPException as exc:
-            if exc.status_code in {404, 410}:
-                continue
-            raise
-        visible.append(row)
-    return visible
 
 
 def _postgres_identifier(identifier: str) -> str:
@@ -363,32 +229,6 @@ async def _purge_postgres_person_data(person_id: str) -> list[str]:
         await connection.close()
 
 
-async def _establish_postgres_erasure_barrier(person_id: str) -> None:
-    """Commit the durable write barrier without purging storage metadata."""
-    import asyncpg
-
-    connection = await asyncpg.connect(_asyncpg_dsn())
-    try:
-        await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
-        async with connection.transaction():
-            await connection.execute(
-                _ACQUIRE_PERSON_ERASURE_LOCKS_SQL,
-                _person_erasure_lock_id(person_id),
-                person_id,
-            )
-            await connection.execute(
-                """
-                INSERT INTO privacy_erasure_tombstones (subject_id_hash)
-                VALUES ($1)
-                ON CONFLICT (subject_id_hash) DO UPDATE
-                SET erased_at = now()
-                """,
-                _person_erasure_hash(person_id),
-            )
-    finally:
-        await connection.close()
-
-
 # ── Health ──────────────────────────────────────────────────────────────────
 
 @app.get("/health")
@@ -408,36 +248,6 @@ async def health():
             "embedding": app_settings.embedding_model,
         },
     }
-
-
-@app.get("/ready")
-async def readiness():
-    llm_ready = gateway.is_configured()
-    embedding_ready = _embedding_gateway.is_configured()
-    authentication = auth_readiness()
-    production = authentication["environment"] in {"staging", "production"}
-    internal_auth_ready = bool(os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", ""))
-    dependencies = await _runtime_dependency_readiness()
-    ready = (
-        llm_ready and embedding_ready and internal_auth_ready
-    ) if production else True
-    ready = bool(
-        ready
-        and authentication["ready"]
-        and all(dependencies.values())
-    )
-    payload = {
-        "status": "ready" if ready else "not_ready",
-        "service": "career_dna",
-        "llm_provider_configured": llm_ready,
-        "embedding_provider_configured": embedding_ready,
-        "internal_auth_configured": internal_auth_ready,
-        "authentication": authentication,
-        "dependencies": dependencies,
-    }
-    if not ready:
-        return JSONResponse(content=payload, status_code=503)
-    return payload
 
 
 # ── Behavioral Consent ─────────────────────────────────────────────────────
@@ -473,53 +283,17 @@ def _normalized_person_id(person_id: str) -> str:
     return normalized
 
 
-@asynccontextmanager
-async def _person_write_guard(person_id: str):
-    from memory.semantic import PersonErasedError
-
-    try:
-        async with semantic_memory.person_ingestion_guard(person_id):
-            await _require_graph_person_active(person_id)
-            yield
-    except PersonErasedError as exc:
-        raise HTTPException(
-            status_code=410,
-            detail="Writes are disabled because this identity was erased.",
-        ) from exc
-
-
-@asynccontextmanager
-async def _person_write_guards(*person_ids: str):
-    async with AsyncExitStack() as stack:
-        for person_id in sorted(set(person_ids)):
-            await stack.enter_async_context(_person_write_guard(person_id))
-        yield
-
-
 @app.post("/career-dna/consent")
-async def grant_behavioral_consent(
-    req: ConsentRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    person_id = _normalized_person_id(req.person_id)
-    scope = _normalized_consent_scope(req.scope)
-    await authorize_person(request, person_id)
-    if request is not None:
-        await _require_graph_person_active(person_id)
+async def grant_behavioral_consent(req: ConsentRequest) -> dict[str, Any]:
     try:
         return await grant_consent(
-            person_id,
+            _normalized_person_id(req.person_id),
             req.purpose,
-            scope,
+            _normalized_consent_scope(req.scope),
             req.expires_days,
         )
     except HTTPException:
         raise
-    except semantic_memory.PersonErasedError as exc:
-        raise HTTPException(
-            status_code=410,
-            detail="Consent cannot be granted because this identity was erased.",
-        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -528,21 +302,10 @@ async def grant_behavioral_consent(
 
 
 @app.get("/career-dna/consent/{person_id}")
-async def get_behavioral_consent(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_behavioral_consent(person_id: str) -> dict[str, Any]:
     person_id = _normalized_person_id(person_id)
-    await authorize_person(request, person_id)
     try:
-        if request is None:
-            consents = await list_consent(person_id)
-        else:
-            async with _person_read_guard(person_id):
-                consents = await list_consent(person_id)
-        return {"person_id": person_id, "consents": consents}
-    except HTTPException:
-        raise
+        return {"person_id": person_id, "consents": await list_consent(person_id)}
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -554,19 +317,10 @@ async def get_behavioral_consent(
 async def revoke_behavioral_consent(
     person_id: str,
     purpose: ConsentPurpose,
-    request: Request = None,
 ) -> dict[str, Any]:
     person_id = _normalized_person_id(person_id)
-    await authorize_person(request, person_id)
-    if request is not None:
-        await _require_graph_person_active(person_id)
     try:
         return await revoke_consent(person_id, purpose)
-    except semantic_memory.PersonErasedError as exc:
-        raise HTTPException(
-            status_code=410,
-            detail="Consent cannot be changed because this identity was erased.",
-        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -577,14 +331,10 @@ async def revoke_behavioral_consent(
 # ── Person Profile ──────────────────────────────────────────────────────────
 
 @app.get("/career-dna/{person_id}")
-async def get_career_dna_profile(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_career_dna_profile(person_id: str) -> dict[str, Any]:
     from .graph.neo4j_client import run_query
     from . import cache
 
-    await authorize_person(request, person_id, allow_privileged=True)
     await _require_readable_person(person_id)
 
     # Cached profile payloads are safe only while the graph identity is active.
@@ -705,14 +455,9 @@ async def get_trajectory(req: TrajectoryRequest) -> dict[str, Any]:
 # ── Skill Gap Query ──────────────────────────────────────────────────────────
 
 @app.get("/career-dna/skill-gap")
-async def get_skill_gap(
-    candidate_id: str,
-    target_role: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_skill_gap(candidate_id: str, target_role: str) -> dict[str, Any]:
     from . import cache
 
-    await authorize_person(request, candidate_id, allow_privileged=True)
     await _require_readable_person(candidate_id)
     cached = await cache.get_skill_gap(candidate_id, target_role)
     if cached:
@@ -742,11 +487,9 @@ class ResumeUploadReservationRequest(BaseModel):
 @app.post("/career-dna/ingest/resume/reserve")
 async def reserve_resume_upload(
     req: ResumeUploadReservationRequest,
-    request: Request = None,
 ) -> dict[str, Any]:
     from memory.semantic import PersonErasedError
 
-    await authorize_person(request, req.person_id)
     try:
         upload_order = await reserve_resume_upload_order(req.person_id)
     except PersonErasedError as exc:
@@ -758,14 +501,10 @@ async def reserve_resume_upload(
 
 
 @app.post("/career-dna/ingest/resume")
-async def ingest_resume_endpoint(
-    req: ResumeIngestRequest,
-    request: Request = None,
-) -> dict[str, Any]:
+async def ingest_resume_endpoint(req: ResumeIngestRequest) -> dict[str, Any]:
     from . import cache
     from memory.semantic import PersonErasedError
 
-    await authorize_person(request, req.person_id)
     try:
         upload_order = await reserve_resume_upload_order(req.person_id)
     except PersonErasedError as exc:
@@ -803,7 +542,6 @@ async def upload_resume_file(
     person_id: str = Form(...),
     file: UploadFile = File(...),
     upload_order: int | None = Form(None, ge=0),
-    request: Request = None,
 ) -> dict[str, Any]:
     """
     Pipeline 1 (extension) — accept PDF, DOCX, or TXT resume file.
@@ -812,7 +550,6 @@ async def upload_resume_file(
     from . import cache
     from memory.semantic import PersonErasedError
 
-    await authorize_person(request, person_id)
     if upload_order is None:
         try:
             upload_order = await reserve_resume_upload_order(person_id)
@@ -995,37 +732,32 @@ class EventRequest(BaseModel):
 
 
 @app.post("/career-dna/events")
-async def write_event(
-    req: EventRequest,
-    request: Request = None,
-) -> dict[str, Any]:
+async def write_event(req: EventRequest) -> dict[str, Any]:
     import asyncpg
     import json
 
-    await authorize_person(request, req.person_id)
-    async with _person_write_guard(req.person_id):
-        conn = await asyncpg.connect(_asyncpg_dsn())
-        try:
-            row_id = await conn.fetchval(
-                """
-                INSERT INTO event_log
-                  (person_id, operation, target_type, target_id,
-                   old_value, new_value, source, confidence, trace_id)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-                RETURNING id::text
-                """,
-                req.person_id,
-                req.operation,
-                req.target_type,
-                req.target_id,
-                json.dumps(req.old_value) if req.old_value else None,
-                json.dumps(req.new_value) if req.new_value else None,
-                req.source,
-                req.confidence,
-                req.trace_id,
-            )
-        finally:
-            await conn.close()
+    conn = await asyncpg.connect(_asyncpg_dsn())
+    try:
+        row_id = await conn.fetchval(
+            """
+            INSERT INTO event_log
+              (person_id, operation, target_type, target_id,
+               old_value, new_value, source, confidence, trace_id)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+            RETURNING id::text
+            """,
+            req.person_id,
+            req.operation,
+            req.target_type,
+            req.target_id,
+            json.dumps(req.old_value) if req.old_value else None,
+            json.dumps(req.new_value) if req.new_value else None,
+            req.source,
+            req.confidence,
+            req.trace_id,
+        )
+    finally:
+        await conn.close()
 
     return {"status": "ok", "event_id": row_id}
 
@@ -1042,58 +774,37 @@ class OutcomeRequest(BaseModel):
 
 
 @app.post("/career-dna/outcomes")
-async def ingest_outcome(
-    req: OutcomeRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    await authorize_person(request, req.person_id)
+async def ingest_outcome(req: OutcomeRequest) -> dict[str, Any]:
     try:
-        async with _person_write_guard(req.person_id):
-            return await record_outcome(
-                person_id=req.person_id,
-                application_id=req.application_id,
-                outcome_type=req.outcome_type,
-                company=req.company,
-                job_title=req.job_title,
-                metadata=req.metadata,
-            )
+        return await record_outcome(
+            person_id=req.person_id,
+            application_id=req.application_id,
+            outcome_type=req.outcome_type,
+            company=req.company,
+            job_title=req.job_title,
+            metadata=req.metadata,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except HTTPException:
-        raise
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
 
 @app.get("/career-dna/applications/{person_id}")
-async def get_applications(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_applications(person_id: str) -> dict[str, Any]:
     """Full application tracker with status counters and timeline."""
-    await authorize_person(request, person_id, allow_privileged=True)
     try:
-        async with _person_read_guard(person_id):
-            return await get_application_tracker(person_id)
-    except HTTPException:
-        raise
+        return await get_application_tracker(person_id)
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
 
 @app.get("/career-dna/rejections/{person_id}")
-async def get_rejections(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_rejections(person_id: str) -> dict[str, Any]:
     """All rejection records for rejection_analysis agent."""
-    await authorize_person(request, person_id, allow_privileged=True)
     try:
-        async with _person_read_guard(person_id):
-            records = await get_rejection_history(person_id)
+        records = await get_rejection_history(person_id)
     except Exception as exc:
-        if isinstance(exc, HTTPException):
-            raise
         raise _graph_unavailable(exc) from exc
     return {"person_id": person_id, "rejections": records, "total": len(records)}
 
@@ -1122,75 +833,83 @@ class ManualProofRequest(BaseModel):
 
 
 @app.post("/career-dna/proof/github")
-async def ingest_github_endpoint(
-    req: GitHubIngestRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    await authorize_person(request, req.person_id)
+async def ingest_github_endpoint(req: GitHubIngestRequest) -> dict[str, Any]:
     try:
-        async with _person_write_guard(req.person_id):
-            return await ingest_github(req.person_id, req.username, req.token)
+        return await ingest_github(req.person_id, req.username, req.token)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except HTTPException:
-        raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"GitHub or graph error: {str(exc)}")
 
 
 @app.post("/career-dna/proof/manual")
-async def ingest_manual_endpoint(
-    req: ManualProofRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    await authorize_person(request, req.person_id)
+async def ingest_manual_endpoint(req: ManualProofRequest) -> dict[str, Any]:
     try:
-        async with _person_write_guard(req.person_id):
-            return await ingest_manual_proof(
-                person_id=req.person_id,
-                title=req.title,
-                description=req.description,
-                url=req.url,
-                proof_type=req.proof_type,
-                impact=req.impact,
-            )
+        return await ingest_manual_proof(
+            person_id=req.person_id,
+            title=req.title,
+            description=req.description,
+            url=req.url,
+            proof_type=req.proof_type,
+            impact=req.impact,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except HTTPException:
-        raise
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
 
 @app.get("/career-dna/proof/{person_id}")
-async def get_proof_endpoint(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
-    await authorize_person(request, person_id, allow_privileged=True)
+async def get_proof_endpoint(person_id: str) -> dict[str, Any]:
     try:
-        async with _person_read_guard(person_id):
-            return await get_proof_of_work(person_id)
-    except HTTPException:
-        raise
+        return await get_proof_of_work(person_id)
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
 
 @app.get("/career-dna/platforms/{person_id}")
-async def get_platforms_endpoint(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
-    await authorize_person(request, person_id, allow_privileged=True)
+async def get_platforms_endpoint(person_id: str) -> dict[str, Any]:
     try:
-        async with _person_read_guard(person_id):
-            connections = await get_platform_connections(person_id)
-    except HTTPException:
-        raise
+        connections = await get_platform_connections(person_id)
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
     return {"person_id": person_id, "connections": connections}
+
+
+# ── Phase 1 — MCQ Ingestion ─────────────────────────────────────────────────
+
+class Phase1Request(BaseModel):
+    person_id: str
+    career_stage: str = ""
+    motivators: list[str] = []
+    next_move: str = ""
+    work_setup: str = ""
+    risk_tolerance: float = 5
+    salary_target: float = 0
+    locations: str = ""
+    name: str = ""
+    title: str = ""
+    company: str = ""
+
+
+@app.post("/career-dna/ingest/phase1")
+async def ingest_phase1_endpoint(req: Phase1Request) -> dict[str, Any]:
+    try:
+        return await ingest_phase1(
+            person_id=req.person_id,
+            career_stage=req.career_stage,
+            motivators=req.motivators or None,
+            next_move=req.next_move,
+            work_setup=req.work_setup,
+            risk_tolerance=req.risk_tolerance,
+            salary_target=req.salary_target,
+            locations=req.locations,
+            name=req.name,
+            title=req.title,
+            company=req.company,
+        )
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
 
 
 # ── Pipeline 2 — Discovery Chat ─────────────────────────────────────────────
@@ -1198,7 +917,7 @@ async def get_platforms_endpoint(
 class DiscoveryStartRequest(BaseModel):
     person_id: str
     career_dna_summary: str = ""
-    onboarding_answers: dict[str, Any] = Field(default_factory=dict)
+    resume_sections: list[str] = []
 
 
 class DiscoveryMessageRequest(BaseModel):
@@ -1206,126 +925,73 @@ class DiscoveryMessageRequest(BaseModel):
 
 
 @app.post("/career-dna/discovery/start")
-async def discovery_start(
-    req: DiscoveryStartRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    await authorize_person(request, req.person_id)
-    await _require_graph_person_active(req.person_id)
+async def discovery_start(req: DiscoveryStartRequest) -> dict[str, Any]:
     try:
-        return await start_discovery(
-            req.person_id,
-            onboarding_answers=req.onboarding_answers,
-        )
-    except semantic_memory.PersonErasedError as exc:
-        raise HTTPException(
-            status_code=410,
-            detail="Discovery is disabled because this identity was erased.",
-        ) from exc
-    except HTTPException:
-        raise
+        return await start_discovery(req.person_id, req.career_dna_summary, req.resume_sections or None)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/career-dna/discovery/{session_id}/message")
-async def discovery_message(
-    session_id: str,
-    req: DiscoveryMessageRequest,
-    request: Request = None,
-) -> dict[str, Any]:
+async def discovery_message(session_id: str, req: DiscoveryMessageRequest) -> dict[str, Any]:
     try:
-        status = await get_session_status(session_id)
-        await authorize_person(request, status["person_id"])
-        await _require_graph_person_active(status["person_id"])
         return await send_message(session_id, req.message)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except semantic_memory.PersonErasedError as exc:
-        raise HTTPException(
-            status_code=410,
-            detail="Discovery is disabled because this identity was erased.",
-        ) from exc
-    except HTTPException:
-        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/career-dna/discovery/{session_id}/complete")
-async def discovery_complete(
-    session_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def discovery_complete(session_id: str) -> dict[str, Any]:
     try:
-        status = await get_session_status(session_id)
-        await authorize_person(request, status["person_id"])
-        await _require_graph_person_active(status["person_id"])
         return await complete_discovery(session_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except semantic_memory.PersonErasedError as exc:
-        raise HTTPException(
-            status_code=410,
-            detail="Discovery is disabled because this identity was erased.",
-        ) from exc
-    except HTTPException:
-        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/career-dna/discovery/{session_id}/status")
-async def discovery_status(
-    session_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def discovery_status(session_id: str) -> dict[str, Any]:
     try:
-        status = await get_session_status(session_id)
-        await authorize_person(request, status["person_id"])
-        async with _person_read_guard(status["person_id"]):
-            return status
+        return await get_session_status(session_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/career-dna/discovery/{session_id}/redo")
+async def discovery_redo(session_id: str) -> dict[str, Any]:
+    """Undo the last answer and re-present the previous question."""
+    try:
+        return await redo_last_question(session_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ── Career DNA Full Profile ──────────────────────────────────────────────────
 
 @app.get("/career-dna/profile/{person_id}")
-async def get_full_profile_endpoint(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_full_profile_endpoint(person_id: str) -> dict[str, Any]:
     """Full Career DNA profile — all nodes: roles, skills, goals, motivators, proof, etc."""
     from .graph.queries.profile import PersonNotFoundError, get_full_profile
-    await authorize_person(request, person_id, allow_privileged=True)
     try:
-        async with _person_read_guard(person_id, require_identity=True):
-            return await get_full_profile(person_id)
+        return await get_full_profile(person_id)
     except PersonNotFoundError as exc:
         raise HTTPException(404, "Person not found") from exc
-    except HTTPException:
-        raise
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
 
 @app.get("/career-dna/narrative/{person_id}")
-async def get_narrative(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_narrative(person_id: str) -> dict[str, Any]:
     """AI-ready Career DNA narrative string — for use as LLM context."""
     from .graph.queries.profile import PersonNotFoundError, get_career_narrative
-    await authorize_person(request, person_id, allow_privileged=True)
     try:
-        async with _person_read_guard(person_id, require_identity=True):
-            narrative = await get_career_narrative(person_id)
-            return {"person_id": person_id, "narrative": narrative}
+        narrative = await get_career_narrative(person_id)
+        return {"person_id": person_id, "narrative": narrative}
     except PersonNotFoundError as exc:
         raise HTTPException(404, "Person not found") from exc
-    except HTTPException:
-        raise
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
@@ -1333,58 +999,30 @@ async def get_narrative(
 # ── Application Tracker (enhanced) ───────────────────────────────────────────
 
 @app.get("/career-dna/tracker/{person_id}")
-async def get_tracker(
-    person_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_tracker(person_id: str) -> dict[str, Any]:
     """
     Enhanced application tracker with:
     - Status counters (applied/screening/interview/offer/rejected/hired)
     - Per-application event timeline
     - Funnel stats
     """
-    await authorize_person(request, person_id, allow_privileged=True)
     from .graph.queries.application_tracker import get_tracker_summary, get_pipeline_stats
     try:
-        async with _person_read_guard(person_id):
-            summary = await get_tracker_summary(person_id)
-            stats = await get_pipeline_stats(person_id)
-            return {**summary, "pipeline_stats": stats}
-    except HTTPException:
-        raise
+        summary = await get_tracker_summary(person_id)
+        stats = await get_pipeline_stats(person_id)
+        return {**summary, "pipeline_stats": stats}
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
 
 @app.get("/career-dna/tracker/{person_id}/application/{application_id}")
-async def get_application_detail_endpoint(
-    person_id: str,
-    application_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_application_detail_endpoint(person_id: str, application_id: str) -> dict[str, Any]:
     """Full detail for a single application including events, rejection records, salary offers."""
-    await authorize_person(request, person_id, allow_privileged=True)
-    from .graph.neo4j_client import run_query
     from .graph.queries.application_tracker import get_application_detail
-    async with _person_read_guard(person_id):
-        owned = await run_query(
-            """
-            MATCH (p:Person {id: $person_id})-[:HAS_APPLICATION|APPLIED_TO]->
-                  (application:Application {id: $application_id})
-            RETURN application.id AS application_id
-            LIMIT 1
-            """,
-            {
-                "person_id": person_id,
-                "application_id": application_id,
-            },
-        )
-        if not owned:
-            raise HTTPException(404, f"Application {application_id} not found")
-        detail = await get_application_detail(application_id)
-        if not detail:
-            raise HTTPException(404, f"Application {application_id} not found")
-        return detail
+    detail = await get_application_detail(application_id)
+    if not detail:
+        raise HTTPException(404, f"Application {application_id} not found")
+    return detail
 
 
 # ── Referrals ────────────────────────────────────────────────────────────────
@@ -1406,22 +1044,17 @@ class RecordReferralRequest(BaseModel):
 
 
 @app.post("/referrals/find-candidates")
-async def find_referral_candidates(
-    req: ReferralJobRequest,
-    request: Request = None,
-) -> dict[str, Any]:
+async def find_referral_candidates(req: ReferralJobRequest) -> dict[str, Any]:
     """
     Referral matching — user posts a role, Brain returns best-fit anonymised candidates
     from the Career DNA graph, ranked by skill match.
     """
-    principal = await require_recruiter(request)
     from .graph.queries.referrals import find_candidates_for_role
     try:
         candidates = await find_candidates_for_role(
             required_skills=req.required_skills,
             seniority=req.seniority,
             location_pref=req.location,
-            include_person_id=principal.internal,
         )
         return {
             "job_title": req.job_title,
@@ -1429,37 +1062,21 @@ async def find_referral_candidates(
             "matched_candidates": candidates,
             "total": len(candidates),
         }
-    except HTTPException:
-        raise
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
 
 @app.post("/referrals/record")
-async def record_referral_endpoint(
-    req: RecordReferralRequest,
-    request: Request = None,
-) -> dict[str, Any]:
+async def record_referral_endpoint(req: RecordReferralRequest) -> dict[str, Any]:
     """Record that a user referred a candidate to a role."""
-    await authorize_person(
-        request,
-        req.referrer_person_id,
-        allow_privileged=True,
-    )
     from .graph.queries.referrals import record_referral
     try:
-        async with _person_write_guards(
-            req.referrer_person_id,
-            req.referred_person_id,
-        ):
-            return await record_referral(
-                referrer_person_id=req.referrer_person_id,
-                referred_person_id=req.referred_person_id,
-                job_title=req.job_title,
-                company=req.company,
-            )
-    except HTTPException:
-        raise
+        return await record_referral(
+            referrer_person_id=req.referrer_person_id,
+            referred_person_id=req.referred_person_id,
+            job_title=req.job_title,
+            company=req.company,
+        )
     except Exception as exc:
         raise HTTPException(500, str(exc))
 
@@ -1530,11 +1147,7 @@ class ShortlistStageRequest(BaseModel):
 
 
 @app.post("/company")
-async def create_company(
-    req: CompanyCreateRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    await require_privileged(request)
+async def create_company(req: CompanyCreateRequest) -> dict[str, Any]:
     from .graph.queries.company import upsert_company, upsert_culture, upsert_comp_band
     try:
         result = await upsert_company(req.dict())
@@ -1573,12 +1186,7 @@ async def list_companies_endpoint(limit: int = 50) -> dict[str, Any]:
 
 
 @app.put("/company/{company_id}/culture")
-async def update_culture(
-    company_id: str,
-    req: CultureRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    await require_privileged(request)
+async def update_culture(company_id: str, req: CultureRequest) -> dict[str, Any]:
     from .graph.queries.company import upsert_culture
     try:
         return await upsert_culture(company_id, req.dict(exclude_none=True))
@@ -1587,12 +1195,7 @@ async def update_culture(
 
 
 @app.post("/company/{company_id}/comp-bands")
-async def add_comp_band(
-    company_id: str,
-    req: CompBandRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    await require_privileged(request)
+async def add_comp_band(company_id: str, req: CompBandRequest) -> dict[str, Any]:
     from .graph.queries.company import upsert_comp_band
     try:
         return await upsert_comp_band(company_id, req.dict())
@@ -1601,12 +1204,7 @@ async def add_comp_band(
 
 
 @app.post("/company/{company_id}/departments")
-async def add_department(
-    company_id: str,
-    req: DepartmentRequest,
-    request: Request = None,
-) -> dict[str, Any]:
-    await require_privileged(request)
+async def add_department(company_id: str, req: DepartmentRequest) -> dict[str, Any]:
     from .graph.queries.company import upsert_department
     try:
         return await upsert_department(company_id, req.dict())
@@ -1616,12 +1214,8 @@ async def add_department(
 
 @app.post("/company/{company_id}/jd/{jd_id}/hiring-process")
 async def record_hiring_process_endpoint(
-    company_id: str,
-    jd_id: str,
-    req: HiringProcessRequest,
-    request: Request = None,
+    company_id: str, jd_id: str, req: HiringProcessRequest
 ) -> dict[str, Any]:
-    await require_privileged(request)
     from .graph.queries.company import record_hiring_process
     try:
         return await record_hiring_process(company_id, jd_id, req.dict(exclude_none=True))
@@ -1630,11 +1224,7 @@ async def record_hiring_process_endpoint(
 
 
 @app.get("/company/{company_id}/velocity")
-async def hiring_velocity(
-    company_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
-    await require_privileged(request)
+async def hiring_velocity(company_id: str) -> dict[str, Any]:
     from .graph.queries.company import get_hiring_velocity
     try:
         return await get_hiring_velocity(company_id)
@@ -1643,11 +1233,7 @@ async def hiring_velocity(
 
 
 @app.get("/company/{company_id}/analytics")
-async def company_analytics(
-    company_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
-    await require_privileged(request)
+async def company_analytics(company_id: str) -> dict[str, Any]:
     from .graph.queries.company import get_recruiter_analytics
     try:
         return await get_recruiter_analytics(company_id)
@@ -1658,63 +1244,28 @@ async def company_analytics(
 # ── Shortlist endpoints ───────────────────────────────────────────────────────
 
 @app.post("/jd/{jd_id}/shortlist")
-async def add_to_shortlist(
-    jd_id: str,
-    req: ShortlistAddRequest,
-    request: Request = None,
-) -> dict[str, Any]:
+async def add_to_shortlist(jd_id: str, req: ShortlistAddRequest) -> dict[str, Any]:
     from .graph.queries.company import create_shortlist_entry
-    await require_privileged(request)
     try:
-        async with _person_write_guard(req.person_id):
-            return await create_shortlist_entry(
-                jd_id,
-                req.person_id,
-                req.dict(exclude_none=True),
-            )
-    except HTTPException:
-        raise
+        return await create_shortlist_entry(jd_id, req.person_id, req.dict(exclude_none=True))
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
 
 @app.get("/jd/{jd_id}/shortlist")
-async def get_shortlist_endpoint(
-    jd_id: str,
-    request: Request = None,
-) -> dict[str, Any]:
+async def get_shortlist_endpoint(jd_id: str) -> dict[str, Any]:
     from .graph.queries.company import get_shortlist
-    await require_privileged(request)
     try:
-        candidates = await get_shortlist(jd_id)
-        return {
-            "jd_id": jd_id,
-            "candidates": await _filter_active_person_rows(candidates),
-        }
-    except HTTPException:
-        raise
+        return {"jd_id": jd_id, "candidates": await get_shortlist(jd_id)}
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
 
 @app.put("/jd/{jd_id}/shortlist/stage")
-async def update_stage(
-    jd_id: str,
-    req: ShortlistStageRequest,
-    request: Request = None,
-) -> dict[str, Any]:
+async def update_stage(jd_id: str, req: ShortlistStageRequest) -> dict[str, Any]:
     from .graph.queries.company import update_shortlist_stage
-    await require_privileged(request)
     try:
-        async with _person_write_guard(req.person_id):
-            return await update_shortlist_stage(
-                jd_id,
-                req.person_id,
-                req.stage,
-                req.notes or "",
-            )
-    except HTTPException:
-        raise
+        return await update_shortlist_stage(jd_id, req.person_id, req.stage, req.notes or "")
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
@@ -1761,7 +1312,9 @@ _PERSON_GRAPH_CLEANUP_QUERIES = (
       node:Motivator OR node:WorkStyle OR node:Constraint OR
       node:HiddenStrength OR node:DefiningStory OR node:PlatformConnection OR
       node:ProofOfWork OR node:Application OR node:OutcomeEvent OR
-      node:RejectionRecord OR node:SalaryRecord OR node:ProfessionalProfile
+      node:RejectionRecord OR node:SalaryRecord OR node:ProfessionalProfile OR
+      node:CareerStage OR node:SalaryExpectation OR node:Aspiration OR
+      node:BehavioralProfile OR node:PersonalConstraint
     )
       AND (
         node.person_id = $person_id OR
@@ -1798,42 +1351,12 @@ _DELETE_PERSON_TOMBSTONE_QUERY = """
     RETURN $person_id AS person_id
 """
 
-
-@app.post("/career-dna/{person_id}/erasure-barrier")
-async def establish_erasure_barrier(
-    person_id: str,
-    request: Request = None,
-    x_brain_internal_secret: str = Header(default=""),
-) -> dict[str, Any]:
-    """Block future writes before object-storage cleanup begins."""
-    person_id = canonical_person_id(person_id)
-    if request is None and x_brain_internal_secret:
-        import hmac
-
-        expected = os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", "")
-        if not expected or not hmac.compare_digest(
-            x_brain_internal_secret,
-            expected,
-        ):
-            raise HTTPException(status_code=401, detail="invalid internal credential")
-    else:
-        await require_internal(request)
-    await _establish_postgres_erasure_barrier(person_id)
-    return {"status": "blocked", "person_id": person_id}
-
-
 @app.delete("/career-dna/{person_id}")
-async def tombstone_person(
-    person_id: str,
-    request: Request = None,
-    response: Response = None,
-) -> dict[str, Any]:
+async def tombstone_person(person_id: str) -> dict[str, Any]:
     """Establish a durable write barrier, then erase graph and relational data."""
     from .graph.neo4j_client import run_write, run_write_batch
-    from .ingestion.discovery_pipeline import erase_person_sessions
     from . import cache
 
-    await authorize_person(request, person_id, allow_erased=True)
     persistence = {
         "neo4j_tombstone": "pending",
         "neo4j_person_data": "pending",
@@ -1870,8 +1393,6 @@ async def tombstone_person(
     except Exception as exc:
         persistence["profile_cache"] = "failed"
         errors.append({"component": "profile_cache", "error_type": type(exc).__name__})
-
-    await erase_person_sessions(person_id)
 
     if persistence["neo4j_tombstone"] == "complete":
         try:
@@ -1921,59 +1442,9 @@ async def tombstone_person(
             },
         )
 
-    if response is not None:
-        clear_session_cookie(response, auth_session_config)
     return {
         "status": "deleted",
         "person_id": person_id,
         "persistence": persistence,
         "postgres_tables_purged": purged_tables,
     }
-
-
-# ── Ported from Updated-Starity-Merged ────────────────────────────────────────
-# Their ui/product/signup.html posts to /career-dna/ingest/phase1 and
-# ui/product/coach.html posts to /career-dna/discovery/{id}/redo. Both pages
-# ship on this branch, so without these two endpoints they 404 at runtime.
-
-class Phase1Request(BaseModel):
-    person_id: str
-    career_stage: str = ""
-    motivators: list[str] = []
-    next_move: str = ""
-    work_setup: str = ""
-    risk_tolerance: float = 5
-    salary_target: float = 0
-    locations: str = ""
-    name: str = ""
-    title: str = ""
-    company: str = ""
-
-
-@app.post("/career-dna/ingest/phase1")
-async def ingest_phase1_endpoint(req: Phase1Request) -> dict[str, Any]:
-    try:
-        return await ingest_phase1(
-            person_id=req.person_id,
-            career_stage=req.career_stage,
-            motivators=req.motivators or None,
-            next_move=req.next_move,
-            work_setup=req.work_setup,
-            risk_tolerance=req.risk_tolerance,
-            salary_target=req.salary_target,
-            locations=req.locations,
-            name=req.name,
-            title=req.title,
-            company=req.company,
-        )
-    except Exception as exc:
-        raise _graph_unavailable(exc) from exc
-
-
-@app.post("/career-dna/discovery/{session_id}/redo")
-async def discovery_redo(session_id: str) -> dict[str, Any]:
-    """Undo the last answer and re-present the previous question."""
-    try:
-        return await redo_last_question(session_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))

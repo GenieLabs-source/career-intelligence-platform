@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ai_gateway import AIResponse
-from career_dna_service.job_scraper import run_scrape, scraper, storage
+from career_dna_service.job_scraper import run_scrape, storage
 from career_dna_service.job_scraper.models import ParsedJob, build_job_key
 
 
@@ -74,93 +73,6 @@ def test_url_less_job_key_is_stable_when_description_changes():
         **common,
         description="Updated mutable copy",
     )
-
-
-@pytest.mark.asyncio
-async def test_ai_placeholder_urls_fall_back_to_distinct_job_identity(monkeypatch):
-    placeholder = "https://www.naukri.com/job-listings-placeholder"
-    observed_prompt = ""
-
-    class Gateway:
-        def is_configured(self):
-            return True
-
-        async def generate_json(self, **kwargs):
-            nonlocal observed_prompt
-            observed_prompt = kwargs["user"]
-            return [
-                {
-                    "title": "Platform Engineer",
-                    "company": "Acme",
-                    "location": "Remote",
-                    "description": "Build Python platforms.",
-                    "apply_url": placeholder,
-                    "source": "naukri",
-                },
-                {
-                    "title": "Data Engineer",
-                    "company": "Beta",
-                    "location": "Pune",
-                    "description": "Build reliable data pipelines.",
-                    "apply_url": placeholder,
-                    "source": "naukri",
-                },
-            ], AIResponse(
-                text="[]",
-                provider="test-provider",
-                model="test-model",
-            )
-
-    monkeypatch.setattr(scraper, "gateway", Gateway())
-
-    generated = await scraper.ai_generate_jobs(
-        ["platform engineer remote"],
-        {"person_id": "job-key-person"},
-        count=2,
-    )
-    parsed = [run_scrape._parse_generated_job(job) for job in generated]
-    persisted = []
-
-    async def no_op(*_args, **_kwargs):
-        return None
-
-    async def generated_queries(_career_dna):
-        return ["platform engineer remote"]
-
-    async def no_serp_results(*_args, **_kwargs):
-        return []
-
-    async def generated_results(*_args, **_kwargs):
-        return generated
-
-    async def keep_local_scores(jobs, _career_dna):
-        return jobs
-
-    async def persist(jobs):
-        persisted.extend(jobs)
-        return len(jobs)
-
-    monkeypatch.setattr(run_scrape, "init_tables", no_op)
-    monkeypatch.setattr(run_scrape, "_brain_generate_queries", generated_queries)
-    monkeypatch.setattr(run_scrape, "search_jobs_multi_window", no_serp_results)
-    monkeypatch.setattr(run_scrape, "ai_generate_jobs", generated_results)
-    monkeypatch.setattr(run_scrape, "_brain_score_jobs", keep_local_scores)
-    monkeypatch.setattr(run_scrape, "upsert_jobs", persist)
-    monkeypatch.setattr(run_scrape.asyncio, "sleep", no_op)
-
-    result = await run_scrape.run_pipeline(
-        career_dna={
-            "person_id": "job-key-person",
-            "target_title": "Platform Engineer",
-        },
-    )
-
-    assert placeholder not in observed_prompt
-    assert [job.url for job in generated] == ["", ""]
-    assert all(job is not None for job in parsed)
-    assert len({job.job_key for job in parsed if job is not None}) == 2
-    assert result == {"searched": 1, "found": 2, "new": 2}
-    assert len({job["job_key"] for job in persisted}) == 2
 
 
 def test_dimension_average_preserves_unknown_and_real_zero_scores():
@@ -294,7 +206,6 @@ async def test_brain_scores_are_correlated_by_url_not_title_company(monkeypatch)
         _job(first_url, match_score=41),
         _job(second_url, match_score=42),
     ]
-    observed_headers = {}
 
     class Response:
         def raise_for_status(self):
@@ -327,10 +238,8 @@ async def test_brain_scores_are_correlated_by_url_not_title_company(monkeypatch)
             return None
 
         async def post(self, *args, **kwargs):
-            observed_headers.update(kwargs.get("headers") or {})
             return Response()
 
-    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", "career-to-brain-secret")
     monkeypatch.setattr(run_scrape.httpx, "AsyncClient", Client)
 
     scored = await run_scrape._brain_score_jobs(
@@ -348,9 +257,6 @@ async def test_brain_scores_are_correlated_by_url_not_title_company(monkeypatch)
     assert scored[1]["industry_score"] is None
     assert scored[1]["salary_score"] is None
     assert scored[1]["growth_score"] is None
-    assert observed_headers == {
-        "X-Brain-Internal-Secret": "career-to-brain-secret",
-    }
 
 
 @pytest.mark.asyncio
@@ -522,11 +428,6 @@ async def test_brain_scoring_keeps_explicit_local_fallback_after_bounded_retries
     assert calls == run_scrape._BRAIN_SCORE_MAX_ATTEMPTS
     assert scored[0]["match_score"] == 46
     assert scored[0]["match_source"] == "local"
-    assert scored[0]["analysis_mode"] == "fallback_required"
-    assert scored[0]["ai_semantic_used"] is False
-    assert scored[0]["fallback_used"] is True
-    assert scored[0]["evidence_coverage"] is None
-    assert scored[0]["match_trace_id"] == "trace-persistent-failure"
     assert "trace-persistent-failure" in caplog.text
 
 

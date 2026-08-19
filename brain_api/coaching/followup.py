@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from ..privacy_erasure import person_write_allowed
 from .db import connect
 
 # Frequency options offered to the user, mapped to an interval. The coach ties the
@@ -43,23 +42,20 @@ async def set_preference(*, person_id: str, consent: bool, channel: str = "webap
     except Exception:
         return {"stored": False, "reason": "store unavailable"}
     try:
-        async with conn.transaction():
-            if not await person_write_allowed(conn, person_id):
-                return {"stored": False, "reason": "account erased"}
-            await conn.execute(
-                """
-                INSERT INTO followup_preferences
-                  (person_id, consent, channel, frequency, whatsapp_number, next_due_at, updated_at)
-                VALUES ($1,$2,$3,$4,$5,$6, now())
-                ON CONFLICT (person_id) DO UPDATE SET
-                  consent=$2, channel=$3, frequency=$4, whatsapp_number=$5,
-                  next_due_at=$6, updated_at=now()
-                """,
-                person_id, consent, channel, frequency, whatsapp_number, next_due,
-            )
-            return {"stored": True, "consent": consent, "channel": channel,
-                    "frequency": frequency,
-                    "next_due_at": next_due.isoformat() if next_due else None}
+        await conn.execute(
+            """
+            INSERT INTO followup_preferences
+              (person_id, consent, channel, frequency, whatsapp_number, next_due_at, updated_at)
+            VALUES ($1,$2,$3,$4,$5,$6, now())
+            ON CONFLICT (person_id) DO UPDATE SET
+              consent=$2, channel=$3, frequency=$4, whatsapp_number=$5,
+              next_due_at=$6, updated_at=now()
+            """,
+            person_id, consent, channel, frequency, whatsapp_number, next_due,
+        )
+        return {"stored": True, "consent": consent, "channel": channel,
+                "frequency": frequency,
+                "next_due_at": next_due.isoformat() if next_due else None}
     finally:
         await conn.close()
 

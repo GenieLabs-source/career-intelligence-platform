@@ -653,12 +653,6 @@ def completion_for(payload: dict[str, Any]) -> str:
             "insights_discovered": [],
             "confidence": 0.87,
         })
-    if "depth over breadth" in lowered and "career strategist" in lowered:
-        return (
-            "Lead with the measured 38% API-latency improvement from your Career "
-            "DNA, then show how the decision influenced teams beyond your own. "
-            "Which partner team can verify your technical judgment and outcome?"
-        )
     if "career planning agent" in lowered:
         target_role = _json_prompt_value(prompt, "target_role", "target role")
         return json.dumps({
@@ -675,34 +669,6 @@ def completion_for(payload: dict[str, Any]) -> str:
                 },
             ],
             "confidence": 0.86,
-        })
-    if "turning coaching conversations into battle-tested execution plans" in lowered:
-        return json.dumps({
-            "title": "Staff Engineer evidence plan",
-            "horizon": "30 days",
-            "summary": (
-                "Turn the existing platform-delivery evidence into a verifiable "
-                "Staff Engineer scope narrative."
-            ),
-            "action_points": [
-                {
-                    "title": "Document one cross-team platform decision",
-                    "why": (
-                        "The Career DNA proves backend delivery impact but needs "
-                        "clear evidence of influence beyond one team."
-                    ),
-                    "how": (
-                        "Write a one-page case study covering the baseline, partner "
-                        "teams, your decision, trade-offs, and measured result."
-                    ),
-                    "done_when": (
-                        "A reviewer can identify the decision, your ownership, "
-                        "affected teams, and the verified outcome."
-                    ),
-                    "due_date": "2026-08-08",
-                    "status": "pending",
-                }
-            ],
         })
     if "career forecasting agent" in lowered:
         target_role = _prompt_value(prompt, "Target role", "Staff Engineer")

@@ -133,10 +133,9 @@
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="../starity-api.js"></script>
 <script>
 const $=s=>document.querySelector(s);
-const api=()=>window.StarityAPI.base('brain');
+const api=()=>(localStorage.getItem("gc_api")||"http://localhost:8010").replace(/\/$/,"");
 const uid=()=>localStorage.getItem("gc_uid")||"demo-junior-1";
 async function jpost(b,p,x){const r=await fetch((b||api())+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(x)});return r.json();}
 async function jget(p){const r=await fetch(api()+p);return r.json();}

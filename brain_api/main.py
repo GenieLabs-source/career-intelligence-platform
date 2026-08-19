@@ -6,26 +6,16 @@ import hashlib
 import inspect
 import json
 import logging
-import math
 import os
 import time
 import uuid
 
 import asyncpg
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from ai_gateway import gateway
-from authn import SessionAuthMiddleware, clear_session_cookie
 from settings import settings as app_settings
 
-from .google_auth import (
-    delete_auth_account,
-    google_auth_configured,
-    initialize_auth_schema,
-    router as google_auth_router,
-    session_config as auth_session_config,
-)
 from .models import OrchestratorRequest, OrchestratorResponse, Explanation, AuditReport, TokenUsage
 from .job_matching import job_match_error, job_match_response
 from .orchestrator import DecisionEngine, AgentCoordinator, ConfidenceController
@@ -41,8 +31,6 @@ from .workspaces import (
     advance_workspace,
     get_workspace,
     close_workspace,
-    discard_workspace,
-    erase_person_workspaces,
     WORKSPACE_CONFIGS,
 )
 
@@ -62,52 +50,11 @@ _cors_origins = [
 ]
 
 app.add_middleware(
-    SessionAuthMiddleware,
-    config=auth_session_config,
-    session_allowed=google_auth_configured,
-    public_paths={
-        "/health",
-        "/ready",
-        "/openapi.json",
-        "/auth/config",
-        "/auth/google",
-        "/auth/me",
-        "/auth/logout",
-        "/billing/plans",
-        "/billing/webhook",
-        "/whatsapp/webhook",
-    },
-    public_prefixes={"/docs", "/redoc"},
-)
-app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(google_auth_router)
-
-
-@app.middleware("http")
-async def _authorize_recruiter_routes(request: Request, call_next):
-    """Keep every externally reachable recruiter route behind one role gate."""
-    if request.method == "OPTIONS":
-        return await call_next(request)
-    path = request.url.path
-    if path == "/recruiter" or path.startswith("/recruiter/"):
-        from .auth import require_recruiter
-
-        try:
-            await require_recruiter(request)
-        except HTTPException as exc:
-            return JSONResponse(
-                status_code=exc.status_code,
-                content={"detail": exc.detail},
-                headers=exc.headers,
-            )
-    return await call_next(request)
-
 
 decision_engine      = DecisionEngine()
 agent_coordinator    = AgentCoordinator()
@@ -198,8 +145,6 @@ async def _audited_gateway_generate(
     request_type: str,
     person_id: str,
     max_tokens: int,
-    model: str | None = None,
-    temperature: float | None = None,
     system: str = "",
     user: str = "",
     messages: list[dict] | None = None,
@@ -218,7 +163,6 @@ async def _audited_gateway_generate(
         system=system,
         user=reservation_user,
         max_tokens=max_tokens,
-        model=model,
         minimum_tokens=min(64, max_tokens),
     )
     try:
@@ -229,8 +173,6 @@ async def _audited_gateway_generate(
                 system=system,
                 user=user,
                 messages=messages,
-                model=model,
-                temperature=temperature,
             )
             if expect_json
             else gateway.generate(
@@ -239,8 +181,6 @@ async def _audited_gateway_generate(
                 system=system,
                 user=user,
                 messages=messages,
-                model=model,
-                temperature=temperature,
             )
         )
         generated = await asyncio.wait_for(
@@ -374,110 +314,12 @@ def _person_erasure_lock_id(person_id: str) -> int:
     return int.from_bytes(digest, byteorder="big", signed=True)
 
 
-async def _runtime_dependency_readiness() -> dict[str, bool]:
-    async def postgres_ready() -> bool:
-        connection = None
-        try:
-            connection = await asyncio.wait_for(
-                asyncpg.connect(_asyncpg_dsn()),
-                timeout=2,
-            )
-            return await asyncio.wait_for(
-                connection.fetchval("SELECT 1"),
-                timeout=2,
-            ) == 1
-        except Exception:
-            return False
-        finally:
-            if connection is not None:
-                await connection.close()
-
-    async def redis_ready() -> bool:
-        try:
-            from .cache.redis_cache import _get_redis
-
-            return bool(
-                await asyncio.wait_for(
-                    _get_redis().ping(),
-                    timeout=2,
-                )
-            )
-        except Exception:
-            return False
-
-    postgres, redis = await asyncio.gather(postgres_ready(), redis_ready())
-    return {"postgres": postgres, "redis": redis}
-
-
 @app.get("/health")
 async def health():
     return {
         "status": "ok",
         "service": "brain_api",
-        "authentication_required": app_settings.auth_required,
-        "google_auth_configured": google_auth_configured(),
-        "llm_provider": app_settings.ai_provider,
-        "llm_provider_configured": gateway.is_configured(),
-        "llm_wire_protocol": app_settings.ai_wire_protocol,
-        "llm_adapter_source": app_settings.ai_adapter_source,
-        "models": {
-            "triage": app_settings.ai_model_triage,
-            "reasoning": app_settings.ai_model_reasoning,
-            "matching": app_settings.ai_model_matching,
-            "synthesis": app_settings.ai_model_synthesis,
-            "audit": app_settings.ai_model_audit,
-            "recruiter": app_settings.ai_model_recruiter,
-        },
     }
-
-
-@app.get("/ready")
-async def readiness():
-    from .auth import AUTH_ENABLED
-    from .storage.registry import get_storage
-
-    provider_ready = gateway.is_configured()
-    production = os.environ.get("BRAIN_ENV", "development").strip().lower() in {
-        "staging",
-        "production",
-    }
-    internal_auth_ready = bool(os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", ""))
-    storage_ready = get_storage().configured()
-    dependencies = await _runtime_dependency_readiness()
-    google_session_ready = bool(
-        google_auth_configured()
-        and (
-            not production
-            or (
-                auth_session_config.required
-                and auth_session_config.secure_cookie
-            )
-        )
-    )
-    authentication_ready = bool(AUTH_ENABLED or google_session_ready)
-    production_ready = bool(
-        provider_ready
-        and authentication_ready
-        and internal_auth_ready
-        and storage_ready
-    )
-    config_ready = production_ready if production else True
-    ready = bool(config_ready and all(dependencies.values()))
-    payload = {
-        "status": "ready" if ready else "not_ready",
-        "service": "brain_api",
-        "llm_provider_configured": provider_ready,
-        "authentication_configured": authentication_ready,
-        "oidc_authentication_configured": AUTH_ENABLED,
-        "google_session_authentication_configured": google_auth_configured(),
-        "google_session_authentication_ready": google_session_ready,
-        "internal_auth_configured": internal_auth_ready,
-        "object_storage_configured": storage_ready,
-        "dependencies": dependencies,
-    }
-    if not ready:
-        return JSONResponse(content=payload, status_code=503)
-    return payload
 
 
 def _usage_values(value) -> tuple[int, int]:
@@ -518,12 +360,6 @@ def _career_dna_service_url() -> str:
     if os.getenv("POSTGRES_HOST") in {"127.0.0.1", "localhost", "::1"}:
         return "http://127.0.0.1:8001"
     return "http://career_dna_service:8001"
-
-
-def _career_dna_service_headers() -> dict[str, str]:
-    from .career_dna_client import internal_headers
-
-    return internal_headers()
 
 
 def _synthesis_budget_messages(
@@ -605,6 +441,7 @@ async def _raise_behavioral_consent_denial(
         )
 
 
+@app.post("/brain/invoke", response_model=OrchestratorResponse)
 async def invoke(request: OrchestratorRequest) -> OrchestratorResponse:
     """
     The single public interface to the Brain.
@@ -845,22 +682,6 @@ async def invoke(request: OrchestratorRequest) -> OrchestratorResponse:
     )
 
 
-@app.post("/brain/invoke", response_model=OrchestratorResponse)
-async def invoke_endpoint(
-    request: OrchestratorRequest,
-    http_request: Request,
-) -> OrchestratorResponse:
-    """Authenticate the network entry point before invoking the trusted core."""
-    await _require_person_owner(
-        http_request,
-        request.user_id,
-        allow_internal=True,
-    )
-    response = await invoke(request)
-    await _ensure_person_active(request.user_id)
-    return response
-
-
 async def _write_episodic_turn(
     session_id: str,
     person_id: str,
@@ -952,73 +773,23 @@ async def list_workspace_types():
 
 
 @app.post("/brain/workspace/create")
-async def workspace_create(
-    req: WorkspaceCreateRequest,
-    request: Request = None,
-):
-    await _require_network_person_owner(request, req.user_id)
-    result = await create_workspace(req)
-    try:
-        await _finish_person_read(request, req.user_id)
-    except Exception:
-        await discard_workspace(
-            result["workspace_id"],
-            person_id=req.user_id,
-        )
-        raise
-    return result
+async def workspace_create(req: WorkspaceCreateRequest):
+    return await create_workspace(req)
 
 
 @app.post("/brain/workspace/{workspace_id}/advance")
-async def workspace_advance(
-    workspace_id: str,
-    req: WorkspaceAdvanceRequest,
-    request: Request = None,
-):
-    person_id = None
-    if request is not None:
-        await _require_authenticated_lookup(request)
-        workspace = await get_workspace(workspace_id)
-        person_id = str(workspace["user_id"])
-        await _require_network_person_owner(request, person_id)
-    result = await advance_workspace(workspace_id, req)
-    if person_id is not None:
-        try:
-            await _finish_person_read(request, person_id)
-        except Exception:
-            await discard_workspace(workspace_id, person_id=person_id)
-            raise
-    return result
+async def workspace_advance(workspace_id: str, req: WorkspaceAdvanceRequest):
+    return await advance_workspace(workspace_id, req)
 
 
 @app.get("/brain/workspace/{workspace_id}")
-async def workspace_get(workspace_id: str, request: Request = None):
-    if request is not None:
-        await _require_authenticated_lookup(request)
-    workspace = await get_workspace(workspace_id)
-    if request is not None:
-        person_id = str(workspace["user_id"])
-        await _require_network_person_owner(request, person_id)
-        await _finish_person_read(request, person_id)
-    return workspace
+async def workspace_get(workspace_id: str):
+    return await get_workspace(workspace_id)
 
 
 @app.post("/brain/workspace/{workspace_id}/close")
-async def workspace_close(workspace_id: str, request: Request = None):
-    person_id = None
-    if request is not None:
-        await _require_authenticated_lookup(request)
-        workspace = await get_workspace(workspace_id)
-        person_id = str(workspace["user_id"])
-        await _require_network_person_owner(request, person_id)
-    result = await close_workspace(workspace_id)
-    if person_id is not None:
-        try:
-            await _finish_person_read(request, person_id)
-        except Exception:
-            await discard_workspace(workspace_id, person_id=person_id)
-            raise
-    return result
+async def workspace_close(workspace_id: str):
+    return await close_workspace(workspace_id)
 
 
 # ── Recruiter Portal — Job Description (JD) ──────────────────────────────────
@@ -1039,16 +810,15 @@ import json as _json_module
 async def _fetch_full_career_dna_profile(person_id: str) -> dict:
     """Fetch the lossless profile shape used by candidate and recruiter reasoning."""
     import httpx as _httpx
+
     try:
         async with _httpx.AsyncClient(timeout=10) as client:
             response = await client.get(
-                f"{_career_dna_service_url()}/career-dna/profile/{person_id}",
-                headers=_career_dna_service_headers(),
+                f"{_career_dna_service_url()}/career-dna/profile/{person_id}"
             )
             if response.status_code == 404:
                 response = await client.get(
-                    f"{_career_dna_service_url()}/career-dna/{person_id}",
-                    headers=_career_dna_service_headers(),
+                    f"{_career_dna_service_url()}/career-dna/{person_id}"
                 )
             if response.status_code == 200:
                 profile = response.json()
@@ -1061,250 +831,17 @@ async def _fetch_full_career_dna_profile(person_id: str) -> dict:
 def _structured_candidate_dna(
     person_id: str,
     profile: dict,
-    canonical_graph_context: str = "",
+    supplemental_context: str = "",
 ) -> str:
     if not profile:
-        return canonical_graph_context
+        return supplemental_context
     context = {
         "person_id": person_id,
-        "authority": "career_dna_service",
         "career_dna_profile": profile,
     }
-    if canonical_graph_context:
-        context["canonical_graph_context"] = canonical_graph_context
+    if supplemental_context:
+        context["supplemental_context"] = supplemental_context
     return _json.dumps(context, default=str, separators=(",", ":"))
-
-
-async def _fetch_career_dna_narrative(person_id: str) -> str:
-    import httpx as _httpx
-
-    try:
-        async with _httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(
-                f"{_career_dna_service_url()}/career-dna/narrative/{person_id}",
-                headers=_career_dna_service_headers(),
-            )
-            if response.status_code == 200:
-                narrative = response.json().get("narrative", "")
-                return narrative if isinstance(narrative, str) else ""
-    except Exception:
-        pass
-    return ""
-
-
-async def _canonical_candidate_dna(
-    person_id: str,
-    *,
-    canonical_graph_context: str = "",
-) -> str:
-    """Load candidate facts from Career DNA and fail closed without authority."""
-    profile = await _fetch_full_career_dna_profile(person_id)
-    candidate_dna = _structured_candidate_dna(
-        person_id,
-        profile,
-        canonical_graph_context,
-    )
-    if candidate_dna:
-        return candidate_dna
-
-    narrative = await _fetch_career_dna_narrative(person_id)
-    if narrative:
-        return _json.dumps(
-            {
-                "person_id": person_id,
-                "authority": "career_dna_service",
-                "career_dna_narrative": narrative,
-            },
-            separators=(",", ":"),
-        )
-
-    raise HTTPException(
-        status_code=503,
-        detail={
-            "error": "canonical_career_dna_unavailable",
-            "message": "Canonical Career DNA is required for candidate reasoning.",
-        },
-    )
-
-
-_RECRUITER_ROLE_FIELDS = frozenset({
-    "jd_id",
-    "company_name",
-    "job_title",
-    "department",
-    "location",
-    "employment_type",
-    "experience_min",
-    "experience_max",
-    "salary_min",
-    "salary_max",
-    "currency",
-    "job_description",
-    "description",
-    "responsibilities",
-    "requirements",
-    "required_skills",
-    "nice_to_have",
-    "nice_to_have_skills",
-    "benefits",
-    "seniority",
-    "seniority_band",
-    "culture_signals",
-})
-_RECRUITER_ROLE_TEXT_FIELDS = frozenset({
-    "jd_id",
-    "company_name",
-    "job_title",
-    "department",
-    "location",
-    "employment_type",
-    "currency",
-    "job_description",
-    "description",
-    "requirements",
-    "nice_to_have",
-    "benefits",
-    "seniority",
-    "seniority_band",
-})
-_RECRUITER_ROLE_NUMBER_FIELDS = frozenset({
-    "experience_min",
-    "experience_max",
-    "salary_min",
-    "salary_max",
-})
-_RECRUITER_ROLE_LIST_FIELDS = frozenset({
-    "responsibilities",
-    "required_skills",
-    "nice_to_have_skills",
-    "culture_signals",
-})
-
-
-def _invalid_recruiter_role_field(field: str, expected: str) -> HTTPException:
-    return HTTPException(
-        status_code=422,
-        detail={
-            "error": "invalid_recruiter_role_context",
-            "field": field,
-            "message": f"{field} must be {expected}.",
-        },
-    )
-
-
-def _recruiter_role_context(payload: dict) -> dict:
-    """Validate and retain only typed role evidence for candidate reasoning."""
-    role_context: dict = {}
-    for key in _RECRUITER_ROLE_FIELDS:
-        if key not in payload or payload[key] is None:
-            continue
-        value = payload[key]
-        if key in _RECRUITER_ROLE_TEXT_FIELDS:
-            if not isinstance(value, str):
-                raise _invalid_recruiter_role_field(key, "a string")
-            if len(value) > 20_000:
-                raise _invalid_recruiter_role_field(
-                    key,
-                    "a string no longer than 20000 characters",
-                )
-            role_context[key] = value
-        elif key in _RECRUITER_ROLE_NUMBER_FIELDS:
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(float(value))
-            ):
-                raise _invalid_recruiter_role_field(key, "a finite number")
-            role_context[key] = value
-        elif key in _RECRUITER_ROLE_LIST_FIELDS:
-            if (
-                not isinstance(value, list)
-                or len(value) > 50
-                or any(
-                    not isinstance(item, str) or len(item) > 2_000
-                    for item in value
-                )
-            ):
-                raise _invalid_recruiter_role_field(
-                    key,
-                    "a list of at most 50 strings",
-                )
-            role_context[key] = value
-    return role_context
-
-
-def _recruiter_interview_context(field: str, value):
-    """Validate interview controls without admitting arbitrary candidate data."""
-    if field == "interview_type":
-        if not isinstance(value, str) or len(value) > 200:
-            raise _invalid_recruiter_role_field(
-                field,
-                "a string no longer than 200 characters",
-            )
-        return value
-
-    if isinstance(value, str):
-        if len(value) <= 10_000:
-            return value
-    elif (
-        isinstance(value, list)
-        and len(value) <= 50
-        and all(isinstance(item, str) and len(item) <= 2_000 for item in value)
-    ):
-        return value
-
-    raise _invalid_recruiter_role_field(
-        field,
-        "a string or list of at most 50 strings",
-    )
-
-
-def _candidate_reasoning_payload(
-    role_source: dict,
-    *,
-    person_id: str,
-    candidate_dna: str,
-) -> dict:
-    return {
-        "job_requirements": _recruiter_role_context(role_source),
-        "person_id": person_id,
-        "candidate_dna": candidate_dna,
-    }
-
-
-async def _canonicalize_recruiter_payload(task: str, payload: dict) -> dict:
-    """Replace caller-supplied candidate facts with canonical Career DNA."""
-    person_id = payload.get("person_id")
-    person_id = person_id.strip() if isinstance(person_id, str) else ""
-
-    if task == "candidate_eval":
-        if not person_id:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error": "person_id_required",
-                    "message": "person_id is required for candidate evaluation.",
-                },
-            )
-        canonical = _candidate_reasoning_payload(
-            payload,
-            person_id=person_id,
-            candidate_dna=await _canonical_candidate_dna(person_id),
-        )
-    elif task == "interview_questions":
-        canonical = {
-            "job_requirements": _recruiter_role_context(payload),
-        }
-        for key in ("focus_areas", "interview_type"):
-            if key in payload:
-                canonical[key] = _recruiter_interview_context(key, payload[key])
-        if person_id:
-            canonical["person_id"] = person_id
-            canonical["candidate_dna"] = await _canonical_candidate_dna(person_id)
-    else:
-        canonical = dict(payload)
-
-    return canonical
 
 
 async def _run_recruiter_brain(task: str, payload: dict) -> dict:
@@ -1394,21 +931,9 @@ class RecruiterBrainRequest(_BaseModel):
 
 
 @app.post("/recruiter/brain/invoke")
-async def recruiter_brain_invoke(
-    req: RecruiterBrainRequest,
-    request: Request = None,
-):
+async def recruiter_brain_invoke(req: RecruiterBrainRequest):
     """Single entry point for all Recruiter Brain tasks."""
-    person_id = req.payload.get("person_id")
-    if request is not None and isinstance(person_id, str) and person_id.strip():
-        await _ensure_person_active(person_id.strip())
-    canonical_payload = await _canonicalize_recruiter_payload(
-        req.task,
-        req.payload,
-    )
-    result = await _run_recruiter_brain(req.task, canonical_payload)
-    if request is not None and isinstance(person_id, str) and person_id.strip():
-        await _ensure_person_active(person_id.strip())
+    result = await _run_recruiter_brain(req.task, req.payload)
     return {"task": req.task, "result": result}
 
 
@@ -1425,30 +950,26 @@ async def analyse_jd(jd_id: str):
 
 
 @app.post("/recruiter/jd/{jd_id}/candidate/{person_id}/evaluate")
-async def evaluate_candidate(
-    jd_id: str,
-    person_id: str,
-    candidate_dna: _Optional[str] = None,
-    request: Request = None,
-):
+async def evaluate_candidate(jd_id: str, person_id: str, candidate_dna: _Optional[str] = None):
     """Score a specific candidate against a JD using Recruiter Brain."""
-    if request is not None:
-        await _ensure_person_active(person_id)
     jd = _jd_store.get(jd_id)
     if not jd:
         raise HTTPException(404, "JD not found")
-    # candidate_dna remains in the signature for API compatibility. Candidate
-    # truth always comes from the canonical Career DNA service.
-    _ = candidate_dna
-    dna_text = await _canonical_candidate_dna(person_id)
-    payload = _candidate_reasoning_payload(
-        jd,
-        person_id=person_id,
-        candidate_dna=dna_text,
-    )
+    # fetch candidate DNA narrative from career_dna_service
+    import httpx as _httpx
+    supplied_dna = candidate_dna or ""
+    profile = await _fetch_full_career_dna_profile(person_id)
+    dna_text = _structured_candidate_dna(person_id, profile, supplied_dna)
+    if not dna_text:
+        try:
+            async with _httpx.AsyncClient(timeout=10) as client:
+                r = await client.get(f"{_career_dna_service_url()}/career-dna/narrative/{person_id}")
+                if r.status_code == 200:
+                    dna_text = r.json().get("narrative", "")
+        except Exception:
+            pass
+    payload = {**jd, "candidate_dna": dna_text, "person_id": person_id}
     result = await _run_recruiter_brain("candidate_eval", payload)
-    if request is not None:
-        await _ensure_person_active(person_id)
     return {"jd_id": jd_id, "person_id": person_id, "evaluation": result}
 
 
@@ -1485,11 +1006,7 @@ def _candidate_dna_from_graph_candidate(candidate: dict) -> str:
 
 
 @app.post("/recruiter/jd/{jd_id}/shortlist/generate")
-async def generate_shortlist(
-    jd_id: str,
-    body: dict = {},
-    request: Request = None,
-):
+async def generate_shortlist(jd_id: str, body: dict = {}):
     """Generate a shortlist by retrieving graph candidates and scoring them with Recruiter Brain."""
     jd = _jd_store.get(jd_id)
     if not jd:
@@ -1521,7 +1038,6 @@ async def generate_shortlist(
         async with _httpx.AsyncClient(timeout=20) as client:
             referral_resp = await client.post(
                 f"{_career_dna_service_url()}/referrals/find-candidates",
-                headers=_career_dna_service_headers(),
                 json={
                     "referrer_person_id": body.get("referrer_person_id", jd.get("created_by_id") or "recruiter"),
                     "job_title": jd.get("job_title", ""),
@@ -1542,24 +1058,22 @@ async def generate_shortlist(
         person_id = candidate.get("person_id")
         if not person_id:
             continue
-        person_id = str(person_id)
-        if request is not None:
-            await _ensure_person_active(person_id)
         graph_context = _candidate_dna_from_graph_candidate(candidate)
-        candidate_dna = await _canonical_candidate_dna(
-            person_id,
-            canonical_graph_context=graph_context,
+        supplemental_context = body.get("candidate_dna") or graph_context
+        profile = await _fetch_full_career_dna_profile(str(person_id))
+        candidate_dna = _structured_candidate_dna(
+            str(person_id),
+            profile,
+            supplemental_context,
         )
         evaluation = await _run_recruiter_brain(
             "candidate_eval",
-            _candidate_reasoning_payload(
-                {
-                    **jd,
-                    "culture_signals": analysis.get("culture_signals", []),
-                },
-                person_id=person_id,
-                candidate_dna=candidate_dna,
-            ),
+            {
+                **jd,
+                "candidate_dna": candidate_dna,
+                "person_id": person_id,
+                "culture_signals": analysis.get("culture_signals", []),
+            },
         )
         if evaluation.get("error"):
             errors.append({"person_id": person_id, "error": evaluation.get("message") or evaluation.get("error")})
@@ -1576,7 +1090,6 @@ async def generate_shortlist(
             async with _httpx.AsyncClient(timeout=20) as client:
                 save_resp = await client.post(
                     f"{_career_dna_service_url()}/jd/{jd_id}/shortlist",
-                    headers=_career_dna_service_headers(),
                     json={
                         "person_id": person_id,
                         "match_score": score,
@@ -1589,8 +1102,6 @@ async def generate_shortlist(
         except Exception as exc:
             errors.append({"person_id": person_id, "error": str(exc)})
             continue
-        if request is not None:
-            await _ensure_person_active(person_id)
         generated.append({"person_id": person_id, "match_score": score, "tier": tier, "evaluation": evaluation})
 
     return {
@@ -1604,49 +1115,34 @@ async def generate_shortlist(
 
 
 @app.post("/recruiter/jd/{jd_id}/interview-questions")
-async def generate_interview_questions(
-    jd_id: str,
-    body: dict = {},
-    request: Request = None,
-):
+async def generate_interview_questions(jd_id: str, body: dict = {}):
     """Generate targeted interview questions for a role (optionally candidate-specific)."""
     jd = _jd_store.get(jd_id)
     if not jd:
         raise HTTPException(404, "JD not found")
     person_id = body.get("person_id")
-    if request is not None and person_id:
-        await _ensure_person_active(str(person_id))
-    candidate_dna = (
-        await _canonical_candidate_dna(str(person_id))
-        if person_id
-        else ""
-    )
+    candidate_dna = body.get("candidate_dna", "")
+    if person_id and not candidate_dna:
+        import httpx as _httpx
+        try:
+            async with _httpx.AsyncClient(timeout=10) as client:
+                r = await client.get(f"{_career_dna_service_url()}/career-dna/narrative/{person_id}")
+                if r.status_code == 200:
+                    candidate_dna = r.json().get("narrative", "")
+        except Exception:
+            pass
     payload = {
-        "job_requirements": _recruiter_role_context(jd),
+        **jd,
         "candidate_dna": candidate_dna,
-        "focus_areas": _recruiter_interview_context(
-            "focus_areas",
-            body.get("focus_areas", ""),
-        ),
-        "interview_type": _recruiter_interview_context(
-            "interview_type",
-            body.get("interview_type", "comprehensive"),
-        ),
+        "focus_areas": body.get("focus_areas", ""),
+        "interview_type": body.get("interview_type", "comprehensive"),
     }
-    if person_id:
-        payload["person_id"] = str(person_id)
     result = await _run_recruiter_brain("interview_questions", payload)
-    if request is not None and person_id:
-        await _ensure_person_active(str(person_id))
     return {"jd_id": jd_id, "questions": result}
 
 
 @app.post("/recruiter/jd/{jd_id}/shortlist-rationale")
-async def shortlist_rationale(
-    jd_id: str,
-    body: dict = {},
-    request: Request = None,
-):
+async def shortlist_rationale(jd_id: str, body: dict = {}):
     """Generate a shortlist rationale memo for the hiring manager."""
     jd = _jd_store.get(jd_id)
     if not jd:
@@ -1657,47 +1153,26 @@ async def shortlist_rationale(
     if not candidates:
         try:
             async with _httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(
-                    f"{_career_dna_service_url()}/jd/{jd_id}/shortlist",
-                    headers=_career_dna_service_headers(),
-                )
+                r = await client.get(f"{_career_dna_service_url()}/jd/{jd_id}/shortlist")
                 if r.status_code == 200:
                     candidates = r.json().get("candidates", [])
         except Exception:
             pass
-    candidate_ids = {
-        str(candidate.get("person_id"))
-        for candidate in candidates
-        if isinstance(candidate, dict) and candidate.get("person_id")
-    }
-    if request is not None:
-        for person_id in sorted(candidate_ids):
-            await _ensure_person_active(person_id)
     payload = {
         **jd,
         "candidates": candidates,
         "jd_summary": f"{jd.get('job_title')} at {jd.get('company_name')} — {jd.get('job_description', '')[:300]}",
     }
     result = await _run_recruiter_brain("shortlist_rationale", payload)
-    if request is not None:
-        for person_id in sorted(candidate_ids):
-            await _ensure_person_active(person_id)
     return {"jd_id": jd_id, "rationale": result}
 
 
 @app.post("/recruiter/jd/{jd_id}/offer-strategy")
-async def offer_strategy(
-    jd_id: str,
-    body: dict = {},
-    request: Request = None,
-):
+async def offer_strategy(jd_id: str, body: dict = {}):
     """Recommend offer structure for a candidate."""
     jd = _jd_store.get(jd_id)
     if not jd:
         raise HTTPException(404, "JD not found")
-    person_id = body.get("person_id")
-    if request is not None and person_id:
-        await _ensure_person_active(str(person_id))
     payload = {
         **jd,
         "comp_band": body.get("comp_band", f"{jd.get('salary_min','?')}–{jd.get('salary_max','?')} {jd.get('currency','INR')}"),
@@ -1706,8 +1181,6 @@ async def offer_strategy(
         "current_ctc": body.get("current_ctc", ""),
     }
     result = await _run_recruiter_brain("offer_strategy", payload)
-    if request is not None and person_id:
-        await _ensure_person_active(str(person_id))
     return {"jd_id": jd_id, "offer_strategy": result}
 
 
@@ -1719,8 +1192,7 @@ async def pipeline_insight(company_id: str):
     try:
         async with _httpx.AsyncClient(timeout=10) as client:
             r = await client.get(
-                f"{_career_dna_service_url()}/company/{company_id}/analytics",
-                headers=_career_dna_service_headers(),
+                f"{_career_dna_service_url()}/company/{company_id}/analytics"
             )
             if r.status_code == 200:
                 analytics = r.json()
@@ -2306,20 +1778,11 @@ class ResumeOptimizeRequest(_BaseModel):
 
 
 @app.post("/candidate/resume/optimize")
-async def resume_optimize(
-    req: ResumeOptimizeRequest,
-    request: Request = None,
-):
-    """
-    One-shot Resume Optimizer:
-    - ATS score vs the JD
-    - Bullet improvements for weakest bullets
-    - Achievement verification against Career DNA
-    Returns all three in parallel.
-    """
+async def resume_optimize(req: ResumeOptimizeRequest):
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(req.person_id, "resume_optimizer"):
+        raise HTTPException(status_code=403, detail="Resume Optimizer requires Starter plan or above.")
     import asyncio as _asyncio
-
-    await _require_network_person_owner(request, req.person_id)
 
     async def _invoke(request_type: str, payload: dict) -> dict:
         orch = OrchestratorRequest(
@@ -2356,15 +1819,13 @@ async def resume_optimize(
         ats_task, bullets_task, verify_task, return_exceptions=True
     )
 
-    result = {
+    return {
         "person_id": req.person_id,
         "job_title": req.job_title,
         "ats_score": ats_result if not isinstance(ats_result, Exception) else {"error": str(ats_result)},
         "bullet_improvements": bullets_result if not isinstance(bullets_result, Exception) else {"error": str(bullets_result)},
         "achievement_verification": verify_result if not isinstance(verify_result, Exception) else {"error": str(verify_result)},
     }
-    await _finish_person_read(request, req.person_id)
-    return result
 
 
 # ── Career Intelligence — compound endpoint ────────────────────────────────────
@@ -2378,20 +1839,11 @@ class CareerIntelRequest(_BaseModel):
 
 
 @app.post("/candidate/career-intelligence")
-async def career_intelligence(
-    req: CareerIntelRequest,
-    request: Request = None,
-):
-    """
-    Career Intelligence dashboard — runs in parallel:
-    - Career trajectory map
-    - Salary intelligence for current role
-    - Alternate paths
-    Returns all three results.
-    """
+async def career_intelligence(req: CareerIntelRequest):
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(req.person_id, "career_forecast"):
+        raise HTTPException(status_code=403, detail="Career Intelligence requires Starter plan or above.")
     import asyncio as _asyncio
-
-    await _require_network_person_owner(request, req.person_id)
 
     async def _invoke(request_type: str, payload: dict) -> dict:
         orch = OrchestratorRequest(
@@ -2420,15 +1872,195 @@ async def career_intelligence(
         map_task, salary_task, pivot_task, return_exceptions=True
     )
 
-    result = {
+    return {
         "person_id": req.person_id,
         "current_role": req.current_role,
         "career_map": map_result if not isinstance(map_result, Exception) else {"error": str(map_result)},
         "salary_intelligence": salary_result if not isinstance(salary_result, Exception) else {"error": str(salary_result)},
         "alternate_paths": pivot_result if not isinstance(pivot_result, Exception) else {"error": str(pivot_result)},
     }
-    await _finish_person_read(request, req.person_id)
-    return result
+
+
+# ── Future Career Intelligence ────────────────────────────────────────────────
+
+class FutureCareerRequest(_BaseModel):
+    person_id: str
+    current_role: str
+    target_role: _Optional[str] = None
+    years_ahead: int = 5
+    location: str = "India"
+    career_dna_summary: _Optional[str] = None
+
+
+@app.post("/candidate/future-career")
+async def future_career(req: FutureCareerRequest):
+    """Project where a career could go in 3-10 years based on Career DNA."""
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(req.person_id, "future_career"):
+        raise HTTPException(status_code=403, detail="Future Career Intelligence requires Premium plan or above.")
+    import asyncio as _asyncio
+
+    async def _invoke(request_type: str, payload: dict) -> dict:
+        orch = OrchestratorRequest(
+            request_type=request_type,
+            user_id=req.person_id,
+            surface="web_app",
+            brain="candidate",
+            payload=payload,
+            max_cost_usd=app_settings.ai_max_invocation_cost_usd,
+        )
+        response = await invoke(orch)
+        return response.result
+
+    base = {
+        "current_role": req.current_role,
+        "target_role": req.target_role or "",
+        "location": req.location,
+        "career_dna_summary": req.career_dna_summary or "",
+    }
+
+    growth_task = _asyncio.create_task(_invoke("career_map", {**base, "max_years": req.years_ahead}))
+    pivot_task = _asyncio.create_task(_invoke("alternate_path", base))
+    salary_task = _asyncio.create_task(_invoke("salary_intelligence", {
+        **base, "target_role": req.target_role or req.current_role,
+    }))
+
+    growth, pivots, salary = await _asyncio.gather(
+        growth_task, pivot_task, salary_task, return_exceptions=True,
+    )
+
+    return {
+        "person_id": req.person_id,
+        "current_role": req.current_role,
+        "years_ahead": req.years_ahead,
+        "growth_trajectory": growth if not isinstance(growth, Exception) else {"error": str(growth)},
+        "alternate_paths": pivots if not isinstance(pivots, Exception) else {"error": str(pivots)},
+        "salary_projection": salary if not isinstance(salary, Exception) else {"error": str(salary)},
+    }
+
+
+# ── Recruiter View (candidate-facing) ────────────────────────────────────────
+
+@app.get("/candidate/recruiter-view/{person_id}")
+async def candidate_recruiter_view(person_id: str):
+    """Show a candidate how recruiters would evaluate their profile."""
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(person_id, "recruiter_view"):
+        raise HTTPException(status_code=403, detail="Recruiter View requires Pro plan.")
+
+    profile_context = await _fetch_full_career_dna_profile(person_id)
+
+    result = await _run_recruiter_brain("candidate_eval", {
+        "person_id": person_id,
+        "candidate_summary": profile_context,
+        "job_title": "General evaluation",
+        "job_description": "Evaluate this candidate holistically for their target role based on their Career DNA.",
+    })
+
+    return {
+        "person_id": person_id,
+        "recruiter_perspective": result,
+    }
+
+
+# ── Market Intelligence ──────────────────────────────────────────────────────
+
+class MarketIntelRequest(_BaseModel):
+    person_id: str
+    role: str
+    location: str = "India"
+    career_dna_summary: _Optional[str] = None
+
+
+@app.post("/candidate/market-intelligence")
+async def market_intelligence(req: MarketIntelRequest):
+    """Salary benchmarks, demand signals, and hiring trends for a role."""
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(req.person_id, "market_intel"):
+        raise HTTPException(status_code=403, detail="Market Intelligence requires Pro plan.")
+
+    orch = OrchestratorRequest(
+        request_type="salary_intelligence",
+        user_id=req.person_id,
+        surface="web_app",
+        brain="candidate",
+        payload={
+            "current_role": req.role,
+            "target_role": req.role,
+            "location": req.location,
+            "career_dna_summary": req.career_dna_summary or "",
+        },
+        max_cost_usd=app_settings.ai_max_invocation_cost_usd,
+    )
+    response = await invoke(orch)
+    return {
+        "person_id": req.person_id,
+        "role": req.role,
+        "location": req.location,
+        "intelligence": response.result,
+    }
+
+
+# ── Evidence Vault ───────────────────────────────────────────────────────────
+
+@app.get("/candidate/evidence/{person_id}")
+async def get_evidence(person_id: str):
+    """Return the evidence library from the user's Career DNA profile."""
+    from .coaching.db import connect
+    import json as _json
+
+    try:
+        conn = await connect()
+        try:
+            row = await conn.fetchrow(
+                "SELECT evidence, skills, career_history FROM profiles WHERE person_id=$1",
+                person_id,
+            )
+        finally:
+            await conn.close()
+
+        if not row:
+            return {"person_id": person_id, "evidence": [], "achievements": []}
+
+        def _j(v, fallback=None):
+            if fallback is None:
+                fallback = []
+            if v is None:
+                return fallback
+            if isinstance(v, str):
+                try:
+                    return _json.loads(v)
+                except Exception:
+                    return fallback
+            return v
+
+        evidence = _j(row["evidence"], [])
+        career_history = _j(row["career_history"], [])
+        skills = _j(row["skills"], [])
+
+        achievements = []
+        for role in (career_history if isinstance(career_history, list) else []):
+            impact = role.get("impact", "")
+            if impact:
+                achievements.append({
+                    "title": role.get("title", ""),
+                    "company": role.get("company", ""),
+                    "period": f"{role.get('start', '')}–{role.get('end', 'present')}",
+                    "impact": impact,
+                })
+
+        return {
+            "person_id": person_id,
+            "evidence": evidence if isinstance(evidence, list) else [evidence] if evidence else [],
+            "achievements": achievements,
+            "skill_evidence": [
+                {"skill": s.get("name", ""), "score": s.get("score", 0),
+                 "evidence": s.get("evidence", s.get("examples", []))}
+                for s in skills if s.get("evidence") or s.get("examples")
+            ],
+        }
+    except Exception:
+        return {"person_id": person_id, "evidence": [], "achievements": []}
 
 
 # ── Job Discovery — per-job match score endpoint ────────────────────────────────
@@ -2515,21 +2147,12 @@ def _job_match_payload(
 
 
 @app.post("/candidate/jobs/match-batch")
-async def match_jobs_batch(
-    req: JobMatchBatchRequest,
-    request: Request = None,
-):
+async def match_jobs_batch(req: JobMatchBatchRequest):
     """
     Score a batch of discovered jobs against the candidate's Career DNA
     using the full 11-dimension match engine. Returns scores for each job.
     """
     import asyncio as _asyncio
-
-    await _require_network_person_owner(
-        request,
-        req.person_id,
-        allow_internal=True,
-    )
 
     async def _score_one(job: dict) -> dict:
         trace_id = str(uuid.uuid4())
@@ -2563,21 +2186,20 @@ async def match_jobs_batch(
         results.extend(batch_results)
 
     results.sort(key=lambda x: x.get("overall_score") or -1, reverse=True)
-    result = {
+    return {
         "person_id": req.person_id,
         "scored_jobs": results,
         "total": len(results),
         "errors": sum(1 for r in results if r.get("error")),
     }
-    await _finish_person_read(request, req.person_id)
-    return result
 
 
 # ── Archetype Detection ───────────────────────────────────────────────────────
 @app.get("/candidate/archetype/{person_id}")
-async def get_archetype(person_id: str, request: Request = None):
-    """Run behavioral_intelligence agent to detect Career DNA Archetype."""
-    await _require_network_person_owner(request, person_id)
+async def get_archetype(person_id: str):
+    from .entitlements.usage import feature_allowed
+    if not await feature_allowed(person_id, "career_analytics"):
+        raise HTTPException(status_code=403, detail="Career Analytics requires Pro plan.")
     orch = OrchestratorRequest(
         request_type="behavioral_profile",
         user_id=person_id,
@@ -2598,15 +2220,13 @@ async def get_archetype(person_id: str, request: Request = None):
             status_code=502,
             detail="Brain returned no validated archetype.",
         )
-    result = {
+    return {
         "person_id": person_id,
         "archetype": archetype.strip(),
         "archetype_description": result.get("archetype_description", result.get("summary", "")),
         "dominant_traits": result.get("dominant_traits", result.get("key_traits", [])),
         "work_style_summary": result.get("work_style_summary", ""),
     }
-    await _finish_person_read(request, person_id)
-    return result
 
 
 # ── Interview Focus Prediction ────────────────────────────────────────────────
@@ -2620,12 +2240,8 @@ class InterviewFocusRequest(_BaseModel):
 
 
 @app.post("/candidate/interview-focus")
-async def interview_focus(
-    req: InterviewFocusRequest,
-    request: Request = None,
-):
+async def interview_focus(req: InterviewFocusRequest):
     """Predict interview focus areas for a specific role using interview_prep agent."""
-    await _require_network_person_owner(request, req.person_id)
     orch = OrchestratorRequest(
         request_type="interview_prep",
         user_id=req.person_id,
@@ -2669,7 +2285,7 @@ async def interview_focus(
     if not red_flags and isinstance(interview_style, dict):
         red_flags = _string_items(interview_style.get("red_flags_they_look_for"))
 
-    response = {
+    return {
         "job_title": req.job_title,
         "company": req.company,
         "predicted_focus_areas": focus_areas[:5],
@@ -2677,8 +2293,6 @@ async def interview_focus(
         "preparation_tips": preparation_tips[:8],
         "red_flags_to_address": red_flags[:5],
     }
-    await _finish_person_read(request, req.person_id)
-    return response
 
 
 def _string_items(value, *, key: str | None = None) -> list[str]:
@@ -2701,12 +2315,8 @@ class PeerBenchmarkRequest(_BaseModel):
 
 
 @app.post("/candidate/peer-benchmark")
-async def peer_benchmark(
-    req: PeerBenchmarkRequest,
-    request: Request = None,
-):
+async def peer_benchmark(req: PeerBenchmarkRequest):
     """Compare candidate against market peers applying to same/similar roles."""
-    await _require_network_person_owner(request, req.person_id)
     orch = OrchestratorRequest(
         request_type="salary_intelligence",
         user_id=req.person_id,
@@ -2727,7 +2337,7 @@ async def peer_benchmark(
             status_code=503,
             detail=result.get("message") or result.get("error"),
         )
-    response = {
+    return {
         "job_title": req.job_title,
         "location": req.location,
         "market_data": result.get("market_data", {}),
@@ -2736,8 +2346,6 @@ async def peer_benchmark(
         "negotiation_strategy": result.get("negotiation_strategy", ""),
         "market_position": result.get("market_position"),
     }
-    await _finish_person_read(request, req.person_id)
-    return response
 
 
 # ── Similar Roles ─────────────────────────────────────────────────────────────
@@ -2749,12 +2357,8 @@ class SimilarRolesRequest(_BaseModel):
 
 
 @app.post("/candidate/similar-roles")
-async def find_similar_roles(
-    req: SimilarRolesRequest,
-    request: Request = None,
-):
+async def find_similar_roles(req: SimilarRolesRequest):
     """Find similar / adjacent roles the candidate should target after a rejection."""
-    await _require_network_person_owner(request, req.person_id)
     orch = OrchestratorRequest(
         request_type="alternate_path",
         user_id=req.person_id,
@@ -2773,14 +2377,12 @@ async def find_similar_roles(
             detail=result.get("message") or result.get("error"),
         )
     paths = result.get("alternate_paths", result.get("paths", []))
-    response = {
+    return {
         "current_role": req.current_role,
         "similar_roles": [p.get("title", p.get("role", "")) for p in paths[:5] if isinstance(p, dict)],
         "adjacent_companies": result.get("target_companies", [])[:5],
         "paths": paths[:5],
     }
-    await _finish_person_read(request, req.person_id)
-    return response
 
 
 def _build_goal(request: OrchestratorRequest) -> str:
@@ -2811,171 +2413,7 @@ def _build_goal(request: OrchestratorRequest) -> str:
 
 from pydantic import BaseModel as _VBaseModel
 from fastapi import Request as _BReq, Header as _BHeader
-from fastapi.responses import JSONResponse as _BJSON
 import json as _json
-
-
-async def _require_person_owner(
-    request: _BReq,
-    person_id: str,
-    *,
-    allow_internal: bool = False,
-    allow_erased: bool = False,
-) -> str:
-    from .auth import require_owner
-
-    actor = await require_owner(request, person_id, allow_internal=allow_internal)
-    if not allow_erased:
-        await _ensure_person_active(person_id)
-    return actor
-
-
-async def _ensure_person_active(person_id: str) -> None:
-    """Fail closed on a durable erasure marker for both reads and writes."""
-    from .privacy_erasure import person_is_erased
-
-    try:
-        erased = await person_is_erased(person_id)
-    except Exception as exc:
-        if os.environ.get("BRAIN_ENV", "development").strip().lower() in {
-            "staging",
-            "production",
-        }:
-            raise HTTPException(
-                status_code=503,
-                detail="privacy erasure state is unavailable",
-            ) from exc
-        erased = False
-    if erased:
-        raise HTTPException(status_code=410, detail="account has been erased")
-
-
-async def _require_network_person_owner(
-    request: _BReq | None,
-    person_id: str,
-    *,
-    allow_internal: bool = False,
-) -> str:
-    """Authenticate HTTP calls while preserving trusted direct Python callers."""
-    if request is None:
-        return person_id
-    return await _require_person_owner(
-        request,
-        person_id,
-        allow_internal=allow_internal,
-    )
-
-
-async def _finish_person_read(
-    request: _BReq | None,
-    person_id: str,
-) -> None:
-    """Close the deletion race window before returning person-scoped data."""
-    if request is not None:
-        await _ensure_person_active(person_id)
-
-
-async def _require_authenticated_lookup(
-    request: _BReq,
-    *,
-    allow_internal: bool = False,
-) -> None:
-    """Authenticate before resolving opaque IDs that can reveal resource existence."""
-    from .auth import require_authenticated
-
-    await require_authenticated(request, allow_internal=allow_internal)
-
-
-async def _require_plan_owner(request: _BReq, plan_id: str) -> str:
-    from .coaching.plans import get_plan_owner
-
-    await _require_authenticated_lookup(request)
-    person_id = await get_plan_owner(plan_id)
-    if not person_id:
-        raise HTTPException(status_code=404, detail="Plan not found")
-    await _require_person_owner(request, person_id)
-    return person_id
-
-
-def _voice_service_url() -> str:
-    return os.environ.get(
-        "VOICE_AGENT_SERVICE_URL",
-        "http://voice_agent_service:8002",
-    ).rstrip("/")
-
-
-def _voice_service_headers() -> dict[str, str]:
-    secret = os.environ.get("VOICE_SESSION_SHARED_SECRET", "")
-    return {"X-Voice-Session-Secret": secret} if secret else {}
-
-
-class VoiceSessionStartRequest(_VBaseModel):
-    user_id: str
-
-
-class VoiceSessionEndRequest(_VBaseModel):
-    user_id: str | None = None
-    session_token: str
-
-
-async def _forward_voice_session(path: str, payload: dict) -> _BJSON:
-    import httpx as _httpx
-
-    try:
-        async with _httpx.AsyncClient(timeout=15) as client:
-            response = await client.post(
-                f"{_voice_service_url()}{path}",
-                json=payload,
-                headers=_voice_service_headers(),
-            )
-    except _httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="voice session service unavailable",
-        ) from exc
-
-    try:
-        body = response.json()
-    except ValueError:
-        body = {"detail": "voice session service returned an invalid response"}
-    return _BJSON(content=body, status_code=response.status_code)
-
-
-@app.post("/voice/session/start")
-async def voice_session_start(req: VoiceSessionStartRequest, request: _BReq):
-    """Authenticated browser handoff to the internal voice service."""
-    await _require_person_owner(request, req.user_id)
-    result = await _forward_voice_session(
-        "/voice/session/start",
-        {"user_id": req.user_id},
-    )
-    await _ensure_person_active(req.user_id)
-    return result
-
-
-@app.post("/voice/session/end")
-async def voice_session_end(req: VoiceSessionEndRequest, request: _BReq):
-    """End an opaque server-bound voice session through the authenticated API."""
-    person_id = req.user_id
-    if person_id is None:
-        from .auth import current_person
-
-        person_id = await current_person(request)
-        if not person_id:
-            raise HTTPException(
-                status_code=401,
-                detail="authenticated principal is required",
-            )
-    await _require_person_owner(request, person_id)
-    result = await _forward_voice_session(
-        "/voice/session/end",
-        {
-            "user_id": person_id,
-            "session_token": req.session_token,
-        },
-    )
-    await _ensure_person_active(person_id)
-    return result
 
 
 @app.get("/billing/plans")
@@ -2987,7 +2425,9 @@ async def billing_plans():
         "plans": [
             {"id": k, "name": v["name"], "tagline": v["tagline"],
              "amount_paise": v["amount_paise"], "price": f"₹{v['amount_paise']//100:,}",
-             "currency": v["currency"], "period_days": v["period_days"]}
+             "currency": v["currency"], "period_days": v["period_days"],
+             "period": v.get("period", "monthly"),
+             "base_plan": v.get("base_plan")}
             for k, v in PLANS.items()
         ],
     }
@@ -2999,9 +2439,8 @@ class OrderRequest(_VBaseModel):
 
 
 @app.post("/billing/order")
-async def billing_order(req: OrderRequest, request: _BReq):
+async def billing_order(req: OrderRequest):
     """Create a Razorpay order for a plan (server-side)."""
-    await _require_person_owner(request, req.user_id)
     from .billing.store import PLANS
     from .billing import razorpay_client as rzp
     plan = PLANS.get(req.plan)
@@ -3017,15 +2456,8 @@ async def billing_order(req: OrderRequest, request: _BReq):
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"razorpay order failed: {exc}")
-    result = {
-        "order_id": order["id"],
-        "amount": order["amount"],
-        "currency": order["currency"],
-        "key_id": rzp.RAZORPAY_KEY_ID,
-        "plan": req.plan,
-    }
-    await _ensure_person_active(req.user_id)
-    return result
+    return {"order_id": order["id"], "amount": order["amount"], "currency": order["currency"],
+            "key_id": rzp.RAZORPAY_KEY_ID, "plan": req.plan}
 
 
 class VerifyRequest(_VBaseModel):
@@ -3036,37 +2468,9 @@ class VerifyRequest(_VBaseModel):
     razorpay_signature: str
 
 
-def _payment_matches_plan(
-    *,
-    order: dict,
-    payment: dict,
-    person_id: str,
-    plan_id: str,
-    plan: dict,
-    order_id: str,
-    payment_id: str,
-) -> bool:
-    notes = order.get("notes")
-    notes = notes if isinstance(notes, dict) else {}
-    expected_currency = str(plan["currency"]).upper()
-    return (
-        order.get("id") == order_id
-        and notes.get("person_id") == person_id
-        and notes.get("plan") == plan_id
-        and int(order.get("amount") or 0) == int(plan["amount_paise"])
-        and str(order.get("currency") or "").upper() == expected_currency
-        and payment.get("id") == payment_id
-        and payment.get("order_id") == order_id
-        and int(payment.get("amount") or 0) == int(plan["amount_paise"])
-        and str(payment.get("currency") or "").upper() == expected_currency
-        and payment.get("status") == "captured"
-    )
-
-
 @app.post("/billing/verify")
-async def billing_verify(req: VerifyRequest, request: _BReq):
+async def billing_verify(req: VerifyRequest):
     """Verify the checkout signature and activate the plan. Never trusts the client."""
-    await _require_person_owner(request, req.user_id)
     from .billing import razorpay_client as rzp
     from .billing.store import activate_plan, PLANS, get_status
     ok = rzp.verify_payment_signature(
@@ -3075,170 +2479,90 @@ async def billing_verify(req: VerifyRequest, request: _BReq):
     )
     if not ok:
         raise HTTPException(status_code=400, detail="signature verification failed")
-    plan = PLANS.get(req.plan)
-    if not plan:
-        raise HTTPException(status_code=400, detail="unknown plan")
-
-    try:
-        order, payment = await asyncio.gather(
-            rzp.fetch_order(req.razorpay_order_id),
-            rzp.fetch_payment(req.razorpay_payment_id),
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="could not verify payment with Razorpay",
-        ) from exc
-
-    if not isinstance(order, dict) or not isinstance(payment, dict):
-        raise HTTPException(status_code=502, detail="invalid Razorpay verification response")
-    if not _payment_matches_plan(
-        order=order,
-        payment=payment,
-        person_id=req.user_id,
-        plan_id=req.plan,
-        plan=plan,
-        order_id=req.razorpay_order_id,
-        payment_id=req.razorpay_payment_id,
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail="payment does not match the requested account and plan",
-        )
-
-    try:
-        activated = await activate_plan(
-            person_id=req.user_id, plan=req.plan, order_id=req.razorpay_order_id,
-            payment_id=req.razorpay_payment_id, amount_paise=plan["amount_paise"],
-            currency=plan["currency"],
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    plan = PLANS.get(req.plan, {})
+    await activate_plan(
+        person_id=req.user_id, plan=req.plan, order_id=req.razorpay_order_id,
+        payment_id=req.razorpay_payment_id, amount_paise=plan.get("amount_paise", 0),
+        currency=plan.get("currency", "INR"),
+    )
     from .audit_log import record
-    if activated:
-        await record(person_id=req.user_id, operation="payment_verified", target_type="subscription",
-                     target_id=req.plan, new_value={"order_id": req.razorpay_order_id,
-                                                    "amount_paise": plan["amount_paise"]})
-    result = {
-        "verified": True,
-        "activated": activated,
-        "status": await get_status(req.user_id),
-    }
-    await _ensure_person_active(req.user_id)
-    return result
+    await record(person_id=req.user_id, operation="payment_verified", target_type="subscription",
+                 target_id=req.plan, new_value={"order_id": req.razorpay_order_id,
+                                                "amount_paise": plan.get("amount_paise", 0)})
+    return {"verified": True, "status": await get_status(req.user_id)}
 
 
 @app.post("/billing/webhook")
 async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(default="")):
     """Razorpay webhook — signature-verified source of truth for activation."""
+    import asyncio as _a
     raw = await request.body()
     from .billing import razorpay_client as rzp
     if not rzp.verify_webhook_signature(body=raw, signature=x_razorpay_signature):
         raise HTTPException(status_code=400, detail="invalid webhook signature")
 
-    payload = _json.loads(raw)
-    if payload.get("event") not in ("payment.captured", "order.paid"):
-        return {"status": "ignored"}
+    async def _handle():
+        try:
+            from .billing.store import activate_plan, PLANS
+            payload = _json.loads(raw)
+            if payload.get("event") in ("payment.captured", "order.paid"):
+                entity = (payload.get("payload", {}).get("payment", {}) or {}).get("entity", {})
+                notes = entity.get("notes", {}) or {}
+                pid, plan = notes.get("person_id"), notes.get("plan")
+                if pid and plan:
+                    await activate_plan(
+                        person_id=pid, plan=plan, order_id=entity.get("order_id", ""),
+                        payment_id=entity.get("id", ""),
+                        amount_paise=entity.get("amount", PLANS.get(plan, {}).get("amount_paise", 0)),
+                        currency=entity.get("currency", "INR"),
+                    )
+        except Exception:
+            pass
 
-    entity = (payload.get("payload", {}).get("payment", {}) or {}).get("entity", {})
-    order_id = str(entity.get("order_id") or "")
-    payment_id = str(entity.get("id") or "")
-    if not order_id or not payment_id:
-        raise HTTPException(status_code=400, detail="webhook has no payment identity")
-
-    try:
-        order, payment = await asyncio.gather(
-            rzp.fetch_order(order_id),
-            rzp.fetch_payment(payment_id),
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="could not verify webhook payment with Razorpay",
-        ) from exc
-    notes = order.get("notes") if isinstance(order, dict) else {}
-    notes = notes if isinstance(notes, dict) else {}
-    person_id = str(notes.get("person_id") or "")
-    plan_id = str(notes.get("plan") or "")
-    from .billing.store import activate_plan, PLANS
-    plan = PLANS.get(plan_id)
-    if not person_id or not plan or not _payment_matches_plan(
-        order=order,
-        payment=payment,
-        person_id=person_id,
-        plan_id=plan_id,
-        plan=plan,
-        order_id=order_id,
-        payment_id=payment_id,
-    ):
-        raise HTTPException(status_code=400, detail="webhook payment metadata does not match a plan")
-
-    try:
-        activated = await activate_plan(
-            person_id=person_id,
-            plan=plan_id,
-            order_id=order_id,
-            payment_id=payment_id,
-            amount_paise=plan["amount_paise"],
-            currency=plan["currency"],
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"status": "ok", "activated": activated}
+    _a.create_task(_handle())
+    return {"status": "ok"}
 
 
 @app.get("/billing/status/{person_id}")
-async def billing_status(person_id: str, request: _BReq):
-    await _require_person_owner(request, person_id)
+async def billing_status(person_id: str):
     from .billing.store import get_status
-    result = {"person_id": person_id, **(await get_status(person_id))}
-    await _ensure_person_active(person_id)
-    return result
+    return {"person_id": person_id, **(await get_status(person_id))}
 
 
 @app.get("/billing/usage/{person_id}")
-async def billing_usage(person_id: str, request: _BReq):
+async def billing_usage(person_id: str):
     """Per-metric {used, limit} for the 'X of Y used' UI + upgrade prompts."""
-    await _require_person_owner(request, person_id)
     from .entitlements.usage import get_usage
-    result = {"person_id": person_id, **(await get_usage(person_id))}
-    await _ensure_person_active(person_id)
-    return result
+    return {"person_id": person_id, **(await get_usage(person_id))}
 
 
 @app.get("/billing/voice-allowance/{person_id}")
-async def billing_voice_allowance(person_id: str, request: _BReq):
+async def billing_voice_allowance(person_id: str):
     """Whether the person may start a voice call + minutes remaining this month."""
-    await _require_person_owner(request, person_id, allow_internal=True)
     from .entitlements.usage import voice_allowance
-    result = {"person_id": person_id, **(await voice_allowance(person_id))}
-    await _ensure_person_active(person_id)
-    return result
+    return {"person_id": person_id, **(await voice_allowance(person_id))}
 
 
 class VoiceUsageRequest(_VBaseModel):
     user_id: str
-    session_id: str
     minutes: float
 
 
 @app.post("/billing/voice-usage")
-async def billing_voice_usage(req: VoiceUsageRequest, request: _BReq):
-    """Record server-accounted voice minutes at the end of a call."""
-    await _require_person_owner(request, req.user_id, allow_internal=True)
-    from .entitlements.usage import consume_minutes_once, voice_allowance
-    recorded = await consume_minutes_once(
-        req.user_id,
-        req.session_id,
-        req.minutes,
-    )
-    result = {
-        "ok": True,
-        "recorded": recorded,
-        **(await voice_allowance(req.user_id)),
-    }
-    await _ensure_person_active(req.user_id)
-    return result
+async def billing_voice_usage(req: VoiceUsageRequest):
+    from .entitlements.usage import consume_minutes, voice_allowance
+    capped = max(0.0, min(req.minutes, 60.0))
+    await consume_minutes(req.user_id, capped)
+    return {"ok": True, **(await voice_allowance(req.user_id))}
+
+
+# ── Auth (Clerk-ready) ────────────────────────────────────────────────────────
+@app.get("/auth/me")
+async def auth_me(request: _BReq):
+    """Resolve the authenticated person from the token (or dev X-Person-Id header)."""
+    from .auth import current_person, AUTH_ENABLED
+    pid = await current_person(request)
+    return {"person_id": pid, "auth_enabled": AUTH_ENABLED}
 
 
 # ── Consent (Row 10) ──────────────────────────────────────────────────────────
@@ -3250,216 +2574,52 @@ class ConsentRequest(_VBaseModel):
 
 
 @app.post("/consent")
-async def consent_set(req: ConsentRequest, request: _BReq):
-    await _require_person_owner(request, req.user_id)
-    from .career_dna_client import set_consent
+async def consent_set(req: ConsentRequest):
+    from .privacy_consent import set_consent, CONSENT_PURPOSES
     from .audit_log import record
-    canonical_purposes = {
-        "behavioral_profile",
-        "retention_predict",
-        "mentor_session",
-    }
-    if req.purpose not in canonical_purposes:
-        raise HTTPException(
-            status_code=400,
-            detail=f"purpose must be one of {sorted(canonical_purposes)}",
-        )
-    result = await set_consent(
-        req.user_id,
-        req.purpose,
-        granted=req.granted,
-        scope=req.scope,
-    )
+    if req.purpose not in CONSENT_PURPOSES:
+        raise HTTPException(status_code=400, detail=f"purpose must be one of {sorted(CONSENT_PURPOSES)}")
+    result = await set_consent(person_id=req.user_id, purpose=req.purpose,
+                               granted=req.granted, scope=req.scope)
     await record(person_id=req.user_id, operation="consent_changed",
                  target_type="consent", target_id=req.purpose,
                  new_value={"granted": req.granted})
-    await _ensure_person_active(req.user_id)
     return result
 
 
 @app.get("/consent/{person_id}")
-async def consent_get(person_id: str, request: _BReq):
-    await _require_person_owner(request, person_id)
-    from .career_dna_client import get_consents
-    result = await get_consents(person_id)
-    await _ensure_person_active(person_id)
-    return result
+async def consent_get(person_id: str):
+    from .privacy_consent import get_consents
+    return await get_consents(person_id)
 
 
 # ── GDPR: delete all data for a person (Row 12) ───────────────────────────────
 @app.delete("/user/{person_id}")
-async def delete_user(
-    person_id: str,
-    request: _BReq,
-    response: Response = None,
-):
-    """Erase Starity data plus canonical Career DNA stores. Irreversible."""
-    await _require_person_owner(request, person_id, allow_erased=True)
+async def delete_user(person_id: str):
+    """Cascade-delete a person's data across Postgres + R2 files + Redis. Irreversible."""
+    from .privacy_consent import delete_person_data
     from .audit_log import record
-    from .career_dna_client import begin_erasure, erase_person
     from .storage.registry import get_storage
-    from .storage.deletion import enqueue_final_sweep
-    from .storage.documents import list_documents, person_storage_prefixes
-    from .entitlements.usage import erase_person_data
+    from .storage.documents import list_documents, get_document
 
     await record(person_id=person_id, operation="account_deletion_requested",
                  target_type="person", target_id=person_id)
-    errors = []
+    # Remove files from object storage first (best-effort).
     files_removed = 0
-    final_sweep_scheduled = False
-    workspaces_removed = 0
-
-    try:
-        await begin_erasure(person_id)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "status": "failed",
-                "person_id": person_id,
-                "errors": [{
-                    "component": "erasure_barrier",
-                    "error_type": type(exc).__name__,
-                }],
-                "retryable": True,
-            },
-        ) from exc
-
-    try:
-        workspaces_removed = await erase_person_workspaces(person_id)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "status": "partial",
-                "person_id": person_id,
-                "workspaces_removed": workspaces_removed,
-                "errors": [{
-                    "component": "workspace_erasure",
-                    "error_type": type(exc).__name__,
-                }],
-                "retryable": True,
-            },
-        ) from exc
-
-    try:
-        await erase_person_data(person_id)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "status": "partial",
-                "person_id": person_id,
-                "files_removed": files_removed,
-                "workspaces_removed": workspaces_removed,
-                "errors": [{
-                    "component": "redis_erasure",
-                    "error_type": type(exc).__name__,
-                }],
-                "retryable": True,
-            },
-        ) from exc
-
     try:
         storage = get_storage()
-        documents = await list_documents(person_id)
-        storage_required = bool(
-            documents
-            or os.environ.get("BRAIN_ENV", "development").strip().lower()
-            in {"staging", "production"}
-        )
-        if storage_required and not storage.configured():
-            errors.append({
-                "component": "object_storage",
-                "error_type": "StorageNotConfigured",
-            })
         if storage.configured():
-            prefixes = person_storage_prefixes(person_id)
-            files_removed = await asyncio.to_thread(
-                storage.delete_prefixes,
-                prefixes=prefixes,
-            )
-            presigned_ttl = max(
-                60,
-                int(os.environ.get("PRESIGNED_UPLOAD_TTL_SECONDS", "900")),
-            )
-            await enqueue_final_sweep(
-                person_id=person_id,
-                prefixes=prefixes,
-                delay_seconds=presigned_ttl + 60,
-            )
-            final_sweep_scheduled = True
-    except Exception as exc:
-        errors.append({
-            "component": "object_storage",
-            "error_type": type(exc).__name__,
-        })
-
-    # Keep document metadata available for a safe retry if object deletion failed.
-    if errors:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "status": "failed",
-                "person_id": person_id,
-                "files_removed": files_removed,
-                "workspaces_removed": workspaces_removed,
-                "errors": errors,
-                "retryable": True,
-            },
-        )
-
-    try:
-        erasure = await erase_person(person_id)
-    except Exception as exc:
-        errors.append({
-            "component": "career_dna_erasure",
-            "error_type": type(exc).__name__,
-        })
-        erasure = None
-
-    if erasure is None:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "status": "partial",
-                "person_id": person_id,
-                "files_removed": files_removed,
-                "workspaces_removed": workspaces_removed,
-                "career_dna": erasure,
-                "errors": errors,
-                "retryable": True,
-            },
-        )
-    if auth_session_config.configured:
-        try:
-            await delete_auth_account(person_id)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "status": "partial",
-                    "person_id": person_id,
-                    "files_removed": files_removed,
-                    "workspaces_removed": workspaces_removed,
-                    "career_dna": erasure,
-                    "errors": [{
-                        "component": "authentication_account",
-                        "error_type": type(exc).__name__,
-                    }],
-                    "retryable": True,
-                },
-            ) from exc
-    if response is not None:
-        clear_session_cookie(response, auth_session_config)
-    return {
-        "status": "deleted",
-        "person_id": person_id,
-        "files_removed": files_removed,
-        "workspaces_removed": workspaces_removed,
-        "final_object_sweep_scheduled": final_sweep_scheduled,
-        "career_dna": erasure,
-    }
+            for d in await list_documents(person_id):
+                doc = await get_document(d["id"])
+                if doc:
+                    try:
+                        storage.delete(key=doc["storage_key"]); files_removed += 1
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    removed = await delete_person_data(person_id)  # clears all Postgres tables incl. event_log
+    return {"person_id": person_id, "postgres_rows_removed": removed, "files_removed": files_removed}
 
 
 # ── Files (résumés, evidence, audio) — object storage (R2) ────────────────────
@@ -3474,17 +2634,10 @@ class UploadUrlRequest(_VBaseModel):
 
 
 @app.post("/files/upload-url")
-async def files_upload_url(req: UploadUrlRequest, request: _BReq):
+async def files_upload_url(req: UploadUrlRequest):
     """Return a presigned URL the client uploads the file to directly (bypasses the API)."""
-    await _require_person_owner(request, req.user_id)
     from .storage.registry import get_storage
-    from .storage.documents import (
-        DocumentWriteBlocked,
-        make_key,
-        create_document,
-        delete_document,
-        VALID_KINDS,
-    )
+    from .storage.documents import make_key, create_document, VALID_KINDS
     if req.kind not in VALID_KINDS:
         raise HTTPException(status_code=400, detail=f"kind must be one of {sorted(VALID_KINDS)}")
     storage = get_storage()
@@ -3492,40 +2645,10 @@ async def files_upload_url(req: UploadUrlRequest, request: _BReq):
         return _BJSON({"error": "storage_not_configured",
                        "detail": "Set R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET."}, status_code=503)
     key = make_key(req.user_id, req.kind, req.filename)
-    try:
-        doc_id = await create_document(
-            person_id=req.user_id,
-            kind=req.kind,
-            filename=req.filename,
-            content_type=req.content_type,
-            storage_key=key,
-        )
-    except DocumentWriteBlocked as exc:
-        raise HTTPException(status_code=410, detail=str(exc)) from exc
-    expires_in = max(
-        60,
-        int(os.environ.get("PRESIGNED_UPLOAD_TTL_SECONDS", "900")),
-    )
-    try:
-        url = storage.presigned_put(
-            key=key,
-            content_type=req.content_type,
-            expires=expires_in,
-        )
-    except Exception as exc:
-        await delete_document(doc_id)
-        raise HTTPException(
-            status_code=503,
-            detail="could not create an upload URL",
-        ) from exc
-    result = {
-        "document_id": doc_id,
-        "upload_url": url,
-        "storage_key": key,
-        "expires_in": expires_in,
-    }
-    await _ensure_person_active(req.user_id)
-    return result
+    url = storage.presigned_put(key=key, content_type=req.content_type)
+    doc_id = await create_document(person_id=req.user_id, kind=req.kind, filename=req.filename,
+                                   content_type=req.content_type, storage_key=key)
+    return {"document_id": doc_id, "upload_url": url, "storage_key": key, "expires_in": 900}
 
 
 class ConfirmRequest(_VBaseModel):
@@ -3534,117 +2657,57 @@ class ConfirmRequest(_VBaseModel):
 
 
 @app.post("/files/confirm")
-async def files_confirm(req: ConfirmRequest, request: _BReq):
+async def files_confirm(req: ConfirmRequest):
     """Client calls this after a successful upload; marks the file stored."""
-    from .storage.documents import (
-        DocumentWriteBlocked,
-        confirm_document,
-        get_document,
-    )
-    await _require_authenticated_lookup(request)
-    doc = await get_document(req.document_id)
-    if not doc:
-        raise HTTPException(status_code=404, detail="not found")
-    person_id = str(doc["person_id"])
-    await _require_person_owner(request, person_id)
-    try:
-        await confirm_document(
-            req.document_id,
-            person_id=person_id,
-            size=req.size,
-        )
-    except DocumentWriteBlocked as exc:
-        raise HTTPException(status_code=410, detail=str(exc)) from exc
-    await _ensure_person_active(person_id)
+    from .storage.documents import confirm_document
+    await confirm_document(req.document_id, size=req.size)
     return {"ok": True}
 
 
 @app.get("/files/{document_id}")
-async def files_get(document_id: str, request: _BReq):
+async def files_get(document_id: str):
     """
-    Stable URL that resolves to a fresh, short-lived owner-authorized URL.
+    Stable, permanent URL for a file. Resolves to a fresh short-lived signed URL —
+    so the link is permanent but the file stays private. (Add owner auth in prod.)
     """
     from .storage.registry import get_storage
     from .storage.documents import get_document
-    await _require_authenticated_lookup(request)
     doc = await get_document(document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="not found")
-    person_id = str(doc["person_id"])
-    await _require_person_owner(request, person_id)
     storage = get_storage()
     if not storage.configured():
         raise HTTPException(status_code=503, detail="storage not configured")
-    result = _Redirect(storage.presigned_get(key=doc["storage_key"]), status_code=302)
-    await _ensure_person_active(person_id)
-    return result
+    return _Redirect(storage.presigned_get(key=doc["storage_key"]), status_code=302)
 
 
 @app.get("/files/list/{person_id}")
-async def files_list(person_id: str, request: _BReq, kind: str | None = None):
-    await _require_person_owner(request, person_id)
+async def files_list(person_id: str, kind: str | None = None):
     from .storage.documents import list_documents
-    result = {
-        "person_id": person_id,
-        "documents": await list_documents(person_id, kind),
-    }
-    await _ensure_person_active(person_id)
-    return result
+    return {"person_id": person_id, "documents": await list_documents(person_id, kind)}
 
 
 @app.delete("/files/{document_id}")
-async def files_delete(document_id: str, request: _BReq):
+async def files_delete(document_id: str):
     from .storage.registry import get_storage
-    from .storage.deletion import enqueue_final_sweep
-    from .storage.documents import delete_document, get_document
-    await _require_authenticated_lookup(request)
-    doc = await get_document(document_id)
-    if not doc:
-        raise HTTPException(status_code=404, detail="not found")
-    person_id = str(doc["person_id"])
-    await _require_person_owner(request, person_id)
-    storage = get_storage()
-    if not storage.configured():
-        raise HTTPException(status_code=503, detail="storage not configured")
-    try:
-        await asyncio.to_thread(storage.delete, key=doc["storage_key"])
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="object deletion failed; document metadata was preserved",
-        ) from exc
-    presigned_ttl = max(
-        60,
-        int(os.environ.get("PRESIGNED_UPLOAD_TTL_SECONDS", "900")),
-    )
-    try:
-        await enqueue_final_sweep(
-            person_id=person_id,
-            prefixes=[str(doc["storage_key"])],
-            delay_seconds=presigned_ttl + 60,
-            operation_key=f"document:{document_id}",
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="delayed object cleanup could not be scheduled; metadata was preserved",
-        ) from exc
-    await delete_document(document_id)
-    await _ensure_person_active(person_id)
-    return {"ok": True, "final_object_sweep_scheduled": True}
+    from .storage.documents import delete_document
+    key = await delete_document(document_id)
+    if key:
+        try:
+            get_storage().delete(key=key)
+        except Exception:
+            pass
+    return {"ok": True}
 
 
 @app.on_event("startup")
 async def _start_followup_scheduler():
-    from .coaching.db import ensure_schema
-    from .coaching.scheduler import start_scheduler
-    from .storage.deletion import start_scheduler as start_deletion_scheduler
-
-    if app_settings.google_client_id and auth_session_config.configured:
-        await initialize_auth_schema()
-    await ensure_schema()
-    start_scheduler()
-    start_deletion_scheduler()
+    # Optional in-process follow-up loop (guarded by FOLLOWUP_SCHEDULER_ENABLED=true).
+    try:
+        from .coaching.scheduler import start_scheduler
+        start_scheduler()
+    except Exception:
+        pass
 
 
 # ── Low-latency voice path (mentor-only, streaming) ───────────────────────────
@@ -3656,19 +2719,17 @@ class ConverseRequest(_VBaseModel):
     user_id: str
     message: str
     conversation_history: list = []
-    # Accepted for wire compatibility only. Canonical Career DNA is loaded
-    # server-side and this client-supplied field is never used for grounding.
     career_dna_summary: str = "No Career DNA available yet."
     session_id: str | None = None
     mode: str | None = None          # None/coach = coaching; "onboarding" = Career-DNA deep-dive
 
 
 @app.post("/brain/converse/stream")
-async def converse_stream(req: ConverseRequest, request: _BReq):
+async def converse_stream(req: ConverseRequest):
     """
-    Voice coach turn through the governed, audited AI gateway. The current
-    compatibility facade buffers the model response, then emits it using the
-    provider's SSE contract: `data: {"delta": "..."}`, then `data: [DONE]`.
+    Real-time coach turn for voice. Bypasses the auditor+synthesis pipeline (built
+    for high-stakes written output) and streams the Mentor's spoken reply on a fast
+    model. Emits SSE: `data: {"delta": "..."}` lines, then `data: [DONE]`.
 
     Cross-channel memory: recalls the person's past conversation + active plan so the
     coach answers with full context regardless of channel, and records each turn.
@@ -3677,11 +2738,14 @@ async def converse_stream(req: ConverseRequest, request: _BReq):
 
     from .voice_chat import stream_voice_reply
     from .coaching.memory import recall_context, write_turn
+    from .entitlements.usage import coaching_model_for
 
-    await _require_person_owner(request, req.user_id, allow_internal=True)
     recalled = await recall_context(req.user_id)
-    await _ensure_person_active(req.user_id)
-    grounding = recalled or "No Career DNA available yet."
+    grounding = req.career_dna_summary
+    if recalled:
+        grounding = f"{grounding}\n\n[What you already know about them]\n{recalled}"
+
+    plan_model = await coaching_model_for(req.user_id)
 
     # Record the user's turn (best-effort, non-blocking).
     _asyncio.create_task(
@@ -3696,8 +2760,8 @@ async def converse_stream(req: ConverseRequest, request: _BReq):
                 message=req.message,
                 conversation_history=req.conversation_history,
                 career_dna_summary=grounding,
-                person_id=req.user_id,
                 mode=req.mode,
+                model=plan_model,
             ):
                 collected.append(delta)
                 yield f"data: {_json.dumps({'delta': delta})}\n\n"
@@ -3717,6 +2781,10 @@ async def converse_stream(req: ConverseRequest, request: _BReq):
 
 
 # ── Webapp coach chat (memory-aware, persistent transcript) ───────────────────
+import os as _os_chat
+CHAT_MODEL = _os_chat.environ.get("CHAT_MODEL", "claude-sonnet-4-6")
+
+
 class ChatRequest(_VBaseModel):
     user_id: str
     message: str
@@ -3730,23 +2798,25 @@ def _quota_response(q):
 
 
 @app.post("/brain/chat")
-async def brain_chat(req: ChatRequest, request: _BReq):
+async def brain_chat(req: ChatRequest):
     """Text chat with the coach — full memory + Career DNA context. Persists the turn."""
-    await _require_person_owner(request, req.user_id)
     from .coaching.reply import coach_reply_text
-    from .entitlements.usage import check_and_consume, QuotaExceeded
+    from .entitlements.usage import check_and_consume, coaching_model_for, feature_allowed, QuotaExceeded
     try:
         await check_and_consume(req.user_id, "chat_daily")
     except QuotaExceeded as q:
         return _quota_response(q)
     sid = req.session_id or str(_uuid.uuid4())
+    plan_model = await coaching_model_for(req.user_id)
+    can_research = await feature_allowed(req.user_id, "live_research")
     reply = await coach_reply_text(
         person_id=req.user_id, message=req.message,
         surface="onboarding" if req.mode == "onboarding" else "webapp",
         mode=req.mode,
         session_id=sid,
+        model=plan_model,
+        live_research=can_research,
     )
-    await _ensure_person_active(req.user_id)
     return {"reply": reply, "session_id": sid}
 
 
@@ -3759,327 +2829,30 @@ class RecordTurnRequest(_VBaseModel):
 
 
 @app.post("/brain/record-turn")
-async def brain_record_turn(req: RecordTurnRequest, request: _BReq):
+async def brain_record_turn(req: RecordTurnRequest):
     """Record a spoken turn (from the voice widget) into the shared transcript/memory."""
-    await _require_person_owner(request, req.user_id, allow_internal=True)
     from .coaching.memory import write_turn
     await write_turn(req.user_id, role=req.role, text=req.text, surface=req.surface, session_id=req.session_id)
-    await _ensure_person_active(req.user_id)
     return {"ok": True}
 
 
 @app.get("/brain/history/{person_id}")
-async def brain_history(
-    person_id: str,
-    request: _BReq,
-    session_id: str | None = None,
-):
+async def brain_history(person_id: str, session_id: str | None = None):
     """Conversation transcript, optionally filtered by session_id."""
-    await _require_person_owner(request, person_id, allow_internal=True)
     from .coaching.memory import get_history
-    result = {
-        "person_id": person_id,
-        "turns": await get_history(person_id, session_id=session_id),
-    }
-    await _ensure_person_active(person_id)
-    return result
+    return {"person_id": person_id, "turns": await get_history(person_id, session_id=session_id)}
 
 
 @app.get("/brain/sessions/{person_id}")
-async def brain_sessions(person_id: str, request: _BReq):
+async def brain_sessions(person_id: str):
     """List chat sessions for a person, newest first. Returns session_id + first user message as title + timestamp."""
-    await _require_person_owner(request, person_id)
     from .coaching.memory import list_sessions
-    result = {
-        "person_id": person_id,
-        "sessions": await list_sessions(person_id),
-    }
-    await _ensure_person_active(person_id)
-    return result
+    return {"person_id": person_id, "sessions": await list_sessions(person_id)}
 
-
-@app.get("/brain/followup/outbox/{person_id}")
-async def brain_followup_outbox(person_id: str, request: _BReq):
-    """Recent accountability check-ins queued/sent for this person."""
-    await _require_person_owner(request, person_id)
-    from .coaching.db import connect
-    try:
-        conn = await connect()
-    except Exception:
-        await _ensure_person_active(person_id)
-        return {"person_id": person_id, "outbox": []}
-    try:
-        rows = await conn.fetch(
-            "SELECT channel, body, status, created_at FROM followup_outbox "
-            "WHERE person_id=$1 ORDER BY created_at DESC LIMIT 20",
-            person_id,
-        )
-        result = {"person_id": person_id, "outbox": [
-            {"channel": r["channel"], "body": r["body"], "status": r["status"],
-             "at": r["created_at"].isoformat()} for r in rows
-        ]}
-        await _ensure_person_active(person_id)
-        return result
-    finally:
-        await conn.close()
-
-
-# ── Coaching: action plans + follow-up (WhatsApp / webapp) ────────────────────
-@app.post("/brain/plan/generate")
-async def plan_generate(req: ConverseRequest, request: _BReq):
-    """Turn the conversation into a structured action plan with a timeline, and persist it."""
-    await _require_person_owner(request, req.user_id)
-    from .coaching.plans import (
-        ErasedPlanSubject,
-        PlanPersistenceUnavailable,
-        generate_plan,
-        save_plan,
-    )
-    from .coaching.memory import recall_context
-    from .coaching.followup import suggest_frequency
-    from .entitlements.usage import check_and_consume, QuotaExceeded
-    try:
-        await check_and_consume(req.user_id, "roadmaps_total")
-    except QuotaExceeded as q:
-        return _quota_response(q)
-
-    career_dna_context = await recall_context(req.user_id)
-    plan = await generate_plan(
-        person_id=req.user_id, message=req.message,
-        conversation_history=req.conversation_history,
-        career_dna_summary=career_dna_context or "No Career DNA available yet.",
-    )
-    try:
-        plan_id = await save_plan(req.user_id, plan, session_id=req.session_id)
-    except ErasedPlanSubject as exc:
-        raise HTTPException(status_code=410, detail="account has been erased") from exc
-    except PlanPersistenceUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="plan persistence is unavailable",
-        ) from exc
-    await _ensure_person_active(req.user_id)
-    return {"plan_id": plan_id, "plan": plan,
-            "suggested_followup_frequency": suggest_frequency(plan.get("horizon"))}
-
-
-@app.get("/brain/plan/{person_id}")
-async def plan_get(person_id: str, request: _BReq):
-    await _require_person_owner(request, person_id)
-    from .coaching.plans import get_active_plan
-    plan = await get_active_plan(person_id)
-    await _ensure_person_active(person_id)
-    return {"person_id": person_id, "plan": plan}
-
-
-@app.get("/brain/plans/{person_id}")
-async def plans_list(
-    person_id: str,
-    request: _BReq,
-    status: str | None = None,
-):
-    """List all plans for a person, optionally filtered by status (active/completed/archived)."""
-    await _require_person_owner(request, person_id)
-    from .coaching.plans import get_all_plans
-    plans = await get_all_plans(person_id, status=status)
-    await _ensure_person_active(person_id)
-    return {"person_id": person_id, "plans": plans}
-
-
-class PlanActionUpdate(_VBaseModel):
-    action_index: int
-    status: str  # pending | in_progress | done | skipped
-
-
-@app.post("/brain/plan/{plan_id}/action")
-async def plan_update_action(plan_id: str, req: PlanActionUpdate, request: _BReq):
-    """Update a single action point status within a plan."""
-    await _require_plan_owner(request, plan_id)
-    from .coaching.plans import update_action_status
-    plan = await update_action_status(plan_id, req.action_index, req.status)
-    if not plan:
-        raise HTTPException(404, "Plan not found")
-    return {"plan_id": plan_id, "plan": plan}
-
-
-@app.post("/brain/plan/{plan_id}/complete")
-async def plan_complete(plan_id: str, request: _BReq):
-    """Mark a plan as completed."""
-    await _require_plan_owner(request, plan_id)
-    from .coaching.plans import update_plan_status
-    ok = await update_plan_status(plan_id, "completed")
-    return {"plan_id": plan_id, "completed": ok}
-
-
-@app.post("/brain/plan/{plan_id}/archive")
-async def plan_archive(plan_id: str, request: _BReq):
-    """Archive a plan."""
-    await _require_plan_owner(request, plan_id)
-    from .coaching.plans import update_plan_status
-    ok = await update_plan_status(plan_id, "archived")
-    return {"plan_id": plan_id, "archived": ok}
-
-
-class FollowupConsentRequest(_VBaseModel):
-    user_id: str
-    consent: bool
-    channel: str = "webapp"        # webapp | whatsapp
-    frequency: str = "weekly"      # daily | every_2_days | weekly | biweekly
-    whatsapp_number: str | None = None
-
-
-@app.post("/brain/followup/consent")
-async def followup_consent(req: FollowupConsentRequest, request: _BReq):
-    """Record the user's follow-up consent, channel and cadence. WhatsApp needs explicit consent."""
-    await _require_person_owner(request, req.user_id)
-    from .coaching.followup import set_preference
-    from .entitlements.usage import feature_allowed
-    if req.channel == "whatsapp" and req.consent and not await feature_allowed(req.user_id, "whatsapp"):
-        return _BJSON({"error": "quota_exceeded", "metric": "whatsapp", "plan": "free",
-                       "upgrade": True, "detail": "WhatsApp follow-ups need Premium."}, status_code=402)
-    result = await set_preference(
-        person_id=req.user_id, consent=req.consent, channel=req.channel,
-        frequency=req.frequency, whatsapp_number=req.whatsapp_number,
-    )
-    await _ensure_person_active(req.user_id)
-    return result
-
-
-@app.get("/brain/followup/options")
-async def followup_options():
-    from .coaching.followup import FREQUENCY_OPTIONS, VALID_CHANNELS
-    return {"channels": sorted(VALID_CHANNELS), "frequencies": list(FREQUENCY_OPTIONS.keys())}
-
-
-@app.get("/brain/followup/{person_id}")
-async def followup_get(person_id: str, request: _BReq):
-    await _require_person_owner(request, person_id)
-    from .coaching.followup import get_preference
-    result = {
-        "person_id": person_id,
-        "preference": await get_preference(person_id),
-    }
-    await _ensure_person_active(person_id)
-    return result
-
-
-@app.post("/brain/followup/preview/{person_id}")
-async def followup_preview(person_id: str, request: _BReq):
-    """Generate an owner-scoped preview without running the global scheduler."""
-    await _require_person_owner(request, person_id)
-    from .coaching.scheduler import _generate_checkin
-
-    result = {
-        "person_id": person_id,
-        "body": await _generate_checkin(person_id),
-    }
-    await _ensure_person_active(person_id)
-    return result
-
-
-@app.post("/brain/followup/run")
-async def followup_run(request: _BReq):
-    """Process due follow-ups now (also runnable on a schedule)."""
-    from .auth import require_internal
-    require_internal(request)
-    from .coaching.scheduler import run_due_followups
-    return await run_due_followups()
-
-
-# ── WhatsApp inbound webhook (Meta Cloud API) ─────────────────────────────────
-from fastapi import Request as _Request
-from fastapi.responses import PlainTextResponse as _PlainText
-
-
-@app.get("/whatsapp/webhook")
-async def whatsapp_verify(request: _Request):
-    """Meta webhook verification handshake."""
-    params = request.query_params
-    verify_token = os.environ.get("WHATSAPP_VERIFY_TOKEN", "")
-    if params.get("hub.mode") == "subscribe" and params.get("hub.verify_token") == verify_token:
-        return _PlainText(params.get("hub.challenge", ""))
-    raise HTTPException(status_code=403, detail="verification failed")
-
-
-@app.post("/whatsapp/webhook")
-async def whatsapp_inbound(
-    request: _Request,
-    x_hub_signature_256: str = _BHeader(default=""),
-):
-    """
-    Receive a user's WhatsApp message, answer it IN CONTEXT (full memory of past
-    conversations + their plan), and reply on WhatsApp. This is the "ask a question
-    on WhatsApp any time and get a full-context answer" path.
-    """
-    import asyncio as _asyncio
-
-    import hmac as _hmac
-
-    raw = await request.body()
-    app_secret = os.environ.get("WHATSAPP_APP_SECRET", "")
-    if os.environ.get("BRAIN_ENV", "development").strip().lower() == "production" and not app_secret:
-        raise HTTPException(status_code=503, detail="WhatsApp webhook signing is not configured")
-    if app_secret:
-        expected = "sha256=" + _hmac.new(
-            app_secret.encode(),
-            raw,
-            hashlib.sha256,
-        ).hexdigest()
-        if not _hmac.compare_digest(expected, x_hub_signature_256):
-            raise HTTPException(status_code=401, detail="invalid WhatsApp webhook signature")
-    try:
-        body = _json.loads(raw)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="invalid WhatsApp webhook payload") from exc
-
-    async def _handle():
-        try:
-            from .coaching.reply import coach_reply_text, person_for_whatsapp
-            from .coaching.messaging.registry import get_messaging_provider
-
-            for entry in body.get("entry", []):
-                for change in entry.get("changes", []):
-                    value = change.get("value", {})
-                    for msg in value.get("messages", []):
-                        if msg.get("type") != "text":
-                            continue
-                        from_number = msg.get("from", "")
-                        text = msg.get("text", {}).get("body", "")
-                        if not from_number or not text:
-                            continue
-                        person_id = await person_for_whatsapp(from_number)
-                        await _ensure_person_active(person_id)
-                        reply = await coach_reply_text(
-                            person_id=person_id, message=text, surface="whatsapp",
-                        )
-                        await _ensure_person_active(person_id)
-                        await get_messaging_provider().send(to=from_number, body=reply)
-        except Exception:
-            pass  # never fail the webhook — Meta retries on non-200
-
-    # Ack immediately (Meta requires a fast 200), handle in the background.
-    _asyncio.create_task(_handle())
-    return {"status": "received"}
-
-# ── Ported from Updated-Starity-Merged ────────────────────────────────────────
-# Endpoints added on the Starity branch. Ported individually rather than by
-# taking their main.py wholesale, which would have dropped /ready,
-# /voice/session/start, /voice/session/end and /brain/followup/preview.
-# Dependencies verified present: auth.current_person, auth.AUTH_ENABLED,
-# coaching.db.connect, coaching.memory.set_profile, entitlements.usage.
-# feature_allowed, _fetch_full_career_dna_profile, _run_recruiter_brain.
 
 class ProfileRequest(_VBaseModel):
     user_id: str
     summary: str
-
-
-@app.get("/auth/me")
-async def auth_me(request: _BReq):
-    """Resolve the authenticated person from the token (or dev X-Person-Id header)."""
-    from .auth import current_person, AUTH_ENABLED
-    pid = await current_person(request)
-    return {"person_id": pid, "auth_enabled": AUTH_ENABLED}
 
 
 @app.post("/brain/profile")
@@ -4173,159 +2946,187 @@ async def brain_get_profile(person_id: str):
     return {"person_id": person_id, "summary": None, "profile": None}
 
 
-@app.get("/candidate/evidence/{person_id}")
-async def get_evidence(person_id: str):
-    """Return the evidence library from the user's Career DNA profile."""
+@app.get("/brain/followup/outbox/{person_id}")
+async def brain_followup_outbox(person_id: str):
+    """Recent accountability check-ins queued/sent for this person."""
     from .coaching.db import connect
-    import json as _json
-
     try:
         conn = await connect()
-        try:
-            row = await conn.fetchrow(
-                "SELECT evidence, skills, career_history FROM profiles WHERE person_id=$1",
-                person_id,
-            )
-        finally:
-            await conn.close()
-
-        if not row:
-            return {"person_id": person_id, "evidence": [], "achievements": []}
-
-        def _j(v, fallback=None):
-            if fallback is None:
-                fallback = []
-            if v is None:
-                return fallback
-            if isinstance(v, str):
-                try:
-                    return _json.loads(v)
-                except Exception:
-                    return fallback
-            return v
-
-        evidence = _j(row["evidence"], [])
-        career_history = _j(row["career_history"], [])
-        skills = _j(row["skills"], [])
-
-        achievements = []
-        for role in (career_history if isinstance(career_history, list) else []):
-            impact = role.get("impact", "")
-            if impact:
-                achievements.append({
-                    "title": role.get("title", ""),
-                    "company": role.get("company", ""),
-                    "period": f"{role.get('start', '')}–{role.get('end', 'present')}",
-                    "impact": impact,
-                })
-
-        return {
-            "person_id": person_id,
-            "evidence": evidence if isinstance(evidence, list) else [evidence] if evidence else [],
-            "achievements": achievements,
-            "skill_evidence": [
-                {"skill": s.get("name", ""), "score": s.get("score", 0),
-                 "evidence": s.get("evidence", s.get("examples", []))}
-                for s in skills if s.get("evidence") or s.get("examples")
-            ],
-        }
     except Exception:
-        return {"person_id": person_id, "evidence": [], "achievements": []}
+        return {"person_id": person_id, "outbox": []}
+    try:
+        rows = await conn.fetch(
+            "SELECT channel, body, status, created_at FROM followup_outbox "
+            "WHERE person_id=$1 ORDER BY created_at DESC LIMIT 20",
+            person_id,
+        )
+        return {"person_id": person_id, "outbox": [
+            {"channel": r["channel"], "body": r["body"], "status": r["status"],
+             "at": r["created_at"].isoformat()} for r in rows
+        ]}
+    finally:
+        await conn.close()
 
 
-@app.post("/candidate/future-career")
-async def future_career(req: FutureCareerRequest):
-    """Project where a career could go in 3-10 years based on Career DNA."""
+# ── Coaching: action plans + follow-up (WhatsApp / webapp) ────────────────────
+@app.post("/brain/plan/generate")
+async def plan_generate(req: ConverseRequest):
+    """Turn the conversation into a structured action plan with a timeline, and persist it."""
+    from .coaching.plans import generate_plan, save_plan
+    from .coaching.followup import suggest_frequency
+    from .entitlements.usage import check_and_consume, QuotaExceeded
+    try:
+        await check_and_consume(req.user_id, "roadmaps_total")
+    except QuotaExceeded as q:
+        return _quota_response(q)
+
+    plan = await generate_plan(
+        person_id=req.user_id, message=req.message,
+        conversation_history=req.conversation_history,
+        career_dna_summary=req.career_dna_summary,
+    )
+    plan_id = await save_plan(req.user_id, plan, session_id=req.session_id)
+    return {"plan_id": plan_id, "plan": plan,
+            "suggested_followup_frequency": suggest_frequency(plan.get("horizon"))}
+
+
+@app.get("/brain/plan/{person_id}")
+async def plan_get(person_id: str):
+    from .coaching.plans import get_active_plan
+    plan = await get_active_plan(person_id)
+    return {"person_id": person_id, "plan": plan}
+
+
+@app.get("/brain/plans/{person_id}")
+async def plans_list(person_id: str, status: str | None = None):
+    """List all plans for a person, optionally filtered by status (active/completed/archived)."""
+    from .coaching.plans import get_all_plans
+    plans = await get_all_plans(person_id, status=status)
+    return {"person_id": person_id, "plans": plans}
+
+
+class PlanActionUpdate(_VBaseModel):
+    action_index: int
+    status: str  # pending | in_progress | done | skipped
+
+
+@app.post("/brain/plan/{plan_id}/action")
+async def plan_update_action(plan_id: str, req: PlanActionUpdate):
+    """Update a single action point status within a plan."""
+    from .coaching.plans import update_action_status
+    plan = await update_action_status(plan_id, req.action_index, req.status)
+    if not plan:
+        raise HTTPException(404, "Plan not found")
+    return {"plan_id": plan_id, "plan": plan}
+
+
+@app.post("/brain/plan/{plan_id}/complete")
+async def plan_complete(plan_id: str):
+    """Mark a plan as completed."""
+    from .coaching.plans import update_plan_status
+    ok = await update_plan_status(plan_id, "completed")
+    return {"plan_id": plan_id, "completed": ok}
+
+
+@app.post("/brain/plan/{plan_id}/archive")
+async def plan_archive(plan_id: str):
+    """Archive a plan."""
+    from .coaching.plans import update_plan_status
+    ok = await update_plan_status(plan_id, "archived")
+    return {"plan_id": plan_id, "archived": ok}
+
+
+class FollowupConsentRequest(_VBaseModel):
+    user_id: str
+    consent: bool
+    channel: str = "webapp"        # webapp | whatsapp
+    frequency: str = "weekly"      # daily | every_2_days | weekly | biweekly
+    whatsapp_number: str | None = None
+
+
+@app.post("/brain/followup/consent")
+async def followup_consent(req: FollowupConsentRequest):
+    """Record the user's follow-up consent, channel and cadence. WhatsApp needs explicit consent."""
+    from .coaching.followup import set_preference
     from .entitlements.usage import feature_allowed
-    if not await feature_allowed(req.person_id, "future_career"):
-        raise HTTPException(status_code=403, detail="Future Career Intelligence requires Premium plan or above.")
+    if req.channel == "whatsapp" and req.consent and not await feature_allowed(req.user_id, "whatsapp"):
+        return _BJSON({"error": "quota_exceeded", "metric": "whatsapp", "plan": "free",
+                       "upgrade": True, "detail": "WhatsApp follow-ups need Premium."}, status_code=402)
+    result = await set_preference(
+        person_id=req.user_id, consent=req.consent, channel=req.channel,
+        frequency=req.frequency, whatsapp_number=req.whatsapp_number,
+    )
+    return result
+
+
+@app.get("/brain/followup/options")
+async def followup_options():
+    from .coaching.followup import FREQUENCY_OPTIONS, VALID_CHANNELS
+    return {"channels": sorted(VALID_CHANNELS), "frequencies": list(FREQUENCY_OPTIONS.keys())}
+
+
+@app.get("/brain/followup/{person_id}")
+async def followup_get(person_id: str):
+    from .coaching.followup import get_preference
+    return {"person_id": person_id, "preference": await get_preference(person_id)}
+
+
+@app.post("/brain/followup/run")
+async def followup_run():
+    """Process due follow-ups now (also runnable on a schedule)."""
+    from .coaching.scheduler import run_due_followups
+    return await run_due_followups()
+
+
+# ── WhatsApp inbound webhook (Meta Cloud API) ─────────────────────────────────
+from fastapi import Request as _Request
+from fastapi.responses import PlainTextResponse as _PlainText
+
+
+@app.get("/whatsapp/webhook")
+async def whatsapp_verify(request: _Request):
+    """Meta webhook verification handshake."""
+    params = request.query_params
+    verify_token = os.environ.get("WHATSAPP_VERIFY_TOKEN", "")
+    if params.get("hub.mode") == "subscribe" and params.get("hub.verify_token") == verify_token:
+        return _PlainText(params.get("hub.challenge", ""))
+    raise HTTPException(status_code=403, detail="verification failed")
+
+
+@app.post("/whatsapp/webhook")
+async def whatsapp_inbound(request: _Request):
+    """
+    Receive a user's WhatsApp message, answer it IN CONTEXT (full memory of past
+    conversations + their plan), and reply on WhatsApp. This is the "ask a question
+    on WhatsApp any time and get a full-context answer" path.
+    """
     import asyncio as _asyncio
 
-    async def _invoke(request_type: str, payload: dict) -> dict:
-        orch = OrchestratorRequest(
-            request_type=request_type,
-            user_id=req.person_id,
-            surface="web_app",
-            brain="candidate",
-            payload=payload,
-            max_cost_usd=app_settings.ai_max_invocation_cost_usd,
-        )
-        response = await invoke(orch)
-        return response.result
+    body = await request.json()
 
-    base = {
-        "current_role": req.current_role,
-        "target_role": req.target_role or "",
-        "location": req.location,
-        "career_dna_summary": req.career_dna_summary or "",
-    }
+    async def _handle():
+        try:
+            from .coaching.reply import coach_reply_text, person_for_whatsapp
+            from .coaching.messaging.registry import get_messaging_provider
 
-    growth_task = _asyncio.create_task(_invoke("career_map", {**base, "max_years": req.years_ahead}))
-    pivot_task = _asyncio.create_task(_invoke("alternate_path", base))
-    salary_task = _asyncio.create_task(_invoke("salary_intelligence", {
-        **base, "target_role": req.target_role or req.current_role,
-    }))
+            for entry in body.get("entry", []):
+                for change in entry.get("changes", []):
+                    value = change.get("value", {})
+                    for msg in value.get("messages", []):
+                        if msg.get("type") != "text":
+                            continue
+                        from_number = msg.get("from", "")
+                        text = msg.get("text", {}).get("body", "")
+                        if not from_number or not text:
+                            continue
+                        person_id = await person_for_whatsapp(from_number)
+                        reply = await coach_reply_text(
+                            person_id=person_id, message=text, surface="whatsapp",
+                        )
+                        await get_messaging_provider().send(to=from_number, body=reply)
+        except Exception:
+            pass  # never fail the webhook — Meta retries on non-200
 
-    growth, pivots, salary = await _asyncio.gather(
-        growth_task, pivot_task, salary_task, return_exceptions=True,
-    )
-
-    return {
-        "person_id": req.person_id,
-        "current_role": req.current_role,
-        "years_ahead": req.years_ahead,
-        "growth_trajectory": growth if not isinstance(growth, Exception) else {"error": str(growth)},
-        "alternate_paths": pivots if not isinstance(pivots, Exception) else {"error": str(pivots)},
-        "salary_projection": salary if not isinstance(salary, Exception) else {"error": str(salary)},
-    }
-
-
-@app.post("/candidate/market-intelligence")
-async def market_intelligence(req: MarketIntelRequest):
-    """Salary benchmarks, demand signals, and hiring trends for a role."""
-    from .entitlements.usage import feature_allowed
-    if not await feature_allowed(req.person_id, "market_intel"):
-        raise HTTPException(status_code=403, detail="Market Intelligence requires Pro plan.")
-
-    orch = OrchestratorRequest(
-        request_type="salary_intelligence",
-        user_id=req.person_id,
-        surface="web_app",
-        brain="candidate",
-        payload={
-            "current_role": req.role,
-            "target_role": req.role,
-            "location": req.location,
-            "career_dna_summary": req.career_dna_summary or "",
-        },
-        max_cost_usd=app_settings.ai_max_invocation_cost_usd,
-    )
-    response = await invoke(orch)
-    return {
-        "person_id": req.person_id,
-        "role": req.role,
-        "location": req.location,
-        "intelligence": response.result,
-    }
-
-
-@app.get("/candidate/recruiter-view/{person_id}")
-async def candidate_recruiter_view(person_id: str):
-    """Show a candidate how recruiters would evaluate their profile."""
-    from .entitlements.usage import feature_allowed
-    if not await feature_allowed(person_id, "recruiter_view"):
-        raise HTTPException(status_code=403, detail="Recruiter View requires Pro plan.")
-
-    profile_context = await _fetch_full_career_dna_profile(person_id)
-
-    result = await _run_recruiter_brain("candidate_eval", {
-        "person_id": person_id,
-        "candidate_summary": profile_context,
-        "job_title": "General evaluation",
-        "job_description": "Evaluate this candidate holistically for their target role based on their Career DNA.",
-    })
-
-    return {
-        "person_id": person_id,
-        "recruiter_perspective": result,
-    }
+    # Ack immediately (Meta requires a fast 200), handle in the background.
+    _asyncio.create_task(_handle())
+    return {"status": "received"}

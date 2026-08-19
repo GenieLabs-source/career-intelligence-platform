@@ -28,7 +28,7 @@ class ElevenLabsProvider(VoiceProvider):
         self._base = config.ELEVENLABS_BASE_URL.rstrip("/")
 
     def ready(self) -> bool:
-        return bool(config.ELEVENLABS_API_KEY and config.ELEVENLABS_AGENT_ID)
+        return bool(config.ELEVENLABS_API_KEY)
 
     def _headers(self) -> dict[str, str]:
         return {"xi-api-key": config.ELEVENLABS_API_KEY}

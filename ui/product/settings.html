@@ -190,8 +190,8 @@
         <div class="dev-banner">⚠ Development mode — these settings are hidden in production</div>
         <h2>Connection</h2>
         <p class="desc">Service endpoints for local development.</p>
-        <div class="field"><label>Brain API</label><input id="api" value="" placeholder="(default)"/></div>
-        <div class="field"><label>Voice service</label><input id="voiceapi" value="" placeholder="(default)"/></div>
+        <div class="field"><label>Brain API</label><input id="api" value="http://localhost:8010"/></div>
+        <div class="field"><label>Voice service</label><input id="voiceapi" value="http://localhost:8012"/></div>
       </div>
 
       <!-- Danger Zone -->
@@ -220,10 +220,9 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="../starity-api.js"></script>
 <script>
 const $=s=>document.querySelector(s);
-const api=()=>($("#api").value.trim().replace(/\/$/,"") || window.StarityAPI.base('brain'));
+const api=()=>$("#api").value.replace(/\/$/,"");
 const uid=()=>$("#uid").value.trim();
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
 

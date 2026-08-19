@@ -4,15 +4,6 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Professional Profile · Career Intelligence</title>
-<script src="starity-api.js"></script>
-<script>
-if (
-  !StarityAPI.isLocalDemo()
-  || new URLSearchParams(window.location.search).get('demo') !== '1'
-) {
-  window.location.replace('index.html');
-}
-</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <!--
@@ -33,7 +24,7 @@ if (
   *{box-sizing:border-box}
   body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:14px}
   a{color:inherit;text-decoration:none}
-  .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+  .app{display:grid;grid-template-columns:230px 1fr;height:100vh;overflow:hidden}
   /* sidebar */
   .side{background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:18px 14px;position:sticky;top:0;height:100vh}
   .logo{display:flex;align-items:center;gap:10px;padding:6px 8px 16px} .logo b{color:var(--blue);font-size:18px;letter-spacing:-.02em} .logo span{display:block;font-size:11px;color:var(--faint);margin-top:1px}
@@ -149,30 +140,33 @@ if (
   .future .fp{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
   .future .fp:first-child{border-top:none}
   .future .fp .num{font-weight:700;color:var(--blue-d)}
+  .sec-add{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line);background:var(--card);color:var(--sub);font-size:16px;cursor:pointer;display:grid;place-items:center;margin-left:auto;transition:.15s;flex:none;line-height:1}
+  .sec-add:hover{border-color:var(--blue-d);color:var(--blue-d);background:var(--blue-soft)}
 </style>
 </head>
 <body>
 <div class="app">
   <!-- SIDEBAR -->
   <aside class="side">
-    <div class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" style="flex:none"><path d="M12 0L13.8 8.2L20.5 3.5L15.8 10.2L24 12L15.8 13.8L20.5 20.5L13.8 15.8L12 24L10.2 15.8L3.5 20.5L8.2 13.8L0 12L8.2 10.2L3.5 3.5L10.2 8.2Z" fill="url(#sg)"/><defs><linearGradient id="sg" x1="0" y1="0" x2="24" y2="24"><stop stop-color="#E8234A"/><stop offset="1" stop-color="#F5A623"/></linearGradient></defs></svg><div><b>Starity</b><span>Connecting People To Opportunity</span></div></div>
+    <div class="logo"><img src="starity-logo.png" alt="Starity" style="height:38px;width:auto"></div>
     <nav>
       <a href="profile.html" class="on">Professional Profile</a>
       <a href="coach.html">Coach</a>
-      <a href="roadmap.html">Roadmap &amp; Accountability</a>
-      <a href="settings.html">Settings</a>
+      <a href="#" onclick="alert('Coming soon!');return false" style="opacity:.5">Roadmap &amp; Accountability</a>
+      <a href="#" onclick="alert('Coming soon!');return false" style="opacity:.5">Settings</a>
     </nav>
     <div class="grow"></div>
-    <a class="pro" href="pricing.html" style="text-decoration:none;display:block">Upgrade to Pro</a>
+    <a class="pro" href="pricing.html" style="text-decoration:none;display:block;color:#fff">Upgrade to Pro</a>
     <a class="logout" href="#">↦ Logout</a>
   </aside>
 
   <!-- CONTENT -->
-  <div>
+  <div style="overflow-y:auto;height:100vh">
     <div class="top">
       <div class="tabs">
         <a href="profile.html" class="on">Professional Profile</a>
         <a href="resume.html">Resume Optimizer</a>
+        <a href="evidence.html">Evidence Vault</a>
         <a href="analytics.html">Career Analytics</a>
       </div>
       <div class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg> Search insights…</div>
@@ -183,8 +177,10 @@ if (
       <!-- title -->
       <div class="ph">
         <div><h1>Professional Profile</h1><p>Your Career Intelligence Repository powered by <b style="color:var(--blue-d)">Career DNA</b></p></div>
-        <div class="acts"><button class="btn">✎ Edit Profile</button><button class="btn primary">⟳ Refresh Insights</button></div>
+        <div class="acts"><button class="btn" onclick="alert('Coming soon!')">✎ Edit Profile</button><button class="btn primary" onclick="location.reload()">⟳ Refresh Insights</button></div>
       </div>
+
+      <!-- DNA completion removed — per-section edit icons added instead -->
 
       <!-- hero -->
       <div class="hero">
@@ -200,139 +196,82 @@ if (
               </div>
             </div>
           </div>
-          <div class="metrics">
-            <div class="metric pos"><div class="v">88%</div><div class="l">Growth Health</div></div>
-            <div class="metric"><div class="v">84%</div><div class="l">Market Value</div></div>
-            <div class="metric"><div class="v">81%</div><div class="l">Leadership</div></div>
-            <div class="metric warn"><div class="v">42%</div><div class="l">Execution Risk</div></div>
-            <div class="metric pos"><div class="v">Top 15%</div><div class="l">Career Velocity</div></div>
+          <div class="metrics" id="metrics-bar">
+            <div class="metric pos"><div class="v" id="m-completeness">—</div><div class="l">DNA Completeness</div></div>
+            <div class="metric"><div class="v" id="m-skills">—</div><div class="l">Skills</div></div>
+            <div class="metric"><div class="v" id="m-roles">—</div><div class="l">Roles</div></div>
+            <div class="metric"><div class="v" id="m-achievements">—</div><div class="l">Achievements</div></div>
+            <div class="metric pos"><div class="v" id="m-evidence">—</div><div class="l">Evidence Signals</div></div>
           </div>
         </div>
         <div class="forecast">
-          <h3>Advanced Career Forecast</h3><div class="fsub">Predictive trajectory · next 24 months</div>
-          <div style="margin-top:10px">
-            <div class="frow"><span>Growth Speed</span><b>Top 8%</b></div>
-            <div class="frow"><span>Marketing Fit</span><b>93%</b></div>
-            <div class="frow"><span>VP Readiness</span><b>76%</b></div>
-            <div class="frow" style="border:none"><span>Score Projection</span><b>+18% ↑</b></div>
+          <h3>Career DNA Summary</h3><div class="fsub">Intelligence extracted from your profile</div>
+          <div style="margin-top:10px" id="forecast-rows">
+            <div class="frow"><span>Career Stage</span><b id="f-stage">—</b></div>
+            <div class="frow"><span>Target Salary</span><b id="f-salary">—</b></div>
+            <div class="frow"><span>Next Move</span><b id="f-nextmove">—</b></div>
+            <div class="frow" style="border:none"><span>Work Setup</span><b id="f-worksetup">—</b></div>
           </div>
-          <div class="fbadge"><div class="n">3,421</div><div class="t">Open roles matched to your DNA</div></div>
+          <div class="fbadge"><div class="n" id="f-nodes">0</div><div class="t">Career DNA nodes mapped</div></div>
         </div>
       </div>
 
-      <!-- why you stand out -->
+      <!-- achievements -->
       <div class="card">
-        <div class="row" style="margin-bottom:14px"><h3 class="h2">Why You Stand Out</h3><span class="tag green">Premium-Focused Storytelling</span></div>
-        <div class="stand">
-          <div class="s"><div class="ic">★</div><div><div class="t">Top 15% PMM Pro</div><div class="d">Percentile among senior product-marketing peers.</div></div></div>
-          <div class="s"><div class="ic">₹</div><div><div class="t">₹40 Cr Pipeline</div><div class="d">Cross-functional revenue influenced to date.</div></div></div>
-          <div class="s"><div class="ic">🚀</div><div><div class="t">14 Product Launches</div><div class="d">GTM-owned launches across SaaS lines.</div></div></div>
-          <div class="s"><div class="ic">✓</div><div><div class="t">87% Readiness Score</div><div class="d">Leadership readiness for the next role.</div></div></div>
-          <div class="s"><div class="ic">👥</div><div><div class="t">3 Teams Scaled</div><div class="d">Built and scaled teams from 10 to 50+.</div></div></div>
-          <div class="s"><div class="ic">🧭</div><div><div class="t">Ownership Focus</div><div class="d">Transforms enterprise products into high-growth GTM engines.</div></div></div>
+        <div class="row" style="margin-bottom:14px"><h3 class="h2">Key Achievements</h3><span class="tag green" id="ach-count">—</span><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add achievements">＋</button></div>
+        <div class="stand" id="ach-grid">
+          <div class="s"><div class="ic">—</div><div><div class="t">—</div><div class="d">Complete your Career DNA to see achievements.</div></div></div>
         </div>
       </div>
 
-      <!-- executive intelligence summary -->
+      <!-- goals & motivators -->
       <div class="card">
-        <h3 class="h2" style="margin-bottom:14px">Executive Intelligence Summary <span class="faint tiny" style="font-weight:500">— most likely next role: Head of Product Marketing</span></h3>
-        <div class="exec">
-          <div class="e"><div class="v">87%</div><div class="l">Hire Confidence</div></div>
-          <div class="e"><div class="v">12–18M</div><div class="l">Growth Timeline</div></div>
-          <div class="e"><div class="v">Top 15%</div><div class="l">Market Position</div></div>
-          <div class="e"><div class="v">Strong Fit</div><div class="l">Leadership</div></div>
-        </div>
-        <div class="cols3">
-          <div><div class="k">Executive Summary</div><p>Strategic marketing leader with 8+ years across global markets. Expert in go-to-market strategy, narrative design, and cross-functional leadership.</p></div>
-          <div><div class="k">Recruiter Pitch</div><p>Sarah bridges the gap between complex engineering and human-ready value. Hers a "zero-to-one" specialist who built the marketing engine for Growth Back, resulting in a 40% uplift in qualified pipeline.</p></div>
-          <div><div class="k">Leadership Summary</div><p>Collaborative, high-agency leader focused on data-driven decision making and outcome-oriented execution. Proven ability to navigate high-growth chaos while maintaining strategic clarity.</p></div>
+        <div class="row" style="margin-bottom:14px"><h3 class="h2">Goals &amp; Motivators <span class="faint tiny" style="font-weight:500" id="goals-subtitle"></span></h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Update goals">＋</button></div>
+        <div class="cols3" id="goals-cols">
+          <div><div class="k">Goals</div><p id="goals-text">—</p></div>
+          <div><div class="k">Motivators</div><p id="motivators-text">—</p></div>
+          <div><div class="k">Constraints</div><p id="constraints-text">—</p></div>
         </div>
       </div>
 
-      <!-- career narrative -->
+      <!-- hidden strengths & stories -->
       <div class="card">
-        <div class="row" style="margin-bottom:10px"><h3 class="h2">Career Narrative</h3><span class="tag">Narrative confidence 94%</span></div>
-        <p class="muted" style="margin:0 0 14px;font-size:13px;line-height:1.6;font-style:italic">"Your career demonstrates a recurring pattern of entering growth-stage environments to provide structural GTM leadership. You are not just a marketer; you are an organizational catalyst who aligns product vision with commercial reality."</p>
-        <div class="sec-h" style="margin-bottom:8px">Consistency signals</div>
-        <div class="chips">
-          <span class="chip">Built new functions from scratch</span><span class="chip">Improved revenue efficiency</span>
-          <span class="chip">High-team leadership positions</span><span class="chip">Led cross-functional transformation</span>
-        </div>
+        <div class="row" style="margin-bottom:10px"><h3 class="h2">Hidden Strengths &amp; Defining Stories</h3><span class="tag" id="hs-tag">From Discovery</span><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Discover strengths">＋</button></div>
+        <div id="hs-content"><p class="muted" style="margin:0;font-size:13px;line-height:1.6;font-style:italic">Complete your Career DNA discovery to reveal hidden strengths.</p></div>
       </div>
 
       <!-- career history timeline -->
-      <div class="card timeline">
-        <h3 class="h2" style="margin-bottom:6px">Career History Timeline</h3>
-        <div class="t"><div class="dot"></div><div style="flex:1">
-          <div class="row"><div><span class="role">Senior Product Marketing Manager</span> · <span class="co">CloudEdge Technologies</span></div><span class="lpa">₹28 LPA</span></div>
-          <div class="d">2024 – Present · Own GTM strategy across the enterprise SaaS portfolio.</div>
-          <div class="chips"><span class="chip">₹20 Cr Pipeline Ownership</span><span class="chip">GTM Excellence</span><span class="chip">Brand Narrative</span></div>
-        </div></div>
-        <div class="t"><div class="dot"></div><div style="flex:1">
-          <div class="row"><div><span class="role">Marketing Lead (Growth)</span> · <span class="co">GrowthStack</span></div><span class="lpa">₹17 LPA</span></div>
-          <div class="d">2021 – 2024 · Scaled marketing department from 2 to 15 members, increased organic traffic by 300% and reduced CAC by 32%.</div>
-        </div></div>
-        <div class="t"><div class="dot"></div><div style="flex:1">
-          <div class="row"><div><span class="role">Product Associate</span> · <span class="co">Scaletronix</span></div><span class="lpa">₹11 LPA</span></div>
-          <div class="d">2019 – 2021 · Led feature discovery for core analytics dashboards used by 50k+ daily active users.</div>
-        </div></div>
+      <div class="card timeline" id="timeline-card">
+        <div class="row" style="margin-bottom:6px"><h3 class="h2">Career History Timeline</h3><button class="sec-add" onclick="location.href='resume.html'" title="Upload resume">＋</button></div>
+        <div id="timeline-content"><p class="muted" style="margin:8px 0;font-size:13px">No roles found yet. Upload your resume to populate.</p></div>
       </div>
 
-      <!-- how recruiters see you -->
-      <div class="card recruit">
-        <h3 class="h2" style="margin-bottom:8px">How Recruiters See You <span class="faint tiny" style="font-weight:500">— confidential analysis of your external market profile</span></h3>
+      <!-- education & certifications -->
+      <div class="card">
+        <h3 class="h2" style="margin-bottom:8px">Education &amp; Certifications</h3>
         <div class="grid c2" style="margin-top:10px">
-          <div>
-            <div class="sec-h" style="margin-bottom:6px">Best matching roles</div>
-            <div class="r"><span class="rn">Head of PMM</span><span class="m">92% Match</span></div>
-            <div class="r"><span class="rn">GTM Strategy Director</span><span class="m">89% Match</span></div>
-            <div class="r"><span class="rn">Marketing Lead (SaaS)</span><span class="m">86% Match</span></div>
-          </div>
-          <div>
-            <div class="sec-h" style="margin-bottom:6px">Top reasons to contact</div>
-            <div class="li"><div class="k"></div>Proven track record of high-growth B2B lead environments.</div>
-            <div class="li"><div class="k"></div>Proven revenue impact (₹20 Cr pipeline influence).</div>
-            <div class="li"><div class="k"></div>High-team leadership potential (87% readiness).</div>
-            <div class="sec-h" style="margin:10px 0 6px">Potential concerns</div>
-            <div class="li warn"><div class="k"></div>Limited experience in enterprise-scale ($200M+ ARR).</div>
-            <div class="li warn"><div class="k"></div>Executive board-level stakeholder exposure is minimal.</div>
-          </div>
+          <div id="edu-content"><div class="sec-h" style="margin-bottom:6px">Education</div><p class="muted" style="font-size:13px">—</p></div>
+          <div id="cert-content"><div class="sec-h" style="margin-bottom:6px">Certifications</div><p class="muted" style="font-size:13px">—</p></div>
         </div>
       </div>
 
-      <!-- skills + dev areas -->
+      <!-- skills -->
       <div class="grid c2">
         <div class="card">
-          <h3 class="h2" style="margin-bottom:6px">Skills Intelligence</h3>
-          <div class="faint tiny" style="margin-bottom:6px">Comprehensive mapping of validated &amp; inferred capabilities</div>
-          <div class="skill"><div class="row"><b>GTM Strategy</b><span class="pc">92% · 8 Skills</span></div><div class="bar" style="margin-top:7px"><i style="width:92%"></i></div></div>
-          <div class="skill"><div class="row"><b>Product Marketing</b><span class="pc">90% · 14 Skills</span></div><div class="bar" style="margin-top:7px"><i style="width:90%"></i></div></div>
-          <div class="skill"><div class="row"><b>Positioning</b><span class="pc">84% · 6 Skills</span></div><div class="bar" style="margin-top:7px"><i style="width:84%"></i></div></div>
+          <div class="row" style="margin-bottom:6px"><h3 class="h2">Skills Intelligence</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add skills">＋</button></div>
+          <div class="faint tiny" style="margin-bottom:6px">Validated &amp; inferred capabilities from your Career DNA</div>
+          <div id="skills-list"><p class="muted" style="font-size:13px">No skills data yet.</p></div>
         </div>
         <div class="card">
-          <h3 class="h2" style="margin-bottom:10px">Advanced Development Areas</h3>
-          <div class="dev"><div class="row"><b>Enterprise Sales Enablement</b><span class="tag amber">Priority 91</span></div>
-            <div class="meta"><span>Current <b>45%</b></span><span>Target <b>80%</b></span><span>Est. <b>3–6 months</b></span></div></div>
-          <div class="dev"><div class="row"><b>Executive Financial Planning</b><span class="tag amber">Priority 71</span></div>
-            <div class="meta"><span>Current <b>40%</b></span><span>Target <b>75%</b></span><span>Est. <b>2–4 months</b></span></div></div>
-          <div class="dev"><div class="row"><b>Investor Communication</b><span class="tag amber">Priority 68</span></div>
-            <div class="meta"><span>Current <b>38%</b></span><span>Target <b>70%</b></span><span>Est. <b>3–5 months</b></span></div></div>
+          <div class="row" style="margin-bottom:10px"><h3 class="h2">Work Style &amp; Behavioral Profile</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Update work style">＋</button></div>
+          <div id="workstyle-content"><p class="muted" style="font-size:13px">No work style data yet.</p></div>
         </div>
       </div>
 
-      <!-- evidence vault -->
+      <!-- proof of work -->
       <div class="card">
-        <div class="row" style="margin-bottom:12px"><h3 class="h2">Career Evidence Vault</h3><span class="tag green">87 Evidence Signals</span></div>
-        <div class="grid c2">
-          <div class="dev"><div class="row"><b>Strategic Thinking</b><span class="pc">84% Confidence ▾</span></div>
-            <div class="li"><div class="k"></div>Led GTM launch across 4 markets</div>
-            <div class="li"><div class="k"></div>Owned pricing strategy</div>
-            <div class="li"><div class="k"></div>Generated ₹20 Cr pipeline</div></div>
-          <div class="dev"><div class="row"><b>Leadership</b><span class="pc">80% Confidence ▾</span></div>
-            <div class="li"><div class="k"></div>Built team from 2 to 15 members</div>
-            <div class="li"><div class="k"></div>Drove leadership frameworks</div>
-            <div class="li"><div class="k"></div>Led cross-functional transformation</div></div>
-        </div>
+        <div class="row" style="margin-bottom:12px"><h3 class="h2">Proof of Work</h3><span class="tag green" id="proof-count">—</span></div>
+        <div id="proof-content"><p class="muted" style="font-size:13px">No external proof linked yet.</p></div>
       </div>
 
       <!-- career map -->
@@ -342,205 +281,324 @@ if (
         <div class="mapwrap">
           <svg class="links"><line x1="50%" y1="50%" x2="20%" y2="22%"/><line x1="50%" y1="50%" x2="50%" y2="16%"/><line x1="50%" y1="50%" x2="80%" y2="22%"/><line x1="50%" y1="50%" x2="16%" y2="52%"/><line x1="50%" y1="50%" x2="84%" y2="52%"/><line x1="50%" y1="50%" x2="24%" y2="82%"/><line x1="50%" y1="50%" x2="52%" y2="86%"/><line x1="50%" y1="50%" x2="80%" y2="82%"/></svg>
           <div class="node center" id="p-map-name">—</div>
-          <div class="node blue" style="left:20%;top:22%">Product Marketing</div>
-          <div class="node blue" style="left:50%;top:16%">Go-To-Market Strategy</div>
-          <div class="node green" style="left:80%;top:22%">SaaS</div>
-          <div class="node blue" style="left:16%;top:52%">Leadership</div>
-          <div class="node green" style="left:84%;top:52%">Revenue Growth</div>
-          <div class="node blue" style="left:24%;top:82%">Growth Strategy</div>
-          <div class="node green" style="left:52%;top:86%">All Products</div>
-          <div class="node green" style="left:80%;top:82%">Customer Lifecycle</div>
+          <div class="node blue" style="left:20%;top:22%">—</div>
+          <div class="node blue" style="left:50%;top:16%">—</div>
+          <div class="node green" style="left:80%;top:22%">—</div>
+          <div class="node blue" style="left:16%;top:52%">—</div>
+          <div class="node green" style="left:84%;top:52%">—</div>
+          <div class="node blue" style="left:24%;top:82%">—</div>
+          <div class="node green" style="left:52%;top:86%">—</div>
+          <div class="node green" style="left:80%;top:82%">—</div>
         </div>
       </div>
 
-      <!-- work style & personality -->
+      <!-- platforms -->
       <div class="card">
-        <div class="row" style="margin-bottom:14px"><h3 class="h2">Work Style &amp; Personality Intelligence</h3><span class="tag">AI-driven · 92% confidence</span></div>
-        <div class="ws">
-          <div>
-            <div class="sec-h" style="margin-bottom:6px">Leadership style — Collaborative Leader</div>
-            <div class="kv"><span>Collaboration</span><b>92%</b></div><div class="bar"><i style="width:92%"></i></div>
-            <div class="kv"><span>Decisiveness</span><b>78%</b></div><div class="bar"><i style="width:78%"></i></div>
-            <div class="kv"><span>Assertive Influence</span><b>85%</b></div><div class="bar"><i style="width:85%"></i></div>
-            <div class="kv"><span>Narrative Clarity</span><b>90%</b></div><div class="bar"><i style="width:90%"></i></div>
-          </div>
-          <div>
-            <div class="sec-h" style="margin-bottom:6px">Motivation drivers</div>
-            <div class="kv"><span>Growth Stage Startups</span><b>91%</b></div><div class="bar g"><i style="width:91%"></i></div>
-            <div class="kv"><span>Transformative Programs</span><b>84%</b></div><div class="bar g"><i style="width:84%"></i></div>
-            <div class="kv"><span>Scale-up Environments</span><b>79%</b></div><div class="bar g"><i style="width:79%"></i></div>
-            <div class="rel"><div class="v">89%</div><div class="tiny faint">System reliability score</div></div>
-          </div>
-        </div>
-        <div class="quote">"Sarah demonstrates a rare combination of strategic thinking, high ownership, and collaborative leadership. She performs best in fast-moving environments where ambiguity exists and business impact is measurable."</div>
+        <div class="row" style="margin-bottom:14px"><h3 class="h2">Connected Platforms</h3></div>
+        <div id="platforms-content"><p class="muted" style="font-size:13px">No platforms connected yet.</p></div>
       </div>
 
-      <!-- future career intelligence -->
-      <div class="card future">
-        <div class="row" style="margin-bottom:6px"><h3 class="h2">Future Career Intelligence</h3><span class="tag">Strategic roadmap</span></div>
-        <div class="faint tiny" style="margin-bottom:8px">Strategic roadmap and market alignment path</div>
-        <div class="grid c2">
-          <div>
-            <div class="sec-h" style="margin-bottom:6px">Target career path</div>
-            <div class="fp"><div class="num">1</div><div><b>Best Fit:</b> Head of Product Marketing<div class="tiny faint">Readiness 76% · Timeline 6–12 months</div></div></div>
-            <div class="fp"><div class="num">2</div><div><b>Stretch:</b> Fractional VP Marketing<div class="tiny faint">Readiness 62% · Timeline 12–18 months</div></div></div>
-            <div class="fp"><div class="num">3</div><div><b>Long-term:</b> VP Marketing<div class="tiny faint">Readiness 48% · Timeline 24+ months</div></div></div>
-          </div>
-          <div>
-            <div class="sec-h" style="margin-bottom:6px">Goals &amp; constraints</div>
-            <div class="kv"><span>Compensation goal</span><b>₹40 LPA</b></div>
-            <div class="kv"><span>Preferred locations</span><b>Bangalore, Mumbai, Remote-India</b></div>
-            <div class="kv"><span>Work model</span><b>Hybrid · 60% remote</b></div>
-            <div class="kv"><span>Industry preference</span><b>FinTech, SaaS</b></div>
-            <div class="quote" style="margin-top:10px">"Sarah is actively optimizing toward strategic leadership within high-growth technology organizations. Strongest alignment: Head of Product Marketing in Series C+ SaaS where GTM ownership and revenue accountability are core."</div>
-          </div>
-        </div>
-      </div>
 
     </div>
   </div>
 </div>
 <script>
 (async function(){
-  var DNA_API = StarityAPI.base('careerDna');
+  var API = '';
+  var DNA_API = '';
   var dna = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
   var user = JSON.parse(localStorage.getItem('starity_user') || '{}');
   var pid = localStorage.getItem('starity_person_id');
 
-  // Fetch real profile from backend if person_id exists
-  var gp = null; // graph profile from career_dna_service
+  var bp = null;
+  var gp = null;
   if (pid) {
     try {
-      var res2 = await StarityAPI.request(DNA_API + '/career-dna/profile/' + encodeURIComponent(pid));
-      if (res2.ok) gp = await res2.json();
+      var res = await fetch(API + '/brain/profile/' + pid);
+      var data = await res.json();
+      if (data && data.profile) bp = data.profile;
+    } catch(e) { console.warn('Brain profile fetch:', e); }
+    try {
+      var res2 = await fetch(DNA_API + '/career-dna/profile/' + pid);
+      gp = await res2.json();
     } catch(e) { console.warn('Graph profile fetch:', e); }
   }
-
-  // Also check if backend data was saved to localStorage during synthesis
+  if (!bp && dna.brain_profile) bp = dna.brain_profile;
   if (!gp && dna.backend_profile) gp = dna.backend_profile;
 
+  function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+  function arrJoin(v) { return Array.isArray(v) ? v.filter(Boolean).join(', ') : (v || ''); }
+
   // ── Identity ──
-  var roles = (gp && gp.roles) || dna.work_history || [];
-  var currentRole = (gp && gp.summary && gp.summary.current_role)
-    || roles.find(function(role){ return role.is_current; })
-    || roles[0]
-    || {};
-  var identity = {
-    name: dna.name || user.name || '',
-    current_title: currentRole.title_canonical || currentRole.title || currentRole.title_raw || dna.title || '',
-    current_company: currentRole.company || currentRole.company_name || dna.company || '',
-    sector: currentRole.sector || dna.sector || '',
-    current_salary: dna.salary_target || 0,
-    location: dna.locations || dna.location || '',
-    experience_years: dna.experience_years || ''
-  };
+  var identity = (bp && bp.identity) || {};
   var name = identity.name || dna.name || user.name || 'Your Name';
   var initials = name.split(' ').map(function(w){return w[0]}).join('').slice(0,2).toUpperCase();
   var title = identity.current_title || dna.title || '';
-  var company = identity.current_company || dna.company || '';
   var sector = identity.sector || dna.sector || '';
   var salaryRaw = identity.current_salary || dna.salary_target || 0;
   var salary = salaryRaw >= 100000 ? Math.round(salaryRaw / 100000) + ' LPA' : (salaryRaw ? salaryRaw + ' LPA' : '');
   var location = identity.location || dna.locations || dna.location || '';
+  var careerStage = (gp && gp.career_stage) || dna.career_stage || '';
+
+  // Use graph roles for title, company, and experience — actual resume data, not estimates
+  var roles = (gp && gp.roles) || [];
+  var currentRole = (gp && gp.summary && gp.summary.current_role) || roles[0] || null;
+  if (!title && currentRole) {
+    title = currentRole.title || currentRole.title_canonical || currentRole.title_raw || '';
+    if (!company && currentRole) company = currentRole.employer || currentRole.company || '';
+  }
+  var displayTitle = title ? (title + (company ? ' at ' + company : '')) : 'Not specified';
 
   document.getElementById('p-name').textContent = name;
   document.getElementById('p-photo').dataset.initials = initials;
   document.getElementById('p-map-name').textContent = name;
-  document.getElementById('p-title').textContent = title || 'Not specified';
-  document.getElementById('p-sector').textContent = sector || dna.career_stage || '—';
+  document.getElementById('p-title').textContent = displayTitle;
+  document.getElementById('p-sector').textContent = sector || dna.career_stage || (gp && gp.career_stage) || '—';
   document.getElementById('p-loc').textContent = location ? '📍 ' + location : '📍 —';
   document.getElementById('p-ctc').textContent = salary || '—';
   document.getElementById('p-ctc-tag').textContent = salary || '—';
 
-  // Experience years from work history
-  var careerHistory = roles;
+  // Calculate experience from actual role dates (month/year from resume)
   var expYears = identity.experience_years || dna.experience_years || '';
+  var careerHistory = (bp && bp.career_history) || dna.work_history || [];
+  if (!expYears && roles.length) {
+    var allDates = [];
+    roles.forEach(function(r) {
+      var raw = r.start_date_raw || r.start_date || '';
+      if (raw) {
+        var parsed = new Date(raw);
+        if (!isNaN(parsed.getTime())) allDates.push(parsed);
+        else { var y = parseInt(raw); if (y > 1900) allDates.push(new Date(y, 0)); }
+      }
+    });
+    if (allDates.length) {
+      var earliest = allDates.reduce(function(a, b) { return a < b ? a : b; });
+      expYears = Math.round((new Date() - earliest) / (365.25 * 24 * 60 * 60 * 1000));
+    }
+  }
   if (!expYears && careerHistory.length) {
     var earliest = careerHistory[careerHistory.length - 1];
-    if (earliest && earliest.start) {
-      var startYear = parseInt(earliest.start);
-      if (startYear) expYears = new Date().getFullYear() - startYear;
-    }
+    if (earliest && earliest.start) { var sy = parseInt(earliest.start); if (sy) expYears = new Date().getFullYear() - sy; }
   }
   document.getElementById('p-exp').textContent = expYears ? expYears + ' years' : '—';
 
-  // Tag
   var nextMove = dna.next_move || identity.target_title || '';
+  if (!nextMove && gp && gp.goals && gp.goals.length) {
+    nextMove = gp.goals[0].next_move || gp.goals[0].target_role || gp.goals[0].description || '';
+  }
   document.getElementById('p-tag').textContent = nextMove ? nextMove.toUpperCase().slice(0,20) : 'CAREER DNA';
 
-  // ── Skills ──
-  var graphSkills = (gp && gp.skills) || dna.skills_graph || [];
+  // ── Metrics bar ──
+  var skills = (gp && gp.skills) || [];
+  var achievements = (gp && gp.achievements) || [];
+  var totalNodes = (gp && gp.completeness_pct) || 0;
+  document.getElementById('m-completeness').textContent = (totalNodes || 0) + '%';
+  document.getElementById('m-skills').textContent = skills.length;
+  document.getElementById('m-roles').textContent = roles.length;
+  document.getElementById('m-achievements').textContent = achievements.length;
+  var evidenceCount = skills.length + roles.length + achievements.length + ((gp && gp.education) || []).length + ((gp && gp.certifications) || []).length;
+  document.getElementById('m-evidence').textContent = evidenceCount;
+
+  // ── Forecast / DNA Summary ──
+  var salaryExp = (gp && gp.salary_expectation) || {};
+  var workStyleArr = (gp && gp.work_style) || [];
+  var workSetup = dna.work_setup || '';
+  if (workStyleArr.length && workStyleArr[0].remote_preference) workSetup = workStyleArr[0].remote_preference;
+
+  document.getElementById('f-stage').textContent = careerStage || '—';
+  document.getElementById('f-salary').textContent = salaryExp.target_lpa ? '₹' + salaryExp.target_lpa + ' LPA' : (salary || '—');
+  document.getElementById('f-nextmove').textContent = nextMove || '—';
+  document.getElementById('f-worksetup').textContent = workSetup || '—';
+  document.getElementById('f-nodes').textContent = evidenceCount || '0';
+
+  // ── Skills map nodes ──
   var allSkills = [];
-  if (graphSkills.length) {
-    allSkills = graphSkills.map(function(s) { return typeof s === 'string' ? s : s.name || s.skill || ''; });
+  var graphSkills = skills;
+  var bpSkills = (bp && bp.skills) || [];
+  if (bpSkills.length) {
+    allSkills = bpSkills.map(function(s) { return typeof s === 'string' ? s : s.name || ''; });
+  } else if (graphSkills.length) {
+    allSkills = graphSkills.map(function(s) { return typeof s === 'string' ? s : s.name || s.display_name || s.skill || ''; });
   } else if (dna.skills && dna.skills.length) {
     allSkills = dna.skills;
   }
   if (allSkills.length) {
-    var nodes = document.querySelectorAll('.mapwrap .node:not(.center)');
-    allSkills.slice(0, nodes.length).forEach(function(s, i) { if(s) nodes[i].textContent = s; });
+    var mapNodes = document.querySelectorAll('.mapwrap .node:not(.center)');
+    allSkills.slice(0, mapNodes.length).forEach(function(s, i) { if(s) mapNodes[i].textContent = s; });
   }
 
-  // ── Work setup ──
-  var workSetup = dna.work_setup || '';
-  var workStyleGraph = (gp && gp.work_style) || dna.work_style_graph || {};
-  if (workStyleGraph.remote_preference) workSetup = workStyleGraph.remote_preference;
-  var kvs = document.querySelectorAll('.kv');
-  kvs.forEach(function(kv) {
-    var label = kv.querySelector('span');
-    var val = kv.querySelector('b');
-    if (!label || !val) return;
-    var lt = label.textContent;
-    if (lt.includes('Work model') && workSetup) val.textContent = typeof workSetup === 'object' ? workSetup.join(', ') : workSetup;
-    if (lt.includes('Compensation') && salary) val.textContent = '₹' + salary;
-    if (lt.includes('location') && location) val.textContent = location;
-  });
-
-  // ── Scores (from the canonical graph response) ──
-  var scores = (gp && (gp.scores || gp.metrics)) || {};
-  if (scores.growth_health || scores.market_value) {
-    var scoreEls = document.querySelectorAll('.metric');
-    // Update score values if the page has metric elements
-    scoreEls.forEach(function(el) {
-      var label = el.querySelector('.metric-label');
-      var val = el.querySelector('.metric-val');
-      if (!label || !val) return;
-      var lt = (label.textContent || '').toLowerCase();
-      if (lt.includes('growth') && scores.growth_health) val.textContent = scores.growth_health + '%';
-      if (lt.includes('market') && scores.market_value) val.textContent = scores.market_value + '%';
-      if (lt.includes('leadership') && scores.leadership) val.textContent = scores.leadership + '%';
-      if (lt.includes('velocity') && scores.velocity) val.textContent = scores.velocity + '%';
-    });
+  // ── Skills Intelligence list ──
+  var skillsEl = document.getElementById('skills-list');
+  if (graphSkills.length) {
+    skillsEl.innerHTML = graphSkills.slice(0, 10).map(function(s) {
+      var sName = esc(s.name || s.display_name || '');
+      var conf = s.confidence ? Math.round(s.confidence * 100) : (s.proficiency || 50);
+      var cat = s.category || '';
+      return '<div class="skill"><div class="row"><b>' + sName + '</b><span class="pc">' + conf + '%' + (cat ? ' · ' + esc(cat) : '') + '</span></div><div class="bar" style="margin-top:7px"><i style="width:' + conf + '%"></i></div></div>';
+    }).join('');
+  } else if (allSkills.length) {
+    skillsEl.innerHTML = allSkills.slice(0, 10).map(function(s) {
+      return '<div class="skill"><div class="row"><b>' + esc(s) + '</b></div></div>';
+    }).join('');
   }
 
-  // ── Career narrative ──
-  var narrative = dna.narrative || '';
-  if (narrative) {
-    var quoteEl = document.querySelector('.quote');
-    if (quoteEl) quoteEl.textContent = '"' + narrative + '"';
+  // ── Work Style ──
+  var wsEl = document.getElementById('workstyle-content');
+  if (workStyleArr.length) {
+    var ws = workStyleArr[0];
+    var wsLines = [];
+    if (ws.remote_preference) wsLines.push('<div class="kv"><span>Work Preference</span><b>' + esc(ws.remote_preference) + '</b></div>');
+    if (ws.risk_tolerance) wsLines.push('<div class="kv"><span>Risk Tolerance</span><b>' + esc(ws.risk_tolerance) + '</b></div>');
+    if (ws.collaboration) wsLines.push('<div class="kv"><span>Collaboration</span><b>' + esc(ws.collaboration) + '</b></div>');
+    if (ws.structure) wsLines.push('<div class="kv"><span>Structure</span><b>' + esc(ws.structure) + '</b></div>');
+    if (ws.pace) wsLines.push('<div class="kv"><span>Pace</span><b>' + esc(ws.pace) + '</b></div>');
+    if (ws.leadership_appetite) wsLines.push('<div class="kv"><span>Leadership Appetite</span><b>' + esc(ws.leadership_appetite) + '</b></div>');
+    if (ws.dimension && ws.value) wsLines.push('<div class="kv"><span>' + esc(ws.dimension) + '</span><b>' + esc(ws.value) + '</b></div>');
+    if (wsLines.length) wsEl.innerHTML = wsLines.join('');
   }
 
   // ── Achievements ──
-  var achievements = (gp && gp.achievements) || dna.achievements || [];
+  var achGrid = document.getElementById('ach-grid');
+  var achCount = document.getElementById('ach-count');
   if (achievements.length) {
-    var achSection = document.querySelector('.achievements, .standout');
-    if (achSection) {
-      var achList = achSection.querySelector('.ach-list');
-      if (achList) {
-        achList.replaceChildren();
-        achievements.slice(0, 3).forEach(function(a) {
-          var text = typeof a === 'string' ? a : (a.description || a.text || '');
-          var item = document.createElement('div');
-          item.className = 'ach-item';
-          item.style.cssText = 'padding:8px 0;border-bottom:1px solid var(--line)';
-          item.textContent = text;
-          achList.appendChild(item);
-        });
-      }
-    }
+    achCount.textContent = achievements.length + ' Achievement' + (achievements.length > 1 ? 's' : '');
+    var icons = ['★','🚀','✓','📈','💡','🎯'];
+    achGrid.innerHTML = achievements.slice(0, 6).map(function(a, i) {
+      var desc = esc(a.description || '');
+      var metric = esc(a.metric || '');
+      var role = esc(a.role_title || '');
+      return '<div class="s"><div class="ic">' + icons[i % icons.length] + '</div><div><div class="t">' + (metric || desc.slice(0,40)) + '</div><div class="d">' + desc + (role ? ' (' + role + ')' : '') + '</div></div></div>';
+    }).join('');
   }
 
-  console.log('Profile loaded. Graph:', !!gp, 'Local:', Object.keys(dna).length, 'keys');
+  // ── Goals & Motivators ──
+  var goals = (gp && gp.goals) || [];
+  var motivators = (gp && gp.motivators) || [];
+  var constraints = (gp && gp.constraints) || [];
+
+  if (goals.length) {
+    var goalParts = goals.map(function(g) {
+      return esc(g.next_move || g.target_role || g.description || '');
+    }).filter(Boolean);
+    document.getElementById('goals-text').textContent = goalParts.join('; ') || '—';
+    if (goals[0].next_move || goals[0].target_role) {
+      document.getElementById('goals-subtitle').textContent = '— target: ' + (goals[0].next_move || goals[0].target_role);
+    }
+  }
+  if (motivators.length) {
+    var motParts = [];
+    motivators.forEach(function(m) {
+      var drivers = m.primary_drivers || [];
+      if (Array.isArray(drivers)) motParts = motParts.concat(drivers);
+      else if (m.type) motParts.push(m.type);
+      else if (m.description) motParts.push(m.description);
+    });
+    document.getElementById('motivators-text').textContent = motParts.filter(Boolean).join(', ') || '—';
+  }
+  if (constraints.length) {
+    var conParts = [];
+    constraints.forEach(function(c) {
+      if (c.locations) conParts.push('Locations: ' + arrJoin(c.locations));
+      if (c.description) conParts.push(c.description);
+      if (c.notice_period_days) conParts.push('Notice: ' + c.notice_period_days + ' days');
+    });
+    document.getElementById('constraints-text').textContent = conParts.filter(Boolean).join('; ') || '—';
+  }
+
+  // ── Hidden Strengths & Defining Stories ──
+  var hiddenStrengths = (gp && gp.hidden_strengths) || [];
+  var definingStories = (gp && gp.defining_stories) || [];
+  var hsEl = document.getElementById('hs-content');
+  if (hiddenStrengths.length || definingStories.length) {
+    var hsHtml = '';
+    if (hiddenStrengths.length) {
+      hsHtml += '<div class="sec-h" style="margin-bottom:8px">Hidden Strengths</div>';
+      hsHtml += hiddenStrengths.map(function(h) {
+        return '<div class="li"><div class="k"></div>' + esc(h.description || '') + (h.evidence ? ' — <em>' + esc(h.evidence) + '</em>' : '') + '</div>';
+      }).join('');
+    }
+    if (definingStories.length) {
+      hsHtml += '<div class="sec-h" style="margin:12px 0 8px">Defining Stories</div>';
+      hsHtml += definingStories.map(function(ds) {
+        return '<div class="li"><div class="k"></div>' + esc(ds.story || '') + (ds.lesson ? ' — <b>Lesson:</b> ' + esc(ds.lesson) : '') + '</div>';
+      }).join('');
+    }
+    hsEl.innerHTML = hsHtml;
+    document.getElementById('hs-tag').textContent = (hiddenStrengths.length + definingStories.length) + ' insights';
+  }
+
+  // ── Career Timeline ──
+  var timelineEl = document.getElementById('timeline-content');
+  if (roles.length) {
+    timelineEl.innerHTML = roles.map(function(r) {
+      var rTitle = esc(r.title || r.title_canonical || r.title_raw || '');
+      var rCo = esc(r.company || r.employer || '');
+      var start = (r.start_date_raw || r.start_date || '').toString().slice(0,4);
+      var end = r.is_current ? 'Present' : (r.end_date_raw || r.end_date || '').toString().slice(0,4);
+      var desc = r.description ? '<div class="d">' + esc(r.description) + '</div>' : '';
+      var period = (start || end) ? '<div class="d">' + start + ' – ' + end + '</div>' : '';
+      return '<div class="t"><div class="dot"></div><div style="flex:1"><div class="row"><div><span class="role">' + rTitle + '</span>' + (rCo ? ' · <span class="co">' + rCo + '</span>' : '') + '</div></div>' + period + desc + '</div></div>';
+    }).join('');
+  } else if (careerHistory.length) {
+    timelineEl.innerHTML = careerHistory.map(function(r) {
+      var rTitle = esc(r.title || r.role || '');
+      var rCo = esc(r.company || '');
+      var start = (r.start || '').toString().slice(0,4);
+      var end = (r.end || 'Present').toString().slice(0,7);
+      return '<div class="t"><div class="dot"></div><div style="flex:1"><div class="row"><div><span class="role">' + rTitle + '</span>' + (rCo ? ' · <span class="co">' + rCo + '</span>' : '') + '</div></div><div class="d">' + start + ' – ' + end + '</div></div></div>';
+    }).join('');
+  }
+
+  // ── Education & Certifications ──
+  var education = (gp && gp.education) || [];
+  var certs = (gp && gp.certifications) || [];
+  if (education.length) {
+    document.getElementById('edu-content').innerHTML = '<div class="sec-h" style="margin-bottom:6px">Education</div>' +
+      education.map(function(e) {
+        var deg = esc(e.degree || '');
+        var field = esc(e.field || '');
+        var inst = esc(e.institution || '');
+        var yr = e.year || e.end_year || '';
+        return '<div class="li"><div class="k"></div>' + deg + (field ? ' in ' + field : '') + (inst ? ' — ' + inst : '') + (yr ? ' (' + yr + ')' : '') + '</div>';
+      }).join('');
+  }
+  if (certs.length) {
+    document.getElementById('cert-content').innerHTML = '<div class="sec-h" style="margin-bottom:6px">Certifications</div>' +
+      certs.map(function(c) {
+        return '<div class="li"><div class="k"></div>' + esc(c.name || '') + (c.issuer ? ' by ' + esc(c.issuer) : '') + (c.year ? ' (' + c.year + ')' : '') + '</div>';
+      }).join('');
+  }
+
+  // ── Proof of Work ──
+  var proof = (gp && gp.proof_of_work) || [];
+  if (proof.length) {
+    document.getElementById('proof-count').textContent = proof.length + ' items';
+    document.getElementById('proof-content').innerHTML = '<div class="grid c2">' +
+      proof.map(function(p) {
+        var pTitle = esc(p.title || p.platform || '');
+        var pDesc = esc(p.description || '');
+        var stars = p.stars ? ' ⭐ ' + p.stars : '';
+        return '<div class="dev"><div class="row"><b>' + pTitle + '</b>' + stars + '</div>' + (pDesc ? '<div class="tiny faint" style="margin-top:4px">' + pDesc + '</div>' : '') + '</div>';
+      }).join('') + '</div>';
+  }
+
+  // ── Platforms ──
+  var platforms = (gp && gp.platforms) || [];
+  if (platforms.length) {
+    document.getElementById('platforms-content').innerHTML = platforms.map(function(p) {
+      return '<div class="kv"><span>' + esc(p.platform || '') + '</span><b>' + esc(p.username || '') + (p.verified ? ' ✓' : '') + '</b></div>';
+    }).join('');
+  }
+
+  // ── Hide empty Career Map ──
+  if (!allSkills.length) {
+    var mapCard = document.querySelector('.mapwrap');
+    if (mapCard) mapCard.closest('.card').style.display = 'none';
+  }
+
+  // DNA completion roadmap card removed — per-section plus icons replace it
+
+  console.log('Profile loaded. Backend:', !!bp, 'Graph:', !!gp, 'Local:', Object.keys(dna).length, 'keys');
 })();
 </script>
 </body>

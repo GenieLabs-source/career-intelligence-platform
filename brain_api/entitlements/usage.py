@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 from datetime import datetime, timezone
 
 from ..billing.store import get_status
-from .limits import PLAN_LIMITS, METERED, limit_for
+from .limits import PLAN_LIMITS, METERED, limit_for, model_for_plan
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 
@@ -37,13 +35,13 @@ def _key(person_id: str, metric: str) -> tuple[str, int | None]:
     return f"usage:{person_id}:{metric}", None  # lifetime
 
 
-def _erasure_key(person_id: str) -> str:
-    subject_hash = hashlib.sha256(person_id.encode()).hexdigest()
-    return f"privacy_erased:{subject_hash}"
-
-
 async def current_plan(person_id: str) -> str:
     return (await get_status(person_id)).get("plan", "free")
+
+
+async def coaching_model_for(person_id: str) -> str:
+    plan = await current_plan(person_id)
+    return model_for_plan(plan)
 
 
 async def check_and_consume(person_id: str, metric: str, amount: int = 1) -> None:
@@ -65,32 +63,12 @@ async def check_and_consume(person_id: str, metric: str, amount: int = 1) -> Non
     if r is None:
         return  # no Redis in dev → don't block
     key, ttl = _key(person_id, metric)
-    script = """
-    if redis.call('EXISTS', KEYS[1]) == 1 then
-      return -1
-    end
-    local used = redis.call('INCRBY', KEYS[2], ARGV[1])
-    if tonumber(ARGV[2]) > 0 and used == tonumber(ARGV[1]) then
-      redis.call('EXPIRE', KEYS[2], ARGV[2])
-    end
-    if used > tonumber(ARGV[3]) then
-      redis.call('DECRBY', KEYS[2], ARGV[1])
-    end
-    return used
-    """
     try:
-        used = await r.eval(
-            script,
-            2,
-            _erasure_key(person_id),
-            key,
-            amount,
-            ttl or 0,
-            int(limit),
-        )
-        if int(used) < 0:
-            raise QuotaExceeded(metric, 0, "erased")
+        used = await r.incrby(key, amount)
+        if ttl and used == amount:
+            await r.expire(key, ttl)
         if used > int(limit):
+            await r.decrby(key, amount)  # roll back the over-limit increment
             raise QuotaExceeded(metric, limit, plan)
     finally:
         await r.aclose()
@@ -131,76 +109,13 @@ async def consume_minutes(person_id: str, minutes: float) -> None:
     mins = max(1, int(minutes + 0.999))
     r = _redis()
     if r is not None:
-        script = """
-        if redis.call('EXISTS', KEYS[1]) == 1 then
-          return -1
-        end
-        local used = redis.call('INCRBY', KEYS[2], ARGV[1])
-        if tonumber(ARGV[2]) > 0 and used == tonumber(ARGV[1]) then
-          redis.call('EXPIRE', KEYS[2], ARGV[2])
-        end
-        return used
-        """
         try:
             key, ttl = _key(person_id, "voice_minutes_monthly")
-            await r.eval(
-                script,
-                2,
-                _erasure_key(person_id),
-                key,
-                mins,
-                ttl or 0,
-            )
+            used = await r.incrby(key, mins)
+            if ttl and used == mins:
+                await r.expire(key, ttl)
         finally:
             await r.aclose()
-
-
-async def consume_minutes_once(
-    person_id: str,
-    session_id: str,
-    minutes: float,
-) -> bool:
-    """Atomically finalize one voice session and increment monthly usage once."""
-    mins = max(1, int(minutes + 0.999))
-    r = _redis()
-    if r is None:
-        if os.environ.get("BRAIN_ENV", "development").strip().lower() in {
-            "staging",
-            "production",
-        }:
-            raise RuntimeError("Redis is required for idempotent voice accounting")
-        return False
-    usage_key, usage_ttl = _key(person_id, "voice_minutes_monthly")
-    finalization_key = f"voice_finalized:{session_id}"
-    script = """
-    if redis.call('EXISTS', KEYS[1]) == 1 then
-      return -1
-    end
-    if redis.call('EXISTS', KEYS[2]) == 1 then
-      return 0
-    end
-    redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[2])
-    local used = redis.call('INCRBY', KEYS[3], ARGV[3])
-    if tonumber(ARGV[4]) > 0 and used == tonumber(ARGV[3]) then
-      redis.call('EXPIRE', KEYS[3], ARGV[4])
-    end
-    return 1
-    """
-    try:
-        recorded = await r.eval(
-            script,
-            3,
-            _erasure_key(person_id),
-            finalization_key,
-            usage_key,
-            person_id,
-            60 * 60 * 24 * 120,
-            mins,
-            usage_ttl or 0,
-        )
-        return int(recorded) > 0
-    finally:
-        await r.aclose()
 
 
 async def get_usage(person_id: str) -> dict:
@@ -221,55 +136,3 @@ async def get_usage(person_id: str) -> dict:
         if r is not None:
             await r.aclose()
     return {"plan": plan, "usage": out, "whatsapp": bool(PLAN_LIMITS.get(plan, {}).get("whatsapp"))}
-
-
-async def erase_person_data(person_id: str) -> int:
-    """Delete all person-scoped usage and voice-accounting records from Redis."""
-    if not person_id:
-        return 0
-    r = _redis()
-    if r is None:
-        if os.environ.get("BRAIN_ENV", "development").strip().lower() in {
-            "staging",
-            "production",
-        }:
-            raise RuntimeError("Redis is required for complete account erasure")
-        return 0
-
-    keys: set[str] = set()
-    try:
-        await r.set(_erasure_key(person_id), "1")
-        usage_prefix = f"usage:{person_id}:"
-        async for key in r.scan_iter(match="usage:*", count=100):
-            if str(key).startswith(usage_prefix):
-                keys.add(str(key))
-
-        for pattern in ("voice_finalized:*", "voice_session:*", "voice_finalization:*"):
-            async for key in r.scan_iter(match=pattern, count=100):
-                value = await r.get(key)
-                if pattern == "voice_finalized:*":
-                    owned = value == person_id
-                else:
-                    try:
-                        payload = json.loads(value) if value else {}
-                    except (TypeError, ValueError):
-                        payload = {}
-                    owned = (
-                        isinstance(payload, dict)
-                        and str(payload.get("person_id") or "") == person_id
-                    )
-                if owned:
-                    keys.add(str(key))
-
-        if keys:
-            await r.delete(*sorted(keys))
-        return len(keys)
-    finally:
-        await r.aclose()
-
-
-# ── Ported from Updated-Starity-Merged ──
-
-async def coaching_model_for(person_id: str) -> str:
-    plan = await current_plan(person_id)
-    return model_for_plan(plan)

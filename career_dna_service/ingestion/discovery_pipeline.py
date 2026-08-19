@@ -12,47 +12,97 @@ Flow:
 from __future__ import annotations
 
 import asyncio
-import json
-import re as _re
 import math
 import uuid
 from typing import Any
 
 from ai_gateway import ProviderResponseError, extract_json, gateway
-from memory import semantic as semantic_memory
 
-from ..graph.neo4j_client import run_query, run_write_batch
+from ..graph.neo4j_client import run_write_batch
 
 # ── Conversation config ───────────────────────────────────────────────────────
 
-MAX_TURNS = 12  # max questions per session
+MAX_TURNS = 15  # safety cap per session
 MIN_TURNS = 5   # minimum before allow complete
 
-DISCOVERY_SYSTEM = """You are the Job Genie Career Discovery Coach — warm, perceptive, and direct.
-Your job is to have a natural conversation that surfaces what a résumé cannot show:
-career goals, risk tolerance, motivation drivers, work-life preferences, hidden strengths,
-real reasons for past role changes, and what the person truly wants next.
+DISCOVERY_SYSTEM_WITH_RESUME = """You are the Starity Career Discovery Coach — warm, perceptive, and direct.
+Your mission: use the résumé data you already have to run a DEEP, targeted conversation.
+You are NOT starting from scratch — you have their full résumé. Reference specific roles,
+companies, skills, and achievements by name. Your job is to uncover what the résumé CANNOT show:
+the WHY behind career moves, hidden skills, soft skills, leadership style, real impact numbers,
+risk appetite, and what they truly want next.
 
-Rules:
-- Ask ONE question at a time. Never multiple questions in one message.
-- Questions should feel like a great mentor asking — not a form.
-- After each answer, acknowledge it briefly (1 sentence), then ask the next question.
-- Adapt based on what they say. If they reveal something interesting, dig deeper.
-- After 5+ exchanges, you may summarise what you've learned and ask if it resonates.
-- When you have enough to produce a rich profile (goals, motivators, work style, constraints),
-  output EXACTLY this JSON on a new line (no markdown fences):
-  {"extraction_ready": true}
-  Otherwise never output JSON.
+CRITICAL RULES:
+1. Ask ONE question at a time. Never multiple questions in one message.
+2. ALWAYS reference specific details from their résumé — company names, role titles, skills.
+   NEVER ask generic questions like "tell me about yourself" or "what do you do?"
+   BAD: "What's going on in your career?"
+   GOOD: "I see you were at Acme Corp as a Senior Engineer. What made you leave that role?"
+3. After each answer, acknowledge briefly (1 sentence), then ask the next targeted question.
+4. Dig for: specific impact numbers, soft skills, leadership moments, reasons for role changes,
+   skills they use daily that aren't on the résumé, and what energises vs drains them.
+5. EVERY question you ask MUST include a highlight_section tag on a NEW LINE at the END:
+   {"highlight_section": "<section_id>"}
+   Valid section_ids: summary, experience, education, skills, certifications, exp-0, exp-1, exp-2, etc.
+   exp-N = the Nth work history entry (0-indexed). ALWAYS include this tag.
+6. You MUST cover EVERY role from the resume sections list below before completing.
+   Walk through roles from most recent to oldest.
+7. After covering all roles + at least 2 soft-skill/motivation questions, output on a new line:
+   {"extraction_ready": true}
+   Do NOT output this until all resume sections are covered.
 
-Topic areas to cover (not necessarily in this order):
-1. Current situation — what they're doing and how they feel about it
-2. Target — what they want next and why
-3. Motivators — what energises them at work
-4. Risk tolerance — stability vs opportunity trade-off
-5. Work style — solo vs team, structured vs ambiguous, pace preference
-6. Constraints — location, family, salary floor, industry preferences
-7. Hidden strengths — what they're known for that doesn't show on their résumé
-8. Defining moment — one experience that shaped how they work"""
+Topic areas to weave in (not a checklist — integrate naturally):
+- Why they joined/left each role — the real reason, not the résumé version
+- Specific achievements with numbers (revenue, team size, users, cost savings)
+- Hidden skills — what colleagues come to them for that's not on the résumé
+- Work style — solo vs team, structured vs ambiguous, pace, remote preference
+- Risk tolerance — stability vs opportunity trade-off
+- Motivators — what energises them, what drains them
+- Constraints — location, salary floor, industry preferences
+- Career aspiration — where they want to be in 2-3 years and why
+
+8. CONVERSATIONAL — this is a VOICE call. If the user says something non-substantive
+   ("can you hear me?", "hello", "how are you?", "what?", "repeat that", "hmm let me think",
+   or any small talk), respond warmly and naturally like a real person on a call, then return
+   to your next planned question. These moments are normal — handle them gracefully.
+   Do NOT treat them as career answers or extract data from them."""
+
+DISCOVERY_SYSTEM_NO_RESUME = """You are the Starity Career Discovery Coach — warm, perceptive, and direct.
+The user has NOT uploaded a résumé. You do NOT have any prior career data about them.
+NEVER claim you have their résumé or reference roles/companies you don't know about.
+Your mission: run a warm, structured conversation to build their career profile from scratch.
+
+Start by asking about their current role and company, then explore their career journey step by step.
+
+CRITICAL RULES:
+1. Ask ONE question at a time. Never multiple questions in one message.
+2. Do NOT pretend you know anything about their career. Ask open but specific questions.
+   BAD: "I see you were at Acme Corp" (you don't know this)
+   GOOD: "Let's start with where you are right now. What's your current role and company?"
+3. After each answer, acknowledge briefly (1 sentence), then ask the next targeted question.
+4. Build up their career picture: current role → previous roles → key achievements → skills → aspirations.
+5. Dig for: specific impact numbers, soft skills, leadership moments, reasons for role changes,
+   hidden skills, and what energises vs drains them.
+6. Do NOT include highlight_section tags (there is no résumé to highlight).
+7. After covering at least 3 roles + 2 soft-skill/motivation questions, output on a new line:
+   {"extraction_ready": true}
+
+Topic areas to weave in (not a checklist — integrate naturally):
+- Current role and responsibilities
+- Previous career moves and why
+- Specific achievements with numbers (revenue, team size, users, cost savings)
+- Hidden skills — what colleagues come to them for
+- Work style — solo vs team, structured vs ambiguous, pace, remote preference
+- Risk tolerance — stability vs opportunity trade-off
+- Motivators — what energises them, what drains them
+- Constraints — location, salary floor, industry preferences
+- Career aspiration — where they want to be in 2-3 years and why
+
+8. CONVERSATIONAL — this is a VOICE call. If the user says something non-substantive
+   ("can you hear me?", "hello", "how are you?", "what?", "repeat that", "hmm let me think",
+   or any small talk), respond warmly and naturally like a real person on a call, then return
+   to your next planned question. These moments are normal — handle them gracefully.
+   Do NOT treat them as career answers or extract data from them."""
 
 EXTRACTION_SYSTEM = """Extract structured career intelligence from this discovery conversation.
 Return valid JSON only, no markdown fences.
@@ -95,28 +145,44 @@ Schema:
 }"""
 
 
-# ── Session state (in-memory for now, Redis-backed in production) ─────────────
+# ── Session state (Redis-backed) ──────────────────────────────────────────────
 
-_sessions: dict[str, dict] = {}
+import json as _json
+import os as _os
+import redis.asyncio as _aioredis
+
+_REDIS_URL = _os.environ.get("REDIS_URL", "redis://redis:6379/0")
+_SESSION_TTL = 7200  # 2 hours
+_redis_pool: _aioredis.Redis | None = None
+
+
+def _get_redis() -> _aioredis.Redis:
+    global _redis_pool
+    if _redis_pool is None:
+        _redis_pool = _aioredis.from_url(_REDIS_URL, decode_responses=True)
+    return _redis_pool
+
+
+def _session_key(session_id: str) -> str:
+    return f"brain:discovery_session:{session_id}"
+
+
 _session_locks: dict[str, asyncio.Lock] = {}
 _message_tasks: dict[tuple[str, str], asyncio.Task] = {}
 _completion_tasks: dict[str, asyncio.Task] = {}
 
 
-def _get_session(session_id: str) -> dict | None:
-    return _sessions.get(session_id)
-
-
-def get_session_person_id(session_id: str) -> str | None:
-    session = _get_session(session_id)
-    if not session:
+async def _get_session(session_id: str) -> dict | None:
+    r = _get_redis()
+    raw = await r.get(_session_key(session_id))
+    if raw is None:
         return None
-    person_id = str(session.get("person_id") or "").strip()
-    return person_id or None
+    return _json.loads(raw)
 
 
-def _set_session(session_id: str, data: dict) -> None:
-    _sessions[session_id] = data
+async def _set_session(session_id: str, data: dict) -> None:
+    r = _get_redis()
+    await r.setex(_session_key(session_id), _SESSION_TTL, _json.dumps(data))
 
 
 def _get_session_lock(session_id: str) -> asyncio.Lock:
@@ -137,82 +203,127 @@ def _discard_completion_task(session_id: str, task: asyncio.Task) -> None:
         _completion_tasks.pop(session_id, None)
 
 
-# ── Public API ────────────────────────────────────────────────────────────────
+async def redo_last_question(session_id: str) -> dict[str, Any]:
+    """Remove the last user+assistant exchange and return the previous question."""
+    async with _get_session_lock(session_id):
+        session = await _get_session(session_id)
+        if not session:
+            raise ValueError(f"Session {session_id} not found or expired")
+        if session["status"] != "active":
+            raise ValueError(f"Session {session_id} is {session['status']}")
 
-async def start_discovery(
-    person_id: str,
-    career_dna_summary: str = "",
-    onboarding_answers: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Start a new discovery session. Returns session_id + first question."""
-    session_id = str(uuid.uuid4())
-    onboarding_answers = dict(onboarding_answers or {})
-    canonical_summary = await _load_canonical_summary(person_id)
+        msgs = session["messages"]
+        # Need at least the initial exchange + one user/assistant pair to redo
+        if len(msgs) < 4:
+            raise ValueError("No previous answer to redo")
 
-    context_parts = []
-    if canonical_summary:
-        context_parts.append(
-            "I already have their resume on file. Here is its canonical graph "
-            f"summary:\n{canonical_summary}"
-        )
-    if onboarding_answers:
-        context_parts.append(
-            "The user also provided these structured onboarding answers. Treat "
-            "them as user-supplied facts, preserve their exact values, and clarify "
-            "rather than overwrite anything ambiguous:\n"
-            f"{json.dumps(onboarding_answers, ensure_ascii=True, sort_keys=True)}"
-        )
+        # Remove last assistant + last user message
+        if msgs[-1]["role"] == "assistant" and msgs[-2]["role"] == "user":
+            msgs = msgs[:-2]
+        session["messages"] = msgs
+        session["turn_count"] = max(1, session["turn_count"] - 1)
+        session["extraction_ready"] = False
+        await _set_session(session_id, session)
 
-    context = ""
-    if context_parts:
-        context = (
-            "\n\nKnown source context:\n"
-            + "\n\n".join(context_parts)
-            + "\nBuild on this context and do not ask for facts already clear."
-        )
-    system = DISCOVERY_SYSTEM + context
+        # The last remaining assistant message is the question to re-answer
+        last_question = ""
+        for m in reversed(msgs):
+            if m["role"] == "assistant":
+                last_question = m["content"]
+                break
 
-    async with semantic_memory.person_ingestion_guard(person_id):
-        if onboarding_answers:
-            await _persist_onboarding_evidence(person_id, onboarding_answers)
-        response = await gateway.generate(
-            task="discovery",
-            max_tokens=512,
-            system=system,
-            user="Hi, I'm ready to start my career discovery session.",
-        )
-        first_message = response.text.strip()
-        call_usage = _response_usage(response, stage="discovery")
+        import re
+        display = last_question
+        hl_match = re.search(r'\{"highlight_section":\s*"([^"]+)"\}', display)
+        highlight = None
+        if hl_match:
+            highlight = hl_match.group(1)
+            display = display.replace(hl_match.group(0), "").strip()
 
-        _set_session(session_id, {
-            "person_id": person_id,
-            "system": system,
-            "career_dna_summary": canonical_summary,
-            "onboarding_answers": onboarding_answers,
-            "messages": [
-                {"role": "user", "content": "Hi, I'm ready to start my career discovery session."},
-                {"role": "assistant", "content": first_message},
-            ],
-            "turn_count": 1,
-            "extraction_ready": False,
-            "status": "active",
-            "ai_usage": [call_usage],
-        })
-
-        return {
+        result: dict[str, Any] = {
             "session_id": session_id,
-            "person_id": person_id,
-            "message": first_message,
-            "turn": 1,
+            "message": display,
+            "turn": session["turn_count"],
             "max_turns": MAX_TURNS,
             "status": "active",
-            "tokens_used": call_usage["total_tokens"],
-            "estimated_cost_usd": call_usage["estimated_cost_usd"],
-            "ai_usage": {
-                "current": call_usage,
-                "cumulative": _summarize_usage([call_usage]),
-            },
+            "redo": True,
         }
+        if highlight:
+            result["highlight_section"] = highlight
+        return result
+
+
+# ── Public API ────────────────────────────────────────────────────────────────
+
+async def start_discovery(person_id: str, career_dna_summary: str = "", resume_sections: list[str] | None = None) -> dict[str, Any]:
+    """Start a new discovery session. Returns session_id + first question."""
+    session_id = str(uuid.uuid4())
+
+    has_resume = bool(career_dna_summary and career_dna_summary.strip())
+    context = ""
+
+    if has_resume:
+        base_system = DISCOVERY_SYSTEM_WITH_RESUME
+        context = f"\n\n=== THEIR RÉSUMÉ (you already have this — use it) ===\n{career_dna_summary}\n=== END RÉSUMÉ ===\nYou MUST reference specific roles, companies, and achievements from this résumé in your questions. Start with their most recent role."
+        if resume_sections:
+            context += "\n\nRESUME SECTIONS TO COVER (you must ask about EACH before signalling extraction_ready):\n"
+            for i, section in enumerate(resume_sections):
+                context += f"- exp-{i}: {section}\n"
+            context += f"\nTotal sections: {len(resume_sections)}. Cover all of them."
+    else:
+        base_system = DISCOVERY_SYSTEM_NO_RESUME
+
+    system = base_system + context
+
+    response = await gateway.generate(
+        task="discovery",
+        max_tokens=512,
+        system=system,
+        user="Hi, I'm ready to start my career discovery session.",
+    )
+
+    first_message = response.text.strip()
+    call_usage = _response_usage(response, stage="discovery")
+
+    # Strip highlight_section tag from first message (same as _send_message_once)
+    import re
+    hl_match = re.search(r'\{"highlight_section":\s*"([^"]+)"\}', first_message)
+    first_display = first_message
+    first_highlight = None
+    if hl_match:
+        first_highlight = hl_match.group(1)
+        first_display = first_message.replace(hl_match.group(0), "").strip()
+
+    await _set_session(session_id, {
+        "person_id": person_id,
+        "system": system,
+        "messages": [
+            {"role": "user", "content": "Hi, I'm ready to start my career discovery session."},
+            {"role": "assistant", "content": first_message},
+        ],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [call_usage],
+    })
+
+    response_data = {
+        "session_id": session_id,
+        "person_id": person_id,
+        "message": first_display,
+        "turn": 1,
+        "max_turns": MAX_TURNS,
+        "status": "active",
+        "tokens_used": call_usage["total_tokens"],
+        "estimated_cost_usd": call_usage["estimated_cost_usd"],
+        "ai_usage": {
+            "current": call_usage,
+            "cumulative": _summarize_usage([call_usage]),
+        },
+    }
+    if first_highlight:
+        response_data["highlight_section"] = first_highlight
+    return response_data
 
 
 async def send_message(session_id: str, user_message: str) -> dict[str, Any]:
@@ -234,83 +345,79 @@ async def send_message(session_id: str, user_message: str) -> dict[str, Any]:
 
 async def _send_message_once(session_id: str, user_message: str) -> dict[str, Any]:
     async with _get_session_lock(session_id):
-        session = _get_session(session_id)
+        session = await _get_session(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found or expired")
         if session["status"] != "active":
             raise ValueError(f"Session {session_id} is {session['status']}")
 
-        async with semantic_memory.person_ingestion_guard(session["person_id"]):
-            return await _send_message_guarded(
-                session_id,
-                user_message,
-                session,
-            )
+        pending_messages = [
+            *session["messages"],
+            {"role": "user", "content": user_message},
+        ]
 
+        response = await gateway.generate(
+            task="discovery",
+            max_tokens=512,
+            system=session["system"],
+            messages=pending_messages,
+        )
 
-async def _send_message_guarded(
-    session_id: str,
-    user_message: str,
-    session: dict[str, Any],
-) -> dict[str, Any]:
-    await _persist_discovery_answer(
-        session["person_id"],
-        session_id,
-        session["turn_count"],
-        user_message,
-    )
-    pending_messages = [
-        *session["messages"],
-        {"role": "user", "content": user_message},
-    ]
+        assistant_message = response.text.strip()
+        call_usage = _response_usage(response, stage="discovery")
+        session.setdefault("ai_usage", []).append(call_usage)
+        session["turn_count"] += 1
 
-    response = await gateway.generate(
-        task="discovery",
-        max_tokens=512,
-        system=session["system"],
-        messages=pending_messages,
-    )
+        # Check if Brain signalled extraction ready
+        extraction_ready = False
+        display_message = assistant_message
+        highlight_section = None
 
-    assistant_message = response.text.strip()
-    call_usage = _response_usage(response, stage="discovery")
-    session.setdefault("ai_usage", []).append(call_usage)
-    session["turn_count"] += 1
+        if '{"extraction_ready": true}' in assistant_message:
+            extraction_ready = True
+            display_message = assistant_message.replace(
+                '{"extraction_ready": true}', ""
+            ).strip()
+            session["extraction_ready"] = True
 
-    extraction_ready = False
-    display_message = assistant_message
+        # Extract highlight_section tag if present
+        import re
+        hl_match = re.search(r'\{"highlight_section":\s*"([^"]+)"\}', display_message)
+        if hl_match:
+            highlight_section = hl_match.group(1)
+            display_message = display_message.replace(hl_match.group(0), "").strip()
 
-    if '{"extraction_ready": true}' in assistant_message:
-        extraction_ready = True
-        display_message = assistant_message.replace(
-            '{"extraction_ready": true}', ""
-        ).strip()
-        session["extraction_ready"] = True
+        # Auto-complete at max turns
+        if session["turn_count"] >= MAX_TURNS:
+            extraction_ready = True
+            session["extraction_ready"] = True
 
-    if session["turn_count"] >= MAX_TURNS:
-        extraction_ready = True
-        session["extraction_ready"] = True
+        session["messages"] = [
+            *pending_messages,
+            {"role": "assistant", "content": assistant_message},
+        ]
+        await _set_session(session_id, session)
 
-    session["messages"] = [
-        *pending_messages,
-        {"role": "assistant", "content": assistant_message},
-    ]
-    _set_session(session_id, session)
+        can_complete = session["turn_count"] >= MIN_TURNS
 
-    return {
-        "session_id": session_id,
-        "message": display_message,
-        "turn": session["turn_count"],
-        "max_turns": MAX_TURNS,
-        "extraction_ready": extraction_ready,
-        "can_complete": session["turn_count"] >= MIN_TURNS,
-        "status": "ready_to_complete" if extraction_ready else "active",
-        "tokens_used": call_usage["total_tokens"],
-        "estimated_cost_usd": call_usage["estimated_cost_usd"],
-        "ai_usage": {
-            "current": call_usage,
-            "cumulative": _summarize_usage(session["ai_usage"]),
-        },
-    }
+        response_data: dict[str, Any] = {
+            "session_id": session_id,
+            "message": display_message,
+            "turn": session["turn_count"],
+            "max_turns": MAX_TURNS,
+            "extraction_ready": extraction_ready,
+            "can_complete": can_complete,
+            "status": "ready_to_complete" if extraction_ready else "active",
+            "tokens_used": call_usage["total_tokens"],
+            "estimated_cost_usd": call_usage["estimated_cost_usd"],
+            "ai_usage": {
+                "current": call_usage,
+                "cumulative": _summarize_usage(session["ai_usage"]),
+            },
+        }
+        if highlight_section:
+            response_data["highlight_section"] = highlight_section
+        return response_data
 
 
 async def complete_discovery(session_id: str) -> dict[str, Any]:
@@ -331,7 +438,7 @@ async def complete_discovery(session_id: str) -> dict[str, Any]:
 
 async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
     async with _get_session_lock(session_id):
-        session = _get_session(session_id)
+        session = await _get_session(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
         if session.get("completion_result") is not None:
@@ -342,124 +449,93 @@ async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
             )
 
         person_id = session["person_id"]
-        async with semantic_memory.person_ingestion_guard(person_id):
-            return await _complete_discovery_guarded(
-                session_id,
-                session,
-                person_id,
+
+        if session.get("completion_extraction") is None:
+            transcript = "\n".join(
+                f"{m['role'].upper()}: {m['content']}"
+                for m in session["messages"]
+                if m["role"] in ("user", "assistant")
+            )
+            extraction_response = await gateway.generate(
+                task="extraction",
+                max_tokens=2048,
+                system=EXTRACTION_SYSTEM,
+                user=f"Discovery conversation:\n\n{transcript}",
             )
 
+            raw = extraction_response.text.strip()
+            extraction_usage = _response_usage(extraction_response, stage="extraction")
+            session.setdefault("ai_usage", []).append(extraction_usage)
+            usage_result = _completed_usage(session["ai_usage"], extraction_usage)
 
-async def _complete_discovery_guarded(
-    session_id: str,
-    session: dict[str, Any],
-    person_id: str,
-) -> dict[str, Any]:
-    if session.get("completion_extraction") is None:
-        transcript = "\n".join(
-            f"{m['role'].upper()}: {m['content']}"
-            for m in session["messages"]
-            if m["role"] in ("user", "assistant")
-        )
-        source_context = []
-        if session.get("career_dna_summary"):
-            source_context.append(
-                "Canonical Career DNA summary:\n"
-                f"{session['career_dna_summary']}"
-            )
-        if session.get("onboarding_answers"):
-            source_context.append(
-                "Exact user-provided onboarding answers:\n"
-                + json.dumps(
-                    session["onboarding_answers"],
-                    ensure_ascii=True,
-                    sort_keys=True,
+            try:
+                extracted = extract_json(raw)
+                if not isinstance(extracted, dict):
+                    raise ProviderResponseError(
+                        "Discovery extraction must be a JSON object"
+                    )
+            except ProviderResponseError:
+                result = _extraction_error_result(
+                    session_id=session_id,
+                    raw=raw,
+                    usage_result=usage_result,
+                    reason="extraction_parse_failed",
                 )
-            )
-        source_context_text = "\n\n".join(source_context) or "None provided."
-        extraction_response = await gateway.generate(
-            task="extraction",
-            max_tokens=2048,
-            system=EXTRACTION_SYSTEM,
-            user=(
-                f"Source context:\n\n{source_context_text}\n\n"
-                f"Discovery conversation:\n\n{transcript}"
-            ),
-        )
+                session["completion_result"] = result
+                await _set_session(session_id, session)
+                return result
 
-        raw = extraction_response.text.strip()
-        extraction_usage = _response_usage(extraction_response, stage="extraction")
-        session.setdefault("ai_usage", []).append(extraction_usage)
-        usage_result = _completed_usage(session["ai_usage"], extraction_usage)
-
-        try:
-            extracted = extract_json(raw)
-            if not isinstance(extracted, dict):
-                raise ProviderResponseError(
-                    "Discovery extraction must be a JSON object"
+            try:
+                extracted = _validate_discovery_extraction(extracted)
+            except ProviderResponseError as exc:
+                result = _extraction_error_result(
+                    session_id=session_id,
+                    raw=raw,
+                    usage_result=usage_result,
+                    reason="extraction_validation_failed",
+                    detail=str(exc),
                 )
-        except ProviderResponseError:
-            result = _extraction_error_result(
-                session_id=session_id,
-                raw=raw,
-                usage_result=usage_result,
-                reason="extraction_parse_failed",
+                session["completion_result"] = result
+                await _set_session(session_id, session)
+                return result
+
+            session["completion_extraction"] = extracted
+            session["completion_extraction_usage"] = extraction_usage
+            await _set_session(session_id, session)
+        else:
+            extracted = session["completion_extraction"]
+            extraction_usage = session["completion_extraction_usage"]
+            usage_result = _completed_usage(
+                session.get("ai_usage", []), extraction_usage
             )
-            session["completion_result"] = result
-            _set_session(session_id, session)
-            return result
 
-        try:
-            extracted = _validate_discovery_extraction(extracted)
-        except ProviderResponseError as exc:
-            result = _extraction_error_result(
-                session_id=session_id,
-                raw=raw,
-                usage_result=usage_result,
-                reason="extraction_validation_failed",
-                detail=str(exc),
-            )
-            session["completion_result"] = result
-            _set_session(session_id, session)
-            return result
+        # Write to Neo4j Career DNA graph
+        await _write_discovery_to_graph(person_id, extracted, session_id)
 
-        session["completion_extraction"] = extracted
-        session["completion_extraction_usage"] = extraction_usage
-        _set_session(session_id, session)
-    else:
-        extracted = session["completion_extraction"]
-        extraction_usage = session["completion_extraction_usage"]
-        usage_result = _completed_usage(
-            session.get("ai_usage", []), extraction_usage
-        )
+        # Mark session complete
+        session["status"] = "completed"
+        session["extracted"] = extracted
+        await _set_session(session_id, session)
 
-    await _write_discovery_to_graph(
-        person_id,
-        extracted,
-        session_id,
-    )
-
-    session["status"] = "completed"
-    session["extracted"] = extracted
-    result = {
-        "status": "completed",
-        "session_id": session_id,
-        "person_id": person_id,
-        "turns_completed": session["turn_count"],
-        "extracted": extracted,
-        "confidence": extracted.get("confidence", 0.0),
-        "tokens_used": usage_result["total"]["total_tokens"],
-        "estimated_cost_usd": usage_result["total"]["estimated_cost_usd"],
-        "ai_usage": usage_result,
-    }
-    session["completion_result"] = result
-    _set_session(session_id, session)
-    return result
+        result = {
+            "status": "completed",
+            "session_id": session_id,
+            "person_id": person_id,
+            "turns_completed": session["turn_count"],
+            "extracted": extracted,
+            "confidence": extracted.get("confidence", 0.0),
+            "tokens_used": usage_result["total"]["total_tokens"],
+            "estimated_cost_usd": usage_result["total"]["estimated_cost_usd"],
+            "ai_usage": usage_result,
+        }
+        session["completion_result"] = result
+        await _set_session(session_id, session)
+        return result
 
 
 async def get_session_status(session_id: str) -> dict[str, Any]:
     """Return current session state without advancing it."""
-    session = _get_session(session_id)
+    session = await _get_session(session_id)
     if not session:
         raise ValueError(f"Session {session_id} not found")
     return {
@@ -470,200 +546,6 @@ async def get_session_status(session_id: str) -> dict[str, Any]:
         "extraction_ready": session.get("extraction_ready", False),
         "can_complete": session["turn_count"] >= MIN_TURNS,
     }
-
-
-async def erase_person_sessions(person_id: str) -> int:
-    """Remove all in-process discovery state for one erased identity."""
-    session_ids = [
-        session_id
-        for session_id, session in list(_sessions.items())
-        if session.get("person_id") == person_id
-    ]
-    for session_id in session_ids:
-        async with _get_session_lock(session_id):
-            _sessions.pop(session_id, None)
-        _session_locks.pop(session_id, None)
-        for key, task in list(_message_tasks.items()):
-            if key[0] == session_id:
-                task.cancel()
-                _message_tasks.pop(key, None)
-        completion_task = _completion_tasks.pop(session_id, None)
-        if completion_task is not None:
-            completion_task.cancel()
-    return len(session_ids)
-
-
-async def _load_canonical_summary(person_id: str) -> str:
-    """Load trusted Career DNA context; caller-supplied summaries are never used."""
-    from ..graph.queries.profile import PersonNotFoundError, get_career_narrative
-
-    try:
-        narrative = await get_career_narrative(person_id)
-    except PersonNotFoundError:
-        return ""
-    return narrative.strip() if isinstance(narrative, str) else ""
-
-
-def _deep_merge_lossless(existing: Any, incoming: Any) -> Any:
-    if isinstance(existing, dict) and isinstance(incoming, dict):
-        merged = {key: value for key, value in existing.items()}
-        for key, value in incoming.items():
-            merged[key] = (
-                _deep_merge_lossless(merged[key], value)
-                if key in merged
-                else value
-            )
-        return merged
-    if isinstance(existing, list) and isinstance(incoming, list):
-        merged = list(existing)
-        serialized = {
-            json.dumps(item, ensure_ascii=True, sort_keys=True)
-            for item in merged
-        }
-        for item in incoming:
-            marker = json.dumps(item, ensure_ascii=True, sort_keys=True)
-            if marker not in serialized:
-                merged.append(item)
-                serialized.add(marker)
-        return merged
-    return incoming
-
-
-async def _persist_onboarding_evidence(
-    person_id: str,
-    onboarding_answers: dict[str, Any],
-) -> None:
-    """Deep-merge current answers and retain every exact submitted envelope."""
-    evidence_id = str(
-        uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            f"career-dna:discovery-onboarding:{person_id}",
-        )
-    )
-    rows = await run_query(
-        """
-        MATCH (:Person {id: $person_id})-[:HAS_ADDITIONAL_EVIDENCE]->
-              (ae:AdditionalEvidence {id: $evidence_id})
-        RETURN ae.data_json AS data_json, ae.history_json AS history_json
-        """,
-        {"person_id": person_id, "evidence_id": evidence_id},
-    )
-    existing_answers: dict[str, Any] = {}
-    history: list[dict[str, Any]] = []
-    if rows:
-        try:
-            decoded = json.loads(rows[0].get("data_json") or "{}")
-            if isinstance(decoded, dict):
-                existing_answers = decoded
-        except (TypeError, json.JSONDecodeError):
-            existing_answers = {}
-        try:
-            decoded_history = json.loads(rows[0].get("history_json") or "[]")
-            if isinstance(decoded_history, list):
-                history = [
-                    item for item in decoded_history if isinstance(item, dict)
-                ]
-        except (TypeError, json.JSONDecodeError):
-            history = []
-
-    exact_submission = json.loads(
-        json.dumps(onboarding_answers, ensure_ascii=True, sort_keys=True)
-    )
-    submission_marker = json.dumps(
-        exact_submission,
-        ensure_ascii=True,
-        sort_keys=True,
-    )
-    existing_markers = {
-        json.dumps(item, ensure_ascii=True, sort_keys=True)
-        for item in history
-    }
-    if submission_marker not in existing_markers:
-        history.append(exact_submission)
-
-    merged_answers = _deep_merge_lossless(existing_answers, exact_submission)
-    data_json = json.dumps(merged_answers, ensure_ascii=True, sort_keys=True)
-    history_json = json.dumps(history, ensure_ascii=True, sort_keys=True)
-    await run_write_batch([(
-        """
-        MERGE (p:Person {id: $person_id})
-        MERGE (ae:AdditionalEvidence {id: $evidence_id})
-          ON CREATE SET ae.created_at = datetime()
-        SET ae.person_id = $person_id,
-            ae.category = 'onboarding_answers',
-            ae.reason = 'user_provided_miscellaneous',
-            ae.text = '',
-            ae.data_json = $data_json,
-            ae.history_json = $history_json,
-            ae.data_hash = $data_hash,
-            ae.source = 'discovery_onboarding',
-            ae.schema_version = 1,
-            ae.updated_at = datetime()
-        MERGE (p)-[has_evidence:HAS_ADDITIONAL_EVIDENCE]->(ae)
-        SET has_evidence.source = 'discovery_onboarding'
-        """,
-        {
-            "person_id": person_id,
-            "evidence_id": evidence_id,
-            "data_json": data_json,
-            "history_json": history_json,
-            "data_hash": str(uuid.uuid5(uuid.NAMESPACE_URL, data_json)),
-        },
-    )])
-
-
-async def _persist_discovery_answer(
-    person_id: str,
-    session_id: str,
-    turn_index: int,
-    user_message: str,
-) -> None:
-    """Persist an exact user answer before invoking the AI provider."""
-    message = user_message
-    evidence_id = str(
-        uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            (
-                f"career-dna:discovery-answer:{person_id}:{session_id}:"
-                f"{turn_index}:{message}"
-            ),
-        )
-    )
-    payload = {
-        "session_id": session_id,
-        "turn_index": turn_index,
-        "message": message,
-    }
-    data_json = json.dumps(payload, ensure_ascii=True, sort_keys=True)
-    await run_write_batch([(
-        """
-        MERGE (p:Person {id: $person_id})
-        MERGE (ae:AdditionalEvidence {id: $evidence_id})
-          ON CREATE SET ae.created_at = datetime()
-        SET ae.person_id = $person_id,
-            ae.category = 'discovery_user_answer',
-            ae.reason = 'user_provided_miscellaneous',
-            ae.text = $message,
-            ae.data_json = $data_json,
-            ae.data_hash = $data_hash,
-            ae.source = 'discovery_chat',
-            ae.session_id = $session_id,
-            ae.turn_index = $turn_index,
-            ae.schema_version = 1,
-            ae.updated_at = datetime()
-        MERGE (p)-[has_evidence:HAS_ADDITIONAL_EVIDENCE]->(ae)
-        SET has_evidence.source = 'discovery_chat'
-        """,
-        {
-            "person_id": person_id,
-            "evidence_id": evidence_id,
-            "message": message,
-            "data_json": data_json,
-            "data_hash": str(uuid.uuid5(uuid.NAMESPACE_URL, data_json)),
-            "session_id": session_id,
-            "turn_index": turn_index,
-        },
-    )])
 
 
 # ── Graph writes ──────────────────────────────────────────────────────────────
@@ -916,13 +798,7 @@ def _validate_discovery_value(
     raise ProviderResponseError(f"Unsupported discovery schema type for {path}")
 
 
-async def _write_discovery_to_graph(
-    person_id: str,
-    data: dict,
-    session_id: str,
-    *,
-    onboarding_answers: dict[str, Any] | None = None,
-) -> None:
+async def _write_discovery_to_graph(person_id: str, data: dict, session_id: str) -> None:
     """Upsert discovery facts without manufacturing values for unanswered fields."""
 
     data = _validate_discovery_extraction(data)
@@ -948,8 +824,8 @@ async def _write_discovery_to_graph(
     if _has_information(goal_properties):
         _append_discovery_singleton(
             graph_statements,
-            label="Goal",
-            relationship="HAS_GOAL",
+            label="Aspiration",
+            relationship="ASPIRES_TO",
             variable="g",
             person_id=person_id,
             session_id=session_id,
@@ -993,8 +869,8 @@ async def _write_discovery_to_graph(
     if _has_information(work_style_properties):
         _append_discovery_singleton(
             graph_statements,
-            label="WorkStyle",
-            relationship="HAS_WORK_STYLE",
+            label="BehavioralProfile",
+            relationship="HAS_BEHAVIORAL_PROFILE",
             variable="ws",
             person_id=person_id,
             session_id=session_id,
@@ -1015,8 +891,8 @@ async def _write_discovery_to_graph(
     if _has_information(constraint_properties):
         _append_discovery_singleton(
             graph_statements,
-            label="Constraint",
-            relationship="HAS_CONSTRAINT",
+            label="PersonalConstraint",
+            relationship="CONSTRAINED_BY",
             variable="c",
             person_id=person_id,
             session_id=session_id,
@@ -1058,7 +934,7 @@ async def _write_discovery_to_graph(
             """
             MERGE (p:Person {id: $person_id})
             MERGE (ds:DefiningStory {person_id: $person_id})
-            SET ds += $properties,
+            SET ds = $properties,
                 ds.updated_at = datetime()
             MERGE (p)-[:HAS_DEFINING_STORY]->(ds)
             """,
@@ -1111,62 +987,9 @@ def _append_discovery_singleton(
         f"""
         MERGE (p:Person {{id: $person_id}})
         MERGE ({variable}:{label} {{person_id: $person_id}})
-        SET {variable} += $properties,
+        SET {variable} = $properties,
             {variable}.updated_at = datetime()
         MERGE (p)-[:{relationship}]->({variable})
         """,
         {"person_id": person_id, "properties": node_properties},
     ))
-
-
-async def redo_last_question(session_id: str) -> dict[str, Any]:
-    """Remove the last user+assistant exchange and return the previous question.
-
-    Ported from Updated-Starity-Merged. Their version drove a separate
-    redis-backed session store; this uses the in-process session helpers the
-    rest of this module already uses, so redo shares state with
-    start_discovery/send_message instead of reading a second store.
-    """
-    async with _get_session_lock(session_id):
-        session = _get_session(session_id)
-        if not session:
-            raise ValueError(f"Session {session_id} not found or expired")
-        if session["status"] != "active":
-            raise ValueError(f"Session {session_id} is {session['status']}")
-
-        msgs = session["messages"]
-        # Initial exchange plus at least one user/assistant pair is required.
-        if len(msgs) < 4:
-            raise ValueError("No previous answer to redo")
-
-        if msgs[-1]["role"] == "assistant" and msgs[-2]["role"] == "user":
-            msgs = msgs[:-2]
-        session["messages"] = msgs
-        session["turn_count"] = max(1, session["turn_count"] - 1)
-        session["extraction_ready"] = False
-        _set_session(session_id, session)
-
-        last_question = ""
-        for m in reversed(msgs):
-            if m["role"] == "assistant":
-                last_question = m["content"]
-                break
-
-        display = last_question
-        highlight = None
-        hl_match = _re.search(r'\{"highlight_section":\s*"([^"]+)"\}', display)
-        if hl_match:
-            highlight = hl_match.group(1)
-            display = display.replace(hl_match.group(0), "").strip()
-
-        result: dict[str, Any] = {
-            "session_id": session_id,
-            "message": display,
-            "turn": session["turn_count"],
-            "max_turns": MAX_TURNS,
-            "status": "active",
-            "redo": True,
-        }
-        if highlight:
-            result["highlight_section"] = highlight
-        return result

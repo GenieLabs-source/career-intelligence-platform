@@ -279,9 +279,6 @@ def test_resume_selections_upload_serially_in_selection_order():
             page = browser.new_page()
             page.route("https://accounts.google.com/**", lambda route: route.abort())
             page.goto(f"{base_url}/index.html", wait_until="domcontentloaded")
-            page.evaluate(
-                "async () => { if(_authBootstrapPromise) await _authBootstrapPromise; }"
-            )
 
             page.evaluate(
                 """
@@ -330,15 +327,11 @@ def test_resume_selections_upload_serially_in_selection_order():
                 }
                 """
             )
-            page.wait_for_function(
-                "() => __resumeQueueTest.uploadOrder.length === 1"
-            )
+            page.wait_for_function("__resumeQueueTest.uploadOrder.length === 1")
             before_first_release = page.evaluate("[...__resumeQueueTest.uploadOrder]")
             page.evaluate("__resumeQueueTest.releases[0]()")
             page.evaluate("async () => await __resumeQueueTest.firstUpload")
-            page.wait_for_function(
-                "() => __resumeQueueTest.uploadOrder.length === 2"
-            )
+            page.wait_for_function("__resumeQueueTest.uploadOrder.length === 2")
             page.evaluate("__resumeQueueTest.releases[1]()")
             page.evaluate("async () => await __resumeQueueTest.allUploads")
             page.evaluate(
@@ -440,7 +433,7 @@ def test_committed_upload_refreshes_profile_when_newer_selection_fails():
                 """
             )
             page.wait_for_function(
-                "() => typeof __commitThenFailure.releaseCommitted === 'function'"
+                "typeof __commitThenFailure.releaseCommitted === 'function'"
             )
             page.evaluate("__commitThenFailure.releaseCommitted()")
             page.evaluate(
@@ -452,7 +445,7 @@ def test_committed_upload_refreshes_profile_when_newer_selection_fails():
                 """
             )
             page.wait_for_function(
-                "() => _careerDNAProfile?.roles?.[0]?.title === 'Committed Resume Role'"
+                "_careerDNAProfile?.roles?.[0]?.title === 'Committed Resume Role'"
             )
             result = page.evaluate(
                 """
@@ -536,13 +529,9 @@ def test_older_reservation_failure_cannot_replace_newer_selection_status():
                 }
                 """
             )
-            page.wait_for_function(
-                "() => typeof __reservationRace.rejectFirst === 'function'"
-            )
+            page.wait_for_function("typeof __reservationRace.rejectFirst === 'function'")
             page.evaluate("__reservationRace.rejectFirst(new Error('old reservation failed'))")
-            page.wait_for_function(
-                "() => typeof __reservationRace.resolveSecond === 'function'"
-            )
+            page.wait_for_function("typeof __reservationRace.resolveSecond === 'function'")
             status_before_new_reservation = page.locator(
                 "#resume-upload-status"
             ).inner_text()
@@ -610,9 +599,7 @@ def test_sign_out_invalidates_active_and_queued_resume_uploads():
                 }
                 """
             )
-            page.wait_for_function(
-                "() => __accountUploadTest.uploads.length === 1"
-            )
+            page.wait_for_function("__accountUploadTest.uploads.length === 1")
             page.evaluate(
                 """
                 () => {
@@ -637,9 +624,7 @@ def test_sign_out_invalidates_active_and_queued_resume_uploads():
                 }
                 """
             )
-            page.wait_for_function(
-                "() => __accountUploadTest.uploads.length === 2"
-            )
+            page.wait_for_function("__accountUploadTest.uploads.length === 2")
             page.evaluate("__accountUploadTest.releases[1]()")
             page.evaluate("async () => await __accountUploadTest.currentB")
             result = page.evaluate("__accountUploadTest.uploads")
@@ -797,7 +782,7 @@ def test_resume_upload_order_is_shared_across_browser_tabs():
                 "async () => await window.__tabUpload"
             )
             first_page.wait_for_function(
-                "() => _careerDNAProfile?.roles?.[0]?.title === 'First Role'"
+                "_careerDNAProfile?.roles?.[0]?.title === 'First Role'"
             )
             second_page.evaluate(
                 "_user = {name:'Shared', email:'shared@example.test', role:'seeker', personId:'shared-person'}"
@@ -814,10 +799,10 @@ def test_resume_upload_order_is_shared_across_browser_tabs():
                 "async () => await window.__tabUpload"
             )
             second_page.wait_for_function(
-                "() => _careerDNAProfile?.roles?.[0]?.title === 'Newest Role'"
+                "_careerDNAProfile?.roles?.[0]?.title === 'Newest Role'"
             )
             first_page.wait_for_function(
-                "() => _careerDNAProfile?.roles?.[0]?.title === 'Newest Role'"
+                "_careerDNAProfile?.roles?.[0]?.title === 'Newest Role'"
             )
             first_status = first_page.locator("#resume-upload-status").inner_text()
             second_status = second_page.locator("#resume-upload-status").inner_text()
@@ -892,7 +877,7 @@ def test_delayed_lower_order_response_cannot_regress_cross_tab_filename():
                 """
             )
             first_page.wait_for_function(
-                "() => typeof __delayedUpload.resolve === 'function'"
+                "typeof __delayedUpload.resolve === 'function'"
             )
             second_page.evaluate(
                 """
@@ -932,12 +917,12 @@ def test_delayed_lower_order_response_cannot_regress_cross_tab_filename():
             )
             second_page.evaluate("async () => await window.__secondUpload")
             first_page.wait_for_function(
-                "() => _prefs.resume === 'second.pdf' && _prefs.resumeUploadOrder === 2"
+                "_prefs.resume === 'second.pdf' && _prefs.resumeUploadOrder === 2"
             )
             first_page.evaluate("__delayedUpload.resolve()")
             first_page.evaluate("async () => await __delayedUpload.promise")
             first_page.wait_for_function(
-                "() => _careerDNAProfile?.roles?.[0]?.title === 'Second Resume Role'"
+                "_careerDNAProfile?.roles?.[0]?.title === 'Second Resume Role'"
             )
             result = {
                 "first": first_page.evaluate(
@@ -1282,9 +1267,6 @@ def test_browser_match_refresh_failure_preserves_saved_brain_score_and_coverage(
             browser = p.chromium.launch()
             page = browser.new_page(viewport={"width": 390, "height": 844})
             page.goto(f"{base_url}/index.html", wait_until="domcontentloaded")
-            page.evaluate(
-                "async () => { if(_authBootstrapPromise) await _authBootstrapPromise; }"
-            )
 
             modal_text = page.evaluate(
                 """
@@ -1719,9 +1701,7 @@ def test_stale_insights_response_cannot_restore_signed_out_account_data():
                 }
                 """
             )
-            page.wait_for_function(
-                "() => __staleInsights.requests.length === 3"
-            )
+            page.wait_for_function("__staleInsights.requests.length === 3")
             result = page.evaluate(
                 """
                 async () => {
@@ -1860,13 +1840,13 @@ def test_successful_upload_invalidates_insights_started_during_upload():
                 """
             )
             page.wait_for_function(
-                "() => typeof __uploadInsightsRace.resolveUpload === 'function'"
+                "typeof __uploadInsightsRace.resolveUpload === 'function'"
             )
             page.evaluate(
                 "() => { __uploadInsightsRace.insightsPromise = loadInsights(); }"
             )
             page.wait_for_function(
-                "() => __uploadInsightsRace.insightRequests.length === 3"
+                "__uploadInsightsRace.insightRequests.length === 3"
             )
             page.evaluate("__uploadInsightsRace.resolveUpload()")
             page.evaluate(
@@ -1878,7 +1858,7 @@ def test_successful_upload_invalidates_insights_started_during_upload():
                 """
             )
             page.wait_for_function(
-                "() => document.getElementById('insights-request-state').innerText.includes('person-scoped API evidence')"
+                "document.getElementById('insights-request-state').innerText.includes('person-scoped API evidence')"
             )
             result = page.evaluate(
                 """

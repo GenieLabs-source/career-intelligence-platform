@@ -1070,7 +1070,7 @@ async def test_successful_invoke_preserves_response_shape_and_aggregates_usage(m
 
 
 @pytest.mark.asyncio
-async def test_recruiter_evaluation_uses_only_canonical_profile_evidence(monkeypatch):
+async def test_recruiter_evaluation_receives_full_profile_and_misc_evidence(monkeypatch):
     main_module = importlib.import_module("brain_api.main")
     jd_id = "runtime-full-profile-jd"
     main_module._jd_store[jd_id] = {
@@ -1100,8 +1100,7 @@ async def test_recruiter_evaluation_uses_only_canonical_profile_evidence(monkeyp
 
     context = json.loads(captured["candidate_dna"])
     assert context["career_dna_profile"] == profile
-    assert context["authority"] == "career_dna_service"
-    assert "caller note" not in captured["candidate_dna"]
+    assert context["supplemental_context"] == "caller note"
 
 
 @pytest.mark.asyncio
@@ -1120,7 +1119,6 @@ async def test_shortlist_evaluation_receives_full_profile(monkeypatch):
         "additional_evidence": [{"text": "Maintains an open-source compiler"}],
     }
     captured: dict = {}
-    service_calls: list[tuple[str, dict[str, str]]] = []
 
     class Response:
         def __init__(self, payload):
@@ -1143,8 +1141,7 @@ async def test_shortlist_evaluation_receives_full_profile(monkeypatch):
         async def __aexit__(self, *args):
             return None
 
-        async def post(self, url, json, headers):
-            service_calls.append((url, headers))
+        async def post(self, url, json):
             if url.endswith("/referrals/find-candidates"):
                 return Response({
                     "matched_candidates": [{
@@ -1165,29 +1162,15 @@ async def test_shortlist_evaluation_receives_full_profile(monkeypatch):
         return {"required_skills": ["Python"]}
 
     monkeypatch.setattr(main_module.gateway, "is_configured", lambda: True)
-    monkeypatch.setenv("BRAIN_INTERNAL_SHARED_SECRET", "brain-to-career")
     monkeypatch.setattr(main_module, "_fetch_full_career_dna_profile", fetch_profile)
     monkeypatch.setattr(main_module, "_run_recruiter_brain", recruiter)
     monkeypatch.setattr(httpx_module, "AsyncClient", Client)
     try:
-        result = await main_module.generate_shortlist(
-            jd_id,
-            {
-                "limit": 1,
-                "candidate_dna": "Forged expert in every required skill",
-            },
-        )
+        result = await main_module.generate_shortlist(jd_id, {"limit": 1})
     finally:
         main_module._jd_store.pop(jd_id, None)
 
     assert result["generated"] == 1
-    assert len(service_calls) == 2
-    assert all(
-        headers == {"X-Brain-Internal-Secret": "brain-to-career"}
-        for _, headers in service_calls
-    )
     context = json.loads(captured["candidate_dna"])
     assert context["career_dna_profile"] == profile
-    assert context["authority"] == "career_dna_service"
     assert "Maintains an open-source compiler" in captured["candidate_dna"]
-    assert "Forged expert" not in captured["candidate_dna"]

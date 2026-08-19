@@ -5,10 +5,9 @@ import uuid
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 
 from career_dna_service.job_scraper import api, storage
-from memory import episodic
 
 
 @pytest.fixture
@@ -22,16 +21,8 @@ def app(monkeypatch):
         calls.append(kwargs)
         return [{"person_id": kwargs["person_id"]}]
 
-    async def fake_authorize(_request, _person_id):
-        return None
-
-    async def fake_active(_person_id):
-        return None
-
     monkeypatch.setattr(api, "init_tables", fake_init_tables)
     monkeypatch.setattr(api, "get_jobs", fake_get_jobs)
-    monkeypatch.setattr(api, "authorize_person", fake_authorize)
-    monkeypatch.setattr(api, "ensure_person_not_erased", fake_active)
     application = FastAPI()
     application.include_router(api.router)
     application.state.get_job_calls = calls
@@ -78,52 +69,6 @@ async def test_discovered_jobs_always_filters_by_requested_person(app):
             "offset": 0,
         }
     ]
-
-
-@pytest.mark.asyncio
-async def test_discovered_jobs_closes_post_read_erasure_race(app, monkeypatch):
-    async def erased(_person_id):
-        raise HTTPException(status_code=410, detail="identity erased")
-
-    monkeypatch.setattr(api, "ensure_person_not_erased", erased)
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        response = await client.get(
-            "/jobs/discovered",
-            params={"person_id": "candidate-erased"},
-        )
-
-    assert app.state.get_job_calls[-1]["person_id"] == "candidate-erased"
-    assert response.status_code == 410
-    assert response.json() == {"detail": "identity erased"}
-
-
-@pytest.mark.asyncio
-async def test_job_interactions_close_post_read_erasure_race(app, monkeypatch):
-    reads = []
-
-    async def get_interactions(person_id):
-        reads.append(person_id)
-        return {"saved": ["private-job"]}
-
-    async def erased(_person_id):
-        raise HTTPException(status_code=410, detail="identity erased")
-
-    monkeypatch.setattr(episodic, "get_job_interactions", get_interactions)
-    monkeypatch.setattr(api, "ensure_person_not_erased", erased)
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        response = await client.get("/jobs/interactions/candidate-erased")
-
-    assert reads == ["candidate-erased"]
-    assert response.status_code == 410
-    assert response.json() == {"detail": "identity erased"}
 
 
 @pytest.mark.asyncio

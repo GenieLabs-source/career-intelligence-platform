@@ -27,7 +27,7 @@ import httpx
 from .scraper import search_jobs_multi_window, ai_generate_jobs
 from .parser import parse_result
 from .contact_extractor import extract_contact
-from .models import ParsedJob, RawSearchResult, build_job_key
+from .models import build_job_key
 from .storage import get_search_configs, upsert_jobs, init_tables
 
 def _brain_api_url() -> str:
@@ -46,29 +46,17 @@ logger = logging.getLogger("job_scraper")
 _BRAIN_SCORE_MAX_ATTEMPTS = 2
 
 
-def _brain_internal_headers(person_id: str = "") -> dict[str, str]:
-    secret = os.getenv("BRAIN_INTERNAL_SHARED_SECRET", "").strip()
-    if secret:
-        return {"X-Brain-Internal-Secret": secret}
-    environment = os.getenv("BRAIN_ENV", "development").strip().lower()
-    if environment == "development" and person_id.strip():
-        return {"X-Person-Id": person_id.strip()}
-    return {}
-
-
 async def _brain_generate_queries(career_dna: dict) -> list[str]:
     """
     Call the Brain API job_discover endpoint to generate AI search queries.
     Returns a list of query strings.
     """
     try:
-        person_id = str(career_dna.get("person_id") or "system")
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 f"{BAPI_URL}/brain/invoke",
-                headers=_brain_internal_headers(person_id),
                 json={
-                    "user_id": person_id,
+                    "user_id": career_dna.get("person_id", "system"),
                     "surface": "web_app",
                     "brain": "candidate",
                     "request_type": "job_discover",
@@ -315,10 +303,6 @@ def _score_job_for_seeker(job_data: dict, career_dna: dict) -> dict:
     job_data["salary_score"]     = sal_score
     job_data["growth_score"]     = loc_score
     job_data["match_source"]     = "local"
-    job_data["analysis_mode"]    = "local_pre_rank"
-    job_data["ai_semantic_used"] = False
-    job_data["fallback_used"]    = True
-    job_data["evidence_coverage"] = None
     return job_data
 
 
@@ -331,32 +315,6 @@ def _job_match_key(job: dict) -> str:
         location=str(job.get("location") or ""),
         description=str(job.get("description") or job.get("job_description") or ""),
     )
-
-
-def _parse_generated_job(raw: RawSearchResult) -> ParsedJob | None:
-    """Parse structured AI output even when no verified apply URL is available."""
-    parsed = parse_result(raw)
-    if parsed is not None:
-        return parsed
-
-    title = raw.title.strip()
-    company = (raw.company or "").strip()
-    if not title or not company:
-        return None
-
-    parsed = ParsedJob(
-        title=title,
-        company=company,
-        role=title,
-        url="",
-        description=raw.description,
-        location=raw.location or "",
-        salary=raw.salary or "",
-        date_posted=raw.date_posted or "",
-        source=raw.source,
-    )
-    parsed.job_key = parsed.make_key()
-    return parsed
 
 
 def _dimension_average(dimensions: dict, keys: list[str]) -> int | None:
@@ -448,9 +406,6 @@ async def _brain_score_jobs(scored_jobs: list[dict], career_dna: dict) -> list[d
             try:
                 resp = await client.post(
                     f"{BAPI_URL}/candidate/jobs/match-batch",
-                    headers=_brain_internal_headers(
-                        str(request_context["person_id"]),
-                    ),
                     json={
                         **request_context,
                         "jobs": [request_job(job) for job in pending.values()],
@@ -512,15 +467,6 @@ async def _brain_score_jobs(scored_jobs: list[dict], career_dna: dict) -> list[d
             _BRAIN_SCORE_MAX_ATTEMPTS,
             [trace for trace in traces if trace],
         )
-        for key, job in pending.items():
-            trace_id = str(last_errors.get(key, {}).get("trace_id") or "")
-            job["analysis_mode"] = "fallback_required"
-            job["ai_semantic_used"] = False
-            job["fallback_used"] = True
-            job["evidence_coverage"] = None
-            job["match_scored_at"] = datetime.now(timezone.utc)
-            if trace_id:
-                job["match_trace_id"] = trace_id
 
     by_key = {_job_match_key(job): job for job in scored_jobs}
     upgraded = 0
@@ -642,7 +588,7 @@ async def run_pipeline(
             }
         found += len(ai_results)
         for raw in ai_results:
-            job = _parse_generated_job(raw)
+            job = parse_result(raw)
             if job and job.job_key not in seen_keys:
                 raw_jobs.append((raw, job))
                 seen_keys.add(job.job_key)

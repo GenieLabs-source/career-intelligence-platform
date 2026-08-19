@@ -188,7 +188,7 @@ async def ingest_resume(
     # ── Step 1: LLM extraction ──────────────────────────────────────────────
     response = await gateway.generate(
         task="extraction",
-        max_tokens=4096,
+        max_tokens=8192,
         system=EXTRACTION_SYSTEM,
         user=f"Résumé text:\n\n{resume_text}",
     )
@@ -1293,11 +1293,7 @@ async def _reuse_resume_snapshot(
         memory_sync = {"status": "synced", "operation": "unchanged"}
     else:
         try:
-            await _sync_resume_memory(
-                person_id,
-                extraction,
-                resume_event_id=resume_fingerprint,
-            )
+            await _sync_resume_memory(person_id, extraction)
             memory_sync = {"status": "synced", "operation": "replayed"}
         except Exception as mem_exc:
             logger.warning(
@@ -1388,12 +1384,7 @@ async def _activate_resume_snapshot(
     )])
 
 
-async def _sync_resume_memory(
-    person_id: str,
-    extraction: dict[str, Any],
-    *,
-    resume_event_id: str,
-) -> None:
+async def _sync_resume_memory(person_id: str, extraction: dict[str, Any]) -> None:
     from memory import episodic, semantic
 
     work_history = extraction.get("work_history", [])
@@ -1478,7 +1469,6 @@ async def _sync_resume_memory(
             "work_history_entries": len(work_history),
         },
         source="resume_pipeline",
-        idempotency_key=f"resume_uploaded:{resume_event_id}",
     )
 
 
@@ -1550,11 +1540,7 @@ async def _commit_resume_snapshot(
 
         status = "ok"
         try:
-            await _sync_resume_memory(
-                person_id,
-                extraction,
-                resume_event_id=resume_fingerprint or source_id,
-            )
+            await _sync_resume_memory(person_id, extraction)
             memory_sync: dict[str, Any] = {"status": "synced"}
         except semantic_memory.PersonErasedError:
             raise

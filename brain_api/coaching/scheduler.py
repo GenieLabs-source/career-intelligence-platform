@@ -3,10 +3,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 
-from settings import settings
-
 from ..llm_client import get_llm_client
-from ..privacy_erasure import person_write_allowed
 from .db import connect
 from .followup import FREQUENCY_OPTIONS
 from .memory import recall_context
@@ -55,10 +52,8 @@ async def _generate_checkin(person_id: str) -> str:
     )
     try:
         resp = await _client.messages.create(
-            model=settings.model_for("reasoning"), max_tokens=300,
+            model="claude-sonnet-4-6", max_tokens=300,
             system=CHECKIN_SYSTEM, messages=[{"role": "user", "content": user}],
-            task="reasoning",
-            person_id=person_id, request_type="mentor_session",
         )
         return resp.content[0].text.strip()
     except Exception:
@@ -67,11 +62,9 @@ async def _generate_checkin(person_id: str) -> str:
 
 async def run_due_followups() -> dict:
     """
-    Persist each due check-in before dispatching it.
-
-    The stable delivery key and committed ``dispatching`` claim make retries
-    at-most-once: an interrupted provider call is left for reconciliation and
-    is never blindly sent again by the interval scheduler.
+    Find consented users whose check-in is due, generate a message, deliver it
+    (WhatsApp → provider; webapp → outbox for the app to surface), and reschedule.
+    Idempotent-ish and best-effort; safe to run on an interval.
     """
     try:
         conn = await connect()
@@ -79,135 +72,42 @@ async def run_due_followups() -> dict:
         return {"processed": 0, "reason": "store unavailable"}
     processed, sent, queued, failed = 0, 0, 0, 0
     try:
-        candidates = await conn.fetch(
+        due = await conn.fetch(
             """
-            SELECT person_id
+            SELECT person_id, channel, frequency, whatsapp_number
             FROM followup_preferences
-            WHERE consent = TRUE
-              AND next_due_at IS NOT NULL
-              AND next_due_at <= now()
-            ORDER BY next_due_at
-            LIMIT 100
+            WHERE consent = TRUE AND next_due_at IS NOT NULL AND next_due_at <= now()
             """,
         )
         provider = get_messaging_provider()
-        for candidate in candidates:
-            pid = str(candidate["person_id"])
+        for row in due:
+            processed += 1
+            pid = row["person_id"]
             body = await _generate_checkin(pid)
-            dispatch = None
-            async with conn.transaction():
-                if not await person_write_allowed(conn, pid):
-                    continue
-                row = await conn.fetchrow(
-                    """
-                    SELECT person_id, channel, frequency, whatsapp_number,
-                           next_due_at
-                    FROM followup_preferences
-                    WHERE person_id = $1
-                      AND consent = TRUE
-                      AND next_due_at IS NOT NULL
-                      AND next_due_at <= now()
-                    FOR UPDATE
-                    """,
-                    pid,
-                )
-                if not row:
-                    continue
-                due_at = row["next_due_at"]
-                delivery_key = f"{pid}:{due_at.isoformat()}"
-                is_whatsapp = bool(
-                    row["channel"] == "whatsapp"
-                    and row["whatsapp_number"]
-                )
-                status = "dispatching" if is_whatsapp else "pending"
-                outbox = await conn.fetchrow(
-                    """
-                    INSERT INTO followup_outbox (
-                        person_id, channel, body, status, scheduled_for,
-                        delivery_key, claimed_at
-                    )
-                    VALUES ($1,$2,$3,$4,$5,$6,now())
-                    ON CONFLICT (delivery_key) DO NOTHING
-                    RETURNING id
-                    """,
-                    pid,
-                    row["channel"],
-                    body,
-                    status,
-                    due_at,
-                    delivery_key,
-                )
-                if not outbox:
-                    continue
-                await conn.execute(
-                    """
-                    UPDATE followup_preferences
-                    SET next_due_at = now() + $2, updated_at = now()
-                    WHERE person_id = $1
-                    """,
-                    row["person_id"],
-                    FREQUENCY_OPTIONS.get(
-                        row["frequency"],
-                        FREQUENCY_OPTIONS["weekly"],
-                    ),
-                )
-                processed += 1
-                if is_whatsapp:
-                    dispatch = {
-                        "id": str(outbox["id"]),
-                        "person_id": pid,
-                        "to": str(row["whatsapp_number"]),
-                        "body": body,
-                    }
-                else:
-                    queued += 1
 
-            if dispatch is None:
-                continue
-
-            # The outbox claim above is committed before the provider is called.
-            # Keep the erasure lock through dispatch so account deletion cannot
-            # interleave between the final tombstone check and the external send.
-            async with conn.transaction():
-                if not await person_write_allowed(conn, dispatch["person_id"]):
-                    await conn.execute(
-                        """
-                        UPDATE followup_outbox
-                        SET status='cancelled', error='account erased'
-                        WHERE id=$1::uuid AND status='dispatching'
-                        """,
-                        dispatch["id"],
-                    )
-                    continue
-                claimed_status = await conn.fetchval(
-                    """
-                    SELECT status FROM followup_outbox
-                    WHERE id=$1::uuid
-                    FOR UPDATE
-                    """,
-                    dispatch["id"],
-                )
-                if claimed_status != "dispatching":
-                    continue
-                result = await provider.send(
-                    to=dispatch["to"],
-                    body=dispatch["body"],
-                )
+            if row["channel"] == "whatsapp" and row["whatsapp_number"]:
+                result = await provider.send(to=row["whatsapp_number"], body=body)
                 status = "sent" if result.ok else "failed"
                 err = None if result.ok else result.detail
-                await conn.execute(
-                    """
-                    UPDATE followup_outbox
-                    SET status=$2, sent_at=$3, error=$4
-                    WHERE id=$1::uuid AND status='dispatching'
-                    """,
-                    dispatch["id"],
-                    status,
-                    datetime.now(timezone.utc) if result.ok else None,
-                    err,
-                )
                 sent += 1 if result.ok else 0
                 failed += 0 if result.ok else 1
+            else:
+                # webapp: queue for the app to display next time the user is active.
+                status, err = "pending", None
+                queued += 1
+
+            await conn.execute(
+                "INSERT INTO followup_outbox (person_id, channel, body, status, sent_at, error) "
+                "VALUES ($1,$2,$3,$4,$5,$6)",
+                pid, row["channel"], body, status,
+                datetime.now(timezone.utc) if status == "sent" else None, err,
+            )
+            # Reschedule the next check-in.
+            await conn.execute(
+                "UPDATE followup_preferences SET next_due_at = now() + $2, updated_at = now() "
+                "WHERE person_id = $1",
+                pid, FREQUENCY_OPTIONS.get(row["frequency"], FREQUENCY_OPTIONS["weekly"]),
+            )
         return {"processed": processed, "sent": sent, "queued": queued, "failed": failed}
     finally:
         await conn.close()
