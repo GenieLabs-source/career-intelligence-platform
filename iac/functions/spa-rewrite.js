@@ -2,11 +2,11 @@ function handler(event) {
   var request = event.request;
   var uri = request.uri;
 
-  // This distribution serves the coach app on coach.starity.co. "/" must open
-  // the app's own entry page, never the parent site's landing page — the
-  // parent lives on starity.co and ui/landing/ is only a copy of it.
-  if (uri === '/') {
-    request.uri = '/index.html';
+  // coach.starity.co opens this app's own landing page. ui/landing/index.html
+  // is maintained in this repository; the similarly designed page on
+  // starity.co is a separate, older deployment of the same design.
+  if (uri === '/' || uri === '/landing') {
+    request.uri = '/landing/index.html';
     return request;
   }
 

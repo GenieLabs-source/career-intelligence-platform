@@ -62,10 +62,6 @@ locals {
     for file in fileset(local.frontend_source_directory, "**") :
     file => file
     if !contains(local.frontend_excluded_files, file)
-    # ui/landing/ is a copy of the parent website (starity.co). This bucket
-    # serves the coach app subdomain, which must serve its own pages only, so
-    # the parent's marketing pages are never uploaded here.
-    && !startswith(file, "landing/")
     && !startswith(file, "__pycache__/")
     && !endswith(file, ".pyc")
     && !endswith(file, ".DS_Store")
