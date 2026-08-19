@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import math
 import os
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -59,7 +60,17 @@ from memory import semantic as semantic_memory
 
 async def _startup():
     get_driver()
-    await initialize_schema()
+    try:
+        await initialize_schema()
+    except Exception as exc:  # noqa: BLE001 - the graph is optional at boot
+        # A missing or unreachable graph must not take the whole service down.
+        # Postgres-backed routes (jobs, consent, discovery sessions) keep
+        # working; graph-backed ones already surface _graph_unavailable() per
+        # request, and /ready reports neo4j=false so the degradation is visible.
+        logging.getLogger(__name__).warning(
+            "Neo4j schema initialisation failed; starting without the graph: %s",
+            exc,
+        )
     await init_job_tables()
     start_scheduler()
 
