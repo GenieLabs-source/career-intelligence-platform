@@ -16,10 +16,13 @@ function handler(event) {
     return request;
   }
 
-  // Extensionless paths fall back to the app shell so client-side routes work.
+  // Anything else without a file extension falls back to the landing page.
+  // This previously pointed at /index.html, which is the older application
+  // shell, so every extensionless link landed on the wrong page instead of the
+  // site the subdomain is meant to serve.
   var leaf = uri.substring(uri.lastIndexOf('/') + 1);
   if (leaf.indexOf('.') === -1) {
-    request.uri = '/index.html';
+    request.uri = '/landing/index.html';
   }
 
   return request;
