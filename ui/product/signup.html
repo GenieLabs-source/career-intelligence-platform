@@ -494,8 +494,12 @@ function toggleAuth(e) {
 }
 
 function handleGoogleSignup() {
-  localStorage.setItem('starity_user', JSON.stringify({ name: 'Google User', method: 'google' }));
-  showPage('page-resume');
+  // Sign-in is owned by the canonical entry page, which runs the real Google
+  // flow: /auth/config issues the login CSRF cookie, the credential is posted
+  // to /auth/google, and the server establishes the session. Writing a local
+  // "signed in" marker here would leave the user with no server session, and
+  // every API call would then be rejected by _require_person_owner.
+  window.location.href = '/index.html';
 }
 
 function handleEmailSignup() {
@@ -503,9 +507,11 @@ function handleEmailSignup() {
   const email = document.getElementById('signup-email').value.trim();
   const pass = document.getElementById('signup-pass').value;
   if (!name || !email) { alert('Please fill in your name and email.'); return; }
-  if (!isSignIn && pass.length < 8) { alert('Password must be 8+ characters.'); return; }
-  localStorage.setItem('starity_user', JSON.stringify({ name, email, method: 'email' }));
-  showPage('page-resume');
+  // There is no email/password authentication in this platform — brain_api
+  // exposes Google sign-in only. This form previously discarded the password
+  // and marked the visitor signed in locally, which produced a session the
+  // backend would not honour. Send them to the flow that actually works.
+  window.location.href = '/index.html';
 }
 
 // ── Resume upload ──

@@ -242,7 +242,24 @@
 const $=s=>document.querySelector(s);
 const api=()=>window.StarityAPI.base('brain');
 const voiceApi=()=>window.StarityAPI.base('voice');
-const uid=()=>localStorage.getItem("gc_uid")||"demo-junior-1";
+/* ── Identity comes from the server session ──────────────────────────────────
+   StarityAPI.personId() reads /auth/me, so a signed-in user is the person the
+   backend will accept. _require_person_owner rejects any other id, which is why
+   the previous hardcoded "demo-junior-1" fallback could not work in production.
+   Outside the local demo an unauthenticated visitor is sent to the canonical
+   sign-in page, which owns the Google flow. */
+let _personId = "";
+const uid = () => _personId;
+
+async function _bootstrapIdentity() {
+  _personId = await window.StarityAPI.personId();
+  if (!_personId && !window.StarityAPI.isLocalDemo()) {
+    window.location.replace("/index.html");
+    return false;
+  }
+  return true;
+}
+
 async function jpost(b,p,x){const r=await fetch((b||api())+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(x)});return r.json();}
 async function jget(p){const r=await fetch(api()+p);return r.json();}
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
@@ -521,6 +538,7 @@ if(qp.get("user")) localStorage.setItem("gc_uid",qp.get("user"));
 
 /* ── init: load most recent session or show empty ── */
 (async function init(){
+  if (!(await _bootstrapIdentity())) return;
   try {
     const r = await jget("/brain/sessions/"+encodeURIComponent(uid()));
     const sessions = r.sessions || [];

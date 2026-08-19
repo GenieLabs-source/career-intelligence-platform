@@ -224,7 +224,19 @@
 <script>
 const $=s=>document.querySelector(s);
 const api=()=>($("#api").value.trim().replace(/\/$/,"") || window.StarityAPI.base('brain'));
-const uid=()=>$("#uid").value.trim();
+let _personId = "";
+// The field stays editable for support use; it is seeded from the session.
+const uid = () => ($("#uid").value.trim() || _personId);
+
+async function _bootstrapIdentity() {
+  _personId = await window.StarityAPI.personId();
+  if (!_personId && !window.StarityAPI.isLocalDemo()) {
+    window.location.replace("/index.html");
+    return false;
+  }
+  if (!$("#uid").value.trim()) $("#uid").value = _personId;
+  return true;
+}
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
 
 /* ── Restore saved connection config ── */
@@ -290,7 +302,7 @@ async function loadUsage(){
     console.warn("Could not load usage", e);
   }
 }
-loadUsage();
+_bootstrapIdentity().then(function (ok) { if (ok) loadUsage(); });
 
 /* ── Export data ── */
 $("#exportData").onclick = async () => {

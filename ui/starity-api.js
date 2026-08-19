@@ -306,6 +306,38 @@
     return request(base + normalizedPath, options);
   }
 
+
+  // Resolve the signed-in person from the server session. The session is the
+  // authority: localStorage is consulted only in the local demo, where there is
+  // no auth service to ask. Cached per page load; pass {refresh:true} to refetch.
+  var sessionPromise = null;
+
+  function session(options) {
+    if (!sessionPromise || (options && options.refresh)) {
+      sessionPromise = serviceRequest('brain', '/auth/me')
+        .then(function readSession(response) {
+          return response.ok ? response.json() : null;
+        })
+        .then(function useSession(payload) {
+          if (!payload || payload.authenticated !== true) return null;
+          if (payload.csrf_token) csrfToken = payload.csrf_token;
+          return payload;
+        })
+        .catch(function sessionUnavailable() {
+          return null;
+        });
+    }
+    return sessionPromise;
+  }
+
+  function personId() {
+    return session().then(function pick(payload) {
+      var user = (payload && payload.user) || {};
+      var resolved = String(user.person_id || (payload && payload.person_id) || '').trim();
+      return resolved || localDemoPersonId();
+    });
+  }
+
   global.StarityAPI = Object.freeze({
     base: function base(service) {
       return bases[service] || '';
@@ -351,6 +383,8 @@
           return response;
         });
     },
+    session: session,
+    personId: personId,
     isLocalDemo: function localDemo() {
       return isLocalDemo;
     },
