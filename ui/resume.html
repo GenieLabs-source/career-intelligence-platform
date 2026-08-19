@@ -111,6 +111,7 @@ if (
   .tip{background:#200A13;color:#eee;border-radius:10px;padding:13px;font-size:11.5px;line-height:1.5}
   .tip b{color:#fff}
 </style>
+  <script src="/starity-api.js"></script>
 </head>
 <body>
 <div class="app">
@@ -263,5 +264,24 @@ if (
     </div>
   </div>
 </div>
+<script>
+/* Logout was never wired: the links are href="#" with no handler, so clicking
+   them did nothing. StarityAPI.logout() posts to /auth/logout and clears the
+   local session; the visitor then returns to the landing page. */
+(function () {
+  function wire() {
+    document.querySelectorAll('.logout, #logout').forEach(function (link) {
+      link.addEventListener('click', async function (event) {
+        event.preventDefault();
+        try { await window.StarityAPI.logout(); } catch (error) { /* clear locally anyway */ }
+        try { window.StarityAPI.clearSession(); } catch (error) {}
+        window.location.href = '/';
+      });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+  else wire();
+})();
+</script>
 </body>
 </html>

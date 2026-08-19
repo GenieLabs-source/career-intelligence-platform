@@ -4160,11 +4160,24 @@
           client_id: config.google_client_id,
           callback: onCredential
         });
+        var container = document.getElementById('signin-button');
         window.google.accounts.id.renderButton(
-          document.getElementById('signin-button'),
+          container,
           { theme: 'outline', size: 'large', text: 'continue_with', width: 300 }
         );
         rendered = true;
+        // Google renders nothing and reports no error when the browser blocks
+        // third-party cookies, an extension blocks accounts.google.com, or the
+        // origin is not authorised for this client id. Without a fallback the
+        // visitor is simply stuck, so offer the full sign-in page instead.
+        setTimeout(function () {
+          if (container.childElementCount === 0) {
+            container.innerHTML =
+              '<a href="/index.html" style="display:inline-block;padding:12px 22px;border:1px solid #ccc;' +
+              'border-radius:10px;text-decoration:none;color:#1A050D;font-weight:600">Continue to sign in</a>';
+            fail('The Google button could not load here — use the link above.');
+          }
+        }, 1500);
       }
     } catch (error) {
       fail(error.message);

@@ -82,6 +82,7 @@
   .empty-state .btn{margin-top:8px}
   .loading{text-align:center;padding:40px;color:var(--faint);font-size:13px}
 </style>
+  <script src="/starity-api.js"></script>
 </head>
 <body>
 <div class="app">
@@ -353,6 +354,25 @@
   if (currentTitle && allSkillNames.length) {
     document.getElementById('ai-tip').innerHTML = '<b>&#x2726; AI TIP</b><div style="margin-top:6px">Your ' + esc(currentTitle) + ' profile has ' + allSkillNames.length + ' skills mapped. ' + (completeness >= 80 ? 'Great coverage! Consider adding quantified achievements to stand out.' : 'Add more details to strengthen your resume score.') + '</div>';
   }
+})();
+</script>
+<script>
+/* Logout was never wired: the links are href="#" with no handler, so clicking
+   them did nothing. StarityAPI.logout() posts to /auth/logout and clears the
+   local session; the visitor then returns to the landing page. */
+(function () {
+  function wire() {
+    document.querySelectorAll('.logout, #logout').forEach(function (link) {
+      link.addEventListener('click', async function (event) {
+        event.preventDefault();
+        try { await window.StarityAPI.logout(); } catch (error) { /* clear locally anyway */ }
+        try { window.StarityAPI.clearSession(); } catch (error) {}
+        window.location.href = '/';
+      });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+  else wire();
 })();
 </script>
 </body>

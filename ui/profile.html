@@ -543,5 +543,24 @@ if (
   console.log('Profile loaded. Graph:', !!gp, 'Local:', Object.keys(dna).length, 'keys');
 })();
 </script>
+<script>
+/* Logout was never wired: the links are href="#" with no handler, so clicking
+   them did nothing. StarityAPI.logout() posts to /auth/logout and clears the
+   local session; the visitor then returns to the landing page. */
+(function () {
+  function wire() {
+    document.querySelectorAll('.logout, #logout').forEach(function (link) {
+      link.addEventListener('click', async function (event) {
+        event.preventDefault();
+        try { await window.StarityAPI.logout(); } catch (error) { /* clear locally anyway */ }
+        try { window.StarityAPI.clearSession(); } catch (error) {}
+        window.location.href = '/';
+      });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+  else wire();
+})();
+</script>
 </body>
 </html>

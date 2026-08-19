@@ -89,6 +89,7 @@
   .empty-state .btn{display:inline-block;margin-top:8px;padding:10px 20px;background:var(--r);color:#fff;border:none;border-radius:8px;font-weight:600;font-size:13px;text-decoration:none}
   .loading{text-align:center;padding:40px;color:var(--faint);font-size:13px}
 </style>
+  <script src="/starity-api.js"></script>
 </head>
 <body>
 <div class="app">
@@ -443,6 +444,25 @@
   html += '</div>';
 
   mainEl.innerHTML = html;
+})();
+</script>
+<script>
+/* Logout was never wired: the links are href="#" with no handler, so clicking
+   them did nothing. StarityAPI.logout() posts to /auth/logout and clears the
+   local session; the visitor then returns to the landing page. */
+(function () {
+  function wire() {
+    document.querySelectorAll('.logout, #logout').forEach(function (link) {
+      link.addEventListener('click', async function (event) {
+        event.preventDefault();
+        try { await window.StarityAPI.logout(); } catch (error) { /* clear locally anyway */ }
+        try { window.StarityAPI.clearSession(); } catch (error) {}
+        window.location.href = '/';
+      });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+  else wire();
 })();
 </script>
 </body>
