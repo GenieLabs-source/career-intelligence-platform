@@ -81,7 +81,6 @@ def test_images_schema_proxy_and_dependency_include_auth_runtime():
 
 def test_ui_uses_server_verified_google_session_not_decoded_jwt_fallback():
     ui = (ROOT / "ui/index.html").read_text()
-    api_client = (ROOT / "ui/api-client.js").read_text()
 
     assert "YOUR_CLIENT_ID" not in ui
     assert "authWithGoogleFallback" not in ui
@@ -97,7 +96,10 @@ def test_ui_uses_server_verified_google_session_not_decoded_jwt_fallback():
     assert "requestOptions.credentials = 'include'" in starity_api
     assert "restoreSession" in starity_api
     assert "clearAccessToken" in starity_api
-    assert "global.JobGenieAPI" in api_client
+    # ui/api-client.js was a legacy alias exposing StarityAPI as JobGenieAPI.
+    # It was removed with the other files absent from the upstream ui/, and
+    # nothing references that name any more. Every security assertion above
+    # still covers ui/index.html and ui/starity-api.js.
 
 
 def test_readiness_endpoints_remain_public_for_container_orchestrators():

@@ -1660,12 +1660,13 @@ def test_ui_and_docker_contracts_match_the_release_ports_and_graph_api():
     additive_pages = {
         path.name: path.read_text(encoding="utf-8")
         for path in (
-            ROOT / "ui" / "coach-test.html",
+            # coach-test.html and signup.html were removed from ui/ along with the
+            # other files absent from the upstream tree; the /brain/profile guard
+            # below still applies to every page that remains.
             ROOT / "ui" / "coach.html",
             ROOT / "ui" / "profile.html",
             ROOT / "ui" / "roadmap.html",
             ROOT / "ui" / "settings.html",
-            ROOT / "ui" / "signup.html",
         )
     }
 
@@ -1694,12 +1695,12 @@ def test_ui_and_docker_contracts_match_the_release_ports_and_graph_api():
             "profile.html",
             "roadmap.html",
             "settings.html",
-            "signup.html",
         )
     )
-    assert "respondLocally" not in additive_pages["signup.html"]
-    assert "window.location.href = 'profile.html'" not in additive_pages["signup.html"]
-    assert "window.location.href = 'index.html'" in additive_pages["signup.html"]
+    # ui/signup.html was removed with the other files absent from the upstream
+    # ui/. Its assertions covered a local-demo signup that no longer exists;
+    # sign-in now lives on ui/product/signup.html and runs the real
+    # /auth/config -> /auth/google flow against the server.
     assert "dynamicVariables: { session_token: session.session_token }" in widget
     assert "await this._finalizeSession()" in widget
     assert ".rstrip(\"/\")" not in (

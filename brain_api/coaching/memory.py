@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import json
 
@@ -35,7 +37,17 @@ async def recall_context(person_id: str, *, max_turns: int = 16) -> str:
         return ""
     try:
         career_dna_narrative = await get_narrative(person_id)
-    except Exception:
+    except Exception as exc:
+        # get_narrative() already returns "" for a person with no profile, so
+        # reaching here means the Career DNA service was unreachable or errored.
+        # Both used to collapse to the same silent "", and the coach then
+        # answered generically with nothing to distinguish "no resume yet" from
+        # "the resume never reached the model".
+        logging.getLogger(__name__).warning(
+            "Career DNA narrative unavailable for %s; coaching without grounding: %s",
+            person_id,
+            exc,
+        )
         career_dna_narrative = ""
 
     try:
