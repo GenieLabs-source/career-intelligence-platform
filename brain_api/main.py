@@ -4069,17 +4069,27 @@ async def whatsapp_inbound(
 # coaching.db.connect, coaching.memory.set_profile, entitlements.usage.
 # feature_allowed, _fetch_full_career_dna_profile, _run_recruiter_brain.
 
+
+class FutureCareerRequest(_BaseModel):
+    person_id: str
+    current_role: str
+    target_role: _Optional[str] = None
+    years_ahead: int = 5
+    location: str = "India"
+    career_dna_summary: _Optional[str] = None
+
+
+class MarketIntelRequest(_BaseModel):
+    person_id: str
+    role: str
+    location: str = "India"
+    career_dna_summary: _Optional[str] = None
+
 class ProfileRequest(_VBaseModel):
     user_id: str
     summary: str
 
 
-@app.get("/auth/me")
-async def auth_me(request: _BReq):
-    """Resolve the authenticated person from the token (or dev X-Person-Id header)."""
-    from .auth import current_person, AUTH_ENABLED
-    pid = await current_person(request)
-    return {"person_id": pid, "auth_enabled": AUTH_ENABLED}
 
 
 @app.post("/brain/profile")
