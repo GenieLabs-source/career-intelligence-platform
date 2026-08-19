@@ -40,6 +40,25 @@ async def close_driver():
         _driver = None
 
 
+async def reset_driver() -> None:
+    """Drop the cached driver so the next get_driver() builds a fresh one.
+
+    The driver is a module-level singleton that caches its routing table. If it
+    is constructed while the database is unreachable — an AuraDB pause, say — it
+    stays broken after the database returns, because nothing rebuilds it. The
+    process then reports the graph as down while the database answers queries
+    normally. Closing may itself fail on a poisoned driver, so failures here are
+    ignored: clearing the reference is what matters.
+    """
+    global _driver
+    if _driver is not None:
+        try:
+            await _driver.close()
+        except Exception:
+            pass
+        _driver = None
+
+
 def _configured_vector_dimensions() -> int:
     raw = os.environ.get("NEO4J_VECTOR_DIMENSIONS", "1536")
     try:

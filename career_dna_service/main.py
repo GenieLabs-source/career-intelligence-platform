@@ -16,7 +16,7 @@ from ai_gateway import EmbeddingGateway, gateway
 from authn import SessionAuthMiddleware, SessionConfig, clear_session_cookie
 from settings import settings as app_settings
 
-from .graph.neo4j_client import close_driver, get_driver, initialize_schema
+from .graph.neo4j_client import close_driver, get_driver, initialize_schema, reset_driver
 from .graph.queries.trajectory import trajectory_query
 from .graph.queries.skill_gap import skill_gap_query
 from .ingestion.resume_pipeline import ingest_resume, reserve_resume_upload_order
@@ -205,14 +205,22 @@ async def _runtime_dependency_readiness() -> dict[str, bool]:
             return False
 
     async def neo4j_ready() -> bool:
-        try:
-            await asyncio.wait_for(
-                get_driver().verify_connectivity(),
-                timeout=2,
-            )
-            return True
-        except Exception:
-            return False
+        # Two attempts: a cached driver built while the database was unreachable
+        # never recovers on its own, so a first failure drops it and the retry
+        # builds a fresh one. This makes the readiness probe self-healing after
+        # an AuraDB pause rather than requiring a redeploy. The timeout also
+        # allows for a cold instance, which takes longer than a warm one.
+        for attempt in (1, 2):
+            try:
+                await asyncio.wait_for(
+                    get_driver().verify_connectivity(),
+                    timeout=5,
+                )
+                return True
+            except Exception:
+                if attempt == 1:
+                    await reset_driver()
+        return False
 
     postgres, redis, neo4j = await asyncio.gather(
         postgres_ready(),
