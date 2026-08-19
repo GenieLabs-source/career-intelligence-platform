@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- This page is also served at "/" by the CloudFront spa-rewrite function.
+       Without a base, relative assets would resolve against the site root and
+       404/403 there, so pin them to the directory the page actually lives in. -->
+  <base href="/landing/">
+  <link rel="icon" href="logo.png">
   <title>Starity | AI Career Coach | Personalized Career Guidance & Planning</title>
   <meta name="description" content="Starity is your AI career coach that builds your Career DNA, creates personalized career plans, and keeps you accountable weekly. Start a free 15-min coaching session. Voice or chat.">
   <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
