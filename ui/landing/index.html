@@ -3,9 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- This page is also served at "/" by the CloudFront spa-rewrite function.
-       Without a base, relative assets would resolve against the site root and
-       404/403 there, so pin them to the directory the page actually lives in. -->
+  <!-- Served at "/" by the CloudFront spa-rewrite function, so relative
+       assets must resolve against this directory rather than the site root. -->
   <base href="/landing/">
   <link rel="icon" href="logo.png">
   <title>Starity | AI Career Coach | Personalized Career Guidance & Planning</title>
@@ -1904,8 +1903,6 @@
       #hero-story-copy { padding: 0 20px; }
     }
   </style>
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="/starity-api.js"></script>
 </head>
 <body>
 
@@ -4080,124 +4077,5 @@
 
   </script>
 
-
-<!-- ── Google sign-in ─────────────────────────────────────────────────────────
-     Mirrors the contract in ui/index.html: GET /auth/config issues the login
-     CSRF cookie and returns the matching token plus the client id, then the
-     credential is posted to /auth/google with that token. Nothing is trusted
-     from localStorage; the server establishes the session. -->
-<div id="signin-overlay" role="dialog" aria-modal="true" aria-labelledby="signin-title"
-     style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:24px">
-  <div style="background:#fff;border-radius:16px;padding:32px;max-width:380px;width:100%;text-align:center;font-family:inherit">
-    <h2 id="signin-title" style="margin:0 0 8px;font-size:20px;color:#1A050D">Start your free session</h2>
-    <p style="margin:0 0 20px;font-size:14px;color:#555">Sign in with Google to build your Career DNA.</p>
-    <div id="signin-button" style="display:flex;justify-content:center"></div>
-    <p id="signin-error" role="alert" style="margin:14px 0 0;font-size:13px;color:#b00020"></p>
-    <button type="button" id="signin-close"
-            style="margin-top:18px;background:none;border:none;color:#666;font-size:13px;cursor:pointer;font-family:inherit">Cancel</button>
-  </div>
-</div>
-<script>
-(function () {
-  var config = null;
-  var rendered = false;
-
-  function overlay() { return document.getElementById('signin-overlay'); }
-  function show() { overlay().style.display = 'flex'; }
-  function hide() { overlay().style.display = 'none'; fail(''); }
-
-  // The SDK tag is async, so it may not have loaded when the visitor clicks.
-  function waitForGoogle(timeoutMs) {
-    return new Promise(function (resolve, reject) {
-      var started = Date.now();
-      (function poll() {
-        if (window.google && window.google.accounts && window.google.accounts.id) return resolve();
-        if (Date.now() - started > timeoutMs) return reject(new Error('Google sign-in did not load. Check your connection and retry.'));
-        setTimeout(poll, 100);
-      })();
-    });
-  }
-  function fail(message) { document.getElementById('signin-error').textContent = message || ''; }
-
-  async function loadConfig() {
-    if (config) return config;
-    var response = await window.StarityAPI.brain('/auth/config');
-    if (!response.ok) throw new Error('Sign-in is unavailable right now.');
-    config = await response.json();
-    if (!config.google_client_id) throw new Error('Google sign-in is not configured.');
-    return config;
-  }
-
-  async function onCredential(response) {
-    fail('');
-    try {
-      var login = await window.StarityAPI.brain('/auth/google', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          credential: String((response && response.credential) || ''),
-          csrf_token: config.csrf_token
-        })
-      });
-      var result = await login.json().catch(function () { return {}; });
-      if (!login.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Sign-in could not be completed.');
-      var user = result.user || {};
-      if (!String(user.person_id || result.person_id || '').trim()) throw new Error('The account response was incomplete.');
-      window.location.href = '/product/coach.html';
-    } catch (error) {
-      fail(error.message);
-    }
-  }
-
-  async function open(event) {
-    if (event) event.preventDefault();
-    show();
-    try {
-      await loadConfig();
-      await waitForGoogle(8000);
-      if (!rendered) {
-        window.google.accounts.id.initialize({
-          client_id: config.google_client_id,
-          callback: onCredential
-        });
-        var container = document.getElementById('signin-button');
-        window.google.accounts.id.renderButton(
-          container,
-          { theme: 'outline', size: 'large', text: 'continue_with', width: 300 }
-        );
-        rendered = true;
-        // Google renders nothing and reports no error when the browser blocks
-        // third-party cookies, an extension blocks accounts.google.com, or the
-        // origin is not authorised for this client id. Without a fallback the
-        // visitor is simply stuck, so offer the full sign-in page instead.
-        setTimeout(function () {
-          if (container.childElementCount === 0) {
-            container.innerHTML =
-              '<a href="/index.html" style="display:inline-block;padding:12px 22px;border:1px solid #ccc;' +
-              'border-radius:10px;text-decoration:none;color:#1A050D;font-weight:600">Continue to sign in</a>';
-            fail('The Google button could not load here — use the link above.');
-          }
-        }, 1500);
-      }
-    } catch (error) {
-      fail(error.message);
-    }
-  }
-
-  document.getElementById('signin-close').addEventListener('click', hide);
-  overlay().addEventListener('click', function (event) {
-    if (event.target === overlay()) hide();
-  });
-  document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') hide();
-  });
-
-  // Every "Start Free Session" CTA opens sign-in. The href is kept so the link
-  // still works if scripting is unavailable.
-  document.querySelectorAll('a[href="/product/signup.html"]').forEach(function (cta) {
-    cta.addEventListener('click', open);
-  });
-})();
-</script>
 </body>
 </html>
