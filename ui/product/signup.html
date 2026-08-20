@@ -1410,25 +1410,13 @@ function sendMessage() {
 }
 
 function respondLocally(userText) {
-  var followUps = [
-    "That's interesting. Can you quantify the impact? What was the before and after?",
-    "What specifically did YOU do versus the team? Walk me through your personal contribution.",
-    "What didn't work before you figured this out? What was the breakthrough moment?",
-    "I'm noticing a pattern in how you approach problems. Would you say you're more of a builder or an optimizer?",
-    "What would a close colleague say is your superpower — something that's not on your resume?",
-    "Tell me about a moment that fundamentally changed how you think about your career.",
-    "Let's move to your next role. What was the biggest challenge you tackled there?",
-    "How did you measure success in that role? What numbers would you point to?",
-    "What's one skill you developed that surprised even you?",
-    "If you had to pick one defining career moment, what would it be and why?",
-  ];
-
-  if (ivQCount <= 3) moveBullet(0);
-  else if (ivQCount <= 6) moveBullet(1);
-  else moveBullet(2);
-
-  var msg = followUps[Math.min(ivQCount - 1, followUps.length - 1)];
-  addAiMessage(msg);
+  // This used to emit one of ten hardcoded interview questions, which looked
+  // like the coach but had no connection to the resume — indistinguishable from
+  // a real question to the person answering. The discovery API is what makes the
+  // conversation resume-aware, so when it cannot be reached, say so rather than
+  // fabricating a question and silently degrading into a generic script.
+  console.warn('Discovery API unavailable; not fabricating a question.');
+  addAiMessage("I'm having trouble reaching my notes on your background just now. Give it a moment and send that again — I don't want to ask you something generic.");
 }
 
 function moveBullet(idx) {
