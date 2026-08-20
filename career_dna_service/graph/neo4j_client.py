@@ -29,6 +29,14 @@ def get_driver() -> AsyncDriver:
             auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]),
             connection_timeout=3,
             max_transaction_retry_time=2,
+            # AuraDB drops idle connections — a free instance pausing kills every
+            # pooled one. verify_connectivity() opens a fresh connection and
+            # succeeds, so readiness reported the graph as healthy while real
+            # queries failed with "Failed to read from defunct connection" and
+            # "Unable to retrieve routing information". Recycle connections well
+            # inside that window and ping any that have been idle before reuse.
+            max_connection_lifetime=300,
+            liveness_check_timeout=30,
         )
     return _driver
 
