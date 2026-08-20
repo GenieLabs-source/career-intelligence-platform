@@ -61,6 +61,7 @@
   table.mx td.feat{color:var(--ink);font-weight:500}
   .yes{color:var(--green);font-weight:700} .no{color:var(--faint)} .val{color:var(--ink);font-weight:600;font-size:12px}
 </style>
+  <script src="/starity-api.js"></script>
 </head>
 <body>
 <div class="app">
@@ -200,7 +201,10 @@
 
 <script>
 const $=s=>document.querySelector(s);
-const api=()=>$('#api').value.replace(/\/$/,''), uid=()=>$('#uid').value.trim();
+// Resolved from the shared client: these previously fell back to an empty
+// string in production, so every call requested the site root and returned
+// landing-page HTML instead of JSON.
+const api=()=>($('#api') ? $('#api').value.replace(/\/$/,'') : '') || window.StarityAPI.base('brain'), uid=()=>$('#uid').value.trim();
 ['api','uid'].forEach(id=>{const k='pay_'+id; if(localStorage.getItem(k))$('#'+id).value=localStorage.getItem(k);
   $('#'+id).addEventListener('change',()=>localStorage.setItem(k,$('#'+id).value));});
 if(!$('#uid').value){ const sp=localStorage.getItem('starity_person_id'); if(sp) $('#uid').value=sp; }

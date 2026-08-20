@@ -153,8 +153,11 @@
 
 <script>
 (async function(){
-  var API = (localStorage.getItem('gc_api') || '').replace(/\/$/,'');
-  var DNA_API = (localStorage.getItem('gc_dnaapi') || '').replace(/\/$/,'');
+  // Resolved from the shared client: these previously fell back to an empty
+// string in production, so every call requested the site root and returned
+// landing-page HTML instead of JSON.
+var API = window.StarityAPI.base('brain');
+  var DNA_API = window.StarityAPI.base('careerDna');
   var pid = localStorage.getItem('starity_person_id') || localStorage.getItem('gc_uid') || '';
   var dna = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
   var user = JSON.parse(localStorage.getItem('starity_user') || '{}');

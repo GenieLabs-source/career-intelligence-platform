@@ -459,9 +459,15 @@ textarea{resize:vertical;min-height:80px}
 </div>
 
 <script>
-const API = '';
-const DNA_API = '';
-const VOICE_API = '';
+// These were empty strings, so every call below requested the site root
+// (e.g. /career-dna/discovery/start), which CloudFront does not route to a
+// service — it fell through to the SPA rewrite and returned landing-page HTML.
+// res.json() then threw and each caller silently used its hardcoded fallback:
+// that is why the coach asked templated questions instead of resume-aware
+// ones, and why resume upload and the quick profile never reached the backend.
+const API = window.StarityAPI.base('brain');
+const DNA_API = window.StarityAPI.base('careerDna');
+const VOICE_API = window.StarityAPI.base('voice');
 
 var currentFile = null;
 var currentFileText = null;
@@ -671,7 +677,7 @@ const caQuestions = [
   },
   {
     icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2a10 10 0 110 20 10 10 0 010-20z"/><path d="M12 12l4-6"/><path d="M8 14h8"/></svg>', title: 'Risk appetite', sub: 'How much career risk are you comfortable with?',
-    type: 'slider', key: 'risk_tolerance',
+    type: 'slider', key: 'risk_tolerance', required: true,
     min: 1, max: 10, labels: ['Play it safe', 'Bet big'], default: 5
   },
   {
@@ -716,7 +722,10 @@ function renderCard(q, idx) {
   }
 
   var btnLabel = idx === caQuestions.length - 1 ? 'Continue to Interview' : 'Next';
-  var disabledAttr = (q.type !== 'slider' && q.type !== 'text') ? ' disabled' : '';
+  // A slider with a default cannot distinguish "chose 5" from "never touched
+  // it", so a required slider keeps Next disabled until it is actually moved.
+  var needsChoice = (q.type === 'slider' && q.required && caData[q.key] === undefined);
+  var disabledAttr = ((q.type !== 'slider' && q.type !== 'text') || needsChoice) ? ' disabled' : '';
 
   slot.innerHTML = '<div class="ca-card">' +
     '<div class="emoji">' + q.icon + '</div>' +
@@ -733,6 +742,11 @@ function updateSlider(val) {
   var q = caQuestions[caStep];
   var display = q.format ? q.format(+val) : val;
   document.getElementById('slider-val').textContent = display;
+  // Moving the slider is the explicit choice a required question needs.
+  if (q.required) {
+    var btn = document.getElementById('ca-next-btn');
+    if (btn) btn.disabled = false;
+  }
 }
 
 function pickOpt(el, type, max) {
