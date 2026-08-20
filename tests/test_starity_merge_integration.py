@@ -1715,3 +1715,46 @@ def test_ui_and_docker_contracts_match_the_release_ports_and_graph_api():
     assert "ui/coach.html" not in dockerignore
     assert "ui/signup.html" not in dockerignore
     assert "!ui/landing/assets/vid/hero.mp4" in dockerignore
+
+
+def test_mic_button_state_tracks_the_speech_engine_not_the_css_class():
+    """Mic clicks were inconsistent because the button's `recording` class was
+    the source of truth while the speech engine kept its own state.
+
+    Three concrete desyncs were reported as "the voice clicks are not
+    consistent": stop() and abort() return before the engine actually stops, so
+    an immediate restart hit InvalidStateError and the click was swallowed;
+    recognition also ends by itself on silence, leaving the button lit over a
+    dead mic; and starting the mic while the coach was speaking recorded the
+    synthesised voice back. The handler now records what the user asked for and
+    reconciles towards it, so no click is ever dropped.
+    """
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+
+    # Desired state, not the DOM, drives the decision.
+    assert "var ivMicWant = false;" in page
+    assert "if (ivMicWant || ivRecognition._listening) {" in page
+
+    # Every reset goes through one helper, so the flag and the button cannot
+    # drift apart the way three hand-copied reset blocks did.
+    assert page.count("classList.remove('recording')") == 1
+    for handler in ("onresult", "onerror", "onend"):
+        assert f"ivRecognition.{handler} = function" in page
+    assert page.count("_micIdle();") >= 3
+
+    # A stop click clears _listening immediately; otherwise the very next click
+    # lands while the engine is winding down and reads as a second stop.
+    stop_branch = page[page.index("if (ivMicWant || ivRecognition._listening) {"):]
+    stop_branch = stop_branch[: stop_branch.index("_micPaint(false);")]
+    assert "ivRecognition._listening = false;" in stop_branch
+
+    # The mic never records the coach.
+    assert "if (ivSynth) ivSynth.cancel();" in page
+
+    # Retries are bounded and failure is visible rather than a stuck-lit button.
+    assert "ivMicRetries < 3" in page
+    assert page.count("ivMicRetries < 3") == 2  # onend path and start() catch
+
+    # The click must never be discarded outright -- that was the first attempt
+    # at this fix and it reproduced the same symptom from the other direction.
+    assert "ivMicBusy" not in page

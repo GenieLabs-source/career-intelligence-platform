@@ -1011,10 +1011,8 @@ function initSpeechRecognition() {
     }
     document.getElementById('iv-input').value = transcript;
     if (e.results[e.results.length - 1].isFinal) {
-      var btn = document.getElementById('iv-mic');
-      btn.classList.remove('recording');
-      ivRecognition._listening = false;
-      btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
+      ivMicWant = false;
+      _micIdle();
       if (transcript.trim()) {
         document.getElementById('iv-input').style.display = '';
         document.getElementById('iv-input').value = transcript.trim();
@@ -1028,20 +1026,15 @@ function initSpeechRecognition() {
 
   ivRecognition.onerror = function(e) {
     console.warn('Speech recognition error:', e.error);
-    var btn = document.getElementById('iv-mic');
-    btn.classList.remove('recording');
-    ivRecognition._listening = false;
-    btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
+    ivMicWant = false;
+    _micIdle();
     if (e.error === 'not-allowed') {
       alert('Microphone access denied. Please allow microphone permission and try again.');
     }
   };
 
   ivRecognition.onend = function() {
-    var btn = document.getElementById('iv-mic');
-    btn.classList.remove('recording');
-    ivRecognition._listening = false;
-    btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
+    _micIdle();
   };
 }
 
@@ -1506,24 +1499,90 @@ async function completeInterview() {
   }, 2000);
 }
 
-function toggleMic() {
+var IV_MIC_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
+
+// Mic clicks were unreliable because the button's CSS class was the source of
+// truth while the speech engine kept its own state, and the two drifted apart:
+//   - start() throws InvalidStateError while a previous session is still
+//     winding down, and stop()/abort() are asynchronous, so a stop-then-start
+//     landed in that window and the click did nothing;
+//   - recognition also ends by itself on silence, leaving the button lit.
+// The fix records what the user asked for and reconciles towards it, so a click
+// is never dropped -- if the engine is busy, the request is honoured on onend.
+var ivMicWant = false;      // the state the user last asked for
+var ivMicRetries = 0;       // bounded, so a wedged engine cannot spin
+
+function _micPaint(on) {
   var btn = document.getElementById('iv-mic');
-  if (btn.classList.contains('recording')) {
-    btn.classList.remove('recording');
-    btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
-    if (ivRecognition) { ivRecognition._listening = false; try { ivRecognition.abort(); } catch(e) {} }
-  } else {
-    if (!ivRecognition) initSpeechRecognition();
-    if (!ivRecognition) return;
-    btn.classList.add('recording');
-    btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
-    try { ivRecognition.start(); ivRecognition._listening = true; } catch(e) {
-      console.warn('Recognition start failed:', e);
-      btn.classList.remove('recording');
-      ivRecognition._listening = false;
-      btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
+  if (!btn) return;
+  if (on) btn.classList.add('recording');
+  else btn.classList.remove('recording');
+  btn.innerHTML = IV_MIC_SVG;
+}
+
+// Called whenever the engine has stopped, from onend/onerror/onresult.
+function _micIdle() {
+  if (ivRecognition) ivRecognition._listening = false;
+  if (ivMicWant && ivMicRetries < 3) {
+    // The user asked to listen again while the engine was still stopping.
+    ivMicRetries++;
+    setTimeout(_micStart, 0);
+    return;
+  }
+  ivMicWant = false;
+  ivMicRetries = 0;
+  _micPaint(false);
+}
+
+function _micStart() {
+  if (!ivMicWant || !ivRecognition || ivRecognition._listening) return;
+  try {
+    ivRecognition.start();
+    ivRecognition._listening = true;
+    ivMicRetries = 0;
+    _micPaint(true);
+  } catch (e) {
+    // Engine still winding down. Usually onend fires next and _micIdle retries,
+    // but if start() failed without the engine running there is no onend to
+    // wait for -- so drive a bounded retry here too, and give up visibly rather
+    // than leaving the button lit over a mic that is not listening.
+    console.warn('Recognition start deferred:', e && e.name);
+    if (ivMicWant && ivMicRetries < 3) {
+      ivMicRetries++;
+      setTimeout(_micStart, 200);
+    } else {
+      ivMicWant = false;
+      ivMicRetries = 0;
+      _micPaint(false);
     }
   }
+}
+
+function toggleMic() {
+  if (!ivRecognition) initSpeechRecognition();
+  if (!ivRecognition) return;
+
+  if (ivMicWant || ivRecognition._listening) {
+    ivMicWant = false;
+    ivMicRetries = 0;
+    // Clear this now rather than waiting for onend: the engine keeps running
+    // for a moment after stop(), and a restart click in that window would
+    // otherwise read as a second stop and be swallowed.
+    ivRecognition._listening = false;
+    _micPaint(false);
+    try { ivRecognition.stop(); } catch (e) {
+      try { ivRecognition.abort(); } catch (e2) {}
+    }
+    return;
+  }
+
+  // Stop the coach talking first, so the mic does not record the synthesised
+  // voice back into the transcript.
+  try { if (ivSynth) ivSynth.cancel(); } catch (e) {}
+  ivMicWant = true;
+  ivMicRetries = 0;
+  _micPaint(true);
+  _micStart();
 }
 
 // ── Synthesis animation ──
