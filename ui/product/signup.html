@@ -1034,6 +1034,16 @@ function initSpeechRecognition() {
   };
 
   ivRecognition.onend = function() {
+    // stop() delivers its onend asynchronously, so after a stop-then-restart
+    // the previous session's onend lands while the new one is already
+    // listening. Unguarded it cleared _listening on the live session, sent the
+    // retry loop fighting an engine that was already running, and gave up with
+    // the mic on but the button dark. We reconciled synchronously in toggleMic
+    // and _micStart drives its own retry, so this event carries nothing new.
+    if (ivMicEndExpected) {
+      ivMicEndExpected = false;
+      return;
+    }
     _micIdle();
   };
 }
@@ -1511,6 +1521,7 @@ var IV_MIC_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" st
 // is never dropped -- if the engine is busy, the request is honoured on onend.
 var ivMicWant = false;      // the state the user last asked for
 var ivMicRetries = 0;       // bounded, so a wedged engine cannot spin
+var ivMicEndExpected = false; // an onend we caused ourselves, see toggleMic
 
 function _micPaint(on) {
   var btn = document.getElementById('iv-mic');
@@ -1568,6 +1579,12 @@ function toggleMic() {
     // Clear this now rather than waiting for onend: the engine keeps running
     // for a moment after stop(), and a restart click in that window would
     // otherwise read as a second stop and be swallowed.
+    if (ivRecognition._listening) {
+      ivMicEndExpected = true;
+      // If the end never arrives the engine was already dead; do not let the
+      // flag linger and swallow a later genuine one.
+      setTimeout(function () { ivMicEndExpected = false; }, 1000);
+    }
     ivRecognition._listening = false;
     _micPaint(false);
     try { ivRecognition.stop(); } catch (e) {

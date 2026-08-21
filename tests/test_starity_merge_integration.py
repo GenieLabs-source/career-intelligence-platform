@@ -1758,3 +1758,16 @@ def test_mic_button_state_tracks_the_speech_engine_not_the_css_class():
     # The click must never be discarded outright -- that was the first attempt
     # at this fix and it reproduced the same symptom from the other direction.
     assert "ivMicBusy" not in page
+
+    # stop() delivers its onend asynchronously, so after a stop-then-restart the
+    # previous session's onend arrives while the new one is already listening.
+    # Unguarded it cleared _listening on the live session and the retry loop
+    # gave up with the mic on but the button dark -- a real browser caught this
+    # after the Node harness passed it on timing luck.
+    assert "var ivMicEndExpected = false;" in page
+    assert "if (ivMicEndExpected) {" in page
+    assert "setTimeout(function () { ivMicEndExpected = false; }, 1000);" in page
+
+    # Tagging the handler cannot discriminate sessions: onend is a property
+    # looked up at dispatch time, so a stale event calls the current handler.
+    assert "ivMicGen" not in page
