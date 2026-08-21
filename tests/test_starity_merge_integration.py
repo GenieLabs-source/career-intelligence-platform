@@ -1771,3 +1771,39 @@ def test_mic_button_state_tracks_the_speech_engine_not_the_css_class():
     # Tagging the handler cannot discriminate sessions: onend is a property
     # looked up at dispatch time, so a stale event calls the current handler.
     assert "ivMicGen" not in page
+
+
+def test_signup_page_uses_the_session_identity_and_the_csrf_aware_client():
+    """The deep-dive interview had no resume to work from, and the cause was
+    not the prompt -- the resume never reached the graph at all.
+
+    Driving the deployed page in a browser showed every
+    /career-dna/ingest/resume/* call returning 403. Two independent defects fed
+    it: the page invented its own person_id with crypto.randomUUID() instead of
+    using the authenticated one, and every API call used raw fetch(), which
+    sends no X-CSRF-Token, so the server answered "CSRF validation failed" for
+    each unsafe method. window.StarityAPI attaches both the session and the
+    token, and was already loaded on the page but bypassed.
+    """
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+
+    # Identity comes from the server, at sign-in and for an existing session.
+    assert "function _adoptPersonId(" in page
+    assert "_adoptPersonId(authedId);" in page
+    assert "async function _resolveSessionPersonId()" in page
+    assert "DOMContentLoaded', _resolveSessionPersonId" in page
+
+    # The local fallback must not overwrite an id we already adopted.
+    assert "function startCareerAnalysis() {\n  if (!personId) {" in page
+
+    # No API call may bypass the client: raw fetch carries no CSRF header.
+    for base in ("DNA_API", "VOICE_API"):
+        assert f"fetch({base} + " not in page
+    assert "fetch(API + " not in page
+    for call in (
+        "window.StarityAPI.careerDna('/career-dna/ingest/resume/reserve'",
+        "window.StarityAPI.careerDna('/career-dna/ingest/resume/upload'",
+        "window.StarityAPI.careerDna('/career-dna/discovery/start'",
+        "window.StarityAPI.brain('/brain/profile'",
+    ):
+        assert call in page

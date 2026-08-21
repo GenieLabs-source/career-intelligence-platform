@@ -536,7 +536,14 @@ async function _onGoogleCredential(response) {
     const result = await login.json().catch(() => ({}));
     if (!login.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Sign-in could not be completed.');
     const user = result.user || {};
-    if (!String(user.person_id || result.person_id || '').trim()) throw new Error('The account response was incomplete.');
+    const authedId = String(user.person_id || result.person_id || '').trim();
+    if (!authedId) throw new Error('The account response was incomplete.');
+    // Use the server's person_id, not a locally invented one. career_dna
+    // authorises every ingest against the session subject, so a random UUID
+    // made /ingest/resume/* fail with 403 "resource belongs to another user"
+    // -- the resume never reached the graph, and the interview then had
+    // nothing from the CV to build its questions on.
+    _adoptPersonId(authedId);
     showPage('page-resume');
   } catch (error) {
     _signinError(error.message);
@@ -577,7 +584,28 @@ function handleGoogleSignup() {
   _initGoogleSignin();
 }
 
+function _adoptPersonId(id) {
+  var clean = String(id || '').trim();
+  if (!clean) return;
+  personId = clean;
+  localStorage.setItem('starity_person_id', clean);
+}
+
+// A returning visitor already holds a session cookie, so adopt their real
+// person_id on load rather than waiting for another sign-in click.
+async function _resolveSessionPersonId() {
+  try {
+    const res = await window.StarityAPI.brain('/auth/me');
+    if (!res.ok) return;
+    const me = await res.json();
+    if (me && me.authenticated) _adoptPersonId((me.user && me.user.person_id) || me.person_id);
+  } catch (error) {
+    // Unauthenticated visitors keep the local fallback id.
+  }
+}
+
 document.addEventListener('DOMContentLoaded', _initGoogleSignin);
+document.addEventListener('DOMContentLoaded', _resolveSessionPersonId);
 
 function handleEmailSignup() {
   const name = document.getElementById('signup-name').value.trim();
@@ -845,13 +873,13 @@ function savePhase1() {
     '. Next move: ' + profile.next_move + '. Work setup: ' + profile.work_setup +
     '. Risk: ' + profile.risk_tolerance + '/10. Target: ' + salaryLpa + ' LPA. Location: ' + profile.locations;
 
-  fetch(API + '/brain/profile', {
+  window.StarityAPI.brain('/brain/profile', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ user_id: personId, summary: summary })
   }).catch(function(e) { console.warn('Profile save failed:', e); });
 
   // Write typed Phase 1 data to Career DNA graph as spec-compliant nodes
-  fetch(DNA_API + '/career-dna/ingest/phase1', {
+  window.StarityAPI.careerDna('/career-dna/ingest/phase1', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       person_id: personId,
@@ -870,8 +898,10 @@ function savePhase1() {
 }
 
 function startCareerAnalysis() {
-  personId = localStorage.getItem('starity_person_id') || crypto.randomUUID();
-  localStorage.setItem('starity_person_id', personId);
+  if (!personId) {
+    personId = localStorage.getItem('starity_person_id') || crypto.randomUUID();
+    localStorage.setItem('starity_person_id', personId);
+  }
 
   showPage('page-analysis');
   caStep = 0;
@@ -881,14 +911,14 @@ function startCareerAnalysis() {
   if (currentFile) {
     resumePromise = (async function() {
       try {
-        await fetch(DNA_API + '/career-dna/ingest/resume/reserve', {
+        await window.StarityAPI.careerDna('/career-dna/ingest/resume/reserve', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ person_id: personId })
         });
         var fd = new FormData();
         fd.append('person_id', personId);
         fd.append('file', currentFile);
-        var uploadRes = await fetch(DNA_API + '/career-dna/ingest/resume/upload', {
+        var uploadRes = await window.StarityAPI.careerDna('/career-dna/ingest/resume/upload', {
           method: 'POST', body: fd
         });
         var uploadData = await uploadRes.json();
@@ -1282,7 +1312,7 @@ function startDiscoverySession() {
   }
 
   showTyping();
-  fetch(DNA_API + '/career-dna/discovery/start', {
+  window.StarityAPI.careerDna('/career-dna/discovery/start', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ person_id: pid, career_dna_summary: resumeSummary, resume_sections: resumeSectionsList })
   }).then(function(res) { return res.json(); })
@@ -1379,7 +1409,7 @@ function sendMessage() {
   showTyping();
 
   if (ivSessionId) {
-    fetch(DNA_API + '/career-dna/discovery/' + ivSessionId + '/message', {
+    window.StarityAPI.careerDna('/career-dna/discovery/' + ivSessionId + '/message', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: text })
     }).then(function(res) { return res.json(); })
@@ -1446,7 +1476,7 @@ async function completeInterview() {
   // Complete discovery session — triggers graph write in the backend
   if (ivSessionId) {
     try {
-      await fetch(DNA_API + '/career-dna/discovery/' + ivSessionId + '/complete', { method: 'POST' });
+      await window.StarityAPI.careerDna('/career-dna/discovery/' + ivSessionId + '/complete', { method: 'POST' });
     } catch(e) { console.warn('Discovery complete failed:', e); }
   }
 
@@ -1456,7 +1486,7 @@ async function completeInterview() {
 
     // Fetch the full Career DNA profile from the backend (graph + scores)
     try {
-      var profileRes = await fetch(DNA_API + '/career-dna/profile/' + pid);
+      var profileRes = await window.StarityAPI.careerDna('/career-dna/profile/' + pid);
       var fullProfile = await profileRes.json();
       if (fullProfile) {
         // Merge backend profile into localStorage for profile.html
@@ -1485,7 +1515,7 @@ async function completeInterview() {
 
     // Also fetch narrative
     try {
-      var narRes = await fetch(DNA_API + '/career-dna/narrative/' + pid);
+      var narRes = await window.StarityAPI.careerDna('/career-dna/narrative/' + pid);
       var narData = await narRes.json();
       if (narData && narData.narrative) {
         var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
@@ -1496,7 +1526,7 @@ async function completeInterview() {
 
     // Also fetch from brain_api profiles table
     try {
-      var brainRes = await fetch(API + '/brain/profile/' + pid);
+      var brainRes = await window.StarityAPI.brain('/brain/profile/' + pid);
       var brainData = await brainRes.json();
       if (brainData && brainData.profile) {
         var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
