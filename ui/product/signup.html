@@ -795,6 +795,11 @@ function pickOpt(el, type, max) {
 }
 
 function nextCard() {
+  // The last card hands off to phase 2 and hides this button, but a double
+  // click or a held Enter can dispatch a second call before that happens, and
+  // caQuestions[caStep] is then undefined -- which threw "Cannot read
+  // properties of undefined (reading 'type')" after the handoff had run.
+  if (caStep >= caQuestions.length) return;
   var q = caQuestions[caStep];
   if (q.type === 'single' || q.type === 'multi') {
     var sel = document.querySelectorAll('#ca-card-slot .ca-opt.selected');
