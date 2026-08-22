@@ -424,7 +424,7 @@ async def test_early_readiness_marker_is_stripped_and_cannot_end_warmup(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_empty_early_readiness_marker_is_rejected_without_advancing(monkeypatch):
+async def test_empty_early_readiness_marker_uses_safe_question_and_advances(monkeypatch):
     session_id = "premature-marker-only"
     _sessions[session_id] = {
         "person_id": PERSON_ID,
@@ -449,17 +449,24 @@ async def test_empty_early_readiness_marker_is_rejected_without_advancing(monkey
             )
 
     monkeypatch.setattr(discovery_pipeline, "gateway", MarkerOnlyGateway())
-    original_messages = list(_sessions[session_id]["messages"])
     try:
-        with pytest.raises(
-            discovery_pipeline.ProviderResponseError,
-            match="before the minimum turns",
-        ):
-            await discovery_pipeline.send_message(session_id, "My answer")
-        assert _sessions[session_id]["turn_count"] == 1
-        assert _sessions[session_id]["messages"] == original_messages
+        result = await discovery_pipeline.send_message(session_id, "My answer")
+        assert result["turn"] == 2
+        assert result["phase"] == "warm_up"
+        assert result["status"] == "active"
+        assert result["extraction_ready"] is False
+        assert result["can_complete"] is False
+        assert result["message"] == (
+            "Thanks for sharing that. On a genuinely good day in your work or "
+            "studies, what tends to give you the most energy?"
+        )
+        assert _sessions[session_id]["turn_count"] == 2
+        assert _sessions[session_id]["messages"][-2:] == [
+            {"role": "user", "content": "My answer"},
+            {"role": "assistant", "content": result["message"]},
+        ]
         # The provider returned a billable response, so its usage remains in
-        # the session even though the invalid turn did not advance.
+        # the session even though the server replaced the unusable text.
         assert len(_sessions[session_id]["ai_usage"]) == 1
         assert _sessions[session_id]["ai_usage"][0]["total_tokens"] == 16
     finally:

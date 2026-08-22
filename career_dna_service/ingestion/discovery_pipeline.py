@@ -628,13 +628,9 @@ async def _send_message_guarded(
 
     # A provider marker is advisory.  The server owns the minimum-conversation
     # invariant so one overeager response cannot skip the warm-up or deeper
-    # follow-ups.  A marker-only early response is unusable and is retried as a
-    # provider-response failure without advancing the transcript.
-    if provider_ready and not can_complete and not display_message:
-        _set_session(session_id, session)
-        raise ProviderResponseError(
-            "Discovery provider ended the conversation before the minimum turns"
-        )
+    # follow-ups. If the early response contains only the marker, stage
+    # validation below supplies the safe next question instead of making the
+    # user retry an answer that the server already received.
 
     extraction_ready = (
         (provider_ready and can_complete)
