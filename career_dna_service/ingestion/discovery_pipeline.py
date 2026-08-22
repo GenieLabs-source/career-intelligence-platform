@@ -26,7 +26,61 @@ from ..graph.neo4j_client import run_query, run_write_batch
 # ── Conversation config ───────────────────────────────────────────────────────
 
 MAX_TURNS = 12  # max questions per session
-MIN_TURNS = 5   # minimum before allow complete
+# Opening + two warm-up questions + four deeper questions must be answered
+# before the provider may end the conversation.  ``turn_count`` includes the
+# opening assistant question, so eight turns represents seven user answers.
+MIN_TURNS = 8
+
+_EXTRACTION_READY_MARKER = '{"extraction_ready": true}'
+
+_WARM_GREETING_CUES = (
+    "hi",
+    "hello",
+    "welcome",
+    "glad you're here",
+    "glad you are here",
+    "great to meet",
+    "nice to meet",
+)
+_DEEP_QUESTION_CUES = (
+    "achievement",
+    "accomplishment",
+    "impact",
+    "metric",
+    "quantif",
+    "personally",
+    "percentage",
+    "result",
+    "outcome",
+    "revenue",
+    "reduced",
+    "increased",
+)
+_GROUNDING_STOP_WORDS = {
+    "about",
+    "after",
+    "again",
+    "also",
+    "been",
+    "being",
+    "career",
+    "company",
+    "current",
+    "education",
+    "from",
+    "have",
+    "into",
+    "most",
+    "person",
+    "resume",
+    "role",
+    "skills",
+    "their",
+    "they",
+    "this",
+    "with",
+    "work",
+}
 
 DISCOVERY_SYSTEM = """You are the Job Genie Career Discovery Coach — warm, perceptive, and direct.
 Your job is to have a natural conversation that surfaces what a résumé cannot show:
@@ -58,7 +112,9 @@ Rules:
   other words. Change angle, make it easier, or offer a concrete example from
   their resume to react to.
 - Adapt based on what they say. If they reveal something interesting, dig deeper.
-- After 5+ exchanges, you may summarise what you've learned and ask if it resonates.
+- Do not end the conversation until the current-turn policy explicitly permits it.
+- Before ending, explore at least four deeper, resume-grounded answers after the
+  opening and two warm-up questions.
 - When you have enough to produce a rich profile (goals, motivators, work style, constraints),
   output EXACTLY this JSON on a new line (no markdown fences):
   {"extraction_ready": true}
@@ -113,6 +169,261 @@ Schema:
   "defining_story": "string — one key experience that shaped how they work",
   "confidence": 0.0-1.0
 }"""
+
+
+def _discovery_phase(turn: int) -> str:
+    if turn <= 1:
+        return "opening"
+    if turn <= 3:
+        return "warm_up"
+    return "deep_dive"
+
+
+def _turn_instruction(turn: int) -> str:
+    phase = _discovery_phase(turn)
+    if phase == "opening":
+        return """
+
+CURRENT TURN POLICY — OPENING (mandatory):
+- Begin with a warm greeting. Use the person's first name when it is present in
+  Known source context.
+- Briefly show that you reviewed their background by naming a known current or
+  recent role or employer when one is available.
+- Ask exactly ONE easy, low-pressure question about how they currently feel
+  about their work, studies, or career direction.
+- Do NOT ask about an achievement, metric, impact, result, or personal
+  contribution yet.
+- Return only the conversational greeting and question. Do not emit JSON or an
+  extraction-ready marker on this turn."""
+    if phase == "warm_up":
+        warm_up_number = turn - 1
+        return f"""
+
+CURRENT TURN POLICY — WARM-UP {warm_up_number} OF 2 (mandatory):
+- Briefly acknowledge the answer, then ask exactly ONE light, low-pressure
+  question that helps the person settle into the conversation.
+- Good territory is what a good day or week feels like, what gives them energy,
+  or what they wish they had more of. Adapt to the answer instead of copying
+  these examples.
+- Do NOT ask for achievements, metrics, quantified impact, results, or their
+  personal contribution yet.
+- Return conversational text only. Do not emit JSON or an extraction-ready
+  marker on this turn."""
+
+    readiness = (
+        "You may append the exact extraction-ready marker only if the four "
+        "deeper questions already answered give enough evidence for a rich profile."
+        if turn >= MIN_TURNS
+        else "Do not emit JSON or the extraction-ready marker yet."
+    )
+    thread_instruction = (
+        "Continue the same resume-grounded thread and deepen the immediately "
+        "previous answer before changing topics."
+        if 5 <= turn <= 7
+        else "Follow the strongest thread in the immediately previous answer."
+    )
+    return f"""
+
+CURRENT TURN POLICY — DEEP DIVE {turn - 3} (mandatory):
+- Briefly acknowledge the answer, then ask exactly ONE question.
+- Ground the question in a real role, employer, project, or achievement from
+  Known source context and connect it to what the person just said.
+- Ask for what the resume cannot show: a judgment, motivation, trade-off,
+  distinctive contribution, obstacle, or lesson.
+- {thread_instruction}
+- {readiness}"""
+
+
+def _system_for_turn(base_system: str, turn: int) -> str:
+    return base_system + _turn_instruction(turn)
+
+
+def _safe_label(value: Any, *, limit: int = 96) -> str:
+    if not isinstance(value, str):
+        return ""
+    compact = " ".join(value.replace("?", ".").split()).strip(" ,.;:-")
+    return compact[:limit].strip(" ,.;:-")
+
+
+def _first_name(onboarding_answers: dict[str, Any]) -> str:
+    name = _safe_label(onboarding_answers.get("name"), limit=48)
+    return name.split()[0] if name else ""
+
+
+def _canonical_resume_label(canonical_summary: str) -> str:
+    for line in canonical_summary.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Current:"):
+            return _safe_label(
+                stripped.removeprefix("Current:").split(" | ", 1)[0]
+            )
+    for line in canonical_summary.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Past:"):
+            first_past_role = (
+                stripped.removeprefix("Past:")
+                .split(" | ", 1)[0]
+                .split(",", 1)[0]
+            )
+            return _safe_label(first_past_role)
+    return ""
+
+
+def _resume_label(
+    onboarding_answers: dict[str, Any],
+    canonical_summary: str = "",
+) -> str:
+    title = _safe_label(onboarding_answers.get("title"))
+    company = _safe_label(onboarding_answers.get("company"))
+    if title and company:
+        return f"{title} at {company}"
+    return title or company or _canonical_resume_label(canonical_summary)
+
+
+def _context_anchors(
+    canonical_summary: str,
+    onboarding_answers: dict[str, Any],
+) -> list[str]:
+    anchors: list[str] = []
+    for key in ("title", "company"):
+        label = _safe_label(onboarding_answers.get(key)).casefold()
+        if len(label) >= 3:
+            anchors.append(label)
+
+    normalized_summary = "".join(
+        character if character.isalnum() else " "
+        for character in canonical_summary.casefold()
+    )
+    for word in normalized_summary.split():
+        if (
+            len(word) >= 4
+            and word not in _GROUNDING_STOP_WORDS
+            and word not in anchors
+        ):
+            anchors.append(word)
+    return anchors
+
+
+def _stage_fallback_message(
+    *,
+    phase: str,
+    turn: int,
+    canonical_summary: str,
+    onboarding_answers: dict[str, Any],
+    user_message: str = "",
+) -> str:
+    first_name = _first_name(onboarding_answers)
+    resume_label = _resume_label(onboarding_answers, canonical_summary)
+    if phase == "opening":
+        greeting = f"Hi {first_name} — welcome." if first_name else "Hi — welcome."
+        background = (
+            f" I've reviewed your background as {resume_label}, and we'll take "
+            "this one step at a time."
+            if resume_label
+            else " I'm glad you're here, and we'll take this one step at a time."
+        )
+        return (
+            greeting
+            + background
+            + " To start gently, how are you feeling about where you are in "
+            "your career right now?"
+        )
+    if phase == "warm_up" and turn == 2:
+        return (
+            "Thanks for sharing that. On a genuinely good day in your work or "
+            "studies, what tends to give you the most energy?"
+        )
+    if phase == "warm_up":
+        return (
+            "That helps me understand what matters to you. When a week goes "
+            "well, what usually made the difference?"
+        )
+
+    answer = _safe_label(user_message.replace("?", "."), limit=120)
+    if resume_label:
+        grounding = f"your {resume_label} background"
+    elif canonical_summary:
+        grounding = "the role or project described in your resume"
+    else:
+        grounding = "the role or project behind that example"
+    if turn == 4:
+        question = "what challenge best shows how you approach difficult work?"
+    elif turn == 5:
+        question = "what did you personally bring that a job title cannot show?"
+    elif turn == 6:
+        question = "what was the hardest judgment you had to make?"
+    elif turn == 7:
+        question = "what changed because of your contribution?"
+    else:
+        question = "what does that experience tell you about the work you should seek next?"
+    acknowledgement = f' You mentioned "{answer}".' if answer else ""
+    return f"Building on {grounding},{acknowledgement} {question.capitalize()}"
+
+
+def _message_matches_stage(
+    message: str,
+    *,
+    phase: str,
+    canonical_summary: str,
+    onboarding_answers: dict[str, Any],
+) -> bool:
+    if not message or message.count("?") != 1:
+        return False
+    lowered = message.casefold()
+    if phase == "opening":
+        greeting_words = "".join(
+            character if character.isalnum() or character == "'" else " "
+            for character in lowered
+        ).split()
+        has_greeting = (
+            any(cue in lowered for cue in _WARM_GREETING_CUES[3:])
+            or any(cue in greeting_words for cue in _WARM_GREETING_CUES[:3])
+        )
+        if not has_greeting:
+            return False
+        first_name = _first_name(onboarding_answers).casefold()
+        if first_name and first_name not in lowered:
+            return False
+        resume_labels = [
+            _safe_label(onboarding_answers.get(key)).casefold()
+            for key in ("title", "company")
+        ]
+        canonical_label = _canonical_resume_label(canonical_summary).casefold()
+        if canonical_label:
+            resume_labels.append(canonical_label)
+        resume_labels = [label for label in resume_labels if label]
+        if resume_labels and not any(label in lowered for label in resume_labels):
+            return False
+    if phase in {"opening", "warm_up"}:
+        return not any(cue in lowered for cue in _DEEP_QUESTION_CUES)
+
+    anchors = _context_anchors(canonical_summary, onboarding_answers)
+    return not anchors or any(anchor in lowered for anchor in anchors)
+
+
+def _validated_stage_message(
+    message: str,
+    *,
+    turn: int,
+    canonical_summary: str,
+    onboarding_answers: dict[str, Any],
+    user_message: str = "",
+) -> str:
+    phase = _discovery_phase(turn)
+    if _message_matches_stage(
+        message,
+        phase=phase,
+        canonical_summary=canonical_summary,
+        onboarding_answers=onboarding_answers,
+    ):
+        return message
+    return _stage_fallback_message(
+        phase=phase,
+        turn=turn,
+        canonical_summary=canonical_summary,
+        onboarding_answers=onboarding_answers,
+        user_message=user_message,
+    )
 
 
 # ── Session state (in-memory for now, Redis-backed in production) ─────────────
@@ -198,10 +509,19 @@ async def start_discovery(
         response = await gateway.generate(
             task="discovery",
             max_tokens=512,
-            system=system,
+            system=_system_for_turn(system, 1),
             user="Hi, I'm ready to start my career discovery session.",
         )
-        first_message = response.text.strip()
+        first_message = response.text.replace(
+            _EXTRACTION_READY_MARKER,
+            "",
+        ).strip()
+        first_message = _validated_stage_message(
+            first_message,
+            turn=1,
+            canonical_summary=canonical_summary,
+            onboarding_answers=onboarding_answers,
+        )
         call_usage = _response_usage(response, stage="discovery")
 
         _set_session(session_id, {
@@ -224,7 +544,11 @@ async def start_discovery(
             "person_id": person_id,
             "message": first_message,
             "turn": 1,
+            "phase": _discovery_phase(1),
+            "min_turns": MIN_TURNS,
             "max_turns": MAX_TURNS,
+            "extraction_ready": False,
+            "can_complete": False,
             "status": "active",
             "tokens_used": call_usage["total_tokens"],
             "estimated_cost_usd": call_usage["estimated_cost_usd"],
@@ -284,31 +608,51 @@ async def _send_message_guarded(
         {"role": "user", "content": user_message},
     ]
 
+    next_turn = session["turn_count"] + 1
     response = await gateway.generate(
         task="discovery",
         max_tokens=512,
-        system=session["system"],
+        system=_system_for_turn(session["system"], next_turn),
         messages=pending_messages,
     )
 
     assistant_message = response.text.strip()
     call_usage = _response_usage(response, stage="discovery")
     session.setdefault("ai_usage", []).append(call_usage)
-    session["turn_count"] += 1
+    provider_ready = _EXTRACTION_READY_MARKER in assistant_message
+    display_message = assistant_message.replace(
+        _EXTRACTION_READY_MARKER,
+        "",
+    ).strip()
+    can_complete = next_turn >= MIN_TURNS
 
-    extraction_ready = False
-    display_message = assistant_message
+    # A provider marker is advisory.  The server owns the minimum-conversation
+    # invariant so one overeager response cannot skip the warm-up or deeper
+    # follow-ups.  A marker-only early response is unusable and is retried as a
+    # provider-response failure without advancing the transcript.
+    if provider_ready and not can_complete and not display_message:
+        _set_session(session_id, session)
+        raise ProviderResponseError(
+            "Discovery provider ended the conversation before the minimum turns"
+        )
 
-    if '{"extraction_ready": true}' in assistant_message:
-        extraction_ready = True
-        display_message = assistant_message.replace(
-            '{"extraction_ready": true}', ""
-        ).strip()
-        session["extraction_ready"] = True
-
-    if session["turn_count"] >= MAX_TURNS:
-        extraction_ready = True
-        session["extraction_ready"] = True
+    extraction_ready = (
+        (provider_ready and can_complete)
+        or next_turn >= MAX_TURNS
+    )
+    if not extraction_ready:
+        display_message = _validated_stage_message(
+            display_message,
+            turn=next_turn,
+            canonical_summary=session.get("career_dna_summary", ""),
+            onboarding_answers=session.get("onboarding_answers", {}),
+            user_message=user_message,
+        )
+    assistant_message = display_message
+    session["turn_count"] = next_turn
+    session["extraction_ready"] = extraction_ready
+    if extraction_ready:
+        session["status"] = "ready_to_complete"
 
     session["messages"] = [
         *pending_messages,
@@ -320,9 +664,11 @@ async def _send_message_guarded(
         "session_id": session_id,
         "message": display_message,
         "turn": session["turn_count"],
+        "phase": _discovery_phase(session["turn_count"]),
+        "min_turns": MIN_TURNS,
         "max_turns": MAX_TURNS,
         "extraction_ready": extraction_ready,
-        "can_complete": session["turn_count"] >= MIN_TURNS,
+        "can_complete": can_complete,
         "status": "ready_to_complete" if extraction_ready else "active",
         "tokens_used": call_usage["total_tokens"],
         "estimated_cost_usd": call_usage["estimated_cost_usd"],
@@ -482,12 +828,19 @@ async def get_session_status(session_id: str) -> dict[str, Any]:
     session = _get_session(session_id)
     if not session:
         raise ValueError(f"Session {session_id} not found")
+    extraction_ready = session.get("extraction_ready", False)
+    status = session["status"]
+    if status == "active" and extraction_ready:
+        status = "ready_to_complete"
     return {
         "session_id": session_id,
         "person_id": session["person_id"],
         "turn_count": session["turn_count"],
-        "status": session["status"],
-        "extraction_ready": session.get("extraction_ready", False),
+        "phase": _discovery_phase(session["turn_count"]),
+        "min_turns": MIN_TURNS,
+        "max_turns": MAX_TURNS,
+        "status": status,
+        "extraction_ready": extraction_ready,
         "can_complete": session["turn_count"] >= MIN_TURNS,
     }
 
@@ -1151,7 +1504,7 @@ async def redo_last_question(session_id: str) -> dict[str, Any]:
         session = _get_session(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found or expired")
-        if session["status"] != "active":
+        if session["status"] not in {"active", "ready_to_complete"}:
             raise ValueError(f"Session {session_id} is {session['status']}")
 
         msgs = session["messages"]
@@ -1164,6 +1517,7 @@ async def redo_last_question(session_id: str) -> dict[str, Any]:
         session["messages"] = msgs
         session["turn_count"] = max(1, session["turn_count"] - 1)
         session["extraction_ready"] = False
+        session["status"] = "active"
         _set_session(session_id, session)
 
         last_question = ""
@@ -1183,7 +1537,11 @@ async def redo_last_question(session_id: str) -> dict[str, Any]:
             "session_id": session_id,
             "message": display,
             "turn": session["turn_count"],
+            "phase": _discovery_phase(session["turn_count"]),
+            "min_turns": MIN_TURNS,
             "max_turns": MAX_TURNS,
+            "extraction_ready": False,
+            "can_complete": session["turn_count"] >= MIN_TURNS,
             "status": "active",
             "redo": True,
         }

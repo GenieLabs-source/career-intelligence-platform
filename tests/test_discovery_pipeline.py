@@ -258,7 +258,7 @@ async def test_concurrent_distinct_messages_are_serialized_without_overwrite(mon
             await asyncio.sleep(0)
             answer = kwargs["messages"][-1]["content"]
             return AIResponse(
-                text=f"Follow-up for {answer}",
+                text=f"Thanks for {answer}. What gives you energy in a good week?",
                 provider="test-provider",
                 model="discovery-model",
             )
@@ -275,7 +275,12 @@ async def test_concurrent_distinct_messages_are_serialized_without_overwrite(mon
         assert len(gateway_double.calls) == 2
         assert gateway_double.calls[1][-3:] == [
             {"role": "user", "content": "Answer A"},
-            {"role": "assistant", "content": "Follow-up for Answer A"},
+            {
+                "role": "assistant",
+                "content": (
+                    "Thanks for Answer A. What gives you energy in a good week?"
+                ),
+            },
             {"role": "user", "content": "Answer B"},
         ]
         assert _sessions[session_id]["turn_count"] == 3
@@ -284,6 +289,373 @@ async def test_concurrent_distinct_messages_are_serialized_without_overwrite(mon
             for message in _sessions[session_id]["messages"]
             if message["role"] == "user"
         ] == ["Answer A", "Answer B"]
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_discovery_enforces_opening_warmups_and_grounded_deep_turn(
+    monkeypatch,
+):
+    calls: list[dict] = []
+    provider_messages = iter([
+        "What measurable impact are you most proud of?",
+        "Which achievement had the biggest result?",
+        "What gives you energy? What drains you?",
+        (
+            "That makes sense. In your Platform Engineer role at Northstar, "
+            "what judgment did you make that the resume cannot show?"
+        ),
+    ])
+
+    class StageJumpingGateway:
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            return AIResponse(
+                text=next(provider_messages),
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    async def canonical_summary(_person_id):
+        return (
+            "Current: Platform Engineer at Northstar\n"
+            "Skills: deployment reliability"
+        )
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", StageJumpingGateway())
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "_load_canonical_summary",
+        canonical_summary,
+    )
+
+    started = await discovery_pipeline.start_discovery(
+        "staged-conversation-person",
+        onboarding_answers={
+            "name": "Aditi Sharma",
+        },
+    )
+    session_id = started["session_id"]
+    try:
+        assert started["phase"] == "opening"
+        assert started["min_turns"] == MIN_TURNS == 8
+        assert started["max_turns"] == MAX_TURNS == 12
+        assert started["can_complete"] is False
+        assert started["extraction_ready"] is False
+        assert "Hi Aditi" in started["message"]
+        assert "Platform Engineer at Northstar" in started["message"]
+        assert started["message"].count("?") == 1
+        assert "CURRENT TURN POLICY — OPENING" in calls[0]["system"]
+
+        second = await discovery_pipeline.send_message(
+            session_id,
+            "I feel ready for a change.",
+        )
+        assert second["phase"] == "warm_up"
+        assert "genuinely good day" in second["message"]
+        assert second["message"].count("?") == 1
+        assert "WARM-UP 1 OF 2" in calls[1]["system"]
+
+        third = await discovery_pipeline.send_message(
+            session_id,
+            "Solving a hard reliability issue gives me energy.",
+        )
+        assert third["phase"] == "warm_up"
+        assert "When a week goes well" in third["message"]
+        assert third["message"].count("?") == 1
+        assert "WARM-UP 2 OF 2" in calls[2]["system"]
+
+        fourth = await discovery_pipeline.send_message(
+            session_id,
+            "I enjoy making careful technical trade-offs.",
+        )
+        assert fourth["phase"] == "deep_dive"
+        assert fourth["message"] == (
+            "That makes sense. In your Platform Engineer role at Northstar, "
+            "what judgment did you make that the resume cannot show?"
+        )
+        assert fourth["message"].count("?") == 1
+        assert "CURRENT TURN POLICY — DEEP DIVE 1" in calls[3]["system"]
+        assert fourth["can_complete"] is False
+        assert fourth["status"] == "active"
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_early_readiness_marker_is_stripped_and_cannot_end_warmup(monkeypatch):
+    session_id = "premature-readiness-with-question"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "career_dna_summary": "Platform Engineer at Northstar",
+        "onboarding_answers": {},
+        "messages": [{"role": "assistant", "content": "Opening question?"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class PrematureGateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text=(
+                    "Thanks for sharing. What gives you energy in a good week?\n"
+                    '{"extraction_ready": true}'
+                ),
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", PrematureGateway())
+    try:
+        result = await discovery_pipeline.send_message(session_id, "My answer")
+        assert result["turn"] == 2
+        assert result["phase"] == "warm_up"
+        assert result["extraction_ready"] is False
+        assert result["can_complete"] is False
+        assert result["status"] == "active"
+        assert "extraction_ready" not in result["message"]
+        assert "extraction_ready" not in _sessions[session_id]["messages"][-1]["content"]
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_empty_early_readiness_marker_is_rejected_without_advancing(monkeypatch):
+    session_id = "premature-marker-only"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "career_dna_summary": "",
+        "onboarding_answers": {},
+        "messages": [{"role": "assistant", "content": "Opening question?"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class MarkerOnlyGateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text='{"extraction_ready": true}',
+                provider="test-provider",
+                model="discovery-model",
+                input_tokens=12,
+                output_tokens=4,
+            )
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", MarkerOnlyGateway())
+    original_messages = list(_sessions[session_id]["messages"])
+    try:
+        with pytest.raises(
+            discovery_pipeline.ProviderResponseError,
+            match="before the minimum turns",
+        ):
+            await discovery_pipeline.send_message(session_id, "My answer")
+        assert _sessions[session_id]["turn_count"] == 1
+        assert _sessions[session_id]["messages"] == original_messages
+        # The provider returned a billable response, so its usage remains in
+        # the session even though the invalid turn did not advance.
+        assert len(_sessions[session_id]["ai_usage"]) == 1
+        assert _sessions[session_id]["ai_usage"][0]["total_tokens"] == 16
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_readiness_is_honored_at_minimum_and_status_contract_is_consistent(
+    monkeypatch,
+):
+    session_id = "readiness-at-minimum"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "career_dna_summary": "Platform Engineer at Northstar",
+        "onboarding_answers": {},
+        "messages": [{"role": "assistant", "content": "Deep question?"}],
+        "turn_count": MIN_TURNS - 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class ReadyGateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text=(
+                    "That gives me a grounded picture of what matters to you.\n"
+                    '{"extraction_ready": true}'
+                ),
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", ReadyGateway())
+    try:
+        result = await discovery_pipeline.send_message(session_id, "Final answer")
+        assert result["turn"] == MIN_TURNS
+        assert result["phase"] == "deep_dive"
+        assert result["min_turns"] == MIN_TURNS
+        assert result["max_turns"] == MAX_TURNS
+        assert result["extraction_ready"] is True
+        assert result["can_complete"] is True
+        assert result["status"] == "ready_to_complete"
+        assert "extraction_ready" not in result["message"]
+
+        status = await discovery_pipeline.get_session_status(session_id)
+        assert status == {
+            "session_id": session_id,
+            "person_id": PERSON_ID,
+            "turn_count": MIN_TURNS,
+            "phase": "deep_dive",
+            "min_turns": MIN_TURNS,
+            "max_turns": MAX_TURNS,
+            "status": "ready_to_complete",
+            "extraction_ready": True,
+            "can_complete": True,
+        }
+        with pytest.raises(ValueError, match="ready_to_complete"):
+            await discovery_pipeline.send_message(session_id, "Too late")
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_redo_from_ready_state_reopens_the_session():
+    session_id = "redo-ready-question"
+    opening = "Hi Aditi. How are you feeling about your career right now?"
+    previous_question = (
+        "In your Platform Engineer role, what changed because of your contribution?"
+    )
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "career_dna_summary": "Current: Platform Engineer at Northstar",
+        "onboarding_answers": {"name": "Aditi Sharma"},
+        "messages": [
+            {"role": "user", "content": "I'm ready."},
+            {"role": "assistant", "content": opening},
+            {"role": "user", "content": "It improved reliability."},
+            {"role": "assistant", "content": previous_question},
+            {"role": "user", "content": "Incidents fell significantly."},
+            {"role": "assistant", "content": "Thanks, I have enough now."},
+        ],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "ready_to_complete",
+        "ai_usage": [],
+    }
+    try:
+        result = await discovery_pipeline.redo_last_question(session_id)
+        assert result == {
+            "session_id": session_id,
+            "message": previous_question,
+            "turn": MIN_TURNS - 1,
+            "phase": "deep_dive",
+            "min_turns": MIN_TURNS,
+            "max_turns": MAX_TURNS,
+            "extraction_ready": False,
+            "can_complete": False,
+            "status": "active",
+            "redo": True,
+        }
+        assert _sessions[session_id]["status"] == "active"
+        assert _sessions[session_id]["extraction_ready"] is False
+        assert _sessions[session_id]["turn_count"] == MIN_TURNS - 1
+        assert _sessions[session_id]["messages"][-1] == {
+            "role": "assistant",
+            "content": previous_question,
+        }
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_provider_cannot_end_before_four_deep_questions_are_answered(
+    monkeypatch,
+):
+    calls: list[dict] = []
+
+    class AlwaysReadyGateway:
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            system = kwargs["system"]
+            if "POLICY — OPENING" in system:
+                text = (
+                    "Hi Aditi, welcome. I reviewed your Platform Engineer at "
+                    "Northstar background. How are you feeling about work today?"
+                )
+            elif "WARM-UP 1 OF 2" in system:
+                text = "Thanks for that. What gives you energy in a good week?"
+            elif "WARM-UP 2 OF 2" in system:
+                text = "That helps. What makes a workday feel satisfying to you?"
+            else:
+                deep_number = system.split("DEEP DIVE ", 1)[1].split(" ", 1)[0]
+                text = (
+                    "In your Platform Engineer role at Northstar, what does "
+                    f"deep example {deep_number} reveal that your resume cannot?"
+                )
+            if len(calls) > 1:
+                text += '\n{"extraction_ready": true}'
+            return AIResponse(
+                text=text,
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    async def canonical_summary(_person_id):
+        return "Current: Platform Engineer at Northstar"
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", AlwaysReadyGateway())
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "_load_canonical_summary",
+        canonical_summary,
+    )
+
+    started = await discovery_pipeline.start_discovery(
+        "minimum-depth-person",
+        onboarding_answers={"name": "Aditi Sharma"},
+    )
+    session_id = started["session_id"]
+    responses = []
+    try:
+        for answer_number in range(1, MIN_TURNS):
+            response = await discovery_pipeline.send_message(
+                session_id,
+                f"Grounded answer {answer_number}",
+            )
+            responses.append(response)
+
+        assert [response["phase"] for response in responses[:2]] == [
+            "warm_up",
+            "warm_up",
+        ]
+        assert all(
+            response["phase"] == "deep_dive"
+            for response in responses[2:]
+        )
+        # Turns 4-7 are four visible deeper questions. Even though the provider
+        # asked to finish after every answer, none may end the session early.
+        for response in responses[:-1]:
+            assert response["status"] == "active"
+            assert response["extraction_ready"] is False
+        assert [response["turn"] for response in responses[2:6]] == [4, 5, 6, 7]
+        for deep_number, response in enumerate(responses[2:6], start=1):
+            assert "Platform Engineer role at Northstar" in response["message"]
+            assert (
+                f"CURRENT TURN POLICY — DEEP DIVE {deep_number}"
+                in calls[deep_number + 2]["system"]
+            )
+            assert response["can_complete"] is False
+        assert responses[-1]["turn"] == MIN_TURNS
+        assert responses[-1]["status"] == "ready_to_complete"
+        assert responses[-1]["extraction_ready"] is True
+        assert responses[-1]["can_complete"] is True
     finally:
         _sessions.pop(session_id, None)
 
@@ -676,18 +1048,22 @@ async def test_discovery_returns_and_aggregates_provider_usage(monkeypatch):
         assert started["estimated_cost_usd"] == 0.001
         assert started["ai_usage"]["current"]["model"] == "discovery-model"
 
-        for turn in range(4):
+        for turn in range(MIN_TURNS - 1):
             message = await discovery_pipeline.send_message(session_id, f"Answer {turn}")
-        assert message["ai_usage"]["cumulative"]["calls"] == 5
-        assert message["ai_usage"]["cumulative"]["total_tokens"] == 75
+        assert message["ai_usage"]["cumulative"]["calls"] == MIN_TURNS
+        assert message["ai_usage"]["cumulative"]["total_tokens"] == (
+            MIN_TURNS * 15
+        )
 
         completed = await discovery_pipeline.complete_discovery(session_id)
         assert completed["status"] == "completed"
-        assert completed["tokens_used"] == 105
-        assert completed["estimated_cost_usd"] == 0.007
-        assert completed["ai_usage"]["discovery"]["calls"] == 5
+        assert completed["tokens_used"] == (MIN_TURNS * 15) + 30
+        assert completed["estimated_cost_usd"] == pytest.approx(
+            (MIN_TURNS * 0.001) + 0.002
+        )
+        assert completed["ai_usage"]["discovery"]["calls"] == MIN_TURNS
         assert completed["ai_usage"]["extraction"]["model"] == "extract-model"
-        assert completed["ai_usage"]["total"]["calls"] == 6
+        assert completed["ai_usage"]["total"]["calls"] == MIN_TURNS + 1
     finally:
         _sessions.pop(session_id, None)
 
@@ -955,6 +1331,8 @@ class TestDiscoveryE2E:
             "I love deep technical problem solving and mentoring junior engineers.",
             "I prefer stability but am open to risk if the upside is clear.",
             "I work best in small cross-functional teams with high autonomy.",
+            "I am proudest when a platform change removes toil for several teams.",
+            "The strongest evidence is a migration I led across four services.",
         ]
 
         last_response = None
@@ -966,7 +1344,7 @@ class TestDiscoveryE2E:
                 assert last_response["can_complete"] is True
 
         assert last_response is not None
-        # After 5 turns, can_complete must be True
+        # Opening plus seven answered questions reaches the enforced minimum.
         assert last_response["can_complete"] is True
 
         # Status check
@@ -988,6 +1366,7 @@ class TestDiscoveryE2E:
             "Medium risk — I'd take a pay cut for the right growth trajectory.",
             "Remote or hybrid in Bangalore. Family constraints mean I can't relocate.",
             "People often say I'm the person who sees the forest AND the trees.",
+            "A difficult launch taught me to make trade-offs explicit before committing.",
         ]
 
         for answer in answers:

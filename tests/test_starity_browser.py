@@ -322,7 +322,17 @@ def test_signup_failed_resume_upload_blocks_interview_start(
     }
 
 
-def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback():
+@pytest.mark.parametrize(
+    ("start_status", "start_body"),
+    [
+        (503, {}),
+        (200, {"session_id": "missing-opening-message"}),
+    ],
+)
+def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback(
+    start_status,
+    start_body,
+):
     sync_api = _require_browser_tests()
 
     with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
@@ -334,7 +344,7 @@ def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback():
         )
         result = page.evaluate(
             """
-            async () => {
+            async (failure) => {
               let messageCalls = 0;
               window.fetch = async (url) => {
                 if (String(url).includes('/career-dna/narrative/')) {
@@ -343,7 +353,11 @@ def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback():
                 if (String(url).includes('/message')) messageCalls++;
                 if (String(url).endsWith('/career-dna/discovery/start')) {
                   await new Promise(resolve => setTimeout(resolve, 20));
-                  return {ok: false, status: 503, json: async () => ({})};
+                  return {
+                    ok: failure.status >= 200 && failure.status < 300,
+                    status: failure.status,
+                    json: async () => failure.body
+                  };
                 }
                 return {ok: true, json: async () => ({})};
               };
@@ -373,7 +387,8 @@ def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback():
                 ].every(id => document.getElementById(id).disabled)
               };
             }
-            """
+            """,
+            {"status": start_status, "body": start_body},
         )
         browser.close()
 
@@ -386,6 +401,129 @@ def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback():
     assert result["messageCalls"] == 0
     assert result["questionCount"] == 0
     assert result["disabledAfterFailure"] is True
+
+
+def test_signup_ignores_premature_discovery_completion_signal():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let completionCalls = 0;
+              window.fetch = async (url) => {
+                if (String(url).endsWith('/complete')) completionCalls++;
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => ({
+                    status: 'ready_to_complete',
+                    extraction_ready: true,
+                    can_complete: false,
+                    message: 'Let us stay with the warm-up. What kind of work gives you energy?'
+                  })
+                };
+              };
+              document.getElementById('phase2').style.display = 'block';
+              ivSessionId = 'premature-ready-session';
+              setInterviewInputEnabled(true);
+              const input = document.getElementById('iv-input');
+              input.value = 'A good week gives me time to solve difficult problems.';
+              sendMessage();
+              await new Promise(resolve => setTimeout(resolve, 50));
+              return {
+                completionCalls,
+                processing: ivIsProcessing,
+                inputDisabled: input.disabled,
+                questionCount: ivQCount,
+                messages: document.getElementById('iv-messages').innerText,
+                analyzing: document.getElementById('page-analyzing').classList.contains('active'),
+                logRole: document.getElementById('iv-messages').getAttribute('role'),
+                logLive: document.getElementById('iv-messages').getAttribute('aria-live'),
+                inputLabel: input.getAttribute('aria-label'),
+                progressNow: document.getElementById('dna-progress').getAttribute('aria-valuenow')
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "completionCalls": 0,
+        "processing": False,
+        "inputDisabled": False,
+        "questionCount": 1,
+        "messages": (
+            "A good week gives me time to solve difficult problems."
+            "Let us stay with the warm-up. What kind of work gives you energy?"
+        ),
+        "analyzing": False,
+        "logRole": "log",
+        "logLive": "polite",
+        "inputLabel": "Your answer",
+        "progressNow": "10",
+    }
+
+
+def test_signup_completion_http_failure_stays_in_chat_with_retry():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let completionCalls = 0;
+              window.fetch = async (url) => {
+                if (String(url).endsWith('/complete')) completionCalls++;
+                return {
+                  ok: false,
+                  status: 503,
+                  json: async () => ({detail: 'graph temporarily unavailable'})
+                };
+              };
+              document.getElementById('phase2').style.display = 'block';
+              ivSessionId = 'completion-failure-session';
+              addAiMessage('Thank you. I have enough context to build your Career DNA.');
+              await completeInterview();
+              return {
+                completionCalls,
+                processing: ivIsProcessing,
+                inputDisabled: document.getElementById('iv-input').disabled,
+                messages: document.getElementById('iv-messages').innerText,
+                retries: Array.from(
+                  document.querySelectorAll('.iv-msg.ai .ca-next'),
+                  button => button.textContent
+                ),
+                analyzing: document.getElementById('page-analyzing').classList.contains('active')
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "completionCalls": 1,
+        "processing": False,
+        "inputDisabled": True,
+        "messages": (
+            "Thank you. I have enough context to build your Career DNA."
+            "We couldn't finish building your Career DNA.Retry"
+        ),
+        "retries": ["Retry"],
+        "analyzing": False,
+    }
 
 
 @pytest.mark.parametrize(

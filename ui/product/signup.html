@@ -126,6 +126,7 @@ textarea{resize:vertical;min-height:80px}
 
 /* ═══ CAREER ANALYSIS ═══ */
 .ca-wrap{max-width:600px;margin:0 auto;padding:0 24px}
+.ca-wrap.interview-active{max-width:1140px}
 
 .ca-progress{display:flex;align-items:center;gap:16px;margin-bottom:32px}
 .ca-ring{position:relative;width:56px;height:56px;flex-shrink:0}
@@ -433,40 +434,40 @@ textarea{resize:vertical;min-height:80px}
       <div id="p2-ready" style="display:none">
         <div class="emoji"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg></div>
         <h2>All set! Let's dive in</h2>
-        <p>Your resume has been analysed. Now our AI coach will explore your achievements in detail — voice or text, your choice.</p>
+        <p>Your resume has been analysed. Your AI coach will start with a friendly warm-up, then explore your career story — voice or text, your choice.</p>
         <button class="ca-next" onclick="startPhase2()">Start Interview <span class="arrow">&rarr;</span></button>
       </div>
     </div>
   </div>
 
   <!-- Phase 2: Interview -->
-  <div id="phase2" style="display:none">
+  <div id="phase2" class="ca-wrap" style="display:none">
     <div class="iv-layout">
       <div class="iv-sidebar" id="iv-sidebar">
         <div id="iv-resume-preview" style="border:1px solid var(--line);border-radius:14px;overflow:hidden;background:#fff"></div>
         <div id="iv-bullets" style="display:none"></div>
       </div>
-      <div class="iv-chat">
+      <div class="iv-chat" role="region" aria-labelledby="iv-chat-title">
         <div class="iv-chat-header">
           <div class="iv-avatar">S</div>
           <div>
-            <h3>Starity Coach</h3>
-            <p>Achievement deep dive</p>
+            <h3 id="iv-chat-title">Starity Coach</h3>
+            <p>Career discovery</p>
           </div>
-          <div class="iv-mode-toggle">
-            <button class="iv-mode-btn active" onclick="setMode('text')">Text</button>
-            <button class="iv-mode-btn" onclick="setMode('voice')">Voice</button>
+          <div class="iv-mode-toggle" role="group" aria-label="Interview response mode">
+            <button type="button" class="iv-mode-btn active" aria-pressed="true" onclick="setMode('text')">Text</button>
+            <button type="button" class="iv-mode-btn" aria-pressed="false" onclick="setMode('voice')">Voice</button>
           </div>
         </div>
-        <div class="iv-messages" id="iv-messages"></div>
+        <div class="iv-messages" id="iv-messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="Career discovery conversation" aria-busy="false"></div>
         <div class="iv-dna-grow">
-          <p>Career DNA: <strong id="dna-pct">0%</strong> complete</p>
-          <div class="dna-bar"><div class="dna-bar-fill" id="dna-fill"></div></div>
+          <p id="dna-progress-label">Career DNA: <strong id="dna-pct">0%</strong> complete</p>
+          <div class="dna-bar" id="dna-progress" role="progressbar" aria-labelledby="dna-progress-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="dna-bar-fill" id="dna-fill"></div></div>
         </div>
         <div class="iv-input-bar">
-          <textarea class="iv-input" id="iv-input" rows="1" placeholder="Type your answer..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}"></textarea>
-          <button class="iv-mic" id="iv-mic" onclick="toggleMic()" title="Hold to speak"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></button>
-          <button class="iv-send" id="iv-send" onclick="sendMessage()" title="Send">&#10148;</button>
+          <textarea class="iv-input" id="iv-input" rows="1" aria-label="Your answer" placeholder="Type your answer..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}"></textarea>
+          <button type="button" class="iv-mic" id="iv-mic" aria-label="Start voice input" aria-pressed="false" onclick="toggleMic()" title="Start voice input"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></button>
+          <button type="button" class="iv-send" id="iv-send" aria-label="Send answer" onclick="sendMessage()" title="Send answer">&#10148;</button>
         </div>
       </div>
     </div>
@@ -1137,6 +1138,7 @@ function startCareerAnalysis() {
   document.getElementById('phase1').style.display = '';
   document.getElementById('phase2-intro').style.display = 'none';
   document.getElementById('phase2').style.display = 'none';
+  document.getElementById('phase2').classList.remove('interview-active');
   resetResumeLoadingState();
   Object.keys(caData).forEach(function(key) { delete caData[key]; });
   caStep = 0;
@@ -1253,12 +1255,13 @@ function chooseDifferentResume() {
   resumeReady = false;
   resumePromise = null;
   resumeExtraction = null;
+  document.getElementById('phase2').classList.remove('interview-active');
   removeFile();
   showPage('page-resume');
 }
 
 // ════════════════════════════════════════════════
-// PHASE 2: ACHIEVEMENT INTERVIEW
+// PHASE 2: CAREER DISCOVERY INTERVIEW
 // ════════════════════════════════════════════════
 
 var ivMode = 'text';
@@ -1285,9 +1288,13 @@ var ivTTSEnabled = false;
 function setMode(mode) {
   ivMode = mode;
   var btns = document.querySelectorAll('.iv-mode-btn');
-  for (var i = 0; i < btns.length; i++) btns[i].classList.remove('active');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].classList.remove('active');
+    btns[i].setAttribute('aria-pressed', 'false');
+  }
   if (mode === 'text') {
     btns[0].classList.add('active');
+    btns[0].setAttribute('aria-pressed', 'true');
     document.getElementById('iv-input').style.display = '';
     document.getElementById('iv-send').style.display = '';
     document.getElementById('iv-mic').style.display = 'none';
@@ -1295,6 +1302,7 @@ function setMode(mode) {
     if (ivRecognition) try { ivRecognition.abort(); } catch(e) {}
   } else {
     btns[1].classList.add('active');
+    btns[1].setAttribute('aria-pressed', 'true');
     document.getElementById('iv-input').style.display = 'none';
     document.getElementById('iv-send').style.display = 'none';
     var mic = document.getElementById('iv-mic');
@@ -1452,9 +1460,11 @@ async function waitForResume() {
 
 function startPhase2() {
   if (!resumeReady) return;
+  var interview = document.getElementById('phase2');
   document.getElementById('phase2-intro').style.display = 'none';
-  document.getElementById('phase2').style.display = 'block';
-  document.getElementById('phase-label').textContent = 'Achievement Deep Dive';
+  interview.classList.add('interview-active');
+  interview.style.display = 'block';
+  document.getElementById('phase-label').textContent = 'Career Discovery';
   document.getElementById('phase-sub').textContent = 'Voice or text · ~5-8 min';
 
   loadResumePreview();
@@ -1762,12 +1772,16 @@ function startDiscoverySession() {
   })
   .then(function(data) {
     if (!data.session_id) throw new Error('Discovery session did not return an id');
+    var firstMessage = data.message || data.question;
+    if (!firstMessage || !String(firstMessage).trim()) {
+      throw new Error('Discovery session did not return an opening message');
+    }
     hideTyping();
     ivSessionId = data.session_id;
     ivSessionStarting = false;
     ivStartPromise = null;
     setInterviewInputEnabled(true);
-    addAiMessage(data.message || data.question || "Let's explore your career achievements. Tell me about your most impactful accomplishment. What did you personally do, and what changed because of it?");
+    addAiMessage(String(firstMessage));
     if (data.highlight_section) highlightResumeSection(data.highlight_section);
   }).catch(function(e) {
     hideTyping();
@@ -1866,9 +1880,12 @@ function addRetryAction(message, retry) {
 
 function showTyping() {
   var msgs = document.getElementById('iv-messages');
+  msgs.setAttribute('aria-busy', 'true');
   var div = document.createElement('div');
   div.className = 'iv-msg ai typing';
   div.id = 'typing-indicator';
+  div.setAttribute('role', 'status');
+  div.setAttribute('aria-label', 'Starity Coach is typing');
   div.innerHTML = '<span></span><span></span><span></span>';
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
@@ -1877,6 +1894,7 @@ function showTyping() {
 function hideTyping() {
   var el = document.getElementById('typing-indicator');
   if (el) el.remove();
+  document.getElementById('iv-messages').setAttribute('aria-busy', 'false');
 }
 
 function sendMessage() {
@@ -1888,6 +1906,7 @@ function sendMessage() {
   var userMessage = addUserMessage(text);
   input.value = '';
   ivIsProcessing = true;
+  setInterviewInputEnabled(false);
 
   showTyping();
 
@@ -1903,13 +1922,18 @@ function sendMessage() {
     })
     .then(function(data) {
       hideTyping();
-      if (data.complete || data.is_complete || data.status === 'ready_to_complete') {
+      var responseText = data.message || data.question || data.response;
+      var completionSignaled = data.complete || data.is_complete ||
+        data.extraction_ready || data.status === 'ready_to_complete';
+      if (completionSignaled && data.can_complete !== false) {
         ivQCount++;
         updateDnaProgress();
+        if (responseText && String(responseText).trim()) {
+          addAiMessage(String(responseText));
+        }
         completeInterview();
         return;
       }
-      var responseText = data.message || data.question || data.response;
       if (!responseText) throw new Error('Discovery message returned no response');
       ivQCount++;
       updateDnaProgress();
@@ -1919,12 +1943,14 @@ function sendMessage() {
         highlightResumeSection(data.highlight_section);
       }
       ivIsProcessing = false;
+      setInterviewInputEnabled(true);
     }).catch(function(error) {
       hideTyping();
       console.warn('Discovery message failed:', error);
       if (userMessage && userMessage.isConnected) userMessage.remove();
       input.value = text;
       ivIsProcessing = false;
+      setInterviewInputEnabled(true);
       updateDnaProgress();
       addRetryAction('Your answer was not saved.', sendMessage);
     });
@@ -1951,20 +1977,41 @@ function updateDnaProgress() {
   ivDnaPct = Math.min(100, Math.round((ivQCount / 10) * 100));
   document.getElementById('dna-pct').textContent = ivDnaPct + '%';
   document.getElementById('dna-fill').style.width = ivDnaPct + '%';
+  document.getElementById('dna-progress').setAttribute('aria-valuenow', String(ivDnaPct));
 }
 
 async function completeInterview() {
   ivIsProcessing = true;
-  addAiMessage("Great work! I've captured enough to build your Career DNA. Let me synthesize everything now...");
+  setInterviewInputEnabled(false);
+  clearRetryAction();
 
   var pid = personId || localStorage.getItem('starity_person_id');
 
   // Complete discovery session — triggers graph write in the backend
-  if (ivSessionId) {
-    try {
-      await window.StarityAPI.careerDna('/career-dna/discovery/' + ivSessionId + '/complete', { method: 'POST' });
-    } catch(e) { console.warn('Discovery complete failed:', e); }
+  if (!ivSessionId) {
+    ivIsProcessing = false;
+    addRetryAction('Career discovery is not connected.', startDiscoverySession);
+    return;
   }
+  try {
+    var completionRes = await window.StarityAPI.careerDna(
+      '/career-dna/discovery/' + ivSessionId + '/complete',
+      { method: 'POST' }
+    );
+    if (!completionRes.ok) {
+      var completionError = await completionRes.json().catch(function() { return {}; });
+      throw new Error(
+        completionError.detail || completionError.reason || 'Discovery completion failed'
+      );
+    }
+  } catch(e) {
+    console.warn('Discovery complete failed:', e);
+    ivIsProcessing = false;
+    addRetryAction("We couldn't finish building your Career DNA.", completeInterview);
+    return;
+  }
+
+  addAiMessage("Great work! I've captured enough to build your Career DNA. Let me synthesize everything now...");
 
   setTimeout(async function() {
     showPage('page-analyzing');
@@ -2044,6 +2091,9 @@ function _micPaint(on) {
   if (!btn) return;
   if (on) btn.classList.add('recording');
   else btn.classList.remove('recording');
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.setAttribute('aria-label', on ? 'Stop voice input' : 'Start voice input');
+  btn.title = on ? 'Stop voice input' : 'Start voice input';
   btn.innerHTML = IV_MIC_SVG;
 }
 

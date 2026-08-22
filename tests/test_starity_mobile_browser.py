@@ -392,20 +392,58 @@ def test_signup_visible_controls_complete_career_dna_journey():
             route.fulfill(
                 json={
                     "session_id": "visible-e2e-session",
-                    "message": "What result are you most proud of?",
+                    "message": (
+                        "Hi Aditi, welcome. I reviewed your Platform Engineer "
+                        "work at Northstar. To start easy, how are you feeling "
+                        "about your current role?"
+                    ),
+                    "turn": 1,
+                    "max_turns": 12,
+                    "status": "active",
                 }
             )
             return
         if path.endswith("/career-dna/discovery/visible-e2e-session/message"):
             message_count += 1
+            responses = [
+                (
+                    "Thanks for sharing that. What does a really good week at "
+                    "Northstar look like for you?"
+                ),
+                (
+                    "That helps me understand your rhythm. Which parts of "
+                    "platform engineering give you the most energy?"
+                ),
+                (
+                    "You mentioned the deployment reliability program across "
+                    "six services. What did you personally own?"
+                ),
+                (
+                    "Introducing runbooks and recovery drills was a concrete "
+                    "choice. How did you decide those were the right interventions?"
+                ),
+                (
+                    "Recovery time fell by 45%. What evidence confirmed that "
+                    "improvement?"
+                ),
+                (
+                    "Looking back at that Northstar program, what was the "
+                    "hardest trade-off you had to make?"
+                ),
+                (
+                    "Thank you, Aditi. I now understand both your working style "
+                    "and how you create measurable reliability impact."
+                ),
+            ]
+            ready = message_count >= len(responses)
             route.fulfill(
                 json={
-                    "complete": message_count >= 3,
-                    "message": (
-                        "What did you personally do?"
-                        if message_count == 1
-                        else "How did you measure the outcome?"
-                    ),
+                    "message": responses[min(message_count, len(responses)) - 1],
+                    "turn": message_count + 1,
+                    "max_turns": 12,
+                    "extraction_ready": ready,
+                    "can_complete": ready,
+                    "status": "ready_to_complete" if ready else "active",
                 }
             )
             return
@@ -572,28 +610,50 @@ def test_signup_visible_controls_complete_career_dna_journey():
         assert "Bengaluru, Pune" in page.locator("#ca-city-value").inner_text()
         page.get_by_role("button", name="Continue to Interview").click()
         page.get_by_role("button", name="Start Interview").click()
+        assert "interview-active" in (
+            page.locator("#phase2").get_attribute("class") or ""
+        )
+        assert page.locator("#phase2").evaluate(
+            "element => element.getBoundingClientRect().width"
+        ) > 900
+        assert page.locator("#iv-chat-title").inner_text() == "Starity Coach"
+        assert page.get_by_text("Career discovery", exact=True).is_visible()
+        assert page.get_by_role("button", name="Text").get_attribute(
+            "aria-pressed"
+        ) == "true"
+        assert page.get_by_role("button", name="Voice", exact=True).get_attribute(
+            "aria-pressed"
+        ) == "false"
         page.locator(".iv-msg.ai").filter(
-            has_text="What result are you most proud of?"
+            has_text="Hi Aditi, welcome."
         ).wait_for()
 
         answers = [
-            "I led a deployment reliability program across six services.",
-            "I introduced runbooks, recovery drills, and ownership reviews.",
-            "Recovery time fell by 45%, measured over two quarters.",
+            "I feel proud of the work, but I want broader technical ownership.",
+            "A good week mixes focused engineering with useful team collaboration.",
+            "Reliability problems and mentoring engineers give me the most energy.",
+            "I owned the rollout plan and aligned service owners across six teams.",
+            "I used incident reviews to prioritize runbooks, drills, and ownership checks.",
+            "We compared recovery-time medians over two quarters and saw a 45% reduction.",
+            "The hardest trade-off was slowing feature work to build lasting reliability.",
         ]
-        expected_followups = [
-            "What did you personally do?",
-            "How did you measure the outcome?",
+        expected_responses = [
+            "What does a really good week at Northstar look like for you?",
+            "Which parts of platform engineering give you the most energy?",
+            "What did you personally own?",
+            "How did you decide those were the right interventions?",
+            "What evidence confirmed that improvement?",
+            "what was the hardest trade-off you had to make?",
+            "Thank you, Aditi.",
         ]
         for index, answer in enumerate(answers):
             page.locator("#iv-input").fill(answer)
             page.locator("#iv-send").click()
             page.locator(".iv-msg.user").filter(has_text=answer).wait_for()
-            if index < len(expected_followups):
-                page.locator(".iv-msg.ai").filter(
-                    has_text=expected_followups[index]
-                ).wait_for()
-            else:
+            page.locator(".iv-msg.ai").filter(
+                has_text=expected_responses[index]
+            ).wait_for()
+            if index == len(answers) - 1:
                 page.locator("#page-analyzing").wait_for(state="visible")
 
         page.wait_for_url(
@@ -628,7 +688,7 @@ def test_signup_visible_controls_complete_career_dna_journey():
         browser.close()
 
     paths = [call["path"] for call in calls]
-    assert message_count == 3
+    assert message_count == 7
     assert "/career-dna/ingest/resume/reserve" in paths
     assert "/career-dna/ingest/resume/upload" in paths
     assert "/career-dna/discovery/start" in paths
