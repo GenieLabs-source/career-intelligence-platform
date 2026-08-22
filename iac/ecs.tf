@@ -62,7 +62,165 @@ resource "aws_service_discovery_service" "service" {
 locals {
   redis_url = "rediss://${aws_elasticache_serverless_cache.main.endpoint[0].address}:${aws_elasticache_serverless_cache.main.endpoint[0].port}/0"
 
-  common_environment = [
+  # Provider/model configuration is intentionally defined once and shared by
+  # Brain and Career DNA. LLM_API_KEY is injected separately from Secrets
+  # Manager; every value below is safe, non-secret deployment configuration.
+  ai_environment = [
+    {
+      name  = "AI_PROVIDER"
+      value = lower(trimspace(var.ai_provider))
+    },
+    {
+      name  = "AI_BASE_URL"
+      value = trimspace(var.ai_base_url)
+    },
+    {
+      name  = "AI_TIMEOUT_SECONDS"
+      value = tostring(var.ai_timeout_seconds)
+    },
+    {
+      name  = "AI_MAX_INVOCATION_COST_USD"
+      value = tostring(var.ai_max_invocation_cost_usd)
+    },
+    {
+      name  = "AI_MAX_RETRIES"
+      value = tostring(var.ai_max_retries)
+    },
+    {
+      name  = "AI_RETRY_BASE_SECONDS"
+      value = tostring(var.ai_retry_base_seconds)
+    },
+    {
+      name  = "AI_RETRY_MAX_SECONDS"
+      value = tostring(var.ai_retry_max_seconds)
+    },
+    {
+      name  = "AI_MAX_TOKENS_FIELD"
+      value = trimspace(var.ai_max_tokens_field)
+    },
+    {
+      name  = "AI_INSTRUCTION_ROLE"
+      value = trimspace(var.ai_instruction_role)
+    },
+    {
+      name  = "AI_INPUT_COST_PER_MILLION"
+      value = tostring(var.ai_input_cost_per_million)
+    },
+    {
+      name  = "AI_OUTPUT_COST_PER_MILLION"
+      value = tostring(var.ai_output_cost_per_million)
+    },
+    {
+      name  = "AI_MODEL_PRICING_JSON"
+      value = jsonencode(var.ai_model_pricing)
+    },
+    {
+      name  = "AI_MODEL_DEFAULT"
+      value = var.ai_model_reasoning
+    },
+    {
+      name  = "AI_MODEL_TRIAGE"
+      value = var.ai_model_triage
+    },
+    {
+      name  = "AI_MODEL_REASONING"
+      value = var.ai_model_reasoning
+    },
+    {
+      name  = "AI_MODEL_FRONTIER"
+      value = var.ai_model_frontier
+    },
+    {
+      name  = "AI_MODEL_EXTRACTION"
+      value = var.ai_model_triage
+    },
+    {
+      name  = "AI_MODEL_MATCHING"
+      value = var.ai_model_reasoning
+    },
+    {
+      name  = "AI_MODEL_SYNTHESIS"
+      value = var.ai_model_reasoning
+    },
+    {
+      name  = "AI_MODEL_AUDIT"
+      value = var.ai_model_triage
+    },
+    {
+      name  = "AI_MODEL_RECRUITER"
+      value = var.ai_model_reasoning
+    },
+    {
+      name  = "AI_MODEL_DISCOVERY"
+      value = var.ai_model_frontier
+    },
+    {
+      name  = "AI_MODEL_BEHAVIORAL"
+      value = var.ai_model_triage
+    },
+    {
+      name  = "AI_MODEL_JOB_GENERATION"
+      value = var.ai_model_triage
+    },
+    {
+      name  = "OPENROUTER_HTTP_REFERER"
+      value = trimspace(var.openrouter_http_referer) != "" ? trimspace(var.openrouter_http_referer) : local.frontend_url
+    },
+    {
+      name  = "OPENROUTER_APP_TITLE"
+      value = var.openrouter_app_title
+    },
+    {
+      name  = "OPENROUTER_DATA_COLLECTION"
+      value = lower(trimspace(var.openrouter_data_collection))
+    },
+    {
+      name  = "OPENROUTER_ZDR"
+      value = tostring(var.openrouter_zdr)
+    },
+    {
+      name  = "OPENROUTER_PROVIDER_ORDER"
+      value = join(",", var.openrouter_provider_order)
+    },
+    {
+      name  = "OPENROUTER_ALLOW_FALLBACKS"
+      value = tostring(var.openrouter_allow_fallbacks)
+    },
+    {
+      name  = "OPENROUTER_REQUIRE_PARAMETERS"
+      value = tostring(var.openrouter_require_parameters)
+    },
+    {
+      name  = "EMBEDDING_PROVIDER"
+      value = lower(trimspace(var.embedding_provider))
+    },
+    {
+      name  = "EMBEDDING_BASE_URL"
+      value = trimspace(var.embedding_base_url)
+    },
+    {
+      name  = "EMBEDDING_MODEL"
+      value = var.embedding_model
+    },
+    {
+      name  = "EMBEDDING_DIMENSIONS"
+      value = tostring(var.embedding_dimensions)
+    },
+    {
+      name  = "EMBEDDING_TIMEOUT_SECONDS"
+      value = tostring(var.embedding_timeout_seconds)
+    },
+    {
+      name  = "EMBEDDING_INPUT_COST_PER_MILLION"
+      value = tostring(var.embedding_input_cost_per_million)
+    },
+    {
+      name  = "NEO4J_VECTOR_DIMENSIONS"
+      value = tostring(var.embedding_dimensions)
+    },
+  ]
+
+  common_environment = concat([
     {
       name  = "AWS_DEFAULT_REGION"
       value = var.aws_region
@@ -95,14 +253,7 @@ locals {
       name  = "REDIS_URL"
       value = local.redis_url
     },
-    {
-      name  = "AI_PROVIDER"
-      value = var.ai_provider
-    },
-    {
-      name  = "EMBEDDING_PROVIDER"
-      value = var.embedding_provider
-    },
+    ], local.ai_environment, [
     {
       name  = "GOOGLE_CLIENT_ID"
       value = var.google_client_id
@@ -131,7 +282,7 @@ locals {
       name  = "PYTHONUNBUFFERED"
       value = "1"
     },
-  ]
+  ])
 
   service_environment = {
     brain-api = concat(local.common_environment, [
@@ -180,10 +331,6 @@ locals {
       {
         name  = "NEO4J_SCHEMA_PATH"
         value = "/app/infra/neo4j/init.cypher"
-      },
-      {
-        name  = "NEO4J_VECTOR_DIMENSIONS"
-        value = "1536"
       },
       {
         name  = "ENABLE_DEMO_JOBS"

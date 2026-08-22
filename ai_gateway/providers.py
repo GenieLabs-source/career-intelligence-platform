@@ -26,6 +26,13 @@ def _configured_secret(value: str) -> bool:
     return bool(lowered and not lowered.startswith(("placeholder", "sk-ant-...", "sk-...")))
 
 
+def _requires_api_key(provider: str, _base_url: str) -> bool:
+    # First-party cloud adapters always authenticate. Generic compatible
+    # endpoints may be private/self-hosted and retain their existing optional
+    # bearer-token behavior.
+    return provider in {"openai", "openrouter"}
+
+
 def _transient_exception(exc: Exception) -> bool:
     name = type(exc).__name__.lower()
     return isinstance(exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)) or any(
@@ -93,6 +100,54 @@ def _openai_token_usage(usage: Any) -> tuple[int, int]:
             usage.get("completion_tokens", usage.get("output_tokens", 0))
         ),
     )
+
+
+def _openai_response_model(payload: Mapping[str, Any], requested_model: str) -> str:
+    value = payload.get("model")
+    if value is None:
+        return requested_model
+    if not isinstance(value, str) or not value.strip() or len(value) > 512:
+        raise ProviderResponseError(
+            "AI provider returned an invalid response model",
+            retryable=False,
+        )
+    return value.strip()
+
+
+def _provider_response_id(payload: Mapping[str, Any]) -> str | None:
+    value = payload.get("id")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip() or len(value) > 512:
+        raise ProviderResponseError(
+            "AI provider returned an invalid response id",
+            retryable=False,
+        )
+    return value.strip()
+
+
+def _provider_reported_cost(usage: Any) -> float | None:
+    if not isinstance(usage, Mapping) or "cost" not in usage:
+        return None
+    value = usage["cost"]
+    if isinstance(value, bool):
+        raise ProviderResponseError(
+            "AI provider returned invalid reported cost",
+            retryable=False,
+        )
+    try:
+        cost = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ProviderResponseError(
+            "AI provider returned invalid reported cost",
+            retryable=False,
+        ) from exc
+    if not math.isfinite(cost) or cost < 0.0:
+        raise ProviderResponseError(
+            "AI provider returned invalid reported cost",
+            retryable=False,
+        )
+    return cost
 
 
 class GenerationProvider(Protocol):
@@ -245,6 +300,8 @@ class OpenAICompatibleProvider:
     def _default_base_url(provider: str) -> str:
         if provider == "openai":
             return "https://api.openai.com/v1"
+        if provider == "openrouter":
+            return "https://openrouter.ai/api/v1"
         if provider in {"ollama", "local"}:
             return "http://host.docker.internal:11434/v1"
         return ""
@@ -252,7 +309,7 @@ class OpenAICompatibleProvider:
     def is_configured(self) -> bool:
         if not self._base_url:
             return False
-        if self.name == "openai":
+        if _requires_api_key(self.name, self._base_url):
             return _configured_secret(self._config.ai_api_key)
         return True
 
@@ -288,9 +345,19 @@ class OpenAICompatibleProvider:
         if temperature is not None:
             body["temperature"] = temperature
 
+        if self.name == "openrouter":
+            body["usage"] = {"include": True}
+            provider_preferences = self._config.openrouter_provider_preferences(
+                model=model,
+            )
+            if provider_preferences:
+                body["provider"] = provider_preferences
+
         headers = {"Content-Type": "application/json"}
         if self._config.ai_api_key:
             headers["Authorization"] = f"Bearer {self._config.ai_api_key}"
+        if self.name == "openrouter":
+            headers.update(self._config.openrouter_headers())
 
         owns_client = self._client is None
         client = self._client or httpx.AsyncClient(timeout=self._config.ai_timeout_seconds)
@@ -340,18 +407,28 @@ class OpenAICompatibleProvider:
                 retryable=False,
             ) from exc
         input_tokens, output_tokens = _openai_token_usage(usage)
+        response_model = _openai_response_model(payload, model)
+        response_id = _provider_response_id(payload)
+        reported_cost = _provider_reported_cost(usage)
+        response_metadata: dict[str, Any] = {"finish_reason": finish_reason}
+        if response_id is not None:
+            response_metadata["provider_response_id"] = response_id
+        if response_model != model:
+            response_metadata["requested_model"] = model
+        if reported_cost is not None:
+            response_metadata["provider_cost_usd"] = reported_cost
         input_tokens, output_tokens, metadata = normalize_token_usage(
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             messages=normalized_messages,
             system="",
             response_text=text,
-            metadata={"finish_reason": finish_reason},
+            metadata=response_metadata,
         )
         return AIResponse(
             text=text,
             provider=self.name,
-            model=model,
+            model=response_model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             metadata=metadata,
@@ -377,7 +454,7 @@ def create_provider(config: Settings) -> GenerationProvider:
         return _PROVIDER_FACTORIES[name](config)
     if name == "anthropic":
         return AnthropicProvider(config)
-    if name in {"openai", "openai_compatible", "ollama", "local"}:
+    if name in {"openai", "openrouter", "openai_compatible", "ollama", "local"}:
         return OpenAICompatibleProvider(config, provider_name=name)
     raise UnknownProviderError(
         f"No AI provider adapter is registered for '{name}'"

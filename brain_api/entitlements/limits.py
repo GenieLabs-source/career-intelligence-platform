@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from settings import settings as app_settings
+
+
 PLAN_LIMITS: dict[str, dict[str, object]] = {
     "free": {
         "chat_daily": 10,
@@ -90,4 +93,9 @@ def limit_for(plan: str, metric: str):
 
 def model_for_plan(plan: str) -> str:
     tier = PLAN_LIMITS.get(plan, PLAN_LIMITS["free"]).get("coaching_model", "haiku")
-    return MODEL_IDS.get(tier, MODEL_IDS["haiku"])
+    task_for_tier = {
+        "haiku": "triage",
+        "sonnet": "reasoning",
+        "opus": "frontier",
+    }
+    return app_settings.model_for(task_for_tier.get(str(tier), "triage"))

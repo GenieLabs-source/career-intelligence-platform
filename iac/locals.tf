@@ -64,6 +64,7 @@ locals {
 
   application_secret_keys = {
     brain-api = [
+      "LLM_API_KEY",
       "ANTHROPIC_API_KEY",
       "OPENAI_API_KEY",
       "SERPAPI_KEY",
@@ -71,6 +72,7 @@ locals {
       "ELEVENLABS_AGENT_ID",
     ]
     career-dna = [
+      "LLM_API_KEY",
       "ANTHROPIC_API_KEY",
       "OPENAI_API_KEY",
       "SERPAPI_KEY",

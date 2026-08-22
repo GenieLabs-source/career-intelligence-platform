@@ -99,6 +99,26 @@ class AIGateway:
             raise ProviderResponseError(
                 "AI provider cost estimate must be finite and non-negative"
             )
+        provider_cost = response.metadata.get("provider_cost_usd")
+        if provider_cost is None:
+            settlement_cost = estimated_cost
+            cost_source = "estimated"
+        else:
+            if isinstance(provider_cost, bool):
+                raise ProviderResponseError(
+                    "AI provider reported cost must be finite and non-negative"
+                )
+            try:
+                settlement_cost = float(provider_cost)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise ProviderResponseError(
+                    "AI provider reported cost must be finite and non-negative"
+                ) from exc
+            if not math.isfinite(settlement_cost) or settlement_cost < 0.0:
+                raise ProviderResponseError(
+                    "AI provider reported cost must be finite and non-negative"
+                )
+            cost_source = "provider"
         return replace(
             response,
             input_tokens=input_tokens,
@@ -107,7 +127,13 @@ class AIGateway:
                 **usage_metadata,
                 "task": task,
                 "retry_count": retry_count,
-                "estimated_cost_usd": estimated_cost,
+                # Keep the established field as the settlement amount consumed
+                # by downstream budget code. The prospective model-price bound
+                # remains separately observable when the provider reports the
+                # exact post-call charge.
+                "estimated_cost_usd": settlement_cost,
+                "prospective_estimated_cost_usd": estimated_cost,
+                "cost_source": cost_source,
             },
         )
 

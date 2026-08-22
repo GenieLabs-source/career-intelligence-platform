@@ -361,6 +361,9 @@ async def test_explicitly_billed_rate_limit_is_not_retried():
         (1, 1, {"estimated_cost_usd": float("nan")}, "estimated_cost_usd"),
         (1, 1, {"estimated_cost_usd": float("inf")}, "estimated_cost_usd"),
         (1, 1, {"estimated_cost_usd": -0.01}, "estimated_cost_usd"),
+        (1, 1, {"provider_cost_usd": float("nan")}, "reported cost"),
+        (1, 1, {"provider_cost_usd": -0.01}, "reported cost"),
+        (1, 1, {"provider_cost_usd": True}, "reported cost"),
     ],
 )
 async def test_gateway_rejects_invalid_accounting_from_custom_adapter(
@@ -534,6 +537,132 @@ async def test_openai_compatible_adapter_uses_configured_endpoint_model_and_mess
     assert observed["body"]["max_completion_tokens"] == 44
     assert response.text == "portable response"
     assert response.total_tokens == 13
+
+
+@pytest.mark.asyncio
+async def test_openrouter_adapter_applies_private_routing_and_settles_reported_cost():
+    observed: dict = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        observed["url"] = str(request.url)
+        observed["authorization"] = request.headers.get("Authorization")
+        observed["referer"] = request.headers.get("HTTP-Referer")
+        observed["title"] = request.headers.get("X-OpenRouter-Title")
+        observed["body"] = json.loads(request.content)
+        return httpx.Response(200, json={
+            "id": "generation-safe-id",
+            "model": "anthropic/claude-sonnet-4.6:resolved",
+            "choices": [{"message": {"content": "routed"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 12,
+                "completion_tokens": 4,
+                "cost": 0.0042,
+            },
+        })
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    config = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "LLM_API_KEY": "shared-openrouter-key",
+        "OPENROUTER_HTTP_REFERER": "https://coach.starity.co",
+        "OPENROUTER_APP_TITLE": "Starity Career Coach",
+        "OPENROUTER_DATA_COLLECTION": "deny",
+        "OPENROUTER_ZDR": "true",
+        "OPENROUTER_ALLOW_FALLBACKS": "true",
+        "OPENROUTER_REQUIRE_PARAMETERS": "true",
+    })
+    provider = OpenAICompatibleProvider(config, client=client)
+    try:
+        response = await AIGateway(config, provider=provider).generate(
+            model="anthropic/claude-sonnet-4.6",
+            user="help with my career",
+            max_tokens=80,
+        )
+    finally:
+        await client.aclose()
+
+    assert observed["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert observed["authorization"] == "Bearer shared-openrouter-key"
+    assert observed["referer"] == "https://coach.starity.co"
+    assert observed["title"] == "Starity Career Coach"
+    assert observed["body"]["usage"] == {"include": True}
+    assert observed["body"]["provider"] == {
+        "data_collection": "deny",
+        "zdr": True,
+        "allow_fallbacks": True,
+        "require_parameters": True,
+        "max_price": {"prompt": 3.0, "completion": 15.0},
+    }
+    assert response.provider == "openrouter"
+    assert response.model == "anthropic/claude-sonnet-4.6:resolved"
+    assert response.metadata["requested_model"] == "anthropic/claude-sonnet-4.6"
+    assert response.metadata["provider_response_id"] == "generation-safe-id"
+    assert response.metadata["provider_cost_usd"] == pytest.approx(0.0042)
+    assert response.metadata["estimated_cost_usd"] == pytest.approx(0.0042)
+    assert response.metadata["cost_source"] == "provider"
+    assert response.metadata["prospective_estimated_cost_usd"] > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response_id", "response_model", "reported_cost", "error_fragment"),
+    [
+        ({"not": "an id"}, "anthropic/model", 0.001, "response id"),
+        ("safe-id", {"not": "a model"}, 0.001, "response model"),
+        ("safe-id", "   ", 0.001, "response model"),
+        ("safe-id", "anthropic/model", "not-a-cost", "reported cost"),
+        ("safe-id", "anthropic/model", -0.001, "reported cost"),
+    ],
+)
+async def test_openrouter_rejects_invalid_response_accounting_metadata(
+    response_id,
+    response_model,
+    reported_cost,
+    error_fragment,
+):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "id": response_id,
+            "model": response_model,
+            "choices": [{"message": {"content": "response"}}],
+            "usage": {
+                "prompt_tokens": 2,
+                "completion_tokens": 1,
+                "cost": reported_cost,
+            },
+        })
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    config = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "LLM_API_KEY": "shared-openrouter-key",
+    })
+    try:
+        with pytest.raises(ProviderResponseError, match=error_fragment):
+            await OpenAICompatibleProvider(config, client=client).generate(
+                model="anthropic/claude-sonnet-4.6",
+                messages=[{"role": "user", "content": "hello"}],
+                system="",
+                max_tokens=10,
+            )
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize("provider_name", ["openai", "openrouter"])
+def test_first_party_openai_compatible_providers_require_a_key(provider_name):
+    config = Settings.from_env({"AI_PROVIDER": provider_name})
+
+    assert OpenAICompatibleProvider(config).is_configured() is False
+
+
+def test_generic_openai_compatible_provider_preserves_optional_key_support():
+    config = Settings.from_env({
+        "AI_PROVIDER": "openai_compatible",
+        "AI_BASE_URL": "https://private-model-host.example/v1",
+    })
+
+    assert OpenAICompatibleProvider(config).is_configured() is True
 
 
 @pytest.mark.asyncio
@@ -898,6 +1027,69 @@ async def test_embedding_adapter_preserves_provider_usage_metadata():
 
 
 @pytest.mark.asyncio
+async def test_openrouter_embeddings_share_key_and_return_actual_model_and_cost():
+    observed: dict = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        observed["url"] = str(request.url)
+        observed["authorization"] = request.headers.get("Authorization")
+        observed["referer"] = request.headers.get("HTTP-Referer")
+        observed["body"] = json.loads(request.content)
+        return httpx.Response(200, json={
+            "model": "openai/text-embedding-3-large:resolved",
+            "data": [{"index": 0, "embedding": [0.1, 0.2]}],
+            "usage": {"prompt_tokens": 9, "total_tokens": 9, "cost": 0.0007},
+        })
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    config = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "EMBEDDING_PROVIDER": "openrouter",
+        "LLM_API_KEY": "shared-openrouter-key",
+        "EMBEDDING_MODEL": "openai/text-embedding-3-large",
+        "EMBEDDING_DIMENSIONS": "2",
+        "NEO4J_VECTOR_DIMENSIONS": "2",
+        "OPENROUTER_HTTP_REFERER": "https://coach.starity.co",
+        "OPENROUTER_DATA_COLLECTION": "deny",
+        "OPENROUTER_ZDR": "true",
+    })
+    provider = OpenAICompatibleEmbeddingProvider(config, client=client)
+    try:
+        result = await EmbeddingGateway(
+            config,
+            provider=provider,
+        ).embed_with_metadata("career")
+    finally:
+        await client.aclose()
+
+    assert observed["url"] == "https://openrouter.ai/api/v1/embeddings"
+    assert observed["authorization"] == "Bearer shared-openrouter-key"
+    assert observed["referer"] == "https://coach.starity.co"
+    assert observed["body"]["provider"] == {
+        "data_collection": "deny",
+        "zdr": True,
+        "max_price": {"prompt": 0.13},
+    }
+    assert result.model == "openai/text-embedding-3-large:resolved"
+    assert result.input_tokens == 9
+    assert result.cost_usd == pytest.approx(0.0007)
+    assert result.metadata["provider_cost_usd"] == pytest.approx(0.0007)
+    assert result.metadata["estimated_cost_usd"] == pytest.approx(0.0007)
+    assert result.metadata["cost_source"] == "provider"
+    assert result.metadata["prospective_estimated_cost_usd"] == pytest.approx(
+        9 * 0.13 / 1_000_000
+    )
+
+
+def test_first_party_embedding_providers_require_a_key():
+    openai = Settings.from_env({"EMBEDDING_PROVIDER": "openai"})
+    openrouter = Settings.from_env({"EMBEDDING_PROVIDER": "openrouter"})
+
+    assert OpenAICompatibleEmbeddingProvider(openai).is_configured() is False
+    assert OpenAICompatibleEmbeddingProvider(openrouter).is_configured() is False
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status_code", "billing_status"),
     [(408, "unknown"), (429, "not_billed"), (500, "unknown")],
@@ -1102,6 +1294,40 @@ async def test_embedding_gateway_exposes_usage_cost_and_retry_metadata():
     assert result.cost_usd == pytest.approx(0.0001)
     assert result.metadata["retry_count"] == 0
     assert result.metadata["usage_source"] == "provider"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("metadata", "error_fragment"),
+    [
+        ({"provider_cost_usd": float("nan")}, "reported cost"),
+        ({"provider_cost_usd": -0.1}, "reported cost"),
+        ({"response_model": {"invalid": True}}, "response model"),
+    ],
+)
+async def test_embedding_gateway_rejects_invalid_provider_settlement_metadata(
+    metadata,
+    error_fragment,
+):
+    class Provider:
+        def is_configured(self):
+            return True
+
+        async def embed(self, **kwargs):
+            return EmbeddingBatchResponse(
+                vectors=[[0.1, 0.2]],
+                input_tokens=3,
+                metadata=metadata,
+            )
+
+    config = Settings.from_env({
+        "EMBEDDING_PROVIDER": "custom",
+        "EMBEDDING_DIMENSIONS": "2",
+        "NEO4J_VECTOR_DIMENSIONS": "2",
+    })
+
+    with pytest.raises(ProviderResponseError, match=error_fragment):
+        await EmbeddingGateway(config, provider=Provider()).embed("career")
 
 
 @pytest.mark.asyncio

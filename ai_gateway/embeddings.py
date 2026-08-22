@@ -9,6 +9,12 @@ import httpx
 
 from settings import Settings, settings as app_settings
 
+from .providers import (
+    _configured_secret,
+    _openai_response_model,
+    _provider_reported_cost,
+    _requires_api_key,
+)
 from .types import (
     ProviderConfigurationError,
     ProviderResponseError,
@@ -73,6 +79,8 @@ class OpenAICompatibleEmbeddingProvider:
     def _default_base_url(provider: str) -> str:
         if provider == "openai":
             return "https://api.openai.com/v1"
+        if provider == "openrouter":
+            return "https://openrouter.ai/api/v1"
         if provider in {"ollama", "local"}:
             return "http://host.docker.internal:11434/v1"
         return ""
@@ -80,9 +88,8 @@ class OpenAICompatibleEmbeddingProvider:
     def is_configured(self) -> bool:
         if not self._base_url:
             return False
-        if self.name == "openai":
-            key = self._config.embedding_api_key.lower()
-            return bool(key and not key.startswith(("placeholder", "sk-...")))
+        if _requires_api_key(self.name, self._base_url):
+            return _configured_secret(self._config.embedding_api_key)
         return True
 
     def _endpoint(self) -> str:
@@ -102,9 +109,17 @@ class OpenAICompatibleEmbeddingProvider:
         body: dict[str, Any] = {"model": model, "input": list(inputs)}
         if dimensions is not None:
             body["dimensions"] = dimensions
+        if self.name == "openrouter":
+            provider_preferences = self._config.openrouter_provider_preferences(
+                embedding=True,
+            )
+            if provider_preferences:
+                body["provider"] = provider_preferences
         headers = {"Content-Type": "application/json"}
         if self._config.embedding_api_key:
             headers["Authorization"] = f"Bearer {self._config.embedding_api_key}"
+        if self.name == "openrouter":
+            headers.update(self._config.openrouter_headers())
 
         owns_client = self._client is None
         client = self._client or httpx.AsyncClient(
@@ -177,7 +192,17 @@ class OpenAICompatibleEmbeddingProvider:
             )
         if dimensions is not None and any(len(vector) != dimensions for vector in vectors):
             raise ProviderResponseError("Embedding provider returned the wrong vector dimensions")
-        input_tokens, usage_metadata = _embedding_usage(payload.get("usage"))
+        usage = payload.get("usage")
+        input_tokens, usage_metadata = _embedding_usage(usage)
+        response_model = _openai_response_model(payload, model)
+        if response_model != model:
+            usage_metadata.update({
+                "requested_model": model,
+                "response_model": response_model,
+            })
+        reported_cost = _provider_reported_cost(usage)
+        if reported_cost is not None:
+            usage_metadata["provider_cost_usd"] = reported_cost
         return EmbeddingBatchResponse(
             vectors=vectors,
             input_tokens=input_tokens,
@@ -233,7 +258,7 @@ def _create_embedding_provider(config: Settings) -> EmbeddingProvider:
     name = config.embedding_provider.strip().lower()
     if name in _EMBEDDING_FACTORIES:
         return _EMBEDDING_FACTORIES[name](config)
-    if name in {"openai", "openai_compatible", "ollama", "local"}:
+    if name in {"openai", "openrouter", "openai_compatible", "ollama", "local"}:
         return OpenAICompatibleEmbeddingProvider(config, provider_name=name)
     raise UnknownProviderError(
         f"No embedding provider adapter is registered for '{name}'"
@@ -379,7 +404,7 @@ class EmbeddingGateway:
                 "usage_source": "unavailable",
                 "usage_estimated": False,
             })
-            cost_usd = None
+            prospective_cost_usd = None
         else:
             usage_source = str(usage_metadata.get("usage_source") or "provider")
             usage_metadata.update({
@@ -389,17 +414,39 @@ class EmbeddingGateway:
                     or usage_source.casefold() in {"estimated", "mixed"}
                 ),
             })
-            cost_usd = self.config.estimate_embedding_cost(input_tokens)
-            if not math.isfinite(cost_usd) or cost_usd < 0.0:
+            prospective_cost_usd = self.config.estimate_embedding_cost(input_tokens)
+            if (
+                not math.isfinite(prospective_cost_usd)
+                or prospective_cost_usd < 0.0
+            ):
                 raise ProviderResponseError(
                     "Embedding provider cost estimate must be finite and non-negative",
                     retryable=False,
                 )
 
+        provider_cost_usd = self._validate_provider_cost(
+            usage_metadata.get("provider_cost_usd")
+        )
+        cost_usd = (
+            provider_cost_usd
+            if provider_cost_usd is not None
+            else prospective_cost_usd
+        )
+        if provider_cost_usd is not None:
+            cost_source = "provider"
+        elif prospective_cost_usd is not None:
+            cost_source = "estimated"
+        else:
+            cost_source = "unavailable"
+        actual_model = self._validate_response_model(
+            usage_metadata.get("response_model"),
+            self.config.embedding_model,
+        )
+
         return EmbeddingBatchResult(
             vectors=vectors,
             provider=str(getattr(self.provider, "name", self.config.embedding_provider)),
-            model=self.config.embedding_model,
+            model=actual_model,
             input_tokens=input_tokens,
             cost_usd=cost_usd,
             metadata={
@@ -408,8 +455,44 @@ class EmbeddingGateway:
                 "call_count": retry_count + 1,
                 "item_count": len(inputs),
                 "estimated_cost_usd": cost_usd,
+                "prospective_estimated_cost_usd": prospective_cost_usd,
+                "cost_source": cost_source,
             },
         )
+
+    @staticmethod
+    def _validate_provider_cost(value: Any) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise ProviderResponseError(
+                "Embedding provider reported cost must be finite and non-negative",
+                retryable=False,
+            )
+        try:
+            cost = float(value)
+        except (OverflowError, TypeError, ValueError) as exc:
+            raise ProviderResponseError(
+                "Embedding provider reported cost must be finite and non-negative",
+                retryable=False,
+            ) from exc
+        if not math.isfinite(cost) or cost < 0.0:
+            raise ProviderResponseError(
+                "Embedding provider reported cost must be finite and non-negative",
+                retryable=False,
+            )
+        return cost
+
+    @staticmethod
+    def _validate_response_model(value: Any, configured_model: str) -> str:
+        if value is None:
+            return configured_model
+        if not isinstance(value, str) or not value.strip() or len(value) > 512:
+            raise ProviderResponseError(
+                "Embedding provider returned an invalid response model",
+                retryable=False,
+            )
+        return value.strip()
 
     @staticmethod
     def _validate_vectors(

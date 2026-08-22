@@ -47,10 +47,18 @@ def test_ai_settings_preserve_current_provider_and_model_defaults():
         "claude-haiku-4-5-20251001": (1.0, 5.0),
         "claude-sonnet-4-6": (3.0, 15.0),
         "claude-opus-4-8": (5.0, 25.0),
+        "anthropic/claude-haiku-4.5": (1.0, 5.0),
+        "anthropic/claude-sonnet-4.6": (3.0, 15.0),
+        "anthropic/claude-opus-4.8": (5.0, 25.0),
     }
     assert config.estimate_cost(1_000_000, 1_000_000, config.ai_model_triage) == 6.0
     assert config.estimate_cost(1_000_000, 1_000_000, config.ai_model_reasoning) == 18.0
     assert config.estimate_cost(1_000_000, 1_000_000, config.ai_model_frontier) == 30.0
+    assert config.estimate_cost(
+        1_000_000,
+        1_000_000,
+        "anthropic/claude-opus-4.8",
+    ) == 30.0
     assert config.estimate_cost(1_000_000, 1_000_000, "unknown-model") == 6.0
     assert config.estimate_embedding_cost(1_000_000) == 0.13
     assert config.ai_wire_protocol == "anthropic_messages"
@@ -329,6 +337,114 @@ def test_legacy_provider_keys_remain_backward_compatible():
     assert openai.embedding_api_key == "legacy-openai-key"
     assert openai.ai_max_tokens_field == "max_completion_tokens"
     assert openai.ai_instruction_role == "developer"
+
+
+def test_openrouter_uses_canonical_shared_key_and_compatibility_aliases():
+    canonical = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "EMBEDDING_PROVIDER": "openrouter",
+        "LLM_API_KEY": "canonical-shared-key",
+        "AI_API_KEY": "legacy-generic-key",
+        "OPEN_ROUTER_API_KEY": "legacy-openrouter-key",
+    })
+    underscored_alias = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "EMBEDDING_PROVIDER": "openrouter",
+        "OPEN_ROUTER_API_KEY": "underscored-alias-key",
+    })
+    compact_alias = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "EMBEDDING_PROVIDER": "openrouter",
+        "OPENROUTER_API_KEY": "compact-alias-key",
+    })
+
+    assert canonical.ai_api_key == "canonical-shared-key"
+    assert canonical.embedding_api_key == "canonical-shared-key"
+    assert underscored_alias.ai_api_key == "underscored-alias-key"
+    assert underscored_alias.embedding_api_key == "underscored-alias-key"
+    assert compact_alias.ai_api_key == "compact-alias-key"
+    assert compact_alias.embedding_api_key == "compact-alias-key"
+
+
+def test_direct_openai_embeddings_do_not_inherit_unrelated_generation_key():
+    config = Settings.from_env({
+        "AI_PROVIDER": "anthropic",
+        "LLM_API_KEY": "anthropic-generation-key",
+        "EMBEDDING_PROVIDER": "openai",
+        "OPENAI_API_KEY": "direct-openai-embedding-key",
+    })
+
+    assert config.ai_api_key == "anthropic-generation-key"
+    assert config.embedding_api_key == "direct-openai-embedding-key"
+
+
+def test_direct_openai_can_share_the_canonical_key_when_both_channels_match():
+    config = Settings.from_env({
+        "AI_PROVIDER": "openai",
+        "EMBEDDING_PROVIDER": "openai",
+        "LLM_API_KEY": "shared-direct-openai-key",
+        "OPENAI_API_KEY": "legacy-openai-key",
+    })
+
+    assert config.ai_api_key == "shared-direct-openai-key"
+    assert config.embedding_api_key == "shared-direct-openai-key"
+
+
+def test_mixed_openrouter_embeddings_do_not_inherit_another_provider_key():
+    config = Settings.from_env({
+        "AI_PROVIDER": "anthropic",
+        "EMBEDDING_PROVIDER": "openrouter",
+        "LLM_API_KEY": "anthropic-generation-key",
+        "OPEN_ROUTER_API_KEY": "openrouter-embedding-key",
+    })
+
+    assert config.ai_api_key == "anthropic-generation-key"
+    assert config.embedding_api_key == "openrouter-embedding-key"
+
+
+def test_explicit_embedding_key_overrides_shared_openrouter_key():
+    config = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "EMBEDDING_PROVIDER": "openrouter",
+        "LLM_API_KEY": "shared-generation-key",
+        "EMBEDDING_API_KEY": "dedicated-embedding-key",
+    })
+
+    assert config.ai_api_key == "shared-generation-key"
+    assert config.embedding_api_key == "dedicated-embedding-key"
+
+
+def test_openrouter_transport_metadata_and_private_routing_are_configurable():
+    config = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "OPENROUTER_HTTP_REFERER": "https://coach.starity.co",
+        "OPENROUTER_APP_TITLE": "Starity Career Coach",
+        "OPENROUTER_DATA_COLLECTION": "DENY",
+        "OPENROUTER_ZDR": "true",
+        "OPENROUTER_PROVIDER_ORDER": "Anthropic, Google",
+        "OPENROUTER_ALLOW_FALLBACKS": "false",
+        "OPENROUTER_REQUIRE_PARAMETERS": "true",
+    })
+
+    assert config.ai_wire_protocol == "openai_chat_completions"
+    assert config.ai_adapter_source == "built_in"
+    assert config.openrouter_headers() == {
+        "HTTP-Referer": "https://coach.starity.co",
+        "X-OpenRouter-Title": "Starity Career Coach",
+    }
+    assert config.openrouter_provider_preferences() == {
+        "data_collection": "deny",
+        "zdr": True,
+        "order": ["anthropic", "google"],
+        "allow_fallbacks": False,
+        "require_parameters": True,
+    }
+    assert config.openrouter_provider_preferences(
+        model="anthropic/claude-opus-4.8",
+    )["max_price"] == {"prompt": 5.0, "completion": 25.0}
+    assert config.openrouter_provider_preferences(
+        embedding=True,
+    )["max_price"] == {"prompt": 0.13}
 
 
 def test_compatible_endpoints_do_not_inherit_unrelated_openai_secret():

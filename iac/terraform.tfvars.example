@@ -33,6 +33,47 @@ neo4j_region          = null
 
 google_client_id = "replace-with-google-web-client-id.apps.googleusercontent.com"
 
+# Provider-neutral AI configuration. The only canonical generation/embedding
+# credential is the LLM_API_KEY JSON key in starity-production/providers.
+# Switching providers later is a tfvars/model change; never put a key here.
+ai_provider = "openrouter"
+ai_base_url = "https://openrouter.ai/api/v1"
+
+ai_model_triage    = "anthropic/claude-haiku-4.5"
+ai_model_reasoning = "anthropic/claude-sonnet-4.6"
+ai_model_frontier  = "anthropic/claude-opus-4.8"
+
+ai_input_cost_per_million  = 3
+ai_output_cost_per_million = 15
+ai_model_pricing = {
+  "anthropic/claude-haiku-4.5" = {
+    input  = 1
+    output = 5
+  }
+  "anthropic/claude-sonnet-4.6" = {
+    input  = 3
+    output = 15
+  }
+  "anthropic/claude-opus-4.8" = {
+    input  = 5
+    output = 25
+  }
+}
+
+openrouter_http_referer       = "https://coach.starity.co"
+openrouter_app_title          = "Starity Career Intelligence"
+openrouter_data_collection    = "deny"
+openrouter_zdr                = true
+openrouter_provider_order     = []
+openrouter_allow_fallbacks    = true
+openrouter_require_parameters = false
+
+embedding_provider               = "openrouter"
+embedding_base_url               = "https://openrouter.ai/api/v1"
+embedding_model                  = "openai/text-embedding-3-large"
+embedding_dimensions             = 1536
+embedding_input_cost_per_million = 0.13
+
 # Optional custom domain. Set both values or leave both null.
 domain_name     = null
 route53_zone_id = null

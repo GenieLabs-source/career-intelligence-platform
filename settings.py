@@ -11,6 +11,9 @@ _BUILT_IN_MODEL_PRICING: dict[str, tuple[float, float]] = {
     "claude-haiku-4-5-20251001": (1.0, 5.0),
     "claude-sonnet-4-6": (3.0, 15.0),
     "claude-opus-4-8": (5.0, 25.0),
+    "anthropic/claude-haiku-4.5": (1.0, 5.0),
+    "anthropic/claude-sonnet-4.6": (3.0, 15.0),
+    "anthropic/claude-opus-4.8": (5.0, 25.0),
 }
 _DEFAULT_EMBEDDING_INPUT_COST_PER_MILLION = 0.13
 
@@ -39,12 +42,35 @@ def _read_bool(
     return default
 
 
+def _read_optional_bool(
+    environ: Mapping[str, str],
+    name: str,
+) -> bool | None:
+    raw = environ.get(name, "").strip().lower()
+    if not raw:
+        return None
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
 def _read_csv(environ: Mapping[str, str], name: str) -> tuple[str, ...]:
     return tuple(
         item.strip().lower()
         for item in environ.get(name, "").split(",")
         if item.strip()
     )
+
+
+def _read_optional_choice(
+    environ: Mapping[str, str],
+    name: str,
+    choices: set[str],
+) -> str:
+    value = environ.get(name, "").strip().lower()
+    return value if value in choices else ""
 
 
 def _read_float(
@@ -210,10 +236,41 @@ def _read_model_pricing(environ: Mapping[str, str]) -> dict[str, tuple[float, fl
     return pricing
 
 
-def _provider_key(environ: Mapping[str, str], provider: str, generic_name: str) -> str:
-    generic = _read_optional_env(environ, generic_name)
+def _first_configured_env(
+    environ: Mapping[str, str],
+    *names: str,
+) -> str:
+    for name in names:
+        value = _read_optional_env(environ, name)
+        if value:
+            return value
+    return ""
+
+
+def _provider_key(
+    environ: Mapping[str, str],
+    provider: str,
+    generic_name: str,
+    *,
+    generation_provider: str | None = None,
+) -> str:
+    # LLM_API_KEY is the canonical generation secret. Embeddings may share it
+    # when they also use OpenRouter, while an explicit EMBEDDING_API_KEY or a
+    # direct OpenAI key remains isolated from an unrelated generation provider.
+    if generic_name == "AI_API_KEY":
+        generic = _first_configured_env(environ, "LLM_API_KEY", "AI_API_KEY")
+    else:
+        generic = _read_optional_env(environ, generic_name)
+        if not generic and provider == generation_provider:
+            generic = _first_configured_env(environ, "LLM_API_KEY", "AI_API_KEY")
     if generic:
         return generic
+    if provider == "openrouter":
+        return _first_configured_env(
+            environ,
+            "OPEN_ROUTER_API_KEY",
+            "OPENROUTER_API_KEY",
+        )
     if provider == "anthropic":
         return _read_optional_env(environ, "ANTHROPIC_API_KEY")
     if provider == "openai":
@@ -232,6 +289,13 @@ class Settings:
     ai_provider: str
     ai_api_key: str = field(repr=False)
     ai_base_url: str = field(repr=False)
+    openrouter_http_referer: str
+    openrouter_app_title: str
+    openrouter_data_collection: str
+    openrouter_zdr: bool | None
+    openrouter_provider_order: tuple[str, ...]
+    openrouter_allow_fallbacks: bool | None
+    openrouter_require_parameters: bool | None
     ai_timeout_seconds: float
     ai_max_retries: int
     ai_retry_base_seconds: float
@@ -322,6 +386,34 @@ class Settings:
             ai_provider=provider,
             ai_api_key=_provider_key(source, provider, "AI_API_KEY"),
             ai_base_url=_read_optional_env(source, "AI_BASE_URL"),
+            openrouter_http_referer=_first_configured_env(
+                source,
+                "OPENROUTER_HTTP_REFERER",
+                "OPENROUTER_SITE_URL",
+            ),
+            openrouter_app_title=_first_configured_env(
+                source,
+                "OPENROUTER_APP_TITLE",
+                "OPENROUTER_SITE_NAME",
+            ),
+            openrouter_data_collection=_read_optional_choice(
+                source,
+                "OPENROUTER_DATA_COLLECTION",
+                {"allow", "deny"},
+            ),
+            openrouter_zdr=_read_optional_bool(source, "OPENROUTER_ZDR"),
+            openrouter_provider_order=_read_csv(
+                source,
+                "OPENROUTER_PROVIDER_ORDER",
+            ),
+            openrouter_allow_fallbacks=_read_optional_bool(
+                source,
+                "OPENROUTER_ALLOW_FALLBACKS",
+            ),
+            openrouter_require_parameters=_read_optional_bool(
+                source,
+                "OPENROUTER_REQUIRE_PARAMETERS",
+            ),
             ai_timeout_seconds=_read_float(source, "AI_TIMEOUT_SECONDS", 60.0, 1.0),
             ai_max_retries=_read_bounded_int(
                 source,
@@ -383,6 +475,7 @@ class Settings:
                 source,
                 embedding_provider,
                 "EMBEDDING_API_KEY",
+                generation_provider=provider,
             ),
             embedding_base_url=_read_optional_env(source, "EMBEDDING_BASE_URL"),
             embedding_model=_read_env(
@@ -490,11 +583,60 @@ class Settings:
             max(input_tokens, 0) * self.embedding_input_cost_per_million
         ) / 1_000_000
 
+    def openrouter_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if self.openrouter_http_referer:
+            headers["HTTP-Referer"] = self.openrouter_http_referer
+        if self.openrouter_app_title:
+            headers["X-OpenRouter-Title"] = self.openrouter_app_title
+        return headers
+
+    def openrouter_provider_preferences(
+        self,
+        *,
+        model: str | None = None,
+        embedding: bool = False,
+    ) -> dict[str, object]:
+        preferences: dict[str, object] = {}
+        if self.openrouter_data_collection:
+            preferences["data_collection"] = self.openrouter_data_collection
+        if self.openrouter_zdr is not None:
+            preferences["zdr"] = self.openrouter_zdr
+        if self.openrouter_provider_order:
+            preferences["order"] = list(self.openrouter_provider_order)
+        if self.openrouter_allow_fallbacks is not None:
+            preferences["allow_fallbacks"] = self.openrouter_allow_fallbacks
+        if self.openrouter_require_parameters is not None:
+            preferences["require_parameters"] = self.openrouter_require_parameters
+        if embedding:
+            preferences["max_price"] = {
+                "prompt": self.embedding_input_cost_per_million,
+            }
+        elif model:
+            input_rate, output_rate = self.ai_model_pricing.get(
+                model,
+                (
+                    self.ai_input_cost_per_million,
+                    self.ai_output_cost_per_million,
+                ),
+            )
+            preferences["max_price"] = {
+                "prompt": input_rate,
+                "completion": output_rate,
+            }
+        return preferences
+
     @property
     def ai_wire_protocol(self) -> str:
         if self.ai_provider == "anthropic":
             return "anthropic_messages"
-        if self.ai_provider in {"openai", "openai_compatible", "ollama", "local"}:
+        if self.ai_provider in {
+            "openai",
+            "openrouter",
+            "openai_compatible",
+            "ollama",
+            "local",
+        }:
             return "openai_chat_completions"
         return "custom_adapter"
 

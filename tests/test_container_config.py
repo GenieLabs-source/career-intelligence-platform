@@ -18,6 +18,15 @@ TASK_MODEL_NAMES = (
     "AI_MODEL_BEHAVIORAL",
     "AI_MODEL_JOB_GENERATION",
 )
+OPENROUTER_ENV_NAMES = (
+    "OPENROUTER_HTTP_REFERER",
+    "OPENROUTER_APP_TITLE",
+    "OPENROUTER_DATA_COLLECTION",
+    "OPENROUTER_ZDR",
+    "OPENROUTER_PROVIDER_ORDER",
+    "OPENROUTER_ALLOW_FALLBACKS",
+    "OPENROUTER_REQUIRE_PARAMETERS",
+)
 
 
 def test_compose_uses_settings_model_fallbacks_and_loopback_demo_ports():
@@ -25,6 +34,9 @@ def test_compose_uses_settings_model_fallbacks_and_loopback_demo_ports():
 
     for name in TASK_MODEL_NAMES:
         assert compose.count(f"{name}: ${{{name}:-}}") == 2
+    assert compose.count("LLM_API_KEY: ${LLM_API_KEY:-}") == 2
+    for name in OPENROUTER_ENV_NAMES:
+        assert compose.count(f"{name}: ${{{name}") == 2
     assert "AI_MODEL_" not in "\n".join(
         line for line in compose.splitlines() if ":-claude" in line
     )
@@ -102,8 +114,48 @@ def test_example_environment_has_safe_optional_keys_and_embedding_rate():
     example = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
 
     assert "SERPAPI_KEY=" in example
+    assert "LLM_API_KEY=" in example
     assert not any(line.startswith("SERPAPI_KEY=") and line != "SERPAPI_KEY=" for line in example)
+    assert not any(line.startswith("LLM_API_KEY=") and line != "LLM_API_KEY=" for line in example)
     assert "EMBEDDING_INPUT_COST_PER_MILLION=0.13" in example
+
+
+def test_ecs_centralizes_provider_neutral_config_and_keeps_keys_in_secrets():
+    ecs = (ROOT / "iac/ecs.tf").read_text(encoding="utf-8")
+    locals_tf = (ROOT / "iac/locals.tf").read_text(encoding="utf-8")
+    example = (ROOT / "iac/terraform.tfvars.example").read_text(encoding="utf-8")
+    provider_secret = (
+        ROOT / "iac/examples/providers-secret.json.example"
+    ).read_text(encoding="utf-8")
+
+    assert locals_tf.count('"LLM_API_KEY"') == 2
+    assert "OPEN_ROUTER_API_KEY" not in locals_tf
+    assert "OPENROUTER_API_KEY" not in locals_tf
+    assert "local.ai_environment" in ecs
+    for name in TASK_MODEL_NAMES:
+        assert ecs.count(f'name  = "{name}"') == 1
+    for name in OPENROUTER_ENV_NAMES:
+        assert ecs.count(f'name  = "{name}"') == 1
+    for name in (
+        "AI_PROVIDER",
+        "AI_BASE_URL",
+        "AI_MODEL_PRICING_JSON",
+        "EMBEDDING_PROVIDER",
+        "EMBEDDING_BASE_URL",
+        "EMBEDDING_MODEL",
+        "EMBEDDING_DIMENSIONS",
+        "NEO4J_VECTOR_DIMENSIONS",
+    ):
+        assert ecs.count(f'name  = "{name}"') == 1
+
+    assert 'ai_provider = "openrouter"' in example
+    assert 'embedding_provider               = "openrouter"' in example
+    assert 'ai_model_triage    = "anthropic/claude-haiku-4.5"' in example
+    assert 'ai_model_reasoning = "anthropic/claude-sonnet-4.6"' in example
+    assert 'ai_model_frontier  = "anthropic/claude-opus-4.8"' in example
+    assert '"LLM_API_KEY": "replace-me"' in provider_secret
+    assert "sk-or-" not in example
+    assert "sk-or-" not in provider_secret
 
 
 def test_python_312_test_commands_install_both_application_requirements():

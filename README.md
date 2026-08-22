@@ -11,8 +11,7 @@ setup, the complete application starts with one command.
 Prerequisites:
 
 - Docker Desktop with Docker Compose v2
-- An Anthropic API key for the default generation models
-- An OpenAI API key for the default embedding model
+- Credentials for the generation and embedding providers you enable
 
 ### 1. Configure the environment
 
@@ -174,13 +173,61 @@ API health responses and confirm that the relevant provider key and model IDs in
 ## AI Provider Portability
 
 All generation calls go through the shared `ai_gateway` contract. The included
-wire adapters support Anthropic Messages and OpenAI Chat Completions. The default
-configuration preserves Anthropic behavior. To use OpenAI, set
-`AI_PROVIDER=openai`, `AI_API_KEY`, and the `AI_MODEL_*` values to OpenAI model
-IDs. To use an OpenAI-compatible server such as Ollama or vLLM, set
+wire adapters support Anthropic Messages, OpenAI Chat Completions, and OpenRouter's
+OpenAI-compatible API. `LLM_API_KEY` is the canonical shared credential. The
+legacy `AI_API_KEY`, `EMBEDDING_API_KEY`, `ANTHROPIC_API_KEY`, and
+`OPENAI_API_KEY` variables remain fallbacks for direct-provider operation and
+rollback. Production injects `LLM_API_KEY` from Secrets Manager; it is never a
+Terraform variable or container `environment` value.
+
+Production OpenRouter configuration is equivalent to:
+
+```dotenv
+LLM_API_KEY=<openrouter-key>
+AI_PROVIDER=openrouter
+AI_BASE_URL=https://openrouter.ai/api/v1
+AI_MODEL_TRIAGE=anthropic/claude-haiku-4.5
+AI_MODEL_REASONING=anthropic/claude-sonnet-4.6
+AI_MODEL_FRONTIER=anthropic/claude-opus-4.8
+EMBEDDING_PROVIDER=openrouter
+EMBEDDING_BASE_URL=https://openrouter.ai/api/v1
+EMBEDDING_MODEL=openai/text-embedding-3-large
+EMBEDDING_DIMENSIONS=1536
+OPENROUTER_HTTP_REFERER=https://coach.starity.co
+OPENROUTER_APP_TITLE=Starity Career Intelligence
+OPENROUTER_DATA_COLLECTION=deny
+OPENROUTER_ZDR=true
+OPENROUTER_ALLOW_FALLBACKS=true
+OPENROUTER_REQUIRE_PARAMETERS=false
+```
+
+The OpenRouter adapter also accepts `OPEN_ROUTER_API_KEY` and
+`OPENROUTER_API_KEY` for local compatibility, but production standardizes on
+`LLM_API_KEY`. `OPENROUTER_DATA_COLLECTION=deny` and `OPENROUTER_ZDR=true`
+restrict requests to eligible privacy-preserving endpoints. Provider fallbacks
+still obey those filters. Set `OPENROUTER_PROVIDER_ORDER` to a comma-separated
+provider-slug list only when a deterministic upstream preference is required.
+`OPENROUTER_REQUIRE_PARAMETERS` stays false because some eligible models do not
+advertise every optional Chat Completions parameter even though they process the
+request correctly; set it true only after validating every configured model.
+The adapter also derives OpenRouter's per-request `provider.max_price` ceiling
+from `AI_MODEL_PRICING_JSON` (or the fallback generation rates) and from
+`EMBEDDING_INPUT_COST_PER_MILLION`. This keeps provider fallbacks within the
+same rates used for pre-call budget reservation; raise the configured rate when
+you intentionally allow a more expensive endpoint.
+
+To switch to direct OpenAI, set `AI_PROVIDER=openai`, update `LLM_API_KEY`, clear
+`AI_BASE_URL` so the built-in OpenAI endpoint is used, and change the `AI_MODEL_*`
+values to OpenAI model IDs. If embeddings also move to direct OpenAI, set
+`EMBEDDING_PROVIDER=openai` and clear `EMBEDDING_BASE_URL`; the matching channels
+can share `LLM_API_KEY`. To switch to direct Anthropic, set
+`AI_PROVIDER=anthropic`, update the key, clear `AI_BASE_URL`, and use Anthropic
+model IDs. Embeddings have their own provider/base/model values because changing
+their vector dimensions also requires rebuilding the Neo4j vector indexes. To use
+an OpenAI-compatible server such as Ollama or vLLM, set
 `AI_PROVIDER=openai_compatible`, `AI_BASE_URL` (including `/v1`), and the task
 models exposed in `.env.example`. Local compatible servers may leave
-`AI_API_KEY` blank. `AI_MAX_TOKENS_FIELD` and `AI_INSTRUCTION_ROLE` provide
+`LLM_API_KEY` blank. `AI_MAX_TOKENS_FIELD` and `AI_INSTRUCTION_ROLE` provide
 escape hatches for endpoints whose chat-completion dialect differs. Each accepts
 either one value for the whole deployment or a JSON object with `default` and
 per-model overrides, so legacy chat models and newer reasoning models can share
@@ -191,8 +238,9 @@ change the response protocol.
 
 Set `AI_INPUT_COST_PER_MILLION` and `AI_OUTPUT_COST_PER_MILLION` for a global
 cost estimate, or supply exact model rates through `AI_MODEL_PRICING_JSON`.
-The shipped Claude model IDs include model-specific defaults; explicit JSON
-rates override them, while unknown models use the configurable global rates.
+Direct Anthropic and provider-qualified OpenRouter Claude model IDs include
+model-specific defaults; explicit JSON rates override them, while unknown models
+use the configurable global rates.
 Agent cost reporting then uses the selected model's effective rates.
 
 Generation models are independently configurable for triage, reasoning,

@@ -3734,17 +3734,23 @@ async def brain_chat(req: ChatRequest, request: _BReq):
     """Text chat with the coach — full memory + Career DNA context. Persists the turn."""
     await _require_person_owner(request, req.user_id)
     from .coaching.reply import coach_reply_text
-    from .entitlements.usage import check_and_consume, QuotaExceeded
+    from .entitlements.usage import (
+        QuotaExceeded,
+        check_and_consume,
+        coaching_model_for,
+    )
     try:
         await check_and_consume(req.user_id, "chat_daily")
     except QuotaExceeded as q:
         return _quota_response(q)
     sid = req.session_id or str(_uuid.uuid4())
+    model = await coaching_model_for(req.user_id)
     reply = await coach_reply_text(
         person_id=req.user_id, message=req.message,
         surface="onboarding" if req.mode == "onboarding" else "webapp",
         mode=req.mode,
         session_id=sid,
+        model=model,
     )
     await _ensure_person_active(req.user_id)
     return {"reply": reply, "session_id": sid}

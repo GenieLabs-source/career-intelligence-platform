@@ -201,15 +201,288 @@ variable "auth_allowed_google_domains" {
 }
 
 variable "ai_provider" {
-  description = "Primary AI provider understood by the application."
+  description = "Generation adapter selected by the application (for example anthropic, openai, or openrouter)."
   type        = string
   default     = "anthropic"
+
+  validation {
+    condition = contains(
+      ["anthropic", "openai", "openrouter", "openai_compatible", "ollama", "local"],
+      lower(trimspace(var.ai_provider)),
+    )
+    error_message = "ai_provider must select a built-in generation adapter."
+  }
+}
+
+variable "ai_base_url" {
+  description = "Optional generation API base URL. Leave empty to use the selected provider's built-in endpoint."
+  type        = string
+  default     = ""
+}
+
+variable "ai_timeout_seconds" {
+  description = "Generation request timeout in seconds."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.ai_timeout_seconds >= 1
+    error_message = "ai_timeout_seconds must be at least 1."
+  }
+}
+
+variable "ai_max_invocation_cost_usd" {
+  description = "Maximum estimated cost accepted for one audited AI invocation."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.ai_max_invocation_cost_usd > 0
+    error_message = "ai_max_invocation_cost_usd must be positive."
+  }
+}
+
+variable "ai_max_retries" {
+  description = "Maximum retries for provider responses known not to have been billed."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.ai_max_retries >= 0 && var.ai_max_retries <= 10 && floor(var.ai_max_retries) == var.ai_max_retries
+    error_message = "ai_max_retries must be a whole number between 0 and 10."
+  }
+}
+
+variable "ai_retry_base_seconds" {
+  description = "Initial delay for generation retries."
+  type        = number
+  default     = 0.25
+
+  validation {
+    condition     = var.ai_retry_base_seconds >= 0
+    error_message = "ai_retry_base_seconds cannot be negative."
+  }
+}
+
+variable "ai_retry_max_seconds" {
+  description = "Maximum delay for generation retries."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.ai_retry_max_seconds >= var.ai_retry_base_seconds
+    error_message = "ai_retry_max_seconds must be at least ai_retry_base_seconds."
+  }
+}
+
+variable "ai_max_tokens_field" {
+  description = "Optional OpenAI-compatible max-token field override. Empty lets the adapter choose."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = trimspace(var.ai_max_tokens_field) == "" || contains(["max_tokens", "max_completion_tokens"], trimspace(var.ai_max_tokens_field))
+    error_message = "ai_max_tokens_field must be empty, max_tokens, or max_completion_tokens."
+  }
+}
+
+variable "ai_instruction_role" {
+  description = "Optional OpenAI-compatible instruction role override. Empty lets the adapter choose."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = trimspace(var.ai_instruction_role) == "" || contains(["system", "developer"], trimspace(var.ai_instruction_role))
+    error_message = "ai_instruction_role must be empty, system, or developer."
+  }
+}
+
+variable "ai_input_cost_per_million" {
+  description = "Fallback generation input cost in USD per million tokens for models absent from ai_model_pricing."
+  type        = number
+  default     = 3
+
+  validation {
+    condition     = var.ai_input_cost_per_million >= 0
+    error_message = "ai_input_cost_per_million cannot be negative."
+  }
+}
+
+variable "ai_output_cost_per_million" {
+  description = "Fallback generation output cost in USD per million tokens for models absent from ai_model_pricing."
+  type        = number
+  default     = 3
+
+  validation {
+    condition     = var.ai_output_cost_per_million >= 0
+    error_message = "ai_output_cost_per_million cannot be negative."
+  }
+}
+
+variable "ai_model_pricing" {
+  description = "Exact input/output rates in USD per million tokens, keyed by configured model slug."
+  type = map(object({
+    input  = number
+    output = number
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for pricing in values(var.ai_model_pricing) :
+      pricing.input >= 0 && pricing.output >= 0
+    ])
+    error_message = "ai_model_pricing rates cannot be negative."
+  }
+}
+
+variable "ai_model_triage" {
+  description = "Low-latency model slug used for triage, extraction, audit, behavioral analysis, and job generation."
+  type        = string
+  default     = "claude-haiku-4-5-20251001"
+
+  validation {
+    condition     = trimspace(var.ai_model_triage) != ""
+    error_message = "ai_model_triage cannot be empty."
+  }
+}
+
+variable "ai_model_reasoning" {
+  description = "General reasoning model slug used for coaching, matching, synthesis, and recruiter work."
+  type        = string
+  default     = "claude-sonnet-4-6"
+
+  validation {
+    condition     = trimspace(var.ai_model_reasoning) != ""
+    error_message = "ai_model_reasoning cannot be empty."
+  }
+}
+
+variable "ai_model_frontier" {
+  description = "Frontier model slug used for Career DNA discovery."
+  type        = string
+  default     = "claude-opus-4-8"
+
+  validation {
+    condition     = trimspace(var.ai_model_frontier) != ""
+    error_message = "ai_model_frontier cannot be empty."
+  }
+}
+
+variable "openrouter_http_referer" {
+  description = "Optional OpenRouter HTTP-Referer attribution URL. Empty uses the deployed frontend URL."
+  type        = string
+  default     = ""
+}
+
+variable "openrouter_app_title" {
+  description = "OpenRouter X-OpenRouter-Title attribution header."
+  type        = string
+  default     = "Starity Career Intelligence"
+}
+
+variable "openrouter_data_collection" {
+  description = "OpenRouter upstream data collection policy. deny excludes providers that may retain data for training."
+  type        = string
+  default     = "deny"
+
+  validation {
+    condition     = contains(["allow", "deny"], lower(trimspace(var.openrouter_data_collection)))
+    error_message = "openrouter_data_collection must be allow or deny."
+  }
+}
+
+variable "openrouter_zdr" {
+  description = "Restrict OpenRouter generation requests to Zero Data Retention endpoints."
+  type        = bool
+  default     = true
+}
+
+variable "openrouter_provider_order" {
+  description = "Optional ordered OpenRouter provider slug preference. Empty lets OpenRouter route normally."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for provider in var.openrouter_provider_order : trimspace(provider) != ""])
+    error_message = "openrouter_provider_order cannot contain empty provider slugs."
+  }
+}
+
+variable "openrouter_allow_fallbacks" {
+  description = "Allow OpenRouter to try another eligible endpoint when the preferred endpoint is unavailable."
+  type        = bool
+  default     = true
+}
+
+variable "openrouter_require_parameters" {
+  description = "Require OpenRouter to route only to endpoints advertising every requested parameter. Leave false for broad cross-model compatibility."
+  type        = bool
+  default     = false
 }
 
 variable "embedding_provider" {
-  description = "Embedding provider understood by the application."
+  description = "Embedding adapter selected by the application."
   type        = string
   default     = "openai"
+
+  validation {
+    condition = contains(
+      ["openai", "openrouter", "openai_compatible", "ollama", "local"],
+      lower(trimspace(var.embedding_provider)),
+    )
+    error_message = "embedding_provider must select a built-in embedding adapter."
+  }
+}
+
+variable "embedding_base_url" {
+  description = "Optional embedding API base URL. Leave empty to use the selected provider's built-in endpoint."
+  type        = string
+  default     = ""
+}
+
+variable "embedding_model" {
+  description = "Embedding model slug."
+  type        = string
+  default     = "text-embedding-3-large"
+
+  validation {
+    condition     = trimspace(var.embedding_model) != ""
+    error_message = "embedding_model cannot be empty."
+  }
+}
+
+variable "embedding_dimensions" {
+  description = "Embedding vector dimensions; must match the provisioned Neo4j vector indexes."
+  type        = number
+  default     = 1536
+
+  validation {
+    condition     = var.embedding_dimensions > 0 && floor(var.embedding_dimensions) == var.embedding_dimensions
+    error_message = "embedding_dimensions must be a positive whole number."
+  }
+}
+
+variable "embedding_timeout_seconds" {
+  description = "Embedding request timeout in seconds."
+  type        = number
+  default     = 15
+
+  validation {
+    condition     = var.embedding_timeout_seconds >= 1
+    error_message = "embedding_timeout_seconds must be at least 1."
+  }
+}
+
+variable "embedding_input_cost_per_million" {
+  description = "Embedding input cost in USD per million tokens."
+  type        = number
+  default     = 0.13
+
+  validation {
+    condition     = var.embedding_input_cost_per_million >= 0
+    error_message = "embedding_input_cost_per_million cannot be negative."
+  }
 }
 
 variable "domain_name" {

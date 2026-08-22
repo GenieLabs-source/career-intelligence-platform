@@ -86,6 +86,15 @@ Copy `iac/terraform.tfvars.example` to the ignored `iac/terraform.tfvars`, then 
 - `google_client_id`
 - optional domain, alert email, and budget email values
 - immutable image tags, normally the Git commit SHA
+- provider, model-tier, embedding, privacy-routing, and pricing values
+
+All non-secret AI configuration is centralized in `terraform.tfvars`. Production
+currently selects OpenRouter for generation and embeddings. A future direct
+Anthropic or OpenAI migration changes `ai_provider`, the base URLs, the three
+model-tier slugs, embedding settings when applicable, and pricing. It does not
+require another ECS/IAM code change. Keep `embedding_dimensions` aligned with the
+existing Neo4j vector indexes; changing it is a data migration, not only a model
+configuration change.
 
 If AuraDB is managed elsewhere, set `create_auradb = false`. Either provide
 `existing_neo4j_secret_arn`, or populate the empty Neo4j secret created by this
@@ -120,14 +129,24 @@ populated file.
 
 Required keys:
 
+- `LLM_API_KEY` (canonical generation and embedding key)
 - `ANTHROPIC_API_KEY`
 - `OPENAI_API_KEY`
 - `SERPAPI_KEY`
 - `ELEVENLABS_API_KEY`
 - `ELEVENLABS_AGENT_ID`
 
-Additional provider keys can be added to the secret, but they must also be added to
-the relevant `application_secret_keys` list in `locals.tf` before ECS injects them.
+Brain and Career DNA receive `LLM_API_KEY` from Secrets Manager. OpenRouter uses
+that one key for generation and embeddings. The Anthropic/OpenAI keys remain
+injected only for rollback compatibility; do not remove their JSON members until
+their ECS secret references are removed in a reviewed deployment. The application
+accepts `OPEN_ROUTER_API_KEY` and `OPENROUTER_API_KEY` as local compatibility
+aliases, but production deliberately does not inject duplicate copies of the key.
+
+Additional provider keys can be added to the secret, but they must also be added
+to the relevant `application_secret_keys` list in `locals.tf` before ECS injects
+them. Never put provider keys in `terraform.tfvars`, task-definition
+`environment`, Terraform output, or a plan file.
 
 ## 4. Build and push images
 
@@ -140,9 +159,9 @@ terraform output -json ecr_repository_urls
 Build each image from the repository root:
 
 ```bash
-docker build -f brain_api/Dockerfile -t BRAIN_REPOSITORY:GIT_SHA .
-docker build -f career_dna_service/Dockerfile -t CAREER_REPOSITORY:GIT_SHA .
-docker build -f voice_agent_service/Dockerfile -t VOICE_REPOSITORY:GIT_SHA .
+docker build --platform linux/amd64 --load -f brain_api/Dockerfile -t BRAIN_REPOSITORY:GIT_SHA .
+docker build --platform linux/amd64 --load -f career_dna_service/Dockerfile -t CAREER_REPOSITORY:GIT_SHA .
+docker build --platform linux/amd64 --load -f voice_agent_service/Dockerfile -t VOICE_REPOSITORY:GIT_SHA .
 ```
 
 Authenticate Docker to ECR, push each image, and set the same immutable tags in
