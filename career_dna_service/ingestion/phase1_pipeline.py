@@ -20,10 +20,10 @@ async def ingest_phase1(
     career_stage: str = "",
     motivators: list[str] | None = None,
     next_move: str = "",
-    work_setup: str = "",
+    work_setup: str | list[str] = "",
     risk_tolerance: int | float = 5,
     salary_target: int | float = 0,
-    locations: str = "",
+    locations: str | list[str] = "",
     name: str = "",
     title: str = "",
     company: str = "",
@@ -31,6 +31,8 @@ async def ingest_phase1(
     """Write Phase 1 MCQ data as typed Career DNA graph nodes."""
 
     statements: list[tuple[str, dict[str, Any] | None]] = []
+    work_setups = _normalize_work_setups(work_setup)
+    location_list = _normalize_string_list(locations)
 
     # Ensure Person node exists
     statements.append((
@@ -89,14 +91,19 @@ async def ingest_phase1(
 
     # BehavioralProfile node from work_setup + risk_tolerance
     risk_label = _risk_label(risk_tolerance)
-    if work_setup or risk_label:
+    if work_setups or risk_label:
         props: dict[str, Any] = {
             "person_id": person_id,
             "source": "phase1_mcq",
             "schema_version": 2,
         }
-        if work_setup:
-            props["remote_preference"] = _normalize_work_setup(work_setup)
+        if work_setups:
+            # Preserve every explicit selection for the new multi-select while
+            # retaining a scalar for readers built against the original schema.
+            props["work_setups"] = work_setups
+            props["remote_preference"] = (
+                work_setups[0] if len(work_setups) == 1 else "flexible"
+            )
         if risk_label:
             props["risk_tolerance"] = risk_label
         statements.append((
@@ -111,20 +118,18 @@ async def ingest_phase1(
         ))
 
     # PersonalConstraint node from locations
-    if locations:
-        loc_list = [loc.strip() for loc in locations.split(",") if loc.strip()]
-        if loc_list:
-            statements.append((
-                """
-                MERGE (p:Person {id: $person_id})
-                MERGE (pc:PersonalConstraint {person_id: $person_id, source: 'phase1_mcq'})
-                SET pc.locations = $locations,
-                    pc.schema_version = 2,
-                    pc.updated_at = datetime()
-                MERGE (p)-[:CONSTRAINED_BY]->(pc)
-                """,
-                {"person_id": person_id, "locations": loc_list},
-            ))
+    if location_list:
+        statements.append((
+            """
+            MERGE (p:Person {id: $person_id})
+            MERGE (pc:PersonalConstraint {person_id: $person_id, source: 'phase1_mcq'})
+            SET pc.locations = $locations,
+                pc.schema_version = 2,
+                pc.updated_at = datetime()
+            MERGE (p)-[:CONSTRAINED_BY]->(pc)
+            """,
+            {"person_id": person_id, "locations": location_list},
+        ))
 
     # Motivator nodes
     if motivators:
@@ -152,9 +157,9 @@ async def ingest_phase1(
         nodes_written.append("SalaryExpectation")
     if next_move:
         nodes_written.append("Aspiration")
-    if work_setup or risk_label:
+    if work_setups or risk_label:
         nodes_written.append("BehavioralProfile")
-    if locations:
+    if location_list:
         nodes_written.append("PersonalConstraint")
     if motivators:
         nodes_written.append("Motivator")
@@ -186,3 +191,29 @@ def _normalize_work_setup(raw: str) -> str:
     if "office" in low or "onsite" in low or "on-site" in low:
         return "onsite"
     return "flexible"
+
+
+def _normalize_work_setups(raw: str | list[str]) -> list[str]:
+    """Normalize old scalar and new multi-select work setup answers."""
+
+    normalized: list[str] = []
+    for value in _normalize_string_list(raw):
+        work_setup = _normalize_work_setup(value)
+        if work_setup not in normalized:
+            normalized.append(work_setup)
+    return normalized
+
+
+def _normalize_string_list(raw: str | list[str]) -> list[str]:
+    """Trim, de-duplicate, and preserve order for scalar or list answers."""
+
+    values = raw.split(",") if isinstance(raw, str) else raw
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        clean = value.strip()
+        key = clean.casefold()
+        if clean and key not in seen:
+            normalized.append(clean)
+            seen.add(key)
+    return normalized

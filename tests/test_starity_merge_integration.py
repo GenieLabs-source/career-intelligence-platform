@@ -1793,8 +1793,12 @@ def test_signup_page_uses_the_session_identity_and_the_csrf_aware_client():
     assert "async function _resolveSessionPersonId()" in page
     assert "DOMContentLoaded', _resolveSessionPersonId" in page
 
-    # The local fallback must not overwrite an id we already adopted.
-    assert "function startCareerAnalysis() {\n  if (!personId) {" in page
+    # The local fallback must not overwrite an id we already adopted. Resume
+    # validation may run before it, so inspect the function instead of relying
+    # on those statements being adjacent.
+    start_analysis = page[page.index("function startCareerAnalysis() {"):]
+    start_analysis = start_analysis[:start_analysis.index("showPage('page-analysis');")]
+    assert "if (!personId) {" in start_analysis
 
     # No API call may bypass the client: raw fetch carries no CSRF header.
     for base in ("DNA_API", "VOICE_API"):

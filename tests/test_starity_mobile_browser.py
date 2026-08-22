@@ -428,7 +428,7 @@ def test_signup_visible_controls_complete_career_dna_journey():
                             "description": (
                                 "Reduced deployment recovery time by 45%."
                             ),
-                            "in_role_sequence": 0,
+                            "in_role_sequence": 1,
                         }
                     ],
                     "skills": [{"name": "Platform Engineering"}],
@@ -438,6 +438,19 @@ def test_signup_visible_controls_complete_career_dna_journey():
                             "category": "Leadership",
                             "text": "Mentored four engineers.",
                         }
+                    ],
+                    "work_style": [
+                        {
+                            "remote_preference": "onsite",
+                            "collaboration": "small_team",
+                            "risk_tolerance": "high",
+                            "source": "discovery_chat",
+                        },
+                        {
+                            "work_setups": ["remote", "hybrid"],
+                            "risk_tolerance": "medium",
+                            "source": "phase1_mcq",
+                        },
                     ],
                 }
             )
@@ -452,32 +465,64 @@ def test_signup_visible_controls_complete_career_dna_journey():
         page.on("pageerror", lambda error: page_errors.append(str(error)))
         page.route("https://**/*", lambda route: route.abort())
         page.route("http://localhost:8001/**", handle_career_dna)
-        page.goto(f"{base_url}/signup.html", wait_until="domcontentloaded")
+        page.goto(f"{base_url}/product/signup.html", wait_until="domcontentloaded")
 
-        page.locator("#signup-name").fill("Aditi Sharma")
-        page.locator("#signup-email").fill("aditi@example.com")
-        page.locator("#signup-pass").fill("correct-horse-42")
-        page.get_by_role("button", name="Create account").click()
+        page.evaluate(
+            """
+            () => {
+              localStorage.setItem(
+                'starity_user',
+                JSON.stringify({name: 'Aditi Sharma', email: 'aditi@example.com'})
+              );
+              _adoptPersonId('visible-onboarding-person');
+              showPage('page-resume');
+            }
+            """
+        )
         assert page.locator("#page-resume").is_visible()
+        assert page.get_by_text("Skip — I'll type my details").count() == 0
+        assert page.locator("#resume-continue").is_disabled()
+
+        with page.expect_file_chooser() as invalid_chooser_info:
+            page.locator("#dropzone").focus()
+            page.locator("#dropzone").press("Enter")
+        page.once("dialog", lambda dialog: dialog.accept())
+        invalid_chooser_info.value.set_files(
+            {
+                "name": "not-a-resume.txt",
+                "mimeType": "text/plain",
+                "buffer": b"not a supported resume",
+            }
+        )
+        assert page.locator("#resume-continue").is_disabled()
 
         with page.expect_file_chooser() as chooser_info:
-            page.locator("#dropzone").click()
+            page.locator("#dropzone").focus()
+            page.locator("#dropzone").press("Enter")
         chooser_info.value.set_files(
             {
-                "name": "aditi-platform-engineer.pdf",
-                "mimeType": "application/pdf",
+                "name": "aditi-platform-engineer.docx",
+                "mimeType": (
+                    "application/vnd.openxmlformats-officedocument."
+                    "wordprocessingml.document"
+                ),
                 "buffer": (
-                    b"%PDF-1.4\nAditi Sharma\nPlatform Engineer\n"
-                    b"Reduced deployment recovery time by 45%.\n%%EOF"
+                    b"Aditi Sharma\nPlatform Engineer\n"
+                    b"Reduced deployment recovery time by 45%."
                 ),
             }
         )
         assert page.locator("#file-name").inner_text() == (
-            "aditi-platform-engineer.pdf"
+            "aditi-platform-engineer.docx"
         )
-        page.locator("#upload-section .btn-primary").click()
+        assert page.locator("#resume-continue").is_enabled()
+        page.locator("#resume-continue").click()
 
-        page.locator(".ca-opt").filter(has_text="Growth Phase").click()
+        student = page.locator(".ca-opt").filter(has_text="Student")
+        assert student.get_attribute("role") == "radio"
+        student.focus()
+        student.press("Space")
+        assert student.get_attribute("aria-checked") == "true"
         page.locator("#ca-next-btn").click()
 
         page.locator(".ca-opt").filter(has_text="Impact").click()
@@ -487,7 +532,15 @@ def test_signup_visible_controls_complete_career_dna_journey():
         page.locator(".ca-opt").filter(has_text="Level Up").click()
         page.locator("#ca-next-btn").click()
 
-        page.locator(".ca-opt").filter(has_text="Hybrid").click()
+        remote = page.locator(".ca-opt").filter(has_text="Remote")
+        hybrid = page.locator(".ca-opt").filter(has_text="Hybrid")
+        assert remote.get_attribute("role") == "checkbox"
+        remote.focus()
+        remote.press("Enter")
+        hybrid.focus()
+        hybrid.press("Space")
+        assert "selected" in (remote.get_attribute("class") or "")
+        assert "selected" in (hybrid.get_attribute("class") or "")
         page.locator("#ca-next-btn").click()
 
         risk_slider = page.locator("#ca-slider")
@@ -497,12 +550,26 @@ def test_signup_visible_controls_complete_career_dna_journey():
         page.locator("#ca-next-btn").click()
 
         salary_slider = page.locator("#ca-slider")
-        salary_slider.click()
+        assert page.locator("#ca-next-btn").is_disabled()
+        assert salary_slider.get_attribute("aria-labelledby") == "ca-question-title"
+        salary_slider.focus()
         salary_slider.press("ArrowRight")
         salary_slider.press("ArrowRight")
+        assert page.locator("#ca-next-btn").is_enabled()
         page.locator("#ca-next-btn").click()
 
-        page.locator("#ca-text-input").fill("Bengaluru, Remote")
+        page.locator("#ca-city-toggle").click()
+        page.locator("#ca-city-search").press("ArrowDown")
+        assert page.evaluate(
+            "document.activeElement && document.activeElement.getAttribute('role')"
+        ) == "option"
+        page.keyboard.press("Escape")
+        assert page.locator("#ca-city-toggle").get_attribute("aria-expanded") == "false"
+        assert page.evaluate("document.activeElement && document.activeElement.id") == "ca-city-toggle"
+        page.locator("#ca-city-toggle").click()
+        page.get_by_role("option", name="Bengaluru (Bangalore)").click()
+        page.get_by_role("option", name="Pune").click()
+        assert "Bengaluru, Pune" in page.locator("#ca-city-value").inner_text()
         page.get_by_role("button", name="Continue to Interview").click()
         page.get_by_role("button", name="Start Interview").click()
         page.locator(".iv-msg.ai").filter(
@@ -529,8 +596,16 @@ def test_signup_visible_controls_complete_career_dna_journey():
             else:
                 page.locator("#page-analyzing").wait_for(state="visible")
 
-        assert page_errors == []
-        page.wait_for_url(f"{base_url}/index.html", timeout=10_000)
+        page.wait_for_url(
+            f"{base_url}/product/profile.html",
+            timeout=12_000,
+        )
+        page.wait_for_function(
+            "document.getElementById('f-worksetup')?.textContent === 'Remote, Hybrid'"
+        )
+        page.wait_for_function(
+            "document.getElementById('workstyle-content')?.textContent.includes('medium')"
+        )
         stored = page.evaluate(
             """
             () => {
@@ -538,13 +613,18 @@ def test_signup_visible_controls_complete_career_dna_journey():
                 localStorage.getItem('starity_career_dna') || '{}'
               );
               return {
-                user: JSON.parse(localStorage.getItem('jg_user') || '{}'),
+                user: JSON.parse(localStorage.getItem('starity_user') || '{}'),
+                careerStage: dna.career_stage,
+                workSetup: dna.work_setup,
+                salaryTarget: dna.salary_target,
+                locations: dna.locations,
                 backendProfile: dna.backend_profile || null,
                 narrative: dna.narrative || ''
               };
             }
             """
         )
+        assert page_errors == []
         browser.close()
 
     paths = [call["path"] for call in calls]
@@ -552,10 +632,58 @@ def test_signup_visible_controls_complete_career_dna_journey():
     assert "/career-dna/ingest/resume/reserve" in paths
     assert "/career-dna/ingest/resume/upload" in paths
     assert "/career-dna/discovery/start" in paths
-    assert (
-        "/career-dna/discovery/visible-e2e-session/complete"
-        in paths
+    assert "/career-dna/discovery/visible-e2e-session/complete" in paths
+    phase1_call = next(
+        call
+        for call in calls
+        if call["path"].endswith("/career-dna/ingest/phase1")
     )
-    assert stored["user"]["email"] == "aditi@example.com"
-    assert stored["backendProfile"]["person_id"] == stored["user"]["personId"]
-    assert stored["narrative"].startswith("Aditi is a platform engineer")
+    payload = json.loads(phase1_call["post_data"])
+    assert stored == {
+        "user": {"name": "Aditi Sharma", "email": "aditi@example.com"},
+        "careerStage": "Student",
+        "workSetup": ["Remote", "Hybrid"],
+        "salaryTarget": 27,
+        "locations": ["Bengaluru", "Pune"],
+        "backendProfile": {
+            "person_id": "visible-onboarding-person",
+            "roles": [
+                {"title": "Platform Engineer", "company": "Northstar"}
+            ],
+            "achievements": [
+                {
+                    "description": "Reduced deployment recovery time by 45%.",
+                    "in_role_sequence": 1,
+                }
+            ],
+            "skills": [{"name": "Platform Engineering"}],
+            "education": [],
+            "additional_evidence": [
+                {
+                    "category": "Leadership",
+                    "text": "Mentored four engineers.",
+                }
+            ],
+            "work_style": [
+                {
+                    "remote_preference": "onsite",
+                    "collaboration": "small_team",
+                    "risk_tolerance": "high",
+                    "source": "discovery_chat",
+                },
+                {
+                    "work_setups": ["remote", "hybrid"],
+                    "risk_tolerance": "medium",
+                    "source": "phase1_mcq",
+                },
+            ],
+        },
+        "narrative": (
+            "Aditi is a platform engineer with measured reliability and "
+            "mentoring impact."
+        ),
+    }
+    assert payload["career_stage"] == "Student"
+    assert payload["work_setup"] == ["Remote", "Hybrid"]
+    assert payload["salary_target"] == 27
+    assert payload["locations"] == ["Bengaluru", "Pune"]

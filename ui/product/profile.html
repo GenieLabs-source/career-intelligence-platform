@@ -331,16 +331,44 @@ var API = window.StarityAPI.base('brain');
 
   function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
   function arrJoin(v) { return Array.isArray(v) ? v.filter(Boolean).join(', ') : (v || ''); }
+  function workSetupLabel(value) {
+    var clean = String(value || '').trim();
+    var labels = {
+      remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site',
+      'on-site': 'On-site', 'on site': 'On-site', flexible: 'Flexible'
+    };
+    return labels[clean.toLowerCase()] || clean;
+  }
+  function workSetupText(value) {
+    var values = Array.isArray(value) ? value : (value ? [value] : []);
+    return values.filter(Boolean).map(workSetupLabel).join(', ');
+  }
+  function firstWorkStyleValue(rows, key, preferredSource) {
+    if (preferredSource) {
+      for (var preferredIndex = 0; preferredIndex < rows.length; preferredIndex++) {
+        var preferredRow = rows[preferredIndex];
+        if (!preferredRow || preferredRow.source !== preferredSource) continue;
+        var preferredValue = preferredRow[key];
+        if (Array.isArray(preferredValue) ? preferredValue.length > 0 : preferredValue !== undefined && preferredValue !== null && preferredValue !== '') return preferredValue;
+      }
+    }
+    for (var i = 0; i < rows.length; i++) {
+      var value = rows[i] && rows[i][key];
+      if (Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '') return value;
+    }
+    return '';
+  }
 
   // ── Identity ──
   var identity = (bp && bp.identity) || {};
   var name = identity.name || dna.name || user.name || 'Your Name';
   var initials = name.split(' ').map(function(w){return w[0]}).join('').slice(0,2).toUpperCase();
   var title = identity.current_title || dna.title || '';
+  var company = identity.current_company || dna.company || '';
   var sector = identity.sector || dna.sector || '';
   var salaryRaw = identity.current_salary || dna.salary_target || 0;
   var salary = salaryRaw >= 100000 ? Math.round(salaryRaw / 100000) + ' LPA' : (salaryRaw ? salaryRaw + ' LPA' : '');
-  var location = identity.location || dna.locations || dna.location || '';
+  var location = arrJoin(identity.location || dna.locations || dna.location || '');
   var careerStage = (gp && gp.career_stage) || dna.career_stage || '';
 
   // Use graph roles for title, company, and experience — actual resume data, not estimates
@@ -404,9 +432,11 @@ var API = window.StarityAPI.base('brain');
 
   // ── Forecast / DNA Summary ──
   var salaryExp = (gp && gp.salary_expectation) || {};
-  var workStyleArr = (gp && gp.work_style) || [];
-  var workSetup = dna.work_setup || '';
-  if (workStyleArr.length && workStyleArr[0].remote_preference) workSetup = workStyleArr[0].remote_preference;
+  var workStyleRaw = (gp && gp.work_style) || [];
+  var workStyleArr = Array.isArray(workStyleRaw) ? workStyleRaw : (workStyleRaw ? [workStyleRaw] : []);
+  var graphWorkSetups = firstWorkStyleValue(workStyleArr, 'work_setups', 'phase1_mcq');
+  var graphRemotePreference = firstWorkStyleValue(workStyleArr, 'remote_preference', 'phase1_mcq');
+  var workSetup = workSetupText(graphWorkSetups || dna.work_setup || graphRemotePreference);
 
   document.getElementById('f-stage').textContent = careerStage || '—';
   document.getElementById('f-salary').textContent = salaryExp.target_lpa ? '₹' + salaryExp.target_lpa + ' LPA' : (salary || '—');
@@ -448,15 +478,22 @@ var API = window.StarityAPI.base('brain');
   // ── Work Style ──
   var wsEl = document.getElementById('workstyle-content');
   if (workStyleArr.length) {
-    var ws = workStyleArr[0];
     var wsLines = [];
-    if (ws.remote_preference) wsLines.push('<div class="kv"><span>Work Preference</span><b>' + esc(ws.remote_preference) + '</b></div>');
-    if (ws.risk_tolerance) wsLines.push('<div class="kv"><span>Risk Tolerance</span><b>' + esc(ws.risk_tolerance) + '</b></div>');
-    if (ws.collaboration) wsLines.push('<div class="kv"><span>Collaboration</span><b>' + esc(ws.collaboration) + '</b></div>');
-    if (ws.structure) wsLines.push('<div class="kv"><span>Structure</span><b>' + esc(ws.structure) + '</b></div>');
-    if (ws.pace) wsLines.push('<div class="kv"><span>Pace</span><b>' + esc(ws.pace) + '</b></div>');
-    if (ws.leadership_appetite) wsLines.push('<div class="kv"><span>Leadership Appetite</span><b>' + esc(ws.leadership_appetite) + '</b></div>');
-    if (ws.dimension && ws.value) wsLines.push('<div class="kv"><span>' + esc(ws.dimension) + '</span><b>' + esc(ws.value) + '</b></div>');
+    var preference = workSetupText(graphWorkSetups || graphRemotePreference);
+    var riskTolerance = firstWorkStyleValue(workStyleArr, 'risk_tolerance', 'phase1_mcq');
+    var collaboration = firstWorkStyleValue(workStyleArr, 'collaboration');
+    var structure = firstWorkStyleValue(workStyleArr, 'structure');
+    var pace = firstWorkStyleValue(workStyleArr, 'pace');
+    var leadershipAppetite = firstWorkStyleValue(workStyleArr, 'leadership_appetite');
+    var dimension = firstWorkStyleValue(workStyleArr, 'dimension');
+    var dimensionValue = firstWorkStyleValue(workStyleArr, 'value');
+    if (preference) wsLines.push('<div class="kv"><span>Work Preferences</span><b>' + esc(preference) + '</b></div>');
+    if (riskTolerance) wsLines.push('<div class="kv"><span>Risk Tolerance</span><b>' + esc(riskTolerance) + '</b></div>');
+    if (collaboration) wsLines.push('<div class="kv"><span>Collaboration</span><b>' + esc(collaboration) + '</b></div>');
+    if (structure) wsLines.push('<div class="kv"><span>Structure</span><b>' + esc(structure) + '</b></div>');
+    if (pace) wsLines.push('<div class="kv"><span>Pace</span><b>' + esc(pace) + '</b></div>');
+    if (leadershipAppetite) wsLines.push('<div class="kv"><span>Leadership Appetite</span><b>' + esc(leadershipAppetite) + '</b></div>');
+    if (dimension && dimensionValue) wsLines.push('<div class="kv"><span>' + esc(dimension) + '</span><b>' + esc(dimensionValue) + '</b></div>');
     if (wsLines.length) wsEl.innerHTML = wsLines.join('');
   }
 

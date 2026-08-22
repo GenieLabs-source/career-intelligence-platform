@@ -1960,10 +1960,10 @@ class Phase1Request(BaseModel):
     career_stage: str = ""
     motivators: list[str] = []
     next_move: str = ""
-    work_setup: str = ""
+    work_setup: str | list[str] = ""
     risk_tolerance: float = 5
-    salary_target: float = 0
-    locations: str = ""
+    salary_target: float = Field(gt=0)
+    locations: str | list[str] = ""
     name: str = ""
     title: str = ""
     company: str = ""

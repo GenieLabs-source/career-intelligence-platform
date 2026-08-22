@@ -45,7 +45,10 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
     with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.goto(f"{base_url}/signup.html", wait_until="domcontentloaded")
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
         result = page.evaluate(
             """
             async () => {
@@ -93,8 +96,18 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
                           in_role_sequence: 1
                         },
                         {
+                          description: 'Mentored six engineers through promotion',
+                          role_id: 'role-staff',
+                          role_title: 'Staff Engineer',
+                          in_role_sequence: 1
+                        },
+                        {
                           description: 'Built a self-service delivery platform',
                           in_role_sequence: 2
+                        },
+                        {
+                          description: 'Started a peer learning community',
+                          role_title: 'Community Lead'
                         }
                       ],
                       skills: [{name: 'Distributed Systems'}],
@@ -121,8 +134,8 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
               };
               currentFile = new File(
                 ['A sufficiently long test resume body for browser contract testing.'],
-                'test-resume.txt',
-                {type: 'text/plain'}
+                'test-resume.docx',
+                {type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
               );
               localStorage.setItem('starity_person_id', 'person-browser-1');
               localStorage.setItem('starity_career_dna', JSON.stringify({
@@ -133,11 +146,26 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
               loadBullets();
               startDiscoverySession();
               await new Promise(resolve => setTimeout(resolve, 50));
+              const canonicalBullets = ivBullets.map(item => ({...item}));
+              const canonicalSidebarRoles = Array.from(
+                document.querySelectorAll('#iv-bullets .iv-b-role'),
+                element => element.textContent
+              );
+              hydrateDiscoveryBullets({
+                roles: [],
+                achievements: [
+                  {description: 'Preserved without a role', role_title: 'Legacy role'},
+                  {description: 'Repeated evidence', role_title: 'Role A'},
+                  {description: 'Repeated evidence', role_title: 'Role B'}
+                ]
+              });
               return {
                 calls,
-                bullets: ivBullets,
-                sidebarRoles: Array.from(
-                  document.querySelectorAll('#iv-bullets .iv-b-role'),
+                bullets: canonicalBullets,
+                sidebarRoles: canonicalSidebarRoles,
+                noRoleBullets: ivBullets,
+                noRoleSidebarTexts: Array.from(
+                  document.querySelectorAll('#iv-bullets .iv-b-text'),
                   element => element.textContent
                 ),
                 sessionId: ivSessionId,
@@ -168,6 +196,10 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
             "text": "Reduced platform latency by 40%",
         },
         {
+            "role": "Staff Engineer @ Acme",
+            "text": "Mentored six engineers through promotion",
+        },
+        {
             "role": "Platform Engineer @ Beta Labs",
             "text": "Built a self-service delivery platform",
         },
@@ -175,14 +207,119 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
             "role": "Engineering Intern @ Gamma",
             "text": "Role found in your resume",
         },
+        {
+            "role": "Community Lead",
+            "text": "Started a peer learning community",
+        },
     ]
     assert result["sidebarRoles"] == [
         "Staff Engineer @ Acme",
+        "Staff Engineer @ Acme",
         "Platform Engineer @ Beta Labs",
         "Engineering Intern @ Gamma",
+        "Community Lead",
+    ]
+    assert result["noRoleBullets"] == [
+        {"role": "Legacy role", "text": "Preserved without a role"},
+        {"role": "Role A", "text": "Repeated evidence"},
+        {"role": "Role B", "text": "Repeated evidence"},
+    ]
+    assert result["noRoleSidebarTexts"] == [
+        "Preserved without a role",
+        "Repeated evidence",
+        "Repeated evidence",
     ]
     assert result["sessionId"] == "discovery-1"
     assert "Grounded first question" in result["messages"]
+
+
+@pytest.mark.parametrize(
+    ("upload_status", "upload_body", "expected_error"),
+    [
+        (503, {"detail": "parser unavailable"}, "Resume upload failed"),
+        (
+            200,
+            {
+                "status": "superseded",
+                "reason": "resume upload was superseded",
+            },
+            "resume upload was superseded",
+        ),
+    ],
+)
+def test_signup_failed_resume_upload_blocks_interview_start(
+    upload_status,
+    upload_body,
+    expected_error,
+):
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async (failure) => {
+              let discoveryStarts = 0;
+              window.fetch = async (url) => {
+                const path = String(url);
+                if (path.endsWith('/career-dna/ingest/resume/reserve')) {
+                  return {ok: true, json: async () => ({upload_order: 1})};
+                }
+                if (path.endsWith('/career-dna/ingest/resume/upload')) {
+                  return {
+                    ok: failure.status >= 200 && failure.status < 300,
+                    status: failure.status,
+                    json: async () => failure.body
+                  };
+                }
+                if (path.endsWith('/career-dna/discovery/start')) {
+                  discoveryStarts++;
+                }
+                return {ok: true, json: async () => ({})};
+              };
+              currentFile = new File(
+                ['A sufficiently long resume body for failure testing.'],
+                'resume.docx',
+                {type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+              );
+              localStorage.setItem('starity_person_id', 'resume-failure-person');
+              startCareerAnalysis();
+              document.getElementById('phase1').style.display = 'none';
+              document.getElementById('phase2-intro').style.display = 'block';
+              await waitForResume();
+              const failedState = {
+                ready: resumeReady,
+                errorVisible: getComputedStyle(document.getElementById('p2-error')).display !== 'none',
+                readyVisible: getComputedStyle(document.getElementById('p2-ready')).display !== 'none',
+                error: document.getElementById('p2-error-message').textContent
+              };
+              startPhase2();
+              return {
+                failedState,
+                interviewVisible: getComputedStyle(document.getElementById('phase2')).display !== 'none',
+                discoveryStarts
+              };
+            }
+            """,
+            {"status": upload_status, "body": upload_body},
+        )
+        browser.close()
+
+    assert result == {
+        "failedState": {
+            "ready": False,
+            "errorVisible": True,
+            "readyVisible": False,
+            "error": expected_error,
+        },
+        "interviewVisible": False,
+        "discoveryStarts": 0,
+    }
 
 
 def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback():
@@ -191,27 +328,49 @@ def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback():
     with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.goto(f"{base_url}/signup.html", wait_until="domcontentloaded")
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
         result = page.evaluate(
             """
             async () => {
+              let messageCalls = 0;
               window.fetch = async (url) => {
                 if (String(url).includes('/career-dna/narrative/')) {
                   return {ok: true, json: async () => ({narrative: ''})};
                 }
+                if (String(url).includes('/message')) messageCalls++;
                 if (String(url).endsWith('/career-dna/discovery/start')) {
+                  await new Promise(resolve => setTimeout(resolve, 20));
                   return {ok: false, status: 503, json: async () => ({})};
                 }
                 return {ok: true, json: async () => ({})};
               };
               localStorage.setItem('starity_person_id', 'failure-person');
               document.getElementById('phase2').style.display = 'block';
-              startDiscoverySession();
-              await new Promise(resolve => setTimeout(resolve, 50));
+              const firstStart = startDiscoverySession();
+              const secondStart = startDiscoverySession();
+              const disabledWhileStarting = [
+                'iv-input', 'iv-send', 'iv-mic'
+              ].every(id => document.getElementById(id).disabled);
+              document.getElementById('iv-input').value = 'Too early';
+              sendMessage();
+              const userMessagesWhileStarting =
+                document.querySelectorAll('.iv-msg.user').length;
+              await firstStart;
               return {
                 sessionId: ivSessionId,
                 messages: document.getElementById('iv-messages').innerText,
-                hasLocalFallback: typeof window.respondLocally === 'function'
+                hasLocalFallback: typeof window.respondLocally === 'function',
+                sameStart: firstStart === secondStart,
+                disabledWhileStarting,
+                userMessagesWhileStarting,
+                messageCalls,
+                questionCount: ivQCount,
+                disabledAfterFailure: [
+                  'iv-input', 'iv-send', 'iv-mic'
+                ].every(id => document.getElementById(id).disabled)
               };
             }
             """
@@ -221,43 +380,114 @@ def test_signup_discovery_failure_is_explicit_and_has_no_scripted_ai_fallback():
     assert result["sessionId"] is None
     assert "Career discovery could not start." in result["messages"]
     assert result["hasLocalFallback"] is False
+    assert result["sameStart"] is True
+    assert result["disabledWhileStarting"] is True
+    assert result["userMessagesWhileStarting"] == 0
+    assert result["messageCalls"] == 0
+    assert result["questionCount"] == 0
+    assert result["disabledAfterFailure"] is True
 
 
-def test_signup_discovery_message_http_failure_restores_answer_for_retry():
+@pytest.mark.parametrize(
+    ("failure_status", "failure_body"),
+    [
+        (503, {"detail": "provider unavailable"}),
+        (200, {}),
+    ],
+)
+def test_signup_discovery_message_http_failure_restores_answer_for_retry(
+    failure_status,
+    failure_body,
+):
     sync_api = _require_browser_tests()
 
     with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.goto(f"{base_url}/signup.html", wait_until="domcontentloaded")
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
         result = page.evaluate(
             """
-            async () => {
-              window.fetch = async () => ({
-                ok: false,
-                status: 503,
-                json: async () => ({detail: 'provider unavailable'})
-              });
+            async (failure) => {
+              const requestBodies = [];
+              window.fetch = async (url, options = {}) => {
+                requestBodies.push(JSON.parse(options.body));
+                if (requestBodies.length === 1) {
+                  return {
+                    ok: failure.status >= 200 && failure.status < 300,
+                    status: failure.status,
+                    json: async () => failure.body
+                  };
+                }
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => ({message: 'What measurable result followed?'})
+                };
+              };
               document.getElementById('phase2').style.display = 'block';
               ivSessionId = 'discovery-message-failure';
+              ivQCount = 2;
+              updateDnaProgress();
               const input = document.getElementById('iv-input');
               input.value = 'I reduced latency by 40%';
               sendMessage();
               await new Promise(resolve => setTimeout(resolve, 50));
-              return {
+              const failed = {
                 input: input.value,
                 processing: ivIsProcessing,
+                userMessages: document.querySelectorAll('.iv-msg.user').length,
+                questionCount: ivQCount,
+                dnaPct: ivDnaPct,
+                displayedPct: document.getElementById('dna-pct').textContent,
+                fillWidth: document.getElementById('dna-fill').style.width,
                 messages: document.getElementById('iv-messages').innerText
               };
+              document.querySelector('.iv-msg.ai .ca-next').click();
+              await new Promise(resolve => setTimeout(resolve, 50));
+              return {
+                failed,
+                requestBodies,
+                input: input.value,
+                processing: ivIsProcessing,
+                userMessages: document.querySelectorAll('.iv-msg.user').length,
+                questionCount: ivQCount,
+                dnaPct: ivDnaPct,
+                displayedPct: document.getElementById('dna-pct').textContent,
+                retries: Array.from(
+                  document.querySelectorAll('.iv-msg.ai .ca-next'),
+                  button => button.textContent
+                )
+              };
             }
-            """
+            """,
+            {"status": failure_status, "body": failure_body},
         )
         browser.close()
 
-    assert result["input"] == "I reduced latency by 40%"
+    assert result["failed"] == {
+        "input": "I reduced latency by 40%",
+        "processing": False,
+        "userMessages": 0,
+        "questionCount": 2,
+        "dnaPct": 20,
+        "displayedPct": "20%",
+        "fillWidth": "20%",
+        "messages": "Your answer was not saved.Retry",
+    }
+    assert result["requestBodies"] == [
+        {"message": "I reduced latency by 40%"},
+        {"message": "I reduced latency by 40%"},
+    ]
+    assert result["input"] == ""
     assert result["processing"] is False
-    assert "Your answer was not saved." in result["messages"]
-    assert "Retry" in result["messages"]
+    assert result["userMessages"] == 1
+    assert result["questionCount"] == 3
+    assert result["dnaPct"] == 30
+    assert result["displayedPct"] == "30%"
+    assert result["retries"] == []
 
 
 def test_api_client_ignores_nonlocal_demo_override_and_blocks_token_exfiltration():
@@ -752,7 +982,10 @@ def test_resume_derived_sidebar_values_render_as_text():
         browser = playwright.chromium.launch()
         page = browser.new_page()
         page.route("https://**/*", lambda route: route.abort())
-        page.goto(f"{base_url}/signup.html", wait_until="domcontentloaded")
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
         result = page.evaluate(
             """
             async () => {

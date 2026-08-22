@@ -135,6 +135,33 @@ var API = window.StarityAPI.base('brain');
   var user = JSON.parse(localStorage.getItem('starity_user') || '{}');
 
   function esc(s){ var d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
+  function workSetupLabel(value) {
+    var clean = String(value || '').trim();
+    var labels = {
+      remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site',
+      'on-site': 'On-site', 'on site': 'On-site', flexible: 'Flexible'
+    };
+    return labels[clean.toLowerCase()] || clean;
+  }
+  function workSetupText(value) {
+    var values = Array.isArray(value) ? value : (value ? [value] : []);
+    return values.filter(Boolean).map(workSetupLabel).join(', ');
+  }
+  function firstWorkStyleValue(rows, key, preferredSource) {
+    if (preferredSource) {
+      for (var preferredIndex = 0; preferredIndex < rows.length; preferredIndex++) {
+        var preferredRow = rows[preferredIndex];
+        if (!preferredRow || preferredRow.source !== preferredSource) continue;
+        var preferredValue = preferredRow[key];
+        if (Array.isArray(preferredValue) ? preferredValue.length > 0 : preferredValue !== undefined && preferredValue !== null && preferredValue !== '') return preferredValue;
+      }
+    }
+    for (var i = 0; i < rows.length; i++) {
+      var value = rows[i] && rows[i][key];
+      if (Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '') return value;
+    }
+    return '';
+  }
 
   var bp = null, gp = null;
 
@@ -158,14 +185,16 @@ var API = window.StarityAPI.base('brain');
   var achievements = (gp && gp.achievements) || [];
   var goals = (gp && gp.goals) || [];
   var motivators = (gp && gp.motivators) || [];
-  var workStyle = (gp && gp.work_style) || [];
+  var workStyleRaw = (gp && gp.work_style) || [];
+  var workStyle = Array.isArray(workStyleRaw) ? workStyleRaw : (workStyleRaw ? [workStyleRaw] : []);
   var careerHistory = (bp && bp.career_history) || dna.work_history || [];
   var bpSkills = (bp && bp.skills) || [];
 
   var name = identity.name || dna.name || user.name || '';
   var currentTitle = identity.current_title || dna.title || '';
   var targetTitle = identity.target_title || dna.next_move || '';
-  var location = identity.location || dna.locations || dna.location || 'India';
+  var locationRaw = identity.location || dna.locations || dna.location || 'India';
+  var location = Array.isArray(locationRaw) ? locationRaw.filter(Boolean).join(', ') : locationRaw;
   var careerStage = (gp && gp.career_stage) || dna.career_stage || '';
   var completeness = (gp && gp.completeness_pct) || 0;
 
@@ -312,15 +341,15 @@ var API = window.StarityAPI.base('brain');
   // Work style card
   html += '<div class="card">';
   html += '<h3 class="h2" style="margin-bottom:12px">Work Style</h3>';
-  if (workStyle.length) {
-    var ws = workStyle[0];
+  if (workStyle.length || dna.work_setup) {
+    var workPreferences = firstWorkStyleValue(workStyle, 'work_setups', 'phase1_mcq') || dna.work_setup || firstWorkStyleValue(workStyle, 'remote_preference', 'phase1_mcq');
     var wsFields = [
-      ['Remote Preference', ws.remote_preference],
-      ['Risk Tolerance', ws.risk_tolerance],
-      ['Collaboration', ws.collaboration],
-      ['Structure', ws.structure],
-      ['Pace', ws.pace],
-      ['Leadership Appetite', ws.leadership_appetite]
+      ['Work Preferences', workSetupText(workPreferences)],
+      ['Risk Tolerance', firstWorkStyleValue(workStyle, 'risk_tolerance', 'phase1_mcq')],
+      ['Collaboration', firstWorkStyleValue(workStyle, 'collaboration')],
+      ['Structure', firstWorkStyleValue(workStyle, 'structure')],
+      ['Pace', firstWorkStyleValue(workStyle, 'pace')],
+      ['Leadership Appetite', firstWorkStyleValue(workStyle, 'leadership_appetite')]
     ];
     wsFields.forEach(function(f){
       if (f[1]) html += '<div class="kv"><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>';

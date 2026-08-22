@@ -441,7 +441,35 @@ if (
   var sector = identity.sector || dna.sector || '';
   var salaryRaw = identity.current_salary || dna.salary_target || 0;
   var salary = salaryRaw >= 100000 ? Math.round(salaryRaw / 100000) + ' LPA' : (salaryRaw ? salaryRaw + ' LPA' : '');
-  var location = identity.location || dna.locations || dna.location || '';
+  var locationRaw = identity.location || dna.locations || dna.location || '';
+  var location = Array.isArray(locationRaw) ? locationRaw.filter(Boolean).join(', ') : locationRaw;
+  function workSetupLabel(value) {
+    var clean = String(value || '').trim();
+    var labels = {
+      remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site',
+      'on-site': 'On-site', 'on site': 'On-site', flexible: 'Flexible'
+    };
+    return labels[clean.toLowerCase()] || clean;
+  }
+  function workSetupText(value) {
+    var values = Array.isArray(value) ? value : (value ? [value] : []);
+    return values.filter(Boolean).map(workSetupLabel).join(', ');
+  }
+  function firstWorkStyleValue(rows, key, preferredSource) {
+    if (preferredSource) {
+      for (var preferredIndex = 0; preferredIndex < rows.length; preferredIndex++) {
+        var preferredRow = rows[preferredIndex];
+        if (!preferredRow || preferredRow.source !== preferredSource) continue;
+        var preferredValue = preferredRow[key];
+        if (Array.isArray(preferredValue) ? preferredValue.length > 0 : preferredValue !== undefined && preferredValue !== null && preferredValue !== '') return preferredValue;
+      }
+    }
+    for (var i = 0; i < rows.length; i++) {
+      var value = rows[i] && rows[i][key];
+      if (Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '') return value;
+    }
+    return '';
+  }
 
   document.getElementById('p-name').textContent = name;
   document.getElementById('p-photo').dataset.initials = initials;
@@ -482,16 +510,18 @@ if (
   }
 
   // ── Work setup ──
-  var workSetup = dna.work_setup || '';
-  var workStyleGraph = (gp && gp.work_style) || dna.work_style_graph || {};
-  if (workStyleGraph.remote_preference) workSetup = workStyleGraph.remote_preference;
+  var workStyleRaw = (gp && gp.work_style) || dna.work_style_graph || [];
+  var workStyleRows = Array.isArray(workStyleRaw) ? workStyleRaw : (workStyleRaw ? [workStyleRaw] : []);
+  var graphWorkSetups = firstWorkStyleValue(workStyleRows, 'work_setups', 'phase1_mcq');
+  var graphRemotePreference = firstWorkStyleValue(workStyleRows, 'remote_preference', 'phase1_mcq');
+  var workSetup = workSetupText(graphWorkSetups || dna.work_setup || graphRemotePreference);
   var kvs = document.querySelectorAll('.kv');
   kvs.forEach(function(kv) {
     var label = kv.querySelector('span');
     var val = kv.querySelector('b');
     if (!label || !val) return;
     var lt = label.textContent;
-    if (lt.includes('Work model') && workSetup) val.textContent = typeof workSetup === 'object' ? workSetup.join(', ') : workSetup;
+    if (lt.includes('Work model') && workSetup) val.textContent = workSetup;
     if (lt.includes('Compensation') && salary) val.textContent = '₹' + salary;
     if (lt.includes('location') && location) val.textContent = location;
   });
