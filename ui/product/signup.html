@@ -573,7 +573,14 @@ async function _onGoogleCredential(response) {
     if (!login.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Sign-in could not be completed.');
     const user = result.user || {};
     const authedId = String(user.person_id || result.person_id || '').trim();
-    if (!authedId) throw new Error('The account response was incomplete.');
+    const sessionCsrf = String(result.csrf_token || '').trim();
+    if (!authedId || !sessionCsrf) throw new Error('The account response was incomplete.');
+    // /auth/google rotates the one-time login CSRF token into the authenticated
+    // session token. Install it before the first resume POST; otherwise a new
+    // account's reserve request is rejected even though the session cookie is
+    // already valid.
+    window.StarityAPI.setCSRFToken(sessionCsrf);
+    _authConfig.csrf_token = '';
     // Use the server's person_id, not a locally invented one. career_dna
     // authorises every ingest against the session subject, so a random UUID
     // made /ingest/resume/* fail with 403 "resource belongs to another user"
@@ -634,7 +641,16 @@ async function _resolveSessionPersonId() {
     const res = await window.StarityAPI.brain('/auth/me');
     if (!res.ok) return;
     const me = await res.json();
-    if (me && me.authenticated) _adoptPersonId((me.user && me.user.person_id) || me.person_id);
+    if (me && me.authenticated) {
+      const restoredId = String((me.user && me.user.person_id) || me.person_id || '').trim();
+      const restoredCsrf = String(me.csrf_token || '').trim();
+      if (!restoredId || !restoredCsrf) {
+        _signinError('Your session could not be restored. Please sign in again.');
+        return;
+      }
+      window.StarityAPI.setCSRFToken(restoredCsrf);
+      _adoptPersonId(restoredId);
+    }
   } catch (error) {
     // Unauthenticated visitors keep the local fallback id.
   }

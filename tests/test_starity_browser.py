@@ -233,6 +233,221 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
     assert "Grounded first question" in result["messages"]
 
 
+def test_signup_google_login_installs_session_csrf_before_resume_reserve():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              const loginCsrf = 'login-csrf-token';
+              const sessionCsrf = 'session-csrf-token';
+              const calls = [];
+              window.StarityAPI.clearIdentity();
+              window.StarityAPI.clearSession();
+              window.fetch = async (url, options = {}) => {
+                const headers = new Headers(options.headers || {});
+                const call = {
+                  url: String(url),
+                  method: String(options.method || 'GET').toUpperCase(),
+                  csrf: headers.get('X-CSRF-Token') || ''
+                };
+                calls.push(call);
+                if (call.url.endsWith('/auth/google')) {
+                  return {
+                    ok: true,
+                    json: async () => ({
+                      user: {person_id: 'authenticated-person'},
+                      csrf_token: sessionCsrf
+                    })
+                  };
+                }
+                if (call.url.endsWith('/career-dna/ingest/resume/reserve')) {
+                  return {ok: true, json: async () => ({upload_order: 1})};
+                }
+                if (call.url.endsWith('/career-dna/ingest/resume/upload')) {
+                  return {ok: true, json: async () => ({status: 'success'})};
+                }
+                throw new Error('Unexpected request: ' + call.url);
+              };
+              _authConfig = {
+                google_client_id: 'client.apps.googleusercontent.com',
+                csrf_token: loginCsrf
+              };
+              await _onGoogleCredential({credential: 'google-credential'});
+              currentFile = new File(
+                ['A sufficiently long resume body for CSRF testing.'],
+                'resume.docx',
+                {type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+              );
+              resumeUploadVersion = 1;
+              await beginResumeUpload(resumeUploadVersion);
+              return {
+                calls,
+                personId,
+                loginCsrfAfterAuth: _authConfig.csrf_token
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "calls": [
+            {
+                "url": "http://localhost:8000/auth/google",
+                "method": "POST",
+                "csrf": "",
+            },
+            {
+                "url": "http://localhost:8001/career-dna/ingest/resume/reserve",
+                "method": "POST",
+                "csrf": "session-csrf-token",
+            },
+            {
+                "url": "http://localhost:8001/career-dna/ingest/resume/upload",
+                "method": "POST",
+                "csrf": "session-csrf-token",
+            },
+        ],
+        "personId": "authenticated-person",
+        "loginCsrfAfterAuth": "",
+    }
+
+
+def test_signup_google_login_rejects_response_without_session_csrf():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              window.StarityAPI.clearIdentity();
+              window.StarityAPI.clearSession();
+              window.fetch = async (url) => {
+                if (String(url).endsWith('/auth/google')) {
+                  return {
+                    ok: true,
+                    json: async () => ({
+                      user: {person_id: 'authenticated-person'}
+                    })
+                  };
+                }
+                throw new Error('Unexpected request: ' + String(url));
+              };
+              _authConfig = {
+                google_client_id: 'client.apps.googleusercontent.com',
+                csrf_token: 'login-csrf-token'
+              };
+              await _onGoogleCredential({credential: 'google-credential'});
+              return {
+                personId,
+                activePage: document.querySelector('.page.active')?.id || '',
+                error: document.getElementById('signin-error').textContent
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "personId": None,
+        "activePage": "page-signup",
+        "error": "The account response was incomplete.",
+    }
+
+
+def test_signup_returning_session_installs_csrf_before_resume_reserve():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              const sessionCsrf = 'restored-session-csrf';
+              const calls = [];
+              window.StarityAPI.clearIdentity();
+              window.StarityAPI.clearSession();
+              window.fetch = async (url, options = {}) => {
+                const headers = new Headers(options.headers || {});
+                const call = {
+                  url: String(url),
+                  method: String(options.method || 'GET').toUpperCase(),
+                  csrf: headers.get('X-CSRF-Token') || ''
+                };
+                calls.push(call);
+                if (call.url.endsWith('/auth/me')) {
+                  return {
+                    ok: true,
+                    json: async () => ({
+                      authenticated: true,
+                      user: {person_id: 'returning-person'},
+                      csrf_token: sessionCsrf
+                    })
+                  };
+                }
+                if (call.url.endsWith('/career-dna/ingest/resume/reserve')) {
+                  return {ok: true, json: async () => ({upload_order: 2})};
+                }
+                if (call.url.endsWith('/career-dna/ingest/resume/upload')) {
+                  return {ok: true, json: async () => ({status: 'success'})};
+                }
+                throw new Error('Unexpected request: ' + call.url);
+              };
+              await _resolveSessionPersonId();
+              currentFile = new File(
+                ['A sufficiently long returning-session resume body.'],
+                'resume.docx',
+                {type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+              );
+              resumeUploadVersion = 1;
+              await beginResumeUpload(resumeUploadVersion);
+              return {calls, personId};
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "calls": [
+            {
+                "url": "http://localhost:8000/auth/me",
+                "method": "GET",
+                "csrf": "",
+            },
+            {
+                "url": "http://localhost:8001/career-dna/ingest/resume/reserve",
+                "method": "POST",
+                "csrf": "restored-session-csrf",
+            },
+            {
+                "url": "http://localhost:8001/career-dna/ingest/resume/upload",
+                "method": "POST",
+                "csrf": "restored-session-csrf",
+            },
+        ],
+        "personId": "returning-person",
+    }
+
+
 @pytest.mark.parametrize(
     ("upload_status", "upload_body", "expected_error"),
     [

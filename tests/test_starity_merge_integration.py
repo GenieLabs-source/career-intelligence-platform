@@ -1790,8 +1790,11 @@ def test_signup_page_uses_the_session_identity_and_the_csrf_aware_client():
     # Identity comes from the server, at sign-in and for an existing session.
     assert "function _adoptPersonId(" in page
     assert "_adoptPersonId(authedId);" in page
+    assert "const sessionCsrf = String(result.csrf_token || '').trim();" in page
+    assert "window.StarityAPI.setCSRFToken(sessionCsrf);" in page
     assert "async function _resolveSessionPersonId()" in page
     assert "DOMContentLoaded', _resolveSessionPersonId" in page
+    assert "window.StarityAPI.setCSRFToken(restoredCsrf);" in page
 
     # The local fallback must not overwrite an id we already adopted. Resume
     # validation may run before it, so inspect the function instead of relying
