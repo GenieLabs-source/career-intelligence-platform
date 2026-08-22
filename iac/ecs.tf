@@ -438,6 +438,10 @@ locals {
 resource "aws_ecs_task_definition" "service" {
   for_each = local.enabled_services
 
+  # Keep superseded revisions ACTIVE so a failed rollout can be reverted
+  # immediately. ECS task definitions are immutable and intentionally retained.
+  skip_destroy = true
+
   family                   = "${local.name}-${each.key}"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
