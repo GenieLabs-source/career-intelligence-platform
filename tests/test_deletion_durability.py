@@ -147,6 +147,44 @@ async def test_delete_surfaces_strict_cache_failure(monkeypatch):
     )
 
 
+@pytest.mark.asyncio
+async def test_delete_continues_graph_cleanup_when_session_store_is_down(monkeypatch):
+    from career_dna_service.ingestion import discovery_pipeline
+
+    graph_cleaned = False
+
+    async def run_write(_query, _params):
+        return []
+
+    async def run_write_batch(_statements):
+        nonlocal graph_cleaned
+        graph_cleaned = True
+        return []
+
+    async def noop(*_args):
+        return []
+
+    async def fail_sessions(_person_id):
+        raise ConnectionError("redis unavailable")
+
+    monkeypatch.setattr(neo4j_client, "run_write", run_write)
+    monkeypatch.setattr(neo4j_client, "run_write_batch", run_write_batch)
+    monkeypatch.setattr(career_cache, "erase_person", noop)
+    monkeypatch.setattr(career_main, "_purge_postgres_person_data", noop)
+    monkeypatch.setattr(discovery_pipeline, "erase_person_sessions", fail_sessions)
+
+    with pytest.raises(HTTPException) as error:
+        await career_main.tombstone_person("session-store-failure-person")
+
+    assert graph_cleaned is True
+    assert error.value.detail["persistence"]["discovery_sessions"] == "failed"
+    assert error.value.detail["persistence"]["neo4j_person_data"] == "complete"
+    assert {
+        "component": "discovery_sessions",
+        "error_type": "ConnectionError",
+    } in error.value.detail["errors"]
+
+
 class _CoordinatedTransaction:
     def __init__(self, connection):
         self.connection = connection

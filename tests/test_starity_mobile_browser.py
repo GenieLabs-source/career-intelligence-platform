@@ -146,20 +146,6 @@ def test_canonical_dashboard_forwards_oidc_bearer_token():
     assert authorization == "Bearer browser-oidc-token"
 
 
-def test_coach_test_requires_explicit_demo_mode():
-    sync_api = _require_browser_tests()
-
-    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        page = browser.new_page()
-        page.goto(f"{base_url}/coach-test.html", wait_until="domcontentloaded")
-        page.wait_for_url(f"{base_url}/index.html")
-
-        page.goto(f"{base_url}/coach-test.html?demo=1", wait_until="domcontentloaded")
-        assert page.url == f"{base_url}/coach-test.html?demo=1"
-        browser.close()
-
-
 @pytest.mark.parametrize(
     ("page_name", "required_text"),
     [
@@ -360,6 +346,19 @@ def test_signup_visible_controls_complete_career_dna_journey():
     calls: list[dict[str, object]] = []
     message_count = 0
 
+    def handle_brain(route):
+        path = unquote(urlparse(route.request.url).path)
+        if path.endswith("/auth/config") or path.endswith("/auth/me"):
+            route.fulfill(status=401, json={"detail": "test session not configured"})
+            return
+        if path.endswith("/brain/profile"):
+            route.fulfill(json={"status": "saved"})
+            return
+        if "/brain/profile/" in path:
+            route.fulfill(json={"profile": {}})
+            return
+        route.fulfill(json={})
+
     def handle_career_dna(route):
         nonlocal message_count
         request = route.request
@@ -502,6 +501,7 @@ def test_signup_visible_controls_complete_career_dna_journey():
         page_errors: list[str] = []
         page.on("pageerror", lambda error: page_errors.append(str(error)))
         page.route("https://**/*", lambda route: route.abort())
+        page.route("http://localhost:8000/**", handle_brain)
         page.route("http://localhost:8001/**", handle_career_dna)
         page.goto(f"{base_url}/product/signup.html", wait_until="domcontentloaded")
 

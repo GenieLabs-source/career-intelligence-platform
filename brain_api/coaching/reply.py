@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 
 from settings import settings
@@ -11,8 +12,13 @@ from .db import connect
 from .memory import recall_context, write_turn, get_history
 
 _client = get_llm_client()
+_logger = logging.getLogger(__name__)
 
 COACH_MODEL = os.environ.get("COACH_MODEL") or settings.model_for("reasoning")
+
+
+class CoachReplyUnavailable(RuntimeError):
+    """The coaching provider could not produce a usable reply."""
 
 DEEP_COACH_SYSTEM = """You are a career strategist with 20 years of hands-on experience coaching professionals across 40+ countries. You've placed people at FAANG, built teams at startups, coached executives through pivots, and maintained a network of 500+ hiring managers, recruiters, and industry leaders whose real-world intel feeds every conversation you have.
 
@@ -190,7 +196,9 @@ async def _research_loop(
 
 async def coach_reply_text(*, person_id: str, message: str, surface: str,
                            session_id: str | None = None, mode: str | None = None,
-                           model: str | None = None, max_tokens: int | None = None) -> str:
+                           model: str | None = None, max_tokens: int | None = None,
+                           persist: bool = True,
+                           raise_on_error: bool = False) -> str:
     recalled = await recall_context(person_id)
     grounding = "No Career DNA available yet."
     if recalled:
@@ -229,12 +237,15 @@ async def coach_reply_text(*, person_id: str, message: str, surface: str,
             system=_system_for_text_mode(mode), messages=messages,
         )
     except Exception as exc:
-        import traceback; traceback.print_exc()
+        _logger.warning("Coach reply failed (%s)", type(exc).__name__)
+        if raise_on_error:
+            raise CoachReplyUnavailable("coach reply is unavailable") from exc
         reply = "I'm having a bit of trouble right now — can you send that again in a moment?"
 
-    await write_turn(person_id, role="user", text=message, surface=surface, session_id=session_id)
-    if reply:
-        await write_turn(person_id, role="assistant", text=reply, surface=surface, session_id=session_id)
+    if persist:
+        await write_turn(person_id, role="user", text=message, surface=surface, session_id=session_id)
+        if reply:
+            await write_turn(person_id, role="assistant", text=reply, surface=surface, session_id=session_id)
     return reply
 
 

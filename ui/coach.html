@@ -378,7 +378,7 @@ async function sendText(){
   $("#input").value=""; $("#input").style.height="auto"; $("#send").disabled=true;
   addTurn("user",t); showTyping();
   try{
-    const r=await jpost(null,"/brain/chat",{user_id:uid(),message:t,session_id:currentSessionId});
+    const r=await jpost(null,"/brain/chat",{user_id:uid(),message:t,session_id:currentSessionId,request_id:crypto.randomUUID()});
     hideTyping();
     addTurn("assistant",r.reply||"…");
     if(r.session_id) currentSessionId = r.session_id;
@@ -478,10 +478,19 @@ function renderPlan(p,sugg){
   $("#planOut").innerHTML=h;
   if(sugg){ $("#sugg").textContent="· suggested: "+sugg; $("#freq").value=sugg; }
 }
+let planGenerationRequestId=null;
 $("#buildPlan").onclick=async()=>{ $("#planOut").innerHTML=`<div class="mut">Building your roadmap…</div>`;
   if(!uid()){ renderIdentityRequired(); return; }
-  const r=await jpost(null,"/brain/plan/generate",{user_id:uid(),message:"Build my roadmap from our conversation.",conversation_history:[],career_dna_summary:$("#dna")?.value||""});
-  renderPlan(r.plan||{},r.suggested_followup_frequency); toast("Roadmap saved"); };
+  const planRequestKey=`starity_plan_request:${uid()}`;
+  if(!planGenerationRequestId){ planGenerationRequestId=sessionStorage.getItem(planRequestKey)||crypto.randomUUID(); sessionStorage.setItem(planRequestKey,planGenerationRequestId); }
+  try{
+    const r=await jpost(null,"/brain/plan/generate",{user_id:uid(),message:"Build my roadmap from our conversation.",conversation_history:[],career_dna_summary:$("#dna")?.value||"",request_id:planGenerationRequestId});
+    if(!r.plan) throw new Error("Roadmap response was incomplete");
+    planGenerationRequestId=null;
+    sessionStorage.removeItem(planRequestKey);
+    renderPlan(r.plan,r.suggested_followup_frequency); toast("Roadmap saved");
+  }catch(error){ $("#planOut").innerHTML=`<div class="mut">Could not build your roadmap. Please try again.</div>`; toast("Roadmap was not saved"); }
+};
 $("#channel").onchange=e=>{ $("#waWrap").style.display=e.target.value==="whatsapp"?"block":"none"; };
 $("#saveFollow").onclick=async()=>{ if(!uid()){ renderIdentityRequired(); return; }
   const r=await jpost(null,"/brain/followup/consent",{user_id:uid(),consent:$("#consent").checked,channel:$("#channel").value,frequency:$("#freq").value,whatsapp_number:$("#wanum").value||null});

@@ -21,6 +21,7 @@
   .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px;text-decoration:none}
   .side a:hover{background:var(--r50)} .side a.on{background:var(--r50);color:var(--r-d);font-weight:600}
   .side .grow{flex:1}
+  .side .logout{color:var(--faint);font-size:13px;margin-top:10px}
   .wrap{padding:40px 32px 60px;max-width:960px}
   h1{font-size:26px;letter-spacing:-.02em;margin:0} .lede{color:var(--sub);margin:8px 0 26px;font-size:14.5px}
   .cfgbanner{background:#FEF5E7;border:.5px solid #EDD5A8;color:#8A5C16;border-radius:10px;padding:10px 14px;font-size:12.5px;margin-bottom:20px;display:none}
@@ -74,6 +75,7 @@
       <a href="coach.html?panel=settings" class="on">Settings</a>
     </nav>
     <div class="grow"></div>
+    <a class="logout" id="logout" href="#">&#8614; Logout</a>
   </aside>
 
   <div class="wrap">
@@ -189,64 +191,208 @@
       </table>
     </div>
 
-    <div class="status" id="status"></div>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
 
     <div class="note">
       Payments are processed securely by <b>Razorpay</b>. Your card details never touch our servers.
       Every purchase is verified server-side by cryptographic signature before a plan is activated.
-      <div class="cfgrow">API <input id="api" value="" size="22"/> · User <input id="uid" value="" size="14"/></div>
+      <div class="cfgrow" hidden>API <input id="api" value="" size="22"/> · User <input id="uid" value="" size="14"/></div>
     </div>
   </div>
 </div>
 
 <script>
 const $=s=>document.querySelector(s);
-// Resolved from the shared client: these previously fell back to an empty
-// string in production, so every call requested the site root and returned
-// landing-page HTML instead of JSON.
-const api=()=>($('#api') ? $('#api').value.replace(/\/$/,'') : '') || window.StarityAPI.base('brain'), uid=()=>$('#uid').value.trim();
-['api','uid'].forEach(id=>{const k='pay_'+id; if(localStorage.getItem(k))$('#'+id).value=localStorage.getItem(k);
-  $('#'+id).addEventListener('change',()=>localStorage.setItem(k,$('#'+id).value));});
-if(!$('#uid').value){ const sp=localStorage.getItem('starity_person_id'); if(sp) $('#uid').value=sp; }
-// URL params (?api=&user=) so one link configures everything
-const _qp=new URLSearchParams(location.search);
-if(_qp.get('api')){ $('#api').value=_qp.get('api'); localStorage.setItem('pay_api',_qp.get('api')); }
-if(_qp.get('user')){ $('#uid').value=_qp.get('user'); localStorage.setItem('pay_uid',_qp.get('user')); }
+const IS_LOCAL_DEMO=window.StarityAPI.isLocalDemo();
+let _personId='';
+let checkoutBusy=false;
+const uid=()=>_personId;
+
+function configureLocalDemo(){
+  const row=$('.cfgrow');
+  if(!IS_LOCAL_DEMO){ row.hidden=true; return; }
+  row.hidden=false;
+  const params=new URLSearchParams(location.search);
+  $('#api').value=localStorage.getItem('pay_api')||window.StarityAPI.base('brain');
+  $('#uid').value=localStorage.getItem('pay_uid')||localStorage.getItem('starity_person_id')||'';
+  if(params.get('api')){
+    $('#api').value=params.get('api');
+    localStorage.setItem('pay_api',params.get('api'));
+  }
+  if(params.get('user')){
+    $('#uid').value=params.get('user');
+    localStorage.setItem('pay_uid',params.get('user'));
+    localStorage.setItem('starity_person_id',params.get('user'));
+  }
+  $('#api').addEventListener('change',()=>localStorage.setItem('pay_api',$('#api').value.trim()));
+  $('#uid').addEventListener('change',()=>{
+    _personId=$('#uid').value.trim()||'demo-junior-1';
+    $('#uid').value=_personId;
+    localStorage.setItem('pay_uid',_personId);
+    localStorage.setItem('starity_person_id',_personId);
+    void refresh();
+  });
+}
+
+async function bootstrapIdentity(){
+  let session;
+  try{
+    session=await window.StarityAPI.session();
+  }catch(error){
+    window.StarityAPI.showSessionUnavailable();
+    return false;
+  }
+  const sessionUser=(session&&session.user)||{};
+  _personId=String(sessionUser.person_id||(session&&session.person_id)||'').trim();
+  if(!_personId&&IS_LOCAL_DEMO){
+    _personId=(await window.StarityAPI.personId())||$('#uid').value.trim()||'demo-junior-1';
+  }
+  if(!_personId){
+    window.location.replace(window.StarityAPI.signInURL());
+    return false;
+  }
+  $('#uid').value=_personId;
+  return true;
+}
+
+function withoutTrailingSlashes(value){
+  let result=String(value||'').trim();
+  while(result.endsWith('/')) result=result.slice(0,-1);
+  return result;
+}
+function billingBase(){
+  const localOverride=IS_LOCAL_DEMO?withoutTrailingSlashes($('#api').value):'';
+  return localOverride||window.StarityAPI.base('brain');
+}
+function responseError(payload,label,status){
+  const detail=payload&&payload.detail;
+  const message=typeof detail==='string'?detail:
+    (detail&&typeof detail.message==='string'?detail.message:
+    (payload&&typeof payload.error==='string'?payload.error:''));
+  const error=new Error(message||label+' failed ('+status+')');
+  error.status=status;
+  return error;
+}
+async function responseJson(response,label){
+  const payload=await response.json().catch(()=>null);
+  if(!response.ok) throw responseError(payload,label,response.status);
+  return payload||{};
+}
+async function brainJson(path,options,label){
+  const url=billingBase()+path;
+  return responseJson(await window.StarityAPI.request(url,options),label||'Billing request');
+}
+function renderPrice(plan){
+  const element=$('#'+plan.id+'Price');
+  if(!element) return;
+  element.textContent=String(plan.price||'');
+  const period=document.createElement('small');
+  period.textContent=' /month';
+  element.appendChild(period);
+}
+function renderStatus(subscription){
+  const status=$('#status');
+  status.textContent='Your plan: ';
+  const strong=document.createElement('b');
+  const plan=String(subscription.plan||'free');
+  strong.textContent=plan.toUpperCase();
+  status.appendChild(strong);
+  if(plan!=='free'){
+    status.appendChild(document.createTextNode(' · '+String(subscription.status||'active')));
+    if(subscription.expires_at){
+      const expiry=new Date(subscription.expires_at);
+      if(!Number.isNaN(expiry.getTime())) status.appendChild(document.createTextNode(' · renews '+expiry.toLocaleDateString()));
+    }
+  }
+}
 
 async function refresh(){
   try{
-    const p=await (await fetch(api()+'/billing/plans')).json();
-    if(!p.configured) $('#cfgBanner').style.display='block';
-    (p.plans||[]).forEach(pl=>{ const el=$('#'+pl.id+'Price'); if(el) el.innerHTML=pl.price+'<small> /month</small>'; });
-    const s=await (await fetch(api()+'/billing/status/'+encodeURIComponent(uid()))).json();
-    $('#status').innerHTML = s.plan && s.plan!=='free'
-      ? `Your plan: <b>${s.plan.toUpperCase()}</b> · ${s.status}${s.expires_at?` · renews ${new Date(s.expires_at).toLocaleDateString()}`:''}`
-      : 'Your plan: <b>Free</b>';
-  }catch(e){ $('#status').textContent='(could not reach billing service)'; }
+    $('#status').textContent='Loading your plan…';
+    const plans=await brainJson('/billing/plans',undefined,'Plan catalog');
+    $('#cfgBanner').style.display=plans.configured===false?'block':'none';
+    (plans.plans||[]).forEach(renderPrice);
+    const subscription=await brainJson('/billing/status/'+encodeURIComponent(uid()),undefined,'Billing status');
+    renderStatus(subscription);
+  }catch(error){ $('#status').textContent='Could not load your plan. Please retry in a moment.'; }
+}
+
+function setCheckoutBusy(value){
+  checkoutBusy=value;
+  document.querySelectorAll('.buy[data-plan]').forEach(button=>button.disabled=value);
+}
+async function verifyPayment(personId,plan,response){
+  const payload={
+    user_id:personId,
+    plan,
+    razorpay_order_id:String(response.razorpay_order_id||''),
+    razorpay_payment_id:String(response.razorpay_payment_id||''),
+    razorpay_signature:String(response.razorpay_signature||'')
+  };
+  if(!payload.razorpay_order_id||!payload.razorpay_payment_id||!payload.razorpay_signature){
+    throw new Error('Payment provider returned an incomplete verification response');
+  }
+  let lastError=null;
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      return await brainJson('/billing/verify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)},'Payment verification');
+    }catch(error){
+      lastError=error;
+      if((error.status&&error.status<500)||attempt===2) throw error;
+      await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
+    }
+  }
+  throw lastError||new Error('Payment verification failed');
 }
 
 async function buy(plan){
+  if(checkoutBusy) return;
+  const checkoutPersonId=uid();
+  if(!checkoutPersonId){ window.location.replace(window.StarityAPI.signInURL()); return; }
+  setCheckoutBusy(true);
   try{
-    const r=await fetch(api()+'/billing/order',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user_id:uid(),plan})});
-    if(r.status===503){ alert('Payments not configured yet — add your Razorpay keys.'); return; }
-    const o=await r.json();
-    if(!o.key_id){ alert('Order error: '+JSON.stringify(o)); return; }
-    const rzp=new Razorpay({
-      key:o.key_id, order_id:o.order_id, amount:o.amount, currency:o.currency,
+    const order=await brainJson('/billing/order',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user_id:checkoutPersonId,plan})},'Checkout');
+    if(!order.key_id||!order.order_id||!order.amount||!order.currency) throw new Error('Checkout returned an incomplete order');
+    if(typeof window.Razorpay!=='function') throw new Error('Payment checkout is unavailable');
+    const rzp=new window.Razorpay({
+      key:order.key_id, order_id:order.order_id, amount:order.amount, currency:order.currency,
       name:'Starity', description:plan.toUpperCase()+' plan',
       handler:async(resp)=>{
-        const v=await (await fetch(api()+'/billing/verify',{method:'POST',headers:{'content-type':'application/json'},
-          body:JSON.stringify({user_id:uid(),plan,razorpay_order_id:resp.razorpay_order_id,razorpay_payment_id:resp.razorpay_payment_id,razorpay_signature:resp.razorpay_signature})})).json();
-        if(v.verified){ alert('Payment verified — '+plan.toUpperCase()+' activated!'); refresh(); }
-        else alert('Payment could not be verified.');
+        try{
+          const verification=await verifyPayment(checkoutPersonId,plan,resp);
+          if(verification.verified!==true) throw new Error('Payment was not verified');
+          alert('Payment verified — '+plan.toUpperCase()+' activated!');
+          await refresh();
+        }catch(error){
+          alert('Payment was received but activation could not be confirmed. Please retry shortly or contact support.');
+        }finally{ setCheckoutBusy(false); }
       },
+      modal:{ondismiss:()=>setCheckoutBusy(false)},
       theme:{color:'#7D1739'},
     });
+    if(typeof rzp.on==='function') rzp.on('payment.failed',()=>setCheckoutBusy(false));
     rzp.open();
-  }catch(e){ alert('Could not start checkout: '+(e.message||e)); }
+  }catch(error){
+    alert('Could not start checkout: '+(error.message||error));
+    setCheckoutBusy(false);
+  }
 }
 document.querySelectorAll('.buy[data-plan]').forEach(b=>b.onclick=()=>buy(b.dataset.plan));
-refresh();
+configureLocalDemo();
+bootstrapIdentity().then(ok=>{ if(ok) void refresh(); });
+
+$('#logout').onclick=async event=>{
+  event.preventDefault();
+  try{
+    const response=await window.StarityAPI.logout();
+    if(!response.ok) throw new Error('Sign-out could not be completed');
+    window.StarityAPI.clearIdentity();
+    window.StarityAPI.clearSession();
+    window.location.assign('/product/signup.html');
+  }catch(error){
+    $('#status').textContent=error.message||'Sign-out could not be completed';
+  }
+};
 </script>
 </body>
 </html>

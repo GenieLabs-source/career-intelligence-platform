@@ -29,6 +29,10 @@ PLANS = {
 }
 
 
+class SubscriptionStoreUnavailable(RuntimeError):
+    """Subscription state could not be read from its authoritative store."""
+
+
 def _subject_hash(person_id: str) -> str:
     return hashlib.sha256(person_id.encode()).hexdigest()
 
@@ -122,15 +126,23 @@ async def activate_plan(*, person_id: str, plan: str, order_id: str, payment_id:
 
 
 async def get_status(person_id: str) -> dict:
-    """Current plan for feature-gating. Falls back to 'free'."""
+    """Current plan for feature-gating; only a genuine missing row is free."""
     try:
         conn = await connect()
-    except Exception:
-        return {"plan": "free", "status": "unknown"}
+    except Exception as exc:
+        raise SubscriptionStoreUnavailable(
+            "subscription store is unavailable"
+        ) from exc
     try:
-        row = await conn.fetchrow(
-            "SELECT plan, status, expires_at FROM subscriptions WHERE person_id=$1", person_id
-        )
+        try:
+            row = await conn.fetchrow(
+                "SELECT plan, status, expires_at FROM subscriptions WHERE person_id=$1",
+                person_id,
+            )
+        except Exception as exc:
+            raise SubscriptionStoreUnavailable(
+                "subscription status could not be loaded"
+            ) from exc
         if not row:
             return {"plan": "free", "status": "none"}
         active = row["status"] == "active" and (
@@ -142,4 +154,7 @@ async def get_status(person_id: str) -> dict:
             "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
         }
     finally:
-        await conn.close()
+        try:
+            await conn.close()
+        except Exception:
+            pass

@@ -227,6 +227,7 @@ async def test_delete_reports_postgres_partial_failure(monkeypatch):
         "neo4j_person_data": "complete",
         "postgres_person_data": "failed",
         "profile_cache": "complete",
+        "discovery_sessions": "complete",
         "neo4j_identity": "retained",
     }
     assert error.value.detail["errors"] == [

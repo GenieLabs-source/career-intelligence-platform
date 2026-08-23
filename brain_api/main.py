@@ -2887,10 +2887,20 @@ async def _require_authenticated_lookup(
 
 
 async def _require_plan_owner(request: _BReq, plan_id: str) -> str:
-    from .coaching.plans import get_plan_owner
+    from .coaching.plans import PlanPersistenceUnavailable, get_plan_owner
 
     await _require_authenticated_lookup(request)
-    person_id = await get_plan_owner(plan_id)
+    try:
+        person_id = await get_plan_owner(plan_id)
+    except PlanPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "plan_storage_unavailable",
+                "message": "Your roadmap could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     if not person_id:
         raise HTTPException(status_code=404, detail="Plan not found")
     await _require_person_owner(request, person_id)
@@ -3119,10 +3129,21 @@ async def billing_verify(req: VerifyRequest, request: _BReq):
         await record(person_id=req.user_id, operation="payment_verified", target_type="subscription",
                      target_id=req.plan, new_value={"order_id": req.razorpay_order_id,
                                                     "amount_paise": plan["amount_paise"]})
+    try:
+        subscription_status = await get_status(req.user_id)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "subscription_store_unavailable",
+                "message": "Payment was verified, but subscription status is temporarily unavailable. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     result = {
         "verified": True,
         "activated": activated,
-        "status": await get_status(req.user_id),
+        "status": subscription_status,
     }
     await _ensure_person_active(req.user_id)
     return result
@@ -3190,8 +3211,18 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
 @app.get("/billing/status/{person_id}")
 async def billing_status(person_id: str, request: _BReq):
     await _require_person_owner(request, person_id)
-    from .billing.store import get_status
-    result = {"person_id": person_id, **(await get_status(person_id))}
+    from .billing.store import SubscriptionStoreUnavailable, get_status
+    try:
+        result = {"person_id": person_id, **(await get_status(person_id))}
+    except SubscriptionStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "subscription_store_unavailable",
+                "message": "Your subscription status could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return result
 
@@ -3201,7 +3232,18 @@ async def billing_usage(person_id: str, request: _BReq):
     """Per-metric {used, limit} for the 'X of Y used' UI + upgrade prompts."""
     await _require_person_owner(request, person_id)
     from .entitlements.usage import get_usage
-    result = {"person_id": person_id, **(await get_usage(person_id))}
+    from .billing.store import SubscriptionStoreUnavailable
+    try:
+        result = {"person_id": person_id, **(await get_usage(person_id))}
+    except SubscriptionStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "subscription_store_unavailable",
+                "message": "Your usage could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return result
 
@@ -3211,7 +3253,18 @@ async def billing_voice_allowance(person_id: str, request: _BReq):
     """Whether the person may start a voice call + minutes remaining this month."""
     await _require_person_owner(request, person_id, allow_internal=True)
     from .entitlements.usage import voice_allowance
-    result = {"person_id": person_id, **(await voice_allowance(person_id))}
+    from .billing.store import SubscriptionStoreUnavailable
+    try:
+        result = {"person_id": person_id, **(await voice_allowance(person_id))}
+    except SubscriptionStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "subscription_store_unavailable",
+                "message": "Voice allowance could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return result
 
@@ -3232,11 +3285,19 @@ async def billing_voice_usage(req: VoiceUsageRequest, request: _BReq):
         req.session_id,
         req.minutes,
     )
-    result = {
-        "ok": True,
-        "recorded": recorded,
-        **(await voice_allowance(req.user_id)),
-    }
+    from .billing.store import SubscriptionStoreUnavailable
+    try:
+        allowance = await voice_allowance(req.user_id)
+    except SubscriptionStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "subscription_store_unavailable",
+                "message": "Voice usage was recorded, but allowance is temporarily unavailable. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    result = {"ok": True, "recorded": recorded, **allowance}
     await _ensure_person_active(req.user_id)
     return result
 
@@ -3655,12 +3716,19 @@ from pydantic import BaseModel as _VBaseModel
 class ConverseRequest(_VBaseModel):
     user_id: str
     message: str
-    conversation_history: list = []
+    conversation_history: list = _Field(default_factory=list)
     # Accepted for wire compatibility only. Canonical Career DNA is loaded
     # server-side and this client-supplied field is never used for grounding.
     career_dna_summary: str = "No Career DNA available yet."
     session_id: str | None = None
     mode: str | None = None          # None/coach = coaching; "onboarding" = Career-DNA deep-dive
+    request_id: str | None = _Field(default=None, min_length=8, max_length=100)
+
+
+class PlanGenerateRequest(ConverseRequest):
+    """A roadmap mutation must carry a retry-stable request identity."""
+
+    request_id: str = _Field(min_length=8, max_length=100)
 
 
 @app.post("/brain/converse/stream")
@@ -3719,9 +3787,10 @@ async def converse_stream(req: ConverseRequest, request: _BReq):
 # ── Webapp coach chat (memory-aware, persistent transcript) ───────────────────
 class ChatRequest(_VBaseModel):
     user_id: str
-    message: str
+    message: str = _Field(min_length=1, max_length=4000)
     mode: str | None = None          # None/coach = coaching; "onboarding" = Career-DNA deep-dive
     session_id: str | None = None
+    request_id: str = _Field(min_length=8, max_length=100)
 
 
 def _quota_response(q):
@@ -3733,27 +3802,148 @@ def _quota_response(q):
 async def brain_chat(req: ChatRequest, request: _BReq):
     """Text chat with the coach — full memory + Career DNA context. Persists the turn."""
     await _require_person_owner(request, req.user_id)
+    from .coaching.idempotency import (
+        CoachingOperationUnavailable,
+        CoachingRequestConflict,
+        CoachingRequestInProgress,
+        CoachingRequestStoreUnavailable,
+        ErasedCoachingSubject,
+        run_once,
+    )
     from .coaching.reply import coach_reply_text
+    from .coaching.memory import ErasedMemorySubject, write_turn
     from .entitlements.usage import (
         QuotaExceeded,
         check_and_consume,
         coaching_model_for,
+        release_consumption,
     )
+    sid = req.session_id or (
+        str(
+            _uuid.uuid5(
+                _uuid.NAMESPACE_URL,
+                f"starity:brain-chat:{req.user_id}:{req.request_id}",
+            )
+        )
+        if req.request_id
+        else str(_uuid.uuid4())
+    )
+    request_hash = hashlib.sha256(
+        json.dumps(
+            {
+                "message": req.message,
+                "mode": req.mode,
+                "session_id": sid,
+            },
+            ensure_ascii=True,
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+
+    async def _produce_chat_response() -> dict:
+        await check_and_consume(
+            req.user_id,
+            "chat_daily",
+            idempotency_key=req.request_id,
+        )
+        model = await coaching_model_for(req.user_id)
+        reply = await coach_reply_text(
+            person_id=req.user_id,
+            message=req.message,
+            surface="onboarding" if req.mode == "onboarding" else "webapp",
+            mode=req.mode,
+            session_id=sid,
+            model=model,
+            persist=False,
+            raise_on_error=True,
+        )
+        await _ensure_person_active(req.user_id)
+        try:
+            await write_turn(
+                req.user_id,
+                role="user",
+                text=req.message,
+                surface="onboarding" if req.mode == "onboarding" else "webapp",
+                session_id=sid,
+                idempotency_key=f"{req.request_id}:user",
+                raise_on_error=True,
+            )
+            if reply:
+                await write_turn(
+                    req.user_id,
+                    role="assistant",
+                    text=reply,
+                    surface="onboarding" if req.mode == "onboarding" else "webapp",
+                    session_id=sid,
+                    idempotency_key=f"{req.request_id}:assistant",
+                    raise_on_error=True,
+                )
+        except ErasedMemorySubject as exc:
+            raise ErasedCoachingSubject("account has been erased") from exc
+        return {
+            "status_code": 200,
+            "body": {"reply": reply, "session_id": sid},
+        }
+
     try:
-        await check_and_consume(req.user_id, "chat_daily")
-    except QuotaExceeded as q:
-        return _quota_response(q)
-    sid = req.session_id or str(_uuid.uuid4())
-    model = await coaching_model_for(req.user_id)
-    reply = await coach_reply_text(
-        person_id=req.user_id, message=req.message,
-        surface="onboarding" if req.mode == "onboarding" else "webapp",
-        mode=req.mode,
-        session_id=sid,
-        model=model,
-    )
+        envelope = await run_once(
+            person_id=req.user_id,
+            request_type="brain_chat",
+            request_id=req.request_id,
+            request_hash=request_hash,
+            operation=_produce_chat_response,
+        )
+    except CoachingRequestConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except CoachingOperationUnavailable as exc:
+        await release_consumption(
+            req.user_id,
+            "chat_daily",
+            req.request_id,
+        )
+        if isinstance(exc.__cause__, QuotaExceeded):
+            return _quota_response(exc.__cause__)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "chat_unavailable",
+                "message": "Your message could not be processed. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    except CoachingRequestInProgress as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "request_in_progress",
+                "message": "This message is still being processed. Please retry.",
+                "retryable": True,
+            },
+            headers={"Retry-After": "2"},
+        ) from exc
+    except ErasedCoachingSubject as exc:
+        await release_consumption(
+            req.user_id,
+            "chat_daily",
+            req.request_id,
+        )
+        raise HTTPException(status_code=410, detail="account has been erased") from exc
+    except CoachingRequestStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "chat_persistence_unavailable",
+                "message": "Your message could not be saved. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+
+    status_code = int(envelope.get("status_code") or 500)
+    body = envelope.get("body") if isinstance(envelope.get("body"), dict) else {}
+    if status_code != 200:
+        return _BJSON(body, status_code=status_code)
     await _ensure_person_active(req.user_id)
-    return {"reply": reply, "session_id": sid}
+    return body
 
 
 class RecordTurnRequest(_VBaseModel):
@@ -3782,11 +3972,21 @@ async def brain_history(
 ):
     """Conversation transcript, optionally filtered by session_id."""
     await _require_person_owner(request, person_id, allow_internal=True)
-    from .coaching.memory import get_history
-    result = {
-        "person_id": person_id,
-        "turns": await get_history(person_id, session_id=session_id),
-    }
+    from .coaching.memory import MemoryPersistenceUnavailable, get_history
+    try:
+        result = {
+            "person_id": person_id,
+            "turns": await get_history(person_id, session_id=session_id),
+        }
+    except MemoryPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "conversation_store_unavailable",
+                "message": "Your conversation could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return result
 
@@ -3795,11 +3995,21 @@ async def brain_history(
 async def brain_sessions(person_id: str, request: _BReq):
     """List chat sessions for a person, newest first. Returns session_id + first user message as title + timestamp."""
     await _require_person_owner(request, person_id)
-    from .coaching.memory import list_sessions
-    result = {
-        "person_id": person_id,
-        "sessions": await list_sessions(person_id),
-    }
+    from .coaching.memory import MemoryPersistenceUnavailable, list_sessions
+    try:
+        result = {
+            "person_id": person_id,
+            "sessions": await list_sessions(person_id),
+        }
+    except MemoryPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "conversation_store_unavailable",
+                "message": "Your conversations could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return result
 
@@ -3832,48 +4042,224 @@ async def brain_followup_outbox(person_id: str, request: _BReq):
 
 # ── Coaching: action plans + follow-up (WhatsApp / webapp) ────────────────────
 @app.post("/brain/plan/generate")
-async def plan_generate(req: ConverseRequest, request: _BReq):
+async def plan_generate(req: PlanGenerateRequest, request: _BReq):
     """Turn the conversation into a structured action plan with a timeline, and persist it."""
     await _require_person_owner(request, req.user_id)
+    from .coaching.idempotency import (
+        CoachingOperationUnavailable,
+        CoachingRequestConflict,
+        CoachingRequestInProgress,
+        CoachingRequestStoreUnavailable,
+        ErasedCoachingSubject,
+        run_once,
+    )
     from .coaching.plans import (
         ErasedPlanSubject,
         PlanPersistenceUnavailable,
+        PlanRequestConflict,
         generate_plan,
+        get_plan_for_request,
         save_plan,
     )
     from .coaching.memory import recall_context
     from .coaching.followup import suggest_frequency
-    from .entitlements.usage import check_and_consume, QuotaExceeded
-    try:
-        await check_and_consume(req.user_id, "roadmaps_total")
-    except QuotaExceeded as q:
-        return _quota_response(q)
-
-    career_dna_context = await recall_context(req.user_id)
-    plan = await generate_plan(
-        person_id=req.user_id, message=req.message,
-        conversation_history=req.conversation_history,
-        career_dna_summary=career_dna_context or "No Career DNA available yet.",
+    from .entitlements.usage import (
+        QuotaExceeded,
+        check_and_consume,
+        release_consumption,
     )
+
+    class _PlanGenerationUnavailable(RuntimeError):
+        pass
+
+    request_hash = hashlib.sha256(
+        json.dumps(
+            {
+                "message": req.message,
+                "conversation_history": req.conversation_history,
+                "session_id": req.session_id,
+            },
+            ensure_ascii=True,
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+
+    def _plan_result(plan_id: str, plan: dict) -> dict:
+        return {
+            "plan_id": plan_id,
+            "plan": plan,
+            "suggested_followup_frequency": suggest_frequency(plan.get("horizon")),
+        }
+
+    async def _load_plan_replay() -> tuple[str, dict] | None:
+        return await get_plan_for_request(
+            req.user_id,
+            req.request_id,
+            request_hash,
+        )
+
+    async def _release_plan_reservation() -> None:
+        try:
+            await release_consumption(
+                req.user_id,
+                "roadmaps_total",
+                req.request_id,
+            )
+        except Exception as release_exc:
+            logger.warning(
+                "plan quota release failed error_type=%s",
+                type(release_exc).__name__,
+            )
+
     try:
-        plan_id = await save_plan(req.user_id, plan, session_id=req.session_id)
-    except ErasedPlanSubject as exc:
-        raise HTTPException(status_code=410, detail="account has been erased") from exc
+        replay = await _load_plan_replay()
+    except PlanRequestConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except PlanPersistenceUnavailable as exc:
         raise HTTPException(
             status_code=503,
-            detail="plan persistence is unavailable",
+            detail={
+                "error": "plan_persistence_unavailable",
+                "message": "Your roadmap history is temporarily unavailable. Please retry.",
+                "retryable": True,
+            },
         ) from exc
+    if replay:
+        await _ensure_person_active(req.user_id)
+        return _plan_result(*replay)
+
+    async def _produce_plan_response() -> dict:
+        await check_and_consume(
+            req.user_id,
+            "roadmaps_total",
+            idempotency_key=req.request_id,
+        )
+        try:
+            career_dna_context = await recall_context(req.user_id)
+            plan = await generate_plan(
+                person_id=req.user_id,
+                message=req.message,
+                conversation_history=req.conversation_history,
+                career_dna_summary=(
+                    career_dna_context or "No Career DNA available yet."
+                ),
+            )
+        except Exception as exc:
+            logger.warning(
+                "plan generation unavailable error_type=%s",
+                type(exc).__name__,
+            )
+            raise _PlanGenerationUnavailable(
+                "roadmap generation is unavailable"
+            ) from exc
+        try:
+            plan_id = await save_plan(
+                req.user_id,
+                plan,
+                session_id=req.session_id,
+                request_id=req.request_id,
+                request_hash=request_hash,
+            )
+        except ErasedPlanSubject as exc:
+            raise ErasedCoachingSubject("account has been erased") from exc
+        except PlanRequestConflict as exc:
+            raise CoachingRequestConflict(str(exc)) from exc
+        await _ensure_person_active(req.user_id)
+        return {"status_code": 200, "body": _plan_result(plan_id, plan)}
+
+    try:
+        envelope = await run_once(
+            person_id=req.user_id,
+            request_type="plan_generate",
+            request_id=req.request_id,
+            request_hash=request_hash,
+            operation=_produce_plan_response,
+        )
+    except CoachingRequestConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except CoachingRequestInProgress as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "request_in_progress",
+                "message": "This roadmap is still being built. Please retry.",
+                "retryable": True,
+            },
+            headers={"Retry-After": "2"},
+        ) from exc
+    except ErasedCoachingSubject as exc:
+        await _release_plan_reservation()
+        raise HTTPException(status_code=410, detail="account has been erased") from exc
+    except CoachingOperationUnavailable as exc:
+        cause = exc.__cause__
+        if isinstance(cause, QuotaExceeded):
+            return _quota_response(cause)
+        try:
+            replay = await _load_plan_replay()
+        except PlanRequestConflict as conflict:
+            raise HTTPException(status_code=409, detail=str(conflict)) from conflict
+        except PlanPersistenceUnavailable:
+            replay = None
+        else:
+            if not replay:
+                await _release_plan_reservation()
+        if replay:
+            await _ensure_person_active(req.user_id)
+            return _plan_result(*replay)
+        persistence_failure = isinstance(cause, PlanPersistenceUnavailable)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": (
+                    "plan_persistence_unavailable"
+                    if persistence_failure
+                    else "plan_generation_unavailable"
+                ),
+                "message": (
+                    "Your roadmap could not be saved. Please retry."
+                    if persistence_failure
+                    else "Your roadmap could not be generated. Please retry."
+                ),
+                "retryable": True,
+            },
+        ) from exc
+    except CoachingRequestStoreUnavailable as exc:
+        try:
+            replay = await _load_plan_replay()
+        except (PlanPersistenceUnavailable, PlanRequestConflict):
+            replay = None
+        if replay:
+            await _ensure_person_active(req.user_id)
+            return _plan_result(*replay)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "plan_request_store_unavailable",
+                "message": "Your roadmap request could not be saved. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+
+    body = envelope.get("body") if isinstance(envelope.get("body"), dict) else {}
     await _ensure_person_active(req.user_id)
-    return {"plan_id": plan_id, "plan": plan,
-            "suggested_followup_frequency": suggest_frequency(plan.get("horizon"))}
+    return body
 
 
 @app.get("/brain/plan/{person_id}")
 async def plan_get(person_id: str, request: _BReq):
     await _require_person_owner(request, person_id)
-    from .coaching.plans import get_active_plan
-    plan = await get_active_plan(person_id)
+    from .coaching.plans import PlanPersistenceUnavailable, get_active_plan
+    try:
+        plan = await get_active_plan(person_id)
+    except PlanPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "plan_storage_unavailable",
+                "message": "Your roadmap could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return {"person_id": person_id, "plan": plan}
 
@@ -3882,48 +4268,102 @@ async def plan_get(person_id: str, request: _BReq):
 async def plans_list(
     person_id: str,
     request: _BReq,
-    status: str | None = None,
+    status: _Literal["active", "completed", "archived"] | None = None,
 ):
     """List all plans for a person, optionally filtered by status (active/completed/archived)."""
     await _require_person_owner(request, person_id)
-    from .coaching.plans import get_all_plans
-    plans = await get_all_plans(person_id, status=status)
+    from .coaching.plans import PlanPersistenceUnavailable, get_all_plans
+    try:
+        plans = await get_all_plans(person_id, status=status)
+    except PlanPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "plan_storage_unavailable",
+                "message": "Your roadmaps could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return {"person_id": person_id, "plans": plans}
 
 
 class PlanActionUpdate(_VBaseModel):
-    action_index: int
-    status: str  # pending | in_progress | done | skipped
+    action_index: int = _Field(ge=0, le=49)
+    status: _Literal["pending", "in_progress", "done", "skipped"]
 
 
 @app.post("/brain/plan/{plan_id}/action")
 async def plan_update_action(plan_id: str, req: PlanActionUpdate, request: _BReq):
     """Update a single action point status within a plan."""
-    await _require_plan_owner(request, plan_id)
-    from .coaching.plans import update_action_status
-    plan = await update_action_status(plan_id, req.action_index, req.status)
+    person_id = await _require_plan_owner(request, plan_id)
+    from .coaching.plans import (
+        PlanActionNotFound,
+        PlanPersistenceUnavailable,
+        update_action_status,
+    )
+    try:
+        plan = await update_action_status(plan_id, req.action_index, req.status)
+    except PlanActionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Plan action not found") from exc
+    except PlanPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "plan_storage_unavailable",
+                "message": "That roadmap action could not be updated. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     if not plan:
+        await _ensure_person_active(person_id)
         raise HTTPException(404, "Plan not found")
+    await _ensure_person_active(person_id)
     return {"plan_id": plan_id, "plan": plan}
 
 
 @app.post("/brain/plan/{plan_id}/complete")
 async def plan_complete(plan_id: str, request: _BReq):
     """Mark a plan as completed."""
-    await _require_plan_owner(request, plan_id)
-    from .coaching.plans import update_plan_status
-    ok = await update_plan_status(plan_id, "completed")
-    return {"plan_id": plan_id, "completed": ok}
+    person_id = await _require_plan_owner(request, plan_id)
+    from .coaching.plans import PlanPersistenceUnavailable, update_plan_status
+    try:
+        ok = await update_plan_status(plan_id, "completed")
+    except PlanPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "plan_storage_unavailable",
+                "message": "Your roadmap could not be completed. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    await _ensure_person_active(person_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    return {"plan_id": plan_id, "completed": True}
 
 
 @app.post("/brain/plan/{plan_id}/archive")
 async def plan_archive(plan_id: str, request: _BReq):
     """Archive a plan."""
-    await _require_plan_owner(request, plan_id)
-    from .coaching.plans import update_plan_status
-    ok = await update_plan_status(plan_id, "archived")
-    return {"plan_id": plan_id, "archived": ok}
+    person_id = await _require_plan_owner(request, plan_id)
+    from .coaching.plans import PlanPersistenceUnavailable, update_plan_status
+    try:
+        ok = await update_plan_status(plan_id, "archived")
+    except PlanPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "plan_storage_unavailable",
+                "message": "Your roadmap could not be archived. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    await _ensure_person_active(person_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    return {"plan_id": plan_id, "archived": True}
 
 
 class FollowupConsentRequest(_VBaseModel):
@@ -4099,14 +4539,47 @@ class ProfileRequest(_VBaseModel):
 
 
 @app.post("/brain/profile")
-async def brain_set_profile(req: ProfileRequest):
+async def brain_set_profile(
+    req: ProfileRequest,
+    request: _BReq = None,
+):
     """Set the person's Career DNA / background summary (stand-in for the graph in the demo)."""
+    await _require_network_person_owner(request, req.user_id)
     from .coaching.memory import set_profile
-    return {"stored": await set_profile(req.user_id, req.summary)}
+    from memory.semantic import PersonErasedError
+
+    try:
+        stored = await set_profile(req.user_id, req.summary)
+    except PersonErasedError as exc:
+        raise HTTPException(status_code=410, detail="account has been erased") from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "profile_storage_unavailable",
+                "message": "Your coaching profile could not be saved. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    if not stored:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "profile_storage_unavailable",
+                "message": "Your coaching profile could not be saved. Please retry.",
+                "retryable": True,
+            },
+        )
+    await _finish_person_read(request, req.user_id)
+    return {"stored": True}
 
 
 @app.get("/brain/profile/{person_id}")
-async def brain_get_profile(person_id: str):
+async def brain_get_profile(
+    person_id: str,
+    request: _BReq = None,
+):
+    await _require_network_person_owner(request, person_id)
     from .coaching.db import connect
     from .entitlements.usage import feature_allowed
     import json as _json
@@ -4179,19 +4652,36 @@ async def brain_get_profile(person_id: str):
             }
             if not await feature_allowed(person_id, "full_profile"):
                 profile = {"identity": identity, "career_history": career_history, "education": education}
-            return {
+            result = {
                 "person_id": person_id,
                 "summary": summary,
                 "profile": profile,
             }
-    except Exception:
-        pass
-    return {"person_id": person_id, "summary": None, "profile": None}
+            await _finish_person_read(request, person_id)
+            return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "profile_storage_unavailable",
+                "message": "Your profile could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    result = {"person_id": person_id, "summary": None, "profile": None}
+    await _finish_person_read(request, person_id)
+    return result
 
 
 @app.get("/candidate/evidence/{person_id}")
-async def get_evidence(person_id: str):
+async def get_evidence(
+    person_id: str,
+    request: _BReq = None,
+):
     """Return the evidence library from the user's Career DNA profile."""
+    await _require_network_person_owner(request, person_id)
     from .coaching.db import connect
     import json as _json
 
@@ -4206,7 +4696,9 @@ async def get_evidence(person_id: str):
             await conn.close()
 
         if not row:
-            return {"person_id": person_id, "evidence": [], "achievements": []}
+            result = {"person_id": person_id, "evidence": [], "achievements": []}
+            await _finish_person_read(request, person_id)
+            return result
 
         def _j(v, fallback=None):
             if fallback is None:
@@ -4235,7 +4727,7 @@ async def get_evidence(person_id: str):
                     "impact": impact,
                 })
 
-        return {
+        result = {
             "person_id": person_id,
             "evidence": evidence if isinstance(evidence, list) else [evidence] if evidence else [],
             "achievements": achievements,
@@ -4245,13 +4737,28 @@ async def get_evidence(person_id: str):
                 for s in skills if s.get("evidence") or s.get("examples")
             ],
         }
-    except Exception:
-        return {"person_id": person_id, "evidence": [], "achievements": []}
+        await _finish_person_read(request, person_id)
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "evidence_storage_unavailable",
+                "message": "Your evidence library could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
 
 
 @app.post("/candidate/future-career")
-async def future_career(req: FutureCareerRequest):
+async def future_career(
+    req: FutureCareerRequest,
+    request: _BReq = None,
+):
     """Project where a career could go in 3-10 years based on Career DNA."""
+    await _require_network_person_owner(request, req.person_id)
     from .entitlements.usage import feature_allowed
     if not await feature_allowed(req.person_id, "future_career"):
         raise HTTPException(status_code=403, detail="Future Career Intelligence requires Premium plan or above.")
@@ -4286,7 +4793,7 @@ async def future_career(req: FutureCareerRequest):
         growth_task, pivot_task, salary_task, return_exceptions=True,
     )
 
-    return {
+    result = {
         "person_id": req.person_id,
         "current_role": req.current_role,
         "years_ahead": req.years_ahead,
@@ -4294,11 +4801,17 @@ async def future_career(req: FutureCareerRequest):
         "alternate_paths": pivots if not isinstance(pivots, Exception) else {"error": str(pivots)},
         "salary_projection": salary if not isinstance(salary, Exception) else {"error": str(salary)},
     }
+    await _finish_person_read(request, req.person_id)
+    return result
 
 
 @app.post("/candidate/market-intelligence")
-async def market_intelligence(req: MarketIntelRequest):
+async def market_intelligence(
+    req: MarketIntelRequest,
+    request: _BReq = None,
+):
     """Salary benchmarks, demand signals, and hiring trends for a role."""
+    await _require_network_person_owner(request, req.person_id)
     from .entitlements.usage import feature_allowed
     if not await feature_allowed(req.person_id, "market_intel"):
         raise HTTPException(status_code=403, detail="Market Intelligence requires Pro plan.")
@@ -4317,17 +4830,23 @@ async def market_intelligence(req: MarketIntelRequest):
         max_cost_usd=app_settings.ai_max_invocation_cost_usd,
     )
     response = await invoke(orch)
-    return {
+    result = {
         "person_id": req.person_id,
         "role": req.role,
         "location": req.location,
         "intelligence": response.result,
     }
+    await _finish_person_read(request, req.person_id)
+    return result
 
 
 @app.get("/candidate/recruiter-view/{person_id}")
-async def candidate_recruiter_view(person_id: str):
+async def candidate_recruiter_view(
+    person_id: str,
+    request: _BReq = None,
+):
     """Show a candidate how recruiters would evaluate their profile."""
+    await _require_network_person_owner(request, person_id)
     from .entitlements.usage import feature_allowed
     if not await feature_allowed(person_id, "recruiter_view"):
         raise HTTPException(status_code=403, detail="Recruiter View requires Pro plan.")
@@ -4341,7 +4860,9 @@ async def candidate_recruiter_view(person_id: str):
         "job_description": "Evaluate this candidate holistically for their target role based on their Career DNA.",
     })
 
-    return {
+    response = {
         "person_id": person_id,
         "recruiter_perspective": result,
     }
+    await _finish_person_read(request, person_id)
+    return response

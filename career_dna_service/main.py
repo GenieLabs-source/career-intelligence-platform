@@ -11,7 +11,7 @@ from typing import Any, Literal, Optional
 from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from ai_gateway import EmbeddingGateway, gateway
 from authn import SessionAuthMiddleware, SessionConfig, clear_session_cookie
 from settings import settings as app_settings
@@ -1218,10 +1218,40 @@ class DiscoveryStartRequest(BaseModel):
     person_id: str
     career_dna_summary: str = ""
     onboarding_answers: dict[str, Any] = Field(default_factory=dict)
+    request_id: str | None = Field(default=None, min_length=8, max_length=100)
+
+    @field_validator("request_id")
+    @classmethod
+    def validate_request_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if len(normalized) < 8:
+            raise ValueError("request_id must contain at least 8 characters")
+        return normalized
 
 
 class DiscoveryMessageRequest(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=4000)
+    request_id: str | None = Field(default=None, min_length=8, max_length=100)
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("message must not be blank")
+        return normalized
+
+    @field_validator("request_id")
+    @classmethod
+    def validate_request_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if len(normalized) < 8:
+            raise ValueError("request_id must contain at least 8 characters")
+        return normalized
 
 
 @app.post("/career-dna/discovery/start")
@@ -1232,10 +1262,13 @@ async def discovery_start(
     await authorize_person(request, req.person_id)
     await _require_graph_person_active(req.person_id)
     try:
-        return await start_discovery(
+        result = await start_discovery(
             req.person_id,
             onboarding_answers=req.onboarding_answers,
+            request_id=req.request_id,
         )
+        await _require_active_person(req.person_id)
+        return result
     except semantic_memory.PersonErasedError as exc:
         raise HTTPException(
             status_code=410,
@@ -1244,7 +1277,18 @@ async def discovery_start(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        logging.getLogger(__name__).warning(
+            "Discovery start failed (%s)",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "discovery_start_unavailable",
+                "message": "Career discovery could not be started. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
 
 
 @app.post("/career-dna/discovery/{session_id}/message")
@@ -1257,7 +1301,13 @@ async def discovery_message(
         status = await get_session_status(session_id)
         await authorize_person(request, status["person_id"])
         await _require_graph_person_active(status["person_id"])
-        return await send_message(session_id, req.message)
+        result = await send_message(
+            session_id,
+            req.message,
+            request_id=req.request_id,
+        )
+        await _require_active_person(status["person_id"])
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except semantic_memory.PersonErasedError as exc:
@@ -1268,7 +1318,18 @@ async def discovery_message(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        logging.getLogger(__name__).warning(
+            "Discovery message failed (%s)",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "discovery_message_unavailable",
+                "message": "Your answer could not be saved. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
 
 
 @app.post("/career-dna/discovery/{session_id}/complete")
@@ -1280,7 +1341,28 @@ async def discovery_complete(
         status = await get_session_status(session_id)
         await authorize_person(request, status["person_id"])
         await _require_graph_person_active(status["person_id"])
-        return await complete_discovery(session_id)
+        result = await complete_discovery(session_id)
+        await _require_active_person(status["person_id"])
+        if result.get("status") != "completed":
+            # An invalid extraction is an upstream AI failure, not a successful
+            # completion. Keep the response retryable and structured without
+            # reflecting raw provider output back to the browser.
+            detail = {
+                "error": "discovery_extraction_failed",
+                "reason": result.get("reason", "completion_incomplete"),
+                "session_id": session_id,
+                "retryable": True,
+            }
+            for key in (
+                "detail",
+                "tokens_used",
+                "estimated_cost_usd",
+                "ai_usage",
+            ):
+                if key in result:
+                    detail[key] = result[key]
+            raise HTTPException(status_code=502, detail=detail)
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except semantic_memory.PersonErasedError as exc:
@@ -1291,7 +1373,18 @@ async def discovery_complete(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        logging.getLogger(__name__).warning(
+            "Discovery completion failed (%s)",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "discovery_completion_unavailable",
+                "message": "Career discovery could not be completed. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
 
 
 @app.get("/career-dna/discovery/{session_id}/status")
@@ -1858,6 +1951,7 @@ async def tombstone_person(
         "neo4j_person_data": "pending",
         "postgres_person_data": "pending",
         "profile_cache": "pending",
+        "discovery_sessions": "pending",
         "neo4j_identity": "pending",
     }
     errors = []
@@ -1890,7 +1984,15 @@ async def tombstone_person(
         persistence["profile_cache"] = "failed"
         errors.append({"component": "profile_cache", "error_type": type(exc).__name__})
 
-    await erase_person_sessions(person_id)
+    try:
+        await erase_person_sessions(person_id)
+        persistence["discovery_sessions"] = "complete"
+    except Exception as exc:
+        persistence["discovery_sessions"] = "failed"
+        errors.append({
+            "component": "discovery_sessions",
+            "error_type": type(exc).__name__,
+        })
 
     if persistence["neo4j_tombstone"] == "complete":
         try:
@@ -1956,23 +2058,45 @@ async def tombstone_person(
 # ship on this branch, so without these two endpoints they 404 at runtime.
 
 class Phase1Request(BaseModel):
-    person_id: str
+    person_id: str = Field(min_length=1, max_length=200)
     career_stage: str = ""
-    motivators: list[str] = []
+    motivators: list[str] = Field(default_factory=list)
     next_move: str = ""
     work_setup: str | list[str] = ""
-    risk_tolerance: float = 5
-    salary_target: float = Field(gt=0)
+    risk_tolerance: float = Field(default=5, ge=1, le=10)
+    salary_target: float = Field(ge=5, le=100)
     locations: str | list[str] = ""
     name: str = ""
     title: str = ""
     company: str = ""
 
 
+class DiscoveryRedoRequest(BaseModel):
+    request_id: str | None = Field(default=None, min_length=8, max_length=100)
+
+    @field_validator("request_id")
+    @classmethod
+    def validate_request_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if len(normalized) < 8:
+            raise ValueError("request_id must contain at least 8 characters")
+        return normalized
+
+
 @app.post("/career-dna/ingest/phase1")
-async def ingest_phase1_endpoint(req: Phase1Request) -> dict[str, Any]:
+async def ingest_phase1_endpoint(
+    req: Phase1Request,
+    request: Request = None,
+) -> dict[str, Any]:
+    await authorize_person(request, req.person_id)
+    # A legacy/partial erasure may exist only as a Neo4j tombstone. Check it
+    # before the durable ingestion lock so onboarding cannot attach fresh nodes
+    # to an already-erased graph identity.
+    await _require_graph_person_active(req.person_id)
     try:
-        return await ingest_phase1(
+        result = await ingest_phase1(
             person_id=req.person_id,
             career_stage=req.career_stage,
             motivators=req.motivators or None,
@@ -1985,14 +2109,42 @@ async def ingest_phase1_endpoint(req: Phase1Request) -> dict[str, Any]:
             title=req.title,
             company=req.company,
         )
+        await _require_active_person(req.person_id)
+        return result
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Onboarding is disabled because this identity was erased.",
+        ) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
 
 
 @app.post("/career-dna/discovery/{session_id}/redo")
-async def discovery_redo(session_id: str) -> dict[str, Any]:
+async def discovery_redo(
+    session_id: str,
+    request: Request = None,
+    req: DiscoveryRedoRequest | None = None,
+) -> dict[str, Any]:
     """Undo the last answer and re-present the previous question."""
     try:
-        return await redo_last_question(session_id)
+        status = await get_session_status(session_id)
+        await authorize_person(request, status["person_id"])
+        await _require_graph_person_active(status["person_id"])
+        result = await redo_last_question(
+            session_id,
+            request_id=req.request_id if req else None,
+        )
+        await _require_active_person(status["person_id"])
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Discovery is disabled because this identity was erased.",
+        ) from exc
+    except HTTPException:
+        raise

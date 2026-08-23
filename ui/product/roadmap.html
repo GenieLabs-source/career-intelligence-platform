@@ -136,29 +136,51 @@
 <script src="../starity-api.js"></script>
 <script>
 const $=s=>document.querySelector(s);
-const api=()=>window.StarityAPI.base('brain');
 /* ── Identity comes from the server session ──────────────────────────────────
    StarityAPI.personId() reads /auth/me, so a signed-in user is the person the
    backend will accept. _require_person_owner rejects any other id, which is why
    the previous hardcoded "demo-junior-1" fallback could not work in production.
-   Outside the local demo an unauthenticated visitor is sent to the canonical
-   sign-in page, which owns the Google flow. */
+   An unauthenticated visitor is sent to the canonical sign-up page, which owns
+   the Google flow. */
 let _personId = "";
 const uid = () => _personId;
 
 async function _bootstrapIdentity() {
-  _personId = await window.StarityAPI.personId();
-  if (!_personId && !window.StarityAPI.isLocalDemo()) {
-    window.location.replace("/index.html");
+  try {
+    _personId = await window.StarityAPI.personId();
+  } catch (error) {
+    window.StarityAPI.showSessionUnavailable();
+    return false;
+  }
+  if (!_personId) {
+    window.location.replace(window.StarityAPI.signInURL());
     return false;
   }
   return true;
 }
 
-async function jpost(b,p,x){const r=await fetch((b||api())+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(x)});return r.json();}
-async function jget(p){const r=await fetch(api()+p);return r.json();}
+async function responseJson(response, label) {
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = payload && typeof payload.detail === "string" ? payload.detail : "";
+    throw new Error(detail || label + " failed (" + response.status + ")");
+  }
+  return payload || {};
+}
+async function jpost(path, payload) {
+  const response = await window.StarityAPI.brain(path, {
+    method: "POST",
+    headers: {"content-type":"application/json"},
+    body: JSON.stringify(payload || {})
+  });
+  return responseJson(response, "Request");
+}
+async function jget(path) {
+  const response = await window.StarityAPI.brain(path);
+  return responseJson(response, "Request");
+}
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
-function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
+function esc(value){return String(value == null ? "" : value).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
 
 let currentFilter = "active";
 
@@ -173,22 +195,42 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
 
 const STATUS_CYCLE = ["pending", "in_progress", "done", "skipped"];
 
+function validPlanId(value) {
+  const parts = String(value || "").toLowerCase().split("-");
+  const lengths = [8, 4, 4, 4, 12];
+  const hex = "0123456789abcdef";
+  return parts.length === lengths.length && parts.every((part, index) =>
+    part.length === lengths[index] && [...part].every(character => hex.includes(character))
+  );
+}
+
 async function toggleAction(planId, idx, currentStatus) {
   const nextIdx = (STATUS_CYCLE.indexOf(currentStatus) + 1) % STATUS_CYCLE.length;
   const next = STATUS_CYCLE[nextIdx];
-  await jpost(null, `/brain/plan/${planId}/action`, { action_index: idx, status: next });
-  loadPlans();
+  try {
+    await jpost("/brain/plan/" + encodeURIComponent(planId) + "/action", { action_index: idx, status: next });
+    await loadPlans();
+  } catch (error) {
+    toast("Could not update that action. Please try again.");
+  }
 }
 
-function renderPlan(p) {
-  const aps = p.action_points || [];
-  const doneCount = aps.filter(a => a.status === "done").length;
+function renderPlan(p, planIndex) {
+  p = p && typeof p === "object" ? p : {};
+  const aps = Array.isArray(p.action_points) ? p.action_points : [];
+  const planStatus = ["active", "completed", "archived"].includes(p.status)
+    ? p.status
+    : "active";
+  const doneCount = aps.filter(
+    a => a && typeof a === "object" && a.status === "done"
+  ).length;
   const progress = aps.length ? Math.round((doneCount / aps.length) * 100) : 0;
   const updated = p.updated_at ? new Date(p.updated_at).toLocaleDateString(undefined, {month:"short",day:"numeric",year:"numeric"}) : "";
 
   let actionsHtml = "";
-  aps.forEach((a, i) => {
-    const st = a.status || "pending";
+  aps.forEach((rawAction, i) => {
+    const a = rawAction && typeof rawAction === "object" ? rawAction : {};
+    const st = STATUS_CYCLE.includes(a.status) ? a.status : "pending";
     actionsHtml += `
       <div class="action">
         <div class="num">${i + 1}</div>
@@ -199,7 +241,7 @@ function renderPlan(p) {
           ${a.done_when ? `<div class="why" style="color:var(--green)"><strong>Done when:</strong> ${esc(a.done_when)}</div>` : ""}
           <div class="meta">
             <span class="due">Due: ${esc(a.due_date || "—")}</span>
-            <button class="status-toggle ${st}" onclick="toggleAction('${p.id}',${i},'${st}')">${st.replace("_", " ")}</button>
+            <button class="status-toggle ${st}" data-plan-command="action" data-plan-index="${planIndex}" data-action-index="${i}">${esc(st.replace("_", " "))}</button>
           </div>
         </div>
       </div>`;
@@ -210,12 +252,12 @@ function renderPlan(p) {
       <div class="card-head">
         <h3>${esc(p.title || "Career Plan")}</h3>
         ${p.horizon ? `<span class="horizon">${esc(p.horizon)}</span>` : ""}
-        <span class="status status-${p.status || "active"}">${p.status || "active"}</span>
+        <span class="status status-${planStatus}">${esc(planStatus)}</span>
         <span style="flex:1"></span>
         <span style="font-size:13px;font-weight:700;color:var(--green)">${progress}%</span>
         <div class="acts">
-          ${p.status === "active" ? `<button class="btn ghost" style="font-size:12px;padding:5px 10px" onclick="completePlan('${p.id}')">Mark complete</button>` : ""}
-          ${p.status !== "archived" ? `<button class="btn ghost" style="font-size:12px;padding:5px 10px" onclick="archivePlan('${p.id}')">Archive</button>` : ""}
+          ${planStatus === "active" ? `<button class="btn ghost" style="font-size:12px;padding:5px 10px" data-plan-command="complete" data-plan-index="${planIndex}">Mark complete</button>` : ""}
+          ${planStatus !== "archived" ? `<button class="btn ghost" style="font-size:12px;padding:5px 10px" data-plan-command="archive" data-plan-index="${planIndex}">Archive</button>` : ""}
         </div>
       </div>
       ${p.summary ? `<div class="summary">${esc(p.summary)}</div>` : ""}
@@ -225,13 +267,38 @@ function renderPlan(p) {
     </div>`;
 }
 
+function wirePlanActions(plans) {
+  $("#plans").querySelectorAll("[data-plan-command]").forEach(button => {
+    button.addEventListener("click", () => {
+      const planIndex = Number(button.dataset.planIndex);
+      const plan = plans[planIndex];
+      if (!plan || !validPlanId(plan.id)) return;
+      const command = button.dataset.planCommand;
+      if (command === "action") {
+        const actionIndex = Number(button.dataset.actionIndex);
+        const action = Array.isArray(plan.action_points)
+          ? plan.action_points[actionIndex]
+          : null;
+        const status = action && STATUS_CYCLE.includes(action.status)
+          ? action.status
+          : "pending";
+        toggleAction(plan.id, actionIndex, status);
+      } else if (command === "complete") {
+        completePlan(plan.id);
+      } else if (command === "archive") {
+        archivePlan(plan.id);
+      }
+    });
+  });
+}
+
 async function loadPlans() {
   const url = currentFilter
     ? `/brain/plans/${encodeURIComponent(uid())}?status=${currentFilter}`
     : `/brain/plans/${encodeURIComponent(uid())}`;
   try {
     const r = await jget(url);
-    const plans = r.plans || [];
+    const plans = Array.isArray(r.plans) ? r.plans : [];
     if (plans.length === 0) {
       $("#plans").innerHTML = `
         <div class="empty-state">
@@ -241,26 +308,43 @@ async function loadPlans() {
         </div>`;
     } else {
       $("#plans").innerHTML = plans.map(renderPlan).join("");
+      wirePlanActions(plans);
     }
   } catch(e) {
-    $("#plans").innerHTML = `<div class="empty-state"><p>Could not load plans. Is the Brain API running?</p></div>`;
+    $("#plans").innerHTML = `<div class="empty-state"><p>Could not load plans. Please try again.</p></div>`;
   }
 }
 
 async function completePlan(id) {
-  await jpost(null, `/brain/plan/${id}/complete`, {});
-  toast("Plan marked as completed");
-  loadPlans();
+  try {
+    const result = await jpost("/brain/plan/" + encodeURIComponent(id) + "/complete", {});
+    if (!result || result.completed !== true) throw new Error("Plan was not completed");
+    toast("Plan marked as completed");
+    await loadPlans();
+  } catch (error) {
+    toast("Could not complete the plan. Please try again.");
+  }
 }
 async function archivePlan(id) {
-  await jpost(null, `/brain/plan/${id}/archive`, {});
-  toast("Plan archived");
-  loadPlans();
+  try {
+    const result = await jpost("/brain/plan/" + encodeURIComponent(id) + "/archive", {});
+    if (!result || result.archived !== true) throw new Error("Plan was not archived");
+    toast("Plan archived");
+    await loadPlans();
+  } catch (error) {
+    toast("Could not archive the plan. Please try again.");
+  }
 }
 
+let planGenerationRequestId = null;
 $("#newPlan").onclick = async () => {
   $("#newPlan").disabled = true;
   $("#newPlan").textContent = "Building…";
+  const planRequestKey = `starity_plan_request:${uid()}`;
+  if (!planGenerationRequestId) {
+    planGenerationRequestId = sessionStorage.getItem(planRequestKey) || crypto.randomUUID();
+    sessionStorage.setItem(planRequestKey, planGenerationRequestId);
+  }
   try {
     const profile = await jget(`/brain/profile/${encodeURIComponent(uid())}`);
     const sessions = await jget(`/brain/sessions/${encodeURIComponent(uid())}`);
@@ -270,13 +354,16 @@ $("#newPlan").onclick = async () => {
       const h = await jget(`/brain/history/${encodeURIComponent(uid())}?session_id=${encodeURIComponent(latestSession.session_id)}`);
       history = (h.turns || []).map(t => ({ role: t.role, content: t.text }));
     }
-    const r = await jpost(null, "/brain/plan/generate", {
+    await jpost("/brain/plan/generate", {
       user_id: uid(),
       message: "Build a roadmap from our latest coaching conversation.",
       conversation_history: history,
       career_dna_summary: profile.summary || "",
       session_id: latestSession ? latestSession.session_id : null,
+      request_id: planGenerationRequestId,
     });
+    planGenerationRequestId = null;
+    sessionStorage.removeItem(planRequestKey);
     toast("Roadmap created!");
     loadPlans();
   } catch(e) {
@@ -289,36 +376,46 @@ $("#newPlan").onclick = async () => {
 // Follow-up
 $("#channel").onchange = e => { $("#waWrap").style.display = e.target.value === "whatsapp" ? "block" : "none"; };
 $("#saveFollow").onclick = async () => {
-  const r = await jpost(null, "/brain/followup/consent", {
-    user_id: uid(), consent: $("#consent").checked,
-    channel: $("#channel").value, frequency: $("#freq").value,
-    whatsapp_number: $("#wanum").value || null
-  });
-  toast(r.stored !== false ? "Follow-up saved" : (r.reason || "Not saved"));
+  try {
+    const r = await jpost("/brain/followup/consent", {
+      user_id: uid(), consent: $("#consent").checked,
+      channel: $("#channel").value, frequency: $("#freq").value,
+      whatsapp_number: $("#wanum").value || null
+    });
+    toast(r.stored !== false ? "Follow-up saved" : (r.reason || "Not saved"));
+  } catch (error) {
+    toast("Could not save follow-up preferences. Please try again.");
+  }
 };
 $("#runCheck").onclick = async () => {
   $("#checkOut").innerHTML = `<div style="color:var(--faint)">Generating…</div>`;
-  await jpost(null, "/brain/followup/run", {});
-  const o = await jget("/brain/followup/outbox/" + encodeURIComponent(uid()));
-  $("#checkOut").innerHTML = (o.outbox && o.outbox.length)
-    ? o.outbox.map(c => `<div class="checkin">${esc(c.body)}<div class="ch-meta">${c.channel} · ${c.status}</div></div>`).join("")
-    : `<div style="color:var(--faint)">No check-ins due yet.</div>`;
+  try {
+    const preview = await jpost("/brain/followup/preview/" + encodeURIComponent(uid()), {});
+    $("#checkOut").innerHTML = preview.body
+      ? `<div class="checkin">${esc(preview.body)}<div class="ch-meta">Preview only · not sent</div></div>`
+      : `<div style="color:var(--faint)">No preview is available yet.</div>`;
+  } catch (error) {
+    $("#checkOut").innerHTML = `<div style="color:var(--faint)">Could not generate a preview. Please try again.</div>`;
+  }
 };
 
 _bootstrapIdentity().then(function (ok) { if (ok) loadPlans(); });
 </script>
 <script>
-/* Logout was never wired: the links are href="#" with no handler, so clicking
-   them did nothing. StarityAPI.logout() posts to /auth/logout and clears the
-   local session; the visitor then returns to the landing page. */
 (function () {
   function wire() {
     document.querySelectorAll('.logout, #logout').forEach(function (link) {
       link.addEventListener('click', async function (event) {
         event.preventDefault();
-        try { await window.StarityAPI.logout(); } catch (error) { /* clear locally anyway */ }
-        try { window.StarityAPI.clearSession(); } catch (error) {}
-        window.location.href = '/';
+        try {
+          var response = await window.StarityAPI.logout();
+          if (!response.ok) throw new Error('Sign out failed');
+          window.StarityAPI.clearIdentity();
+          window.StarityAPI.clearSession();
+          window.location.href = '/';
+        } catch (error) {
+          toast('Sign out failed. Please try again.');
+        }
       });
     });
   }

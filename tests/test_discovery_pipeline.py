@@ -80,6 +80,11 @@ def _isolate_discovery_erasure_guard(monkeypatch):
             "_persist_discovery_answer",
             no_persistence,
         )
+        monkeypatch.setattr(
+            discovery_pipeline,
+            "_delete_discovery_answer",
+            no_persistence,
+        )
 
 
 # ── Unit tests (no API calls) ──────────────────────────────────────────────────
@@ -532,7 +537,7 @@ async def test_readiness_is_honored_at_minimum_and_status_contract_is_consistent
 
 
 @pytest.mark.asyncio
-async def test_redo_from_ready_state_reopens_the_session():
+async def test_redo_from_ready_state_reopens_the_session(monkeypatch):
     session_id = "redo-ready-question"
     opening = "Hi Aditi. How are you feeling about your career right now?"
     previous_question = (
@@ -556,6 +561,12 @@ async def test_redo_from_ready_state_reopens_the_session():
         "status": "ready_to_complete",
         "ai_usage": [],
     }
+    deleted = []
+
+    async def delete(person_id, seen_session_id, turn_index):
+        deleted.append((person_id, seen_session_id, turn_index))
+
+    monkeypatch.setattr(discovery_pipeline, "_delete_discovery_answer", delete)
     try:
         result = await discovery_pipeline.redo_last_question(session_id)
         assert result == {
@@ -577,6 +588,91 @@ async def test_redo_from_ready_state_reopens_the_session():
             "role": "assistant",
             "content": previous_question,
         }
+        assert deleted == [(PERSON_ID, session_id, MIN_TURNS - 1)]
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_redo_ambiguous_redis_commit_does_not_restore_retracted_answer(monkeypatch):
+    session_id = "redo-ambiguous-commit"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [
+            {"role": "user", "content": "Ready"},
+            {"role": "assistant", "content": "Opening"},
+            {"role": "user", "content": "Old answer"},
+            {"role": "assistant", "content": "Follow-up"},
+        ],
+        "turn_count": 2,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+    restored = []
+
+    async def delete(*_args):
+        return None
+
+    async def restore(*_args):
+        restored.append(_args)
+
+    async def commit_then_raise(seen_session_id, data, **_kwargs):
+        _sessions[seen_session_id] = data
+        raise ConnectionError("reply lost after Redis commit")
+
+    monkeypatch.setattr(discovery_pipeline, "_delete_discovery_answer", delete)
+    monkeypatch.setattr(discovery_pipeline, "_persist_discovery_answer", restore)
+    monkeypatch.setattr(discovery_pipeline, "_set_session", commit_then_raise)
+    try:
+        result = await discovery_pipeline.redo_last_question(
+            session_id,
+            request_id="redo-request-1234",
+        )
+        assert result["redo"] is True
+        assert restored == []
+        assert _sessions[session_id]["messages"][-1]["content"] == "Opening"
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_redo_durable_erasure_guard_preserves_session(monkeypatch):
+    session_id = "redo-erased-person"
+    original_messages = [
+        {"role": "user", "content": "I'm ready."},
+        {"role": "assistant", "content": "How is work feeling?"},
+        {"role": "user", "content": "Uncertain."},
+        {"role": "assistant", "content": "What would improve it?"},
+    ]
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": list(original_messages),
+        "turn_count": 2,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    @asynccontextmanager
+    async def reject_erased_person(person_id):
+        assert person_id == PERSON_ID
+        raise discovery_pipeline.semantic_memory.PersonErasedError("durably erased")
+        yield  # pragma: no cover - required for an async context manager
+
+    monkeypatch.setattr(
+        discovery_pipeline.semantic_memory,
+        "person_ingestion_guard",
+        reject_erased_person,
+    )
+
+    try:
+        with pytest.raises(discovery_pipeline.semantic_memory.PersonErasedError):
+            await discovery_pipeline.redo_last_question(session_id)
+        assert _sessions[session_id]["messages"] == original_messages
+        assert _sessions[session_id]["turn_count"] == 2
     finally:
         _sessions.pop(session_id, None)
 
@@ -926,37 +1022,43 @@ async def test_discovery_extraction_rejects_malformed_shapes_and_ranges(
         "ai_usage": [],
     }
 
-    class InvalidGateway:
+    class InvalidThenValidGateway:
         calls = 0
 
         async def generate(self, **kwargs):
             self.calls += 1
+            response_payload = payload if self.calls == 1 else {
+                "goals": {"target_role": "Staff Engineer"},
+                "confidence": 0.9,
+            }
             return AIResponse(
-                text=json.dumps(payload),
+                text=json.dumps(response_payload),
                 provider="test-provider",
                 model="extract-model",
             )
 
-    gateway_double = InvalidGateway()
+    gateway_double = InvalidThenValidGateway()
+    graph_batches = []
 
-    async def unexpected_graph_write(statements):
-        raise AssertionError("invalid extraction must not reach Neo4j")
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
 
     monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
     monkeypatch.setattr(
-        discovery_pipeline, "run_write_batch", unexpected_graph_write
+        discovery_pipeline, "run_write_batch", capture_graph_write
     )
 
     try:
         first = await discovery_pipeline.complete_discovery(session_id)
         second = await discovery_pipeline.complete_discovery(session_id)
 
-        assert first == second
         assert first["status"] == "error"
         assert first["reason"] == "extraction_validation_failed"
         assert message in first["detail"]
-        assert gateway_double.calls == 1
-        assert _sessions[session_id]["status"] == "active"
+        assert second["status"] == "completed"
+        assert gateway_double.calls == 2
+        assert len(graph_batches) == 1
+        assert _sessions[session_id]["status"] == "completed"
     finally:
         _sessions.pop(session_id, None)
 
@@ -1197,6 +1299,153 @@ async def test_discovery_parse_failure_returns_billed_usage(monkeypatch):
     assert result["tokens_used"] == 49
     assert result["estimated_cost_usd"] == 0.0031
     assert result["ai_usage"]["extraction"]["provider"] == "test-provider"
+
+
+class _FakeRedisPipeline:
+    def __init__(self, redis):
+        self.redis = redis
+        self.operations = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    def setex(self, key, _ttl, value):
+        self.operations.append(("set", key, value))
+
+    def sadd(self, key, value):
+        self.operations.append(("sadd", key, value))
+
+    def expire(self, _key, _ttl):
+        return None
+
+    async def execute(self):
+        for operation, key, value in self.operations:
+            if operation == "set":
+                self.redis.values[key] = value
+            else:
+                self.redis.sets.setdefault(key, set()).add(value)
+
+
+class _FakeRedis:
+    def __init__(self):
+        self.values = {}
+        self.sets = {}
+
+    async def get(self, key):
+        return self.values.get(key)
+
+    def pipeline(self, *, transaction):
+        assert transaction is True
+        return _FakeRedisPipeline(self)
+
+    async def smembers(self, key):
+        return self.sets.get(key, set())
+
+    async def delete(self, *keys):
+        for key in keys:
+            self.values.pop(key, None)
+            self.sets.pop(key, None)
+
+
+@pytest.mark.asyncio
+async def test_request_id_replays_across_worker_cache_loss(monkeypatch):
+    fake_redis = _FakeRedis()
+    monkeypatch.setattr(discovery_pipeline, "_DISCOVERY_REDIS_URL", "redis://shared")
+    monkeypatch.setattr(discovery_pipeline, "_redis_pool", fake_redis)
+
+    class CountingGateway:
+        calls = 0
+
+        async def generate(self, **_kwargs):
+            self.calls += 1
+            return AIResponse(
+                text="What measurable result are you proudest of?",
+                provider="test-provider",
+                model="test-model",
+                input_tokens=10,
+                output_tokens=8,
+                metadata={},
+            )
+
+    gateway = CountingGateway()
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway)
+    session_id = "shared-session"
+    await discovery_pipeline._set_session(session_id, {
+        "person_id": "shared-person",
+        "system": "system",
+        "messages": [{"role": "assistant", "content": "First question?"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    })
+
+    first = await send_message(
+        session_id,
+        "I reduced latency by 40%.",
+        request_id="request-1234",
+    )
+    _sessions.clear()  # Simulate the retry landing on a fresh ECS worker.
+    second = await send_message(
+        session_id,
+        "I reduced latency by 40%.",
+        request_id="request-1234",
+    )
+
+    assert second == first
+    assert second["turn"] == 2
+    assert gateway.calls == 1
+    restored = await discovery_pipeline._get_session(session_id)
+    assert restored["turn_count"] == 2
+    assert len(restored["messages"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_redo_invalidates_cached_completion_extraction(monkeypatch):
+    session_id = "redo-stale-extraction"
+    _sessions[session_id] = {
+        "person_id": "redo-person",
+        "system": "system",
+        "messages": [
+            {"role": "assistant", "content": "First?"},
+            {"role": "user", "content": "Old answer"},
+            {"role": "assistant", "content": "Second?"},
+            {"role": "user", "content": "Changed later"},
+            {"role": "assistant", "content": "Third?"},
+        ],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "ready_to_complete",
+        "ai_usage": [],
+        "completion_extraction": {"goals": {"target_role": "Old role"}},
+        "completion_extraction_usage": {"total_tokens": 10},
+        "last_completion_error": {"reason": "graph unavailable"},
+        "message_results": {"old-request": {"result": {"turn": MIN_TURNS}}},
+    }
+    try:
+        result = await discovery_pipeline.redo_last_question(
+            session_id,
+            request_id="redo-request-1234",
+        )
+        session = _sessions[session_id]
+        assert result["message"] == "Second?"
+        assert session["status"] == "active"
+        assert "completion_extraction" not in session
+        assert "completion_extraction_usage" not in session
+        assert "last_completion_error" not in session
+        assert "message_results" not in session
+        message_count = len(session["messages"])
+        replay = await discovery_pipeline.redo_last_question(
+            session_id,
+            request_id="redo-request-1234",
+        )
+        assert replay == result
+        assert len(_sessions[session_id]["messages"]) == message_count
+    finally:
+        _sessions.pop(session_id, None)
 
 
 @pytest.mark.asyncio

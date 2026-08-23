@@ -59,6 +59,11 @@ resource "aws_cloudfront_response_headers_policy" "security" {
   name = "${local.name}-security"
 
   security_headers_config {
+    content_security_policy {
+      content_security_policy = "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://checkout.razorpay.com https://cdn.razorpay.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' https://accounts.google.com https://*.razorpay.com https://api.elevenlabs.io wss://api.elevenlabs.io wss://*.elevenlabs.io; frame-src blob: https://*.razorpay.com https://accounts.google.com; frame-ancestors 'none'; media-src 'self' blob: https://api.elevenlabs.io; worker-src 'self' blob:"
+      override                = true
+    }
+
     content_type_options {
       override = true
     }

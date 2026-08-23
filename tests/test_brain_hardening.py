@@ -26,6 +26,46 @@ from brain_api.models import OrchestratorRequest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.asyncio
+async def test_history_and_subscription_outages_are_not_reported_as_empty(monkeypatch):
+    from brain_api.billing import store as billing_store
+    from brain_api.coaching import memory
+
+    async def unavailable():
+        raise OSError("database offline")
+
+    monkeypatch.setattr(memory, "connect", unavailable)
+    with pytest.raises(memory.MemoryPersistenceUnavailable):
+        await memory.get_history("person-1")
+    with pytest.raises(memory.MemoryPersistenceUnavailable):
+        await memory.list_sessions("person-1")
+
+    monkeypatch.setattr(billing_store, "connect", unavailable)
+    with pytest.raises(billing_store.SubscriptionStoreUnavailable):
+        await billing_store.get_status("person-1")
+
+
+@pytest.mark.asyncio
+async def test_missing_subscription_row_is_the_only_free_fallback(monkeypatch):
+    from brain_api.billing import store as billing_store
+
+    class Connection:
+        async def fetchrow(self, *_args):
+            return None
+
+        async def close(self):
+            return None
+
+    async def connect():
+        return Connection()
+
+    monkeypatch.setattr(billing_store, "connect", connect)
+    assert await billing_store.get_status("person-1") == {
+        "plan": "free",
+        "status": "none",
+    }
+
+
 @pytest.fixture(autouse=True)
 def _active_person_by_default(monkeypatch):
     async def active(_person_id: str) -> bool:
@@ -875,16 +915,39 @@ async def test_plan_generate_maps_persistence_failures(
     async def save_plan(*_args, **_kwargs):
         raise failure
 
+    async def no_replay(*_args, **_kwargs):
+        return None
+
+    async def run_once(*, operation, **_kwargs):
+        from brain_api.coaching.idempotency import (
+            CoachingOperationUnavailable,
+            CoachingRequestConflict,
+            ErasedCoachingSubject,
+        )
+
+        try:
+            return await operation()
+        except (CoachingRequestConflict, ErasedCoachingSubject):
+            raise
+        except Exception as exc:
+            raise CoachingOperationUnavailable("operation failed") from exc
+
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     monkeypatch.setattr(auth, "AUTH_REQUIRED", False)
     monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", noop)
     monkeypatch.setattr("brain_api.coaching.memory.recall_context", noop)
     monkeypatch.setattr("brain_api.coaching.plans.generate_plan", generate_plan)
     monkeypatch.setattr("brain_api.coaching.plans.save_plan", save_plan)
+    monkeypatch.setattr("brain_api.coaching.plans.get_plan_for_request", no_replay)
+    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
 
     with pytest.raises(HTTPException) as error:
         await main.plan_generate(
-            main.ConverseRequest(user_id="person-1", message="Create a plan"),
+            main.PlanGenerateRequest(
+                user_id="person-1",
+                message="Create a plan",
+                request_id="request-1234",
+            ),
             _request({"X-Person-Id": "person-1"}),
         )
 

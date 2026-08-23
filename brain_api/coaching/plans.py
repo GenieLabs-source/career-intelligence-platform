@@ -13,14 +13,24 @@ from .db import connect
 _client = get_llm_client()
 
 PLAN_MODEL = os.environ.get("PLAN_MODEL") or settings.model_for("frontier")
+ACTION_STATUSES = frozenset({"pending", "in_progress", "done", "skipped"})
+PLAN_STATUSES = frozenset({"active", "completed", "archived"})
 
 
 class PlanPersistenceUnavailable(RuntimeError):
     """The generated plan could not be durably persisted."""
 
 
+class PlanRequestConflict(ValueError):
+    """A request ID was replayed with different roadmap inputs."""
+
+
 class ErasedPlanSubject(PlanPersistenceUnavailable):
     """The plan owner has an active privacy-erasure tombstone."""
+
+
+class PlanActionNotFound(LookupError):
+    """The requested action index does not exist on the stored plan."""
 
 
 PLAN_SYSTEM = """You are a career strategist with 20 years of experience turning coaching conversations into battle-tested execution plans.
@@ -61,6 +71,53 @@ Rules:
 - If the conversation doesn't have enough substance for a deep plan, say so in the summary and create a "discovery plan" that gathers the missing information first."""
 
 
+def _text(value, *, limit: int) -> str:
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return ""
+    return str(value).strip()[:limit]
+
+
+def _normalize_plan(plan) -> dict:
+    """Keep only the plan fields the product renders and bound model output."""
+    source = plan if isinstance(plan, dict) else {}
+    raw_actions = source.get("action_points")
+    raw_actions = raw_actions if isinstance(raw_actions, list) else []
+    actions = []
+    for raw in raw_actions[:50]:
+        if not isinstance(raw, dict):
+            continue
+        status = _text(raw.get("status"), limit=32)
+        actions.append({
+            "title": _text(raw.get("title"), limit=500),
+            "why": _text(raw.get("why"), limit=4000),
+            "how": _text(raw.get("how"), limit=4000),
+            "done_when": _text(raw.get("done_when"), limit=2000),
+            "due_date": _text(raw.get("due_date"), limit=32),
+            "status": status if status in ACTION_STATUSES else "pending",
+        })
+    return {
+        "title": _text(source.get("title"), limit=500) or "Career plan",
+        "horizon": _text(source.get("horizon"), limit=100),
+        "summary": _text(source.get("summary"), limit=4000),
+        "action_points": actions,
+    }
+
+
+def _plan_status(value) -> str:
+    normalized = _text(value, limit=32)
+    return normalized if normalized in PLAN_STATUSES else "active"
+
+
+async def _close_quietly(conn) -> None:
+    """A transport close failure must not turn a committed write into a retry."""
+    try:
+        await conn.close()
+    except Exception:
+        # The operation has already committed or produced its result. Reporting
+        # failure here would invite a duplicate mutation on client retry.
+        pass
+
+
 async def generate_plan(*, person_id: str, message: str, conversation_history: list,
                         career_dna_summary: str) -> dict:
     """Generate a structured action plan with a timeline from the coaching conversation."""
@@ -84,11 +141,19 @@ async def generate_plan(*, person_id: str, message: str, conversation_history: l
     except Exception:
         plan = {"title": "Career plan", "horizon": "30 days", "summary": text[:200],
                 "action_points": []}
-    return plan
+    return _normalize_plan(plan)
 
 
-async def save_plan(person_id: str, plan: dict, *, session_id: str | None = None) -> str:
+async def save_plan(
+    person_id: str,
+    plan: dict,
+    *,
+    session_id: str | None = None,
+    request_id: str | None = None,
+    request_hash: str | None = None,
+) -> str:
     """Persist a new active plan. Multiple plans can be active simultaneously."""
+    plan = _normalize_plan(plan)
     try:
         conn = await connect()
     except Exception as exc:
@@ -100,139 +165,237 @@ async def save_plan(person_id: str, plan: dict, *, session_id: str | None = None
                     raise ErasedPlanSubject("account has been erased")
                 row = await conn.fetchrow(
                     """
-                    INSERT INTO coaching_plans (person_id, title, horizon, plan, status, session_id)
-                    VALUES ($1, $2, $3, $4, 'active', $5) RETURNING id
+                    INSERT INTO coaching_plans
+                        (person_id, title, horizon, plan, status, session_id,
+                         request_id, request_hash)
+                    VALUES ($1, $2, $3, $4, 'active', $5, $6, $7)
+                    ON CONFLICT (person_id, request_id)
+                        WHERE request_id IS NOT NULL
+                    DO UPDATE SET request_id=EXCLUDED.request_id
+                        WHERE coaching_plans.request_hash=EXCLUDED.request_hash
+                    RETURNING id, plan, request_hash
                     """,
                     person_id, plan.get("title"), plan.get("horizon"), json.dumps(plan),
-                    session_id,
+                    session_id, request_id, request_hash,
                 )
+                if not row and request_id:
+                    raise PlanRequestConflict(
+                        "request_id was already used for a different roadmap"
+                    )
                 if not row or not row["id"]:
                     raise PlanPersistenceUnavailable(
                         "plan store returned no durable identifier"
                     )
+                stored_plan = row["plan"] if "plan" in row else None
+                if stored_plan is not None:
+                    if isinstance(stored_plan, str):
+                        stored_plan = json.loads(stored_plan)
+                    normalized_stored = _normalize_plan(stored_plan)
+                    plan.clear()
+                    plan.update(normalized_stored)
                 return str(row["id"])
-        except (ErasedPlanSubject, PlanPersistenceUnavailable):
+        except (ErasedPlanSubject, PlanPersistenceUnavailable, PlanRequestConflict):
             raise
         except Exception as exc:
             raise PlanPersistenceUnavailable("plan could not be persisted") from exc
     finally:
-        await conn.close()
+        await _close_quietly(conn)
+
+
+async def get_plan_for_request(
+    person_id: str,
+    request_id: str,
+    request_hash: str,
+) -> tuple[str, dict] | None:
+    """Load a durable result when its HTTP response or replay-row commit was lost."""
+    try:
+        conn = await connect()
+    except Exception as exc:
+        raise PlanPersistenceUnavailable("plan store is unavailable") from exc
+    try:
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT id, plan, request_hash
+                FROM coaching_plans
+                WHERE person_id=$1 AND request_id=$2
+                """,
+                person_id,
+                request_id,
+            )
+            if not row:
+                return None
+            if row["request_hash"] != request_hash:
+                raise PlanRequestConflict(
+                    "request_id was already used for a different roadmap"
+                )
+            raw_plan = row["plan"]
+            if isinstance(raw_plan, str):
+                raw_plan = json.loads(raw_plan)
+            return str(row["id"]), _normalize_plan(raw_plan)
+        except (PlanPersistenceUnavailable, PlanRequestConflict):
+            raise
+        except Exception as exc:
+            raise PlanPersistenceUnavailable("plan replay could not be loaded") from exc
+    finally:
+        await _close_quietly(conn)
 
 
 async def get_active_plan(person_id: str) -> dict | None:
     try:
         conn = await connect()
-    except Exception:
-        return None
+    except Exception as exc:
+        raise PlanPersistenceUnavailable("plan store is unavailable") from exc
     try:
-        row = await conn.fetchrow(
-            "SELECT id, title, horizon, plan, status, updated_at FROM coaching_plans "
-            "WHERE person_id=$1 AND status='active' ORDER BY updated_at DESC LIMIT 1",
-            person_id,
-        )
-        if not row:
-            return None
-        plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
-        return {"id": str(row["id"]), "status": row["status"],
-                "updated_at": row["updated_at"].isoformat(), **plan}
+        try:
+            row = await conn.fetchrow(
+                "SELECT id, title, horizon, plan, status, updated_at FROM coaching_plans "
+                "WHERE person_id=$1 AND status='active' ORDER BY updated_at DESC LIMIT 1",
+                person_id,
+            )
+            if not row:
+                return None
+            raw_plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
+            plan = _normalize_plan(raw_plan)
+            return {
+                **plan,
+                "id": str(row["id"]),
+                "status": _plan_status(row["status"]),
+                "updated_at": row["updated_at"].isoformat(),
+            }
+        except PlanPersistenceUnavailable:
+            raise
+        except Exception as exc:
+            raise PlanPersistenceUnavailable("plan could not be loaded") from exc
     finally:
-        await conn.close()
+        await _close_quietly(conn)
 
 
 async def get_plan_owner(plan_id: str) -> str | None:
     try:
         conn = await connect()
-    except Exception:
-        return None
+    except Exception as exc:
+        raise PlanPersistenceUnavailable("plan store is unavailable") from exc
     try:
-        row = await conn.fetchrow(
-            "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
-            plan_id,
-        )
-        return str(row["person_id"]) if row else None
+        try:
+            row = await conn.fetchrow(
+                "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
+                plan_id,
+            )
+            return str(row["person_id"]) if row else None
+        except Exception as exc:
+            raise PlanPersistenceUnavailable("plan owner could not be loaded") from exc
     finally:
-        await conn.close()
+        await _close_quietly(conn)
 
 
 async def get_all_plans(person_id: str, *, status: str | None = None) -> list[dict]:
     """Return all plans for a person, optionally filtered by status."""
     try:
         conn = await connect()
-    except Exception:
-        return []
+    except Exception as exc:
+        raise PlanPersistenceUnavailable("plan store is unavailable") from exc
     try:
-        if status:
-            rows = await conn.fetch(
-                "SELECT id, title, horizon, plan, status, updated_at FROM coaching_plans "
-                "WHERE person_id=$1 AND status=$2 ORDER BY updated_at DESC",
-                person_id, status,
-            )
-        else:
-            rows = await conn.fetch(
-                "SELECT id, title, horizon, plan, status, updated_at FROM coaching_plans "
-                "WHERE person_id=$1 ORDER BY updated_at DESC LIMIT 50",
-                person_id,
-            )
-        out = []
-        for row in rows:
-            plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
-            out.append({"id": str(row["id"]), "status": row["status"],
-                        "updated_at": row["updated_at"].isoformat(), **plan})
-        return out
+        try:
+            if status:
+                rows = await conn.fetch(
+                    "SELECT id, title, horizon, plan, status, updated_at FROM coaching_plans "
+                    "WHERE person_id=$1 AND status=$2 ORDER BY updated_at DESC",
+                    person_id, status,
+                )
+            else:
+                rows = await conn.fetch(
+                    "SELECT id, title, horizon, plan, status, updated_at FROM coaching_plans "
+                    "WHERE person_id=$1 ORDER BY updated_at DESC LIMIT 50",
+                    person_id,
+                )
+            out = []
+            for row in rows:
+                raw_plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
+                plan = _normalize_plan(raw_plan)
+                out.append({
+                    **plan,
+                    "id": str(row["id"]),
+                    "status": _plan_status(row["status"]),
+                    "updated_at": row["updated_at"].isoformat(),
+                })
+            return out
+        except PlanPersistenceUnavailable:
+            raise
+        except Exception as exc:
+            raise PlanPersistenceUnavailable("plans could not be loaded") from exc
     finally:
-        await conn.close()
+        await _close_quietly(conn)
 
 
 async def update_plan_status(plan_id: str, status: str) -> bool:
-    try:
-        conn = await connect()
-    except Exception:
+    if status not in PLAN_STATUSES:
         return False
     try:
-        async with conn.transaction():
-            person_id = await conn.fetchval(
-                "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
-                plan_id,
-            )
-            if not person_id or not await person_write_allowed(conn, str(person_id)):
-                return False
-            result = await conn.execute(
-                "UPDATE coaching_plans SET status=$1, updated_at=now() WHERE id=$2::uuid",
-                status, plan_id,
-            )
-            return result == "UPDATE 1"
+        conn = await connect()
+    except Exception as exc:
+        raise PlanPersistenceUnavailable("plan store is unavailable") from exc
+    try:
+        try:
+            async with conn.transaction():
+                person_id = await conn.fetchval(
+                    "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
+                    plan_id,
+                )
+                if not person_id or not await person_write_allowed(conn, str(person_id)):
+                    return False
+                result = await conn.execute(
+                    "UPDATE coaching_plans SET status=$1, updated_at=now() WHERE id=$2::uuid",
+                    status, plan_id,
+                )
+                return result == "UPDATE 1"
+        except PlanPersistenceUnavailable:
+            raise
+        except Exception as exc:
+            raise PlanPersistenceUnavailable("plan status could not be updated") from exc
     finally:
-        await conn.close()
+        await _close_quietly(conn)
 
 
 async def update_action_status(plan_id: str, action_index: int, status: str) -> dict | None:
     """Update a single action point's status within a plan."""
-    try:
-        conn = await connect()
-    except Exception:
+    if status not in ACTION_STATUSES or action_index < 0:
         return None
     try:
-        async with conn.transaction():
-            person_id = await conn.fetchval(
-                "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
-                plan_id,
-            )
-            if not person_id or not await person_write_allowed(conn, str(person_id)):
-                return None
-            row = await conn.fetchrow(
-                "SELECT plan FROM coaching_plans WHERE id=$1::uuid FOR UPDATE",
-                plan_id,
-            )
-            if not row:
-                return None
-            plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
-            aps = plan.get("action_points", [])
-            if 0 <= action_index < len(aps):
+        conn = await connect()
+    except Exception as exc:
+        raise PlanPersistenceUnavailable("plan store is unavailable") from exc
+    try:
+        try:
+            async with conn.transaction():
+                person_id = await conn.fetchval(
+                    "SELECT person_id FROM coaching_plans WHERE id=$1::uuid",
+                    plan_id,
+                )
+                if not person_id or not await person_write_allowed(conn, str(person_id)):
+                    return None
+                row = await conn.fetchrow(
+                    "SELECT plan FROM coaching_plans WHERE id=$1::uuid FOR UPDATE",
+                    plan_id,
+                )
+                if not row:
+                    return None
+                raw_plan = json.loads(row["plan"]) if isinstance(row["plan"], str) else row["plan"]
+                plan = _normalize_plan(raw_plan)
+                aps = plan.get("action_points", [])
+                if action_index >= len(aps):
+                    raise PlanActionNotFound("plan action does not exist")
                 aps[action_index]["status"] = status
-                await conn.execute(
+                result = await conn.execute(
                     "UPDATE coaching_plans SET plan=$1, updated_at=now() WHERE id=$2::uuid",
                     json.dumps(plan), plan_id,
                 )
-            return plan
+                if result != "UPDATE 1":
+                    raise PlanPersistenceUnavailable("plan action was not persisted")
+                return plan
+        except (PlanActionNotFound, PlanPersistenceUnavailable):
+            raise
+        except Exception as exc:
+            raise PlanPersistenceUnavailable("plan action could not be updated") from exc
     finally:
-        await conn.close()
+        await _close_quietly(conn)

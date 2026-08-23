@@ -537,7 +537,10 @@ resource "aws_ecs_service" "service" {
   }
 
   lifecycle {
-    ignore_changes = [desired_count]
+    # CI owns the running task-definition revision. Terraform still creates the
+    # initial service, but later applies must not roll a verified CI deployment
+    # back to the revision recorded in state.
+    ignore_changes = [desired_count, task_definition]
 
     # precondition {
     #   condition     = var.environment != "production" || trimspace(var.google_client_id) != ""

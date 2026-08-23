@@ -153,32 +153,71 @@
 
 <script>
 (async function(){
-  // Resolved from the shared client: these previously fell back to an empty
-// string in production, so every call requested the site root and returned
-// landing-page HTML instead of JSON.
-var API = window.StarityAPI.base('brain');
-  var DNA_API = window.StarityAPI.base('careerDna');
-  var pid = localStorage.getItem('starity_person_id') || localStorage.getItem('gc_uid') || '';
-  var dna = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
-  var user = JSON.parse(localStorage.getItem('starity_user') || '{}');
+  function storedObject(key) {
+    try { return JSON.parse(localStorage.getItem(key) || '{}'); }
+    catch (error) { return {}; }
+  }
+
+  async function responseJson(response, label) {
+    var payload = await response.json().catch(function() { return null; });
+    if (!response.ok) throw new Error(label + ' failed (' + response.status + ')');
+    return payload || {};
+  }
+
+  var localDemo = window.StarityAPI.isLocalDemo();
+  var session;
+  try {
+    session = await window.StarityAPI.session();
+  } catch (error) {
+    window.StarityAPI.showSessionUnavailable();
+    return;
+  }
+  var sessionUser = (session && session.user) || {};
+  var pid = String(sessionUser.person_id || (session && session.person_id) || '').trim();
+  if (!pid && localDemo) pid = await window.StarityAPI.personId();
+  if (!pid) {
+    window.location.replace(window.StarityAPI.signInURL());
+    return;
+  }
+
+  var dna = storedObject('starity_career_dna');
+  var cachedPersonId = String(
+    dna.person_id ||
+    (dna.backend_profile && dna.backend_profile.person_id) ||
+    (dna.brain_profile && dna.brain_profile.person_id) ||
+    ''
+  ).trim();
+  if (!localDemo && cachedPersonId !== pid) dna = {};
+  var user = localDemo ? storedObject('starity_user') : sessionUser;
 
   function esc(s){ var d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+  function finiteNumber(value, minimum, maximum, fallback) {
+    var number = Number(value);
+    if (!Number.isFinite(number)) return fallback;
+    return Math.min(maximum, Math.max(minimum, number));
+  }
 
   var bp = null, gp = null;
+  var brainProfileUnavailable = false, graphProfileUnavailable = false;
 
   if (pid) {
     try {
-      var res = await fetch(API + '/brain/profile/' + encodeURIComponent(pid));
-      if (res.ok) { var d = await res.json(); if (d && d.profile) bp = d.profile; else if (d && d.person_id) bp = d; }
-    } catch(e) {}
+      var res = await window.StarityAPI.brain('/brain/profile/' + encodeURIComponent(pid));
+      var d = await responseJson(res, 'Profile request');
+      if (d && d.profile) bp = d.profile; else if (d && d.person_id) bp = d;
+    } catch(e) { brainProfileUnavailable = true; }
     try {
-      var res2 = await fetch(DNA_API + '/career-dna/' + encodeURIComponent(pid));
-      if (res2.ok) gp = await res2.json();
-    } catch(e) {}
+      var res2 = await window.StarityAPI.careerDna('/career-dna/' + encodeURIComponent(pid));
+      gp = await responseJson(res2, 'Career DNA request');
+    } catch(e) { graphProfileUnavailable = true; }
   }
 
   if (!bp && dna.brain_profile) bp = dna.brain_profile;
   if (!gp && dna.backend_profile) gp = dna.backend_profile;
+  if (brainProfileUnavailable && graphProfileUnavailable && !bp && !gp && Object.keys(dna).length === 0) {
+    window.StarityAPI.showDataUnavailable();
+    return;
+  }
 
   var identity = (bp && bp.identity) || {};
   var roles = (gp && gp.roles) || [];
@@ -322,7 +361,7 @@ var API = window.StarityAPI.base('brain');
 
   paper.innerHTML = html;
 
-  var completeness = (gp && gp.completeness_pct) || 0;
+  var completeness = finiteNumber(gp && gp.completeness_pct, 0, 100, 0);
   if (!completeness) {
     var filled = 0;
     if (name) filled += 15;
@@ -333,7 +372,11 @@ var API = window.StarityAPI.base('brain');
     if (contactParts.length >= 2) filled += 10;
     completeness = Math.min(100, filled);
   }
-  document.getElementById('s-completeness').innerHTML = completeness + '<small>/100</small>';
+  completeness = Math.round(finiteNumber(completeness, 0, 100, 0));
+  var completenessScore = document.getElementById('s-completeness');
+  var completenessSuffix = document.createElement('small');
+  completenessSuffix.textContent = '/100';
+  completenessScore.replaceChildren(document.createTextNode(String(completeness)), completenessSuffix);
   document.getElementById('s-skills').textContent = allSkillNames.length;
   document.getElementById('s-pct').textContent = completeness + '%';
   document.getElementById('s-bar').style.width = completeness + '%';
@@ -361,17 +404,20 @@ var API = window.StarityAPI.base('brain');
 })();
 </script>
 <script>
-/* Logout was never wired: the links are href="#" with no handler, so clicking
-   them did nothing. StarityAPI.logout() posts to /auth/logout and clears the
-   local session; the visitor then returns to the landing page. */
 (function () {
   function wire() {
     document.querySelectorAll('.logout, #logout').forEach(function (link) {
       link.addEventListener('click', async function (event) {
         event.preventDefault();
-        try { await window.StarityAPI.logout(); } catch (error) { /* clear locally anyway */ }
-        try { window.StarityAPI.clearSession(); } catch (error) {}
-        window.location.href = '/';
+        try {
+          var response = await window.StarityAPI.logout();
+          if (!response.ok) throw new Error('Sign out failed');
+          window.StarityAPI.clearIdentity();
+          window.StarityAPI.clearSession();
+          window.location.href = '/';
+        } catch (error) {
+          window.alert('Sign out failed. Please try again.');
+        }
       });
     });
   }

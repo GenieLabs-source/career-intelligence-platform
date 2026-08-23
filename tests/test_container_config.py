@@ -70,6 +70,11 @@ def test_api_images_are_self_contained_for_container_smokes():
 
     assert "COPY test_support/ test_support/" in brain
     assert "COPY test_support/ test_support/" in career
+    assert "COPY memory/ memory/" in brain
+    assert "COPY memory/ memory/" in career
+    assert "from brain_api.main import app; app.openapi()" in brain
+    assert "import brain_api.coaching.memory" in brain
+    assert "from career_dna_service.main import app; app.openapi()" in career
     assert "COPY infra/neo4j/init.cypher infra/neo4j/init.cypher" in career
     assert "./infra/neo4j/init.cypher:/app/infra/neo4j/init.cypher" not in compose
     assert '-v "$PWD:/app:ro"' not in readme
@@ -107,6 +112,8 @@ def test_build_context_excludes_environment_file_variants():
     git_ignored = set((ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
 
     assert {".env", ".env.*", "**/.env", "**/.env.*"} <= ignored
+    assert "**/*.tfvars" in ignored
+    assert "!**/*.tfvars.example" in ignored
     assert {".env", ".env.*", "!.env.example"} <= git_ignored
 
 

@@ -71,6 +71,7 @@ async def has_consent(person_id: str, purpose: str) -> bool:
 # ── GDPR: delete everything for a person across all Postgres stores ────────────
 _PERSON_TABLES = [
     "episodic_memory", "semantic_memory", "behavioral_memory", "coaching_plans",
+    "coaching_request_results",
     "followup_preferences", "followup_outbox", "consent_records", "subscriptions",
     "documents", "usage_events", "event_log",
 ]

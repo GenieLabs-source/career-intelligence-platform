@@ -12,6 +12,7 @@ from starlette.requests import Request
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from authn import SessionConfig
+from ai_gateway import AIResponse
 import career_dna_service.ingestion.discovery_pipeline as discovery
 import career_dna_service.job_scraper.run_scrape as run_scrape
 import career_dna_service.job_scraper.storage as job_storage
@@ -343,11 +344,14 @@ async def test_onboarding_evidence_deep_merges_and_retains_exact_submissions(
 
 
 @pytest.mark.asyncio
-async def test_discovery_answer_is_persisted_before_provider_failure(monkeypatch):
+async def test_discovery_answer_is_compensated_after_provider_failure(monkeypatch):
     order = []
 
     async def persist(*_args):
         order.append("persist")
+
+    async def delete(*_args):
+        order.append("delete")
 
     class FailingGateway:
         async def generate(self, **_kwargs):
@@ -355,6 +359,7 @@ async def test_discovery_answer_is_persisted_before_provider_failure(monkeypatch
             raise RuntimeError("provider unavailable")
 
     monkeypatch.setattr(discovery, "_persist_discovery_answer", persist)
+    monkeypatch.setattr(discovery, "_delete_discovery_answer", delete)
     monkeypatch.setattr(discovery, "gateway", FailingGateway())
 
     session = {
@@ -371,8 +376,109 @@ async def test_discovery_answer_is_persisted_before_provider_failure(monkeypatch
             session,
         )
 
-    assert order == ["persist", "provider"]
+    assert order == ["persist", "provider", "delete"]
     assert session["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_discovery_answer_is_compensated_when_shared_session_commit_fails(monkeypatch):
+    order = []
+
+    async def persist(*_args):
+        order.append("persist")
+
+    async def delete(*_args):
+        order.append("delete")
+
+    async def fail_session_commit(*_args):
+        order.append("session")
+        raise ConnectionError("redis unavailable")
+
+    class Gateway:
+        async def generate(self, **_kwargs):
+            order.append("provider")
+            return AIResponse(
+                text="What changed as a result?",
+                provider="test-provider",
+                model="test-model",
+            )
+
+    monkeypatch.setattr(discovery, "_persist_discovery_answer", persist)
+    monkeypatch.setattr(discovery, "_delete_discovery_answer", delete)
+    monkeypatch.setattr(discovery, "_set_session", fail_session_commit)
+    monkeypatch.setattr(discovery, "gateway", Gateway())
+
+    session = {
+        "person_id": "person-a",
+        "system": "system",
+        "messages": [{"role": "assistant", "content": "Opening question"}],
+        "turn_count": 1,
+        "status": "active",
+        "ai_usage": [],
+    }
+    with pytest.raises(ConnectionError, match="redis unavailable"):
+        await discovery._send_message_guarded(
+            "session-a",
+            "My durable answer",
+            session,
+            request_id="request-1234",
+        )
+
+    assert order == ["persist", "provider", "session", "delete"]
+    assert session["turn_count"] == 1
+    assert session["messages"] == [
+        {"role": "assistant", "content": "Opening question"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_discovery_ambiguous_redis_commit_keeps_acknowledged_evidence(monkeypatch):
+    session_id = "ambiguous-session"
+    deleted = []
+
+    async def persist(*_args):
+        return None
+
+    async def delete(*_args):
+        deleted.append(_args)
+
+    async def commit_then_raise(seen_session_id, data, **_kwargs):
+        discovery._sessions[seen_session_id] = data
+        raise ConnectionError("reply lost after Redis commit")
+
+    class Gateway:
+        async def generate(self, **_kwargs):
+            return AIResponse(
+                text="What changed as a result?",
+                provider="test-provider",
+                model="test-model",
+            )
+
+    session = {
+        "person_id": "person-a",
+        "system": "system",
+        "messages": [{"role": "assistant", "content": "Opening question"}],
+        "turn_count": 1,
+        "status": "active",
+        "ai_usage": [],
+    }
+    discovery._sessions[session_id] = session
+    monkeypatch.setattr(discovery, "_persist_discovery_answer", persist)
+    monkeypatch.setattr(discovery, "_delete_discovery_answer", delete)
+    monkeypatch.setattr(discovery, "_set_session", commit_then_raise)
+    monkeypatch.setattr(discovery, "gateway", Gateway())
+    try:
+        result = await discovery._send_message_guarded(
+            session_id,
+            "My durable answer",
+            session,
+            request_id="request-1234",
+        )
+        assert result["turn"] == 2
+        assert deleted == []
+        assert discovery._sessions[session_id]["message_results"]["request-1234"]
+    finally:
+        discovery._sessions.pop(session_id, None)
 
 
 @pytest.mark.asyncio
