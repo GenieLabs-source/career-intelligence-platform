@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from memory import semantic as semantic_memory
+
 from ..graph.neo4j_client import run_write_batch
 
 
@@ -148,7 +150,11 @@ async def ingest_phase1(
     if not statements:
         return {"status": "skipped", "reason": "no_data"}
 
-    await run_write_batch(statements)
+    # Keep graph writes serialized with account erasure. Without the durable
+    # PostgreSQL guard, a delayed onboarding request can recreate Career DNA
+    # immediately after the person's deletion barrier has been established.
+    async with semantic_memory.person_ingestion_guard(person_id):
+        await run_write_batch(statements)
 
     nodes_written = []
     if career_stage:

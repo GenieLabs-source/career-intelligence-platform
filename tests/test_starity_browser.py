@@ -6,7 +6,7 @@ import socketserver
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -263,10 +263,18 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
                   return {
                     ok: true,
                     json: async () => ({
-                      user: {person_id: 'authenticated-person'},
+                      user: {
+                        person_id: 'authenticated-person',
+                        name: 'Authenticated Person',
+                        email: 'person@example.com',
+                        picture: 'https://example.com/avatar.png'
+                      },
                       csrf_token: sessionCsrf
                     })
                   };
+                }
+                if (call.url.endsWith('/brain/profile/authenticated-person')) {
+                  return {ok: true, json: async () => ({profile: null, summary: null})};
                 }
                 if (call.url.endsWith('/career-dna/ingest/resume/reserve')) {
                   return {ok: true, json: async () => ({upload_order: 1})};
@@ -291,7 +299,9 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
               return {
                 calls,
                 personId,
-                loginCsrfAfterAuth: _authConfig.csrf_token
+                loginCsrfAfterAuth: _authConfig.csrf_token,
+                activePage: document.querySelector('.page.active')?.id || '',
+                storedUser: JSON.parse(localStorage.getItem('starity_user') || '{}')
               };
             }
             """
@@ -303,6 +313,11 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
             {
                 "url": "http://localhost:8000/auth/google",
                 "method": "POST",
+                "csrf": "",
+            },
+            {
+                "url": "http://localhost:8000/brain/profile/authenticated-person",
+                "method": "GET",
                 "csrf": "",
             },
             {
@@ -318,6 +333,13 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
         ],
         "personId": "authenticated-person",
         "loginCsrfAfterAuth": "",
+        "activePage": "page-resume",
+        "storedUser": {
+            "person_id": "authenticated-person",
+            "name": "Authenticated Person",
+            "email": "person@example.com",
+            "picture": "https://example.com/avatar.png",
+        },
     }
 
 
@@ -399,10 +421,17 @@ def test_signup_returning_session_installs_csrf_before_resume_reserve():
                     ok: true,
                     json: async () => ({
                       authenticated: true,
-                      user: {person_id: 'returning-person'},
+                      user: {
+                        person_id: 'returning-person',
+                        name: 'Returning Person',
+                        email: 'returning@example.com'
+                      },
                       csrf_token: sessionCsrf
                     })
                   };
+                }
+                if (call.url.endsWith('/brain/profile/returning-person')) {
+                  return {ok: true, json: async () => ({profile: null, summary: null})};
                 }
                 if (call.url.endsWith('/career-dna/ingest/resume/reserve')) {
                   return {ok: true, json: async () => ({upload_order: 2})};
@@ -420,7 +449,12 @@ def test_signup_returning_session_installs_csrf_before_resume_reserve():
               );
               resumeUploadVersion = 1;
               await beginResumeUpload(resumeUploadVersion);
-              return {calls, personId};
+              return {
+                calls,
+                personId,
+                activePage: document.querySelector('.page.active')?.id || '',
+                storedUser: JSON.parse(localStorage.getItem('starity_user') || '{}')
+              };
             }
             """
         )
@@ -430,6 +464,11 @@ def test_signup_returning_session_installs_csrf_before_resume_reserve():
         "calls": [
             {
                 "url": "http://localhost:8000/auth/me",
+                "method": "GET",
+                "csrf": "",
+            },
+            {
+                "url": "http://localhost:8000/brain/profile/returning-person",
                 "method": "GET",
                 "csrf": "",
             },
@@ -445,6 +484,233 @@ def test_signup_returning_session_installs_csrf_before_resume_reserve():
             },
         ],
         "personId": "returning-person",
+        "activePage": "page-resume",
+        "storedUser": {
+            "person_id": "returning-person",
+            "name": "Returning Person",
+            "email": "returning@example.com",
+            "picture": "",
+        },
+    }
+
+
+def test_protected_product_redirect_preserves_only_same_origin_return_target():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.route(
+            "http://localhost:8000/**",
+            lambda route: route.fulfill(
+                status=401,
+                json={"detail": "authenticated principal is required"},
+            ),
+        )
+        page.goto(
+            f"{base_url}/product/profile.html?tab=skills#evidence",
+            wait_until="domcontentloaded",
+        )
+        page.wait_for_url("**/product/signup.html?return_to=**")
+        redirected = urlparse(page.url)
+        return_target = parse_qs(redirected.query)["return_to"][0]
+
+        page.goto(
+            f"{base_url}/product/signup.html"
+            "?return_to=https%3A%2F%2Fevil.example%2Fproduct%2Fprofile.html",
+            wait_until="domcontentloaded",
+        )
+        rejected_external = page.evaluate("_safeReturnTarget()")
+        browser.close()
+
+    assert redirected.path == "/product/signup.html"
+    assert return_target == "/product/profile.html?tab=skills#evidence"
+    assert rejected_external == ""
+
+
+def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let graphAttempts = 0;
+              let brainAttempts = 0;
+              window.fetch = async (url, options = {}) => {
+                const path = String(url);
+                if (path.endsWith('/brain/profile')) {
+                  brainAttempts++;
+                  return {ok: true, status: 200, json: async () => ({status: 'saved'})};
+                }
+                if (path.endsWith('/career-dna/ingest/phase1')) {
+                  graphAttempts++;
+                  if (graphAttempts === 1) {
+                    return {
+                      ok: false,
+                      status: 503,
+                      json: async () => ({detail: 'Career graph is temporarily unavailable'})
+                    };
+                  }
+                  return {ok: true, status: 200, json: async () => ({status: 'ok'})};
+                }
+                throw new Error('Unexpected request: ' + path);
+              };
+              _adoptPersonId('phase1-retry-person');
+              localStorage.setItem('starity_user', JSON.stringify({name: 'Retry Person'}));
+              Object.assign(caData, {
+                career_stage: 'Growth Phase',
+                motivators: ['Impact'],
+                next_move: 'Level Up',
+                work_setup: ['Remote'],
+                risk_tolerance: 7,
+                salary_target: 30
+              });
+              caStep = caQuestions.length - 1;
+              renderCard(caQuestions[caStep], caStep);
+              document.querySelector(
+                '#ca-city-menu .ca-multiselect-option[data-idx="1"]'
+              ).setAttribute('aria-selected', 'true');
+              updateCitySelection();
+              resumeReady = true;
+              resumePromise = Promise.resolve({ok: true});
+
+              await nextCard();
+              const failed = {
+                step: caStep,
+                phase1Visible: getComputedStyle(document.getElementById('phase1')).display !== 'none',
+                introVisible: getComputedStyle(document.getElementById('phase2-intro')).display !== 'none',
+                error: document.getElementById('ca-save-error').textContent,
+                button: document.getElementById('ca-next-btn').textContent.trim(),
+                buttonDisabled: document.getElementById('ca-next-btn').disabled,
+                cachedProfile: localStorage.getItem('starity_career_dna')
+              };
+
+              await nextCard();
+              return {
+                failed,
+                graphAttempts,
+                brainAttempts,
+                step: caStep,
+                phase1Visible: getComputedStyle(document.getElementById('phase1')).display !== 'none',
+                introVisible: getComputedStyle(document.getElementById('phase2-intro')).display !== 'none',
+                storedLocations: JSON.parse(
+                  localStorage.getItem('starity_career_dna') || '{}'
+                ).locations
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "failed": {
+            "step": 6,
+            "phase1Visible": True,
+            "introVisible": False,
+            "error": "Career graph is temporarily unavailable",
+            "button": "Retry saving →",
+            "buttonDisabled": False,
+            "cachedProfile": None,
+        },
+        "graphAttempts": 2,
+        "brainAttempts": 2,
+        "step": 7,
+        "phase1Visible": False,
+        "introVisible": True,
+        "storedLocations": ["Bengaluru"],
+    }
+
+
+def test_signup_phase1_retry_stays_locked_until_both_writes_settle():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let releaseBrain;
+              window.fetch = async (url) => {
+                const path = String(url);
+                if (path.endsWith('/brain/profile')) {
+                  return new Promise(resolve => {
+                    releaseBrain = () => resolve({
+                      ok: true,
+                      status: 200,
+                      json: async () => ({stored: true})
+                    });
+                  });
+                }
+                if (path.endsWith('/career-dna/ingest/phase1')) {
+                  return {
+                    ok: false,
+                    status: 503,
+                    json: async () => ({detail: 'Career graph is unavailable'})
+                  };
+                }
+                throw new Error('Unexpected request: ' + path);
+              };
+              _adoptPersonId('phase1-settlement-person');
+              Object.assign(caData, {
+                career_stage: 'Growth Phase',
+                motivators: ['Impact'],
+                next_move: 'Level Up',
+                work_setup: ['Remote'],
+                risk_tolerance: 7,
+                salary_target: 30
+              });
+              caStep = caQuestions.length - 1;
+              renderCard(caQuestions[caStep], caStep);
+              document.querySelector(
+                '#ca-city-menu .ca-multiselect-option[data-idx="1"]'
+              ).setAttribute('aria-selected', 'true');
+              updateCitySelection();
+
+              const saving = nextCard();
+              await new Promise(resolve => setTimeout(resolve, 20));
+              const whileCompanionPending = {
+                saving: caSaving,
+                disabled: document.getElementById('ca-next-btn').disabled,
+                label: document.getElementById('ca-next-btn').textContent.trim(),
+                error: document.getElementById('ca-save-error').textContent
+              };
+              releaseBrain();
+              await saving;
+              return {
+                whileCompanionPending,
+                saving: caSaving,
+                disabled: document.getElementById('ca-next-btn').disabled,
+                label: document.getElementById('ca-next-btn').textContent.trim(),
+                error: document.getElementById('ca-save-error').textContent
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "whileCompanionPending": {
+            "saving": True,
+            "disabled": True,
+            "label": "Saving your preferences...",
+            "error": "",
+        },
+        "saving": False,
+        "disabled": False,
+        "label": "Retry saving →",
+        "error": "Career graph is unavailable",
     }
 
 
@@ -741,6 +1007,88 @@ def test_signup_completion_http_failure_stays_in_chat_with_retry():
     }
 
 
+def test_signup_completion_error_body_stays_in_chat_and_can_retry():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let completionCalls = 0;
+              window.fetch = async (url) => {
+                if (!String(url).endsWith('/complete')) {
+                  throw new Error('Unexpected request: ' + String(url));
+                }
+                completionCalls++;
+                if (completionCalls === 1) {
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                      status: 'error',
+                      reason: 'extraction_validation_failed'
+                    })
+                  };
+                }
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => ({status: 'completed'})
+                };
+              };
+              document.getElementById('phase2').style.display = 'block';
+              ivSessionId = 'completion-body-retry-session';
+              ivQCount = 7;
+              updateDnaProgress();
+
+              await completeInterview();
+              const failed = {
+                calls: completionCalls,
+                processing: ivIsProcessing,
+                progress: document.getElementById('dna-pct').textContent,
+                retries: Array.from(
+                  document.querySelectorAll('.iv-msg.ai .ca-next'),
+                  button => button.textContent
+                ),
+                messages: document.getElementById('iv-messages').innerText
+              };
+              document.querySelector('.iv-msg.ai .ca-next').click();
+              await new Promise(resolve => setTimeout(resolve, 50));
+              return {
+                failed,
+                calls: completionCalls,
+                processing: ivIsProcessing,
+                progress: document.getElementById('dna-pct').textContent,
+                retries: document.querySelectorAll('.iv-msg.ai .ca-next').length,
+                analyzing: document.getElementById('page-analyzing').classList.contains('active')
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "failed": {
+            "calls": 1,
+            "processing": False,
+            "progress": "70%",
+            "retries": ["Retry"],
+            "messages": "We couldn't finish building your Career DNA.Retry",
+        },
+        "calls": 2,
+        "processing": True,
+        "progress": "100%",
+        "retries": 0,
+        "analyzing": False,
+    }
+
+
 @pytest.mark.parametrize(
     ("failure_status", "failure_body"),
     [
@@ -830,10 +1178,16 @@ def test_signup_discovery_message_http_failure_restores_answer_for_retry(
         "fillWidth": "20%",
         "messages": "Your answer was not saved.Retry",
     }
-    assert result["requestBodies"] == [
-        {"message": "I reduced latency by 40%"},
-        {"message": "I reduced latency by 40%"},
-    ]
+    assert len(result["requestBodies"]) == 2
+    assert all(
+        body["message"] == "I reduced latency by 40%"
+        for body in result["requestBodies"]
+    )
+    assert result["requestBodies"][0]["request_id"]
+    assert (
+        result["requestBodies"][0]["request_id"]
+        == result["requestBodies"][1]["request_id"]
+    )
     assert result["input"] == ""
     assert result["processing"] is False
     assert result["userMessages"] == 1
@@ -1194,7 +1548,7 @@ def test_coach_plan_renders_ai_fields_as_text():
         browser = playwright.chromium.launch()
         page = browser.new_page()
         page.goto(
-            f"{base_url}/coach-test.html?demo=1",
+            f"{base_url}/coach.html?user=security-test-person",
             wait_until="domcontentloaded",
         )
         result = page.evaluate(
@@ -1219,7 +1573,7 @@ def test_coach_plan_renders_ai_fields_as_text():
               });
               document.getElementById('buildPlan').click();
               await new Promise(resolve => setTimeout(resolve, 50));
-              const plan = document.getElementById('plan');
+              const plan = document.getElementById('planOut');
               return {
                 text: plan.innerText,
                 images: plan.querySelectorAll('img').length,
@@ -1238,6 +1592,92 @@ def test_coach_plan_renders_ai_fields_as_text():
     assert result["scripts"] == 0
     assert result["svgs"] == 0
     assert result["executed"] is False
+
+
+def test_product_roadmap_treats_stored_plan_fields_as_text_and_binds_handlers():
+    sync_api = _require_browser_tests()
+    action_requests: list[str] = []
+    malicious_id = "');window.planXssExecuted=true;//"
+
+    def handle_brain(route):
+        request = route.request
+        path = urlparse(request.url).path
+        if path.endswith("/auth/me"):
+            route.fulfill(
+                status=401,
+                json={"detail": "authenticated principal is required"},
+            )
+            return
+        if "/brain/plans/" in path:
+            route.fulfill(
+                json={
+                    "plans": [{
+                        "id": malicious_id,
+                        "status": 'active\" onmouseover="window.planXssExecuted=true',
+                        "title": '<img src=x onerror="window.planXssExecuted=true">',
+                        "summary": '<svg onload="window.planXssExecuted=true"></svg>',
+                        "action_points": [{
+                            "title": '<script>window.planXssExecuted=true</script>',
+                            "status": 'pending\" autofocus onfocus="window.planXssExecuted=true',
+                        }],
+                    }]
+                }
+            )
+            return
+        if "/brain/plan/" in path and path.endswith("/action"):
+            action_requests.append(request.url)
+            route.fulfill(json={"plan": {}})
+            return
+        route.fulfill(json={})
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.add_init_script(
+            """
+            localStorage.setItem('gc_uid', 'roadmap-owner');
+            window.planXssExecuted = false;
+            """
+        )
+        page.route("http://localhost:8000/**", handle_brain)
+        page.goto(
+            f"{base_url}/product/roadmap.html",
+            wait_until="domcontentloaded",
+        )
+        button = page.locator("#plans .status-toggle")
+        button.wait_for()
+        result = page.evaluate(
+            """
+            () => {
+              const plans = document.getElementById('plans');
+              const button = plans.querySelector('.status-toggle');
+              return {
+                text: plans.innerText,
+                images: plans.querySelectorAll('img').length,
+                scripts: plans.querySelectorAll('script').length,
+                svgs: plans.querySelectorAll('svg').length,
+                inlineHandlers: plans.querySelectorAll('[onclick]').length,
+                statusClass: button.className,
+                executed: window.planXssExecuted
+              };
+            }
+            """
+        )
+        button.click()
+        page.wait_for_timeout(50)
+        browser.close()
+
+    assert "<img src=x" in result["text"]
+    assert "<script>" in result["text"]
+    assert result["images"] == 0
+    assert result["scripts"] == 0
+    assert result["svgs"] == 0
+    assert result["inlineHandlers"] == 0
+    assert result["statusClass"] == "status-toggle pending"
+    assert result["executed"] is False
+    # Invalid stored identifiers are rejected client-side; only canonical UUIDs
+    # can become mutation targets.
+    assert action_requests == []
 
 
 def test_api_client_supports_explicit_trusted_production_api_injection():
@@ -1506,7 +1946,7 @@ def test_sample_report_pages_require_explicit_demo_mode(fixture_page: str):
 
 @pytest.mark.parametrize(
     "fixture_page",
-    ["profile.html", "resume.html", "analytics.html", "coach-test.html"],
+    ["profile.html", "resume.html", "analytics.html"],
 )
 def test_deployed_sample_pages_reject_demo_query_parameter(fixture_page: str):
     sync_api = _require_browser_tests()

@@ -16,6 +16,14 @@
   var csrfRestorePromise = null;
   var sessionHintKey = 'starity_session_hint';
   var unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  var configuredReadTimeout = Number(config.readTimeoutMs);
+  var readTimeoutMs = Number.isFinite(configuredReadTimeout)
+    ? Math.min(60000, Math.max(1000, configuredReadTimeout))
+    : 15000;
+  var configuredMutationTimeout = Number(config.mutationTimeoutMs);
+  var mutationTimeoutMs = Number.isFinite(configuredMutationTimeout)
+    ? Math.min(180000, Math.max(1000, configuredMutationTimeout))
+    : 75000;
 
   function parseHTTPURL(value) {
     try {
@@ -228,13 +236,33 @@
   function sendRequest(url, options) {
     var requestOptions = Object.assign({}, options || {});
     var method = String(requestOptions.method || 'GET').toUpperCase();
+    var requestedTimeout = Number(requestOptions.timeoutMs);
+    var timeoutMs = Number.isFinite(requestedTimeout)
+      ? Math.min(180000, Math.max(1000, requestedTimeout))
+      : (unsafeMethods.has(method) ? mutationTimeoutMs : readTimeoutMs);
+    delete requestOptions.timeoutMs;
     requestOptions.headers = headers(requestOptions.headers, url);
     if (csrfToken && unsafeMethods.has(method)) {
       removeHeader(requestOptions.headers, 'X-CSRF-Token');
       requestOptions.headers['X-CSRF-Token'] = csrfToken;
     }
     requestOptions.credentials = 'include';
-    return global.fetch(url, requestOptions);
+    var controller = null;
+    var timeoutId = null;
+    if (!requestOptions.signal && typeof global.AbortController === 'function') {
+      controller = new global.AbortController();
+      requestOptions.signal = controller.signal;
+      timeoutId = global.setTimeout(function abortStalledRequest() {
+        controller.abort();
+      }, timeoutMs);
+    }
+    // Keep the controller armed after response headers arrive: fetch resolves
+    // before response.json()/blob() has consumed the body, and a stalled body
+    // must be aborted too. Failed connections can release their timer early.
+    return global.fetch(url, requestOptions).catch(function requestFailed(error) {
+      if (timeoutId !== null) global.clearTimeout(timeoutId);
+      throw error;
+    });
   }
 
   function hasSessionHint() {
@@ -265,7 +293,12 @@
     var url = bases.brain + '/auth/me';
     csrfRestorePromise = sendRequest(url)
       .then(function parseSession(response) {
-        if (!response.ok) return null;
+        if (response.status === 401 || response.status === 403) return null;
+        if (!response.ok) {
+          var error = new Error('Your session could not be checked. Please retry.');
+          error.code = 'session_unavailable';
+          throw error;
+        }
         return response.json().catch(function invalidSessionBody() {
           return null;
         });
@@ -316,15 +349,24 @@
     if (!sessionPromise || (options && options.refresh)) {
       sessionPromise = serviceRequest('brain', '/auth/me')
         .then(function readSession(response) {
-          return response.ok ? response.json() : null;
+          if (response.status === 401 || response.status === 403) return null;
+          if (!response.ok) {
+            var error = new Error('Your session could not be checked. Please retry.');
+            error.code = 'session_unavailable';
+            throw error;
+          }
+          return response.json();
         })
         .then(function useSession(payload) {
           if (!payload || payload.authenticated !== true) return null;
           if (payload.csrf_token) csrfToken = payload.csrf_token;
           return payload;
         })
-        .catch(function sessionUnavailable() {
-          return null;
+        .catch(function sessionUnavailable(error) {
+          sessionPromise = null;
+          if (isLocalDemo) return null;
+          if (!error.code) error.code = 'session_unavailable';
+          throw error;
         });
     }
     return sessionPromise;
@@ -336,6 +378,38 @@
       var resolved = String(user.person_id || (payload && payload.person_id) || '').trim();
       return resolved || localDemoPersonId();
     });
+  }
+
+  function showSessionUnavailable() {
+    if (global.document.getElementById('starity-session-unavailable')) return;
+    var panel = global.document.createElement('div');
+    panel.id = 'starity-session-unavailable';
+    panel.setAttribute('role', 'alert');
+    panel.style.cssText = 'position:fixed;inset:0;z-index:99999;display:grid;place-items:center;background:#f8f7f3;color:#171714;font-family:system-ui,sans-serif;padding:24px';
+    var card = global.document.createElement('div');
+    card.style.cssText = 'max-width:460px;background:white;border:1px solid #ddd8cc;border-radius:18px;padding:28px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.12)';
+    var title = global.document.createElement('h2');
+    title.textContent = 'We could not check your session';
+    var message = global.document.createElement('p');
+    message.textContent = 'Your data is safe. Check your connection and retry.';
+    var retry = global.document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = 'Retry';
+    retry.style.cssText = 'border:0;border-radius:999px;padding:11px 22px;background:#176b45;color:white;font-weight:700;cursor:pointer';
+    retry.onclick = function retrySession() { global.location.reload(); };
+    card.append(title, message, retry);
+    panel.appendChild(card);
+    global.document.body.appendChild(panel);
+  }
+
+  function showDataUnavailable(customMessage) {
+    showSessionUnavailable();
+    var panel = global.document.getElementById('starity-session-unavailable');
+    if (!panel) return;
+    var title = panel.querySelector('h2');
+    var message = panel.querySelector('p');
+    if (title) title.textContent = 'We could not load your career data';
+    if (message) message.textContent = customMessage || 'Your saved data is safe. Check your connection and retry.';
   }
 
   global.StarityAPI = Object.freeze({
@@ -385,8 +459,18 @@
     },
     session: session,
     personId: personId,
+    showSessionUnavailable: showSessionUnavailable,
+    showDataUnavailable: showDataUnavailable,
     isLocalDemo: function localDemo() {
       return isLocalDemo;
+    },
+    signInURL: function signInURL() {
+      var signIn = new URL('/product/signup.html', global.location.origin);
+      signIn.searchParams.set(
+        'return_to',
+        global.location.pathname + global.location.search + global.location.hash
+      );
+      return signIn.pathname + signIn.search;
     },
     brain: function brain(path, options) {
       return serviceRequest('brain', path, options);

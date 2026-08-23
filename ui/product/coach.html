@@ -42,6 +42,8 @@
   .sess-item .sess-date{font-size:10px;color:var(--faint);display:block;margin-top:2px}
 
   .rail .grow{flex:1;display:flex;flex-direction:column;min-height:0}
+  .logout{color:var(--faint);font-size:13px;margin-top:8px;padding:8px 11px;text-decoration:none;border-radius:9px}
+  .logout:hover{background:var(--line2);color:var(--ink)}
   .dna{border:.5px solid var(--line);border-radius:11px;padding:11px;font-size:12px;flex:none;margin-top:8px}
   .dna .l{font-size:9.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:700}
   .dna .v{margin-top:4px;color:var(--sub);display:flex;align-items:center;gap:6px}
@@ -170,6 +172,7 @@
     </button>
     <div class="sess-list" id="sessList"></div>
 
+    <a class="logout" id="logout" href="#">&#8614; Logout</a>
     <a class="pro-btn" href="pricing.html" style="text-decoration:none;display:block;background:#7D1739;color:#fff;text-align:center;padding:10px;border-radius:10px;font-weight:600;font-size:13px;margin:10px 0">Upgrade to Pro</a>
     <div class="dna"><div class="l">Career DNA</div><div class="v"><span class="dot"></span>Sourced from Professional Profile</div></div>
   </aside>
@@ -240,30 +243,55 @@
 <script src="../starity-api.js"></script>
 <script>
 const $=s=>document.querySelector(s);
-const api=()=>window.StarityAPI.base('brain');
-const voiceApi=()=>window.StarityAPI.base('voice');
+const IS_LOCAL_DEMO=window.StarityAPI.isLocalDemo();
 /* ── Identity comes from the server session ──────────────────────────────────
-   StarityAPI.personId() reads /auth/me, so a signed-in user is the person the
-   backend will accept. _require_person_owner rejects any other id, which is why
-   the previous hardcoded "demo-junior-1" fallback could not work in production.
-   Outside the local demo an unauthenticated visitor is sent to the canonical
-   sign-in page, which owns the Google flow. */
+   Deployed pages trust only /auth/me. Loopback keeps the historical stored/demo
+   identity so local UI development does not require a configured Google login. */
 let _personId = "";
 const uid = () => _personId;
 
 async function _bootstrapIdentity() {
-  _personId = await window.StarityAPI.personId();
-  if (!_personId && !window.StarityAPI.isLocalDemo()) {
-    window.location.replace("/index.html");
+  let session;
+  try {
+    session = await window.StarityAPI.session();
+  } catch (error) {
+    window.StarityAPI.showSessionUnavailable();
+    return false;
+  }
+  const sessionUser = (session && session.user) || {};
+  _personId = String(sessionUser.person_id || (session && session.person_id) || "").trim();
+  if (!_personId && IS_LOCAL_DEMO) {
+    _personId = (await window.StarityAPI.personId()) || "demo-junior-1";
+  }
+  if (!_personId) {
+    window.location.replace(window.StarityAPI.signInURL());
     return false;
   }
   return true;
 }
 
-async function jpost(b,p,x){const r=await fetch((b||api())+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(x)});return r.json();}
-async function jget(p){const r=await fetch(api()+p);return r.json();}
+function responseError(payload,label,status){
+  const detail=payload&&payload.detail;
+  const message=typeof detail==="string"?detail:
+    (detail&&typeof detail.message==="string"?detail.message:
+    (detail&&typeof detail.reason==="string"?detail.reason:
+    (payload&&typeof payload.reason==="string"?payload.reason:"")));
+  const error=new Error(message||label+" failed ("+status+")");
+  error.status=status;
+  return error;
+}
+async function responseJson(response,label){
+  const payload=await response.json().catch(()=>null);
+  if(!response.ok) throw responseError(payload,label,response.status);
+  return payload||{};
+}
+async function jpost(service,path,payload){
+  const client=service==="careerDna"?window.StarityAPI.careerDna:window.StarityAPI.brain;
+  return responseJson(await client(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload||{})}),"Request");
+}
+async function jget(path){return responseJson(await window.StarityAPI.brain(path),"Request");}
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
-function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
+function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
 
 /* ── session state ── */
 let currentSessionId = null;
@@ -273,18 +301,32 @@ const isDiscoveryMode = urlMode === "discovery";
 
 function newSessionId() { return crypto.randomUUID(); }
 
-function ensureThread(){ if(!hasMsg){ $("#inner").innerHTML=""; hasMsg=true; } }
+function ensureThread(){
+  if(!hasMsg){
+    const progress=isDiscoveryMode?document.getElementById("disc-progress"):null;
+    $("#inner").innerHTML="";
+    if(progress){
+      progress.style.width="100%";
+      progress.style.margin="0 auto 4px";
+      $("#inner").appendChild(progress);
+    }
+    hasMsg=true;
+  }
+}
 
 function scrollToBottom(){
   const t = $("#thread");
   requestAnimationFrame(() => { t.scrollTop = t.scrollHeight; });
 }
 
-function addTurn(role,text,via){ ensureThread();
+function addTurn(role,text,via,allowRedo=true){ ensureThread();
   const t=document.createElement("div"); t.className="turn "+(role==="user"?"you":"coach");
-  const redoBtn = (isDiscoveryMode && role==="assistant" && discoverySessionId) ? `<button class="redo-btn" onclick="redoLastQuestion(this)" title="Re-answer this question">↺ Redo</button>` : "";
+  if(allowRedo&&isDiscoveryMode&&role==="assistant"){
+    document.querySelectorAll(".redo-btn:not(#discoveryCompleteRetry)").forEach(button=>button.remove());
+  }
+  const redoBtn = (allowRedo && isDiscoveryMode && role==="assistant" && discoverySessionId) ? `<button class="redo-btn" onclick="redoLastQuestion(this)" title="Re-answer this question">↺ Redo</button>` : "";
   t.innerHTML=`<div class="av"></div><div><div class="bubble">${esc(text).replace(/\n/g,"<br>")}</div>${redoBtn}${via?`<div class="via">${via}</div>`:""}</div>`;
-  $("#inner").appendChild(t); scrollToBottom(); }
+  $("#inner").appendChild(t); scrollToBottom(); return t; }
 
 function showTyping(){ ensureThread(); const t=document.createElement("div"); t.className="turn coach"; t.id="typing";
   t.innerHTML=`<div class="av"></div><div class="bubble"><span class="typing"><i></i><i></i><i></i></span></div>`;
@@ -311,7 +353,15 @@ function renderEmpty(){ hasMsg=false;
 function bindStarters(){ document.querySelectorAll(".starter").forEach(b=>b.onclick=()=>{ $("#input").value=b.textContent; $("#input").dispatchEvent(new Event("input")); sendText(); }); }
 
 function startNewChat(){
+  abandonPendingSend();
   currentSessionId = newSessionId();
+  if(isDiscoveryMode){
+    discoverySessionId=null;
+    discoveryStartPromise=null;
+    discoveryStartRequestId=crypto.randomUUID();
+    discoveryCompleting=false;
+    discoveryCompleted=false;
+  }
   renderEmpty();
   $("#connText").textContent="Ready";
   highlightSession(null);
@@ -347,6 +397,8 @@ function highlightSession(sid){
 }
 
 async function loadSession(sessionId){
+  if(sendInFlight) return;
+  abandonPendingSend();
   currentSessionId = sessionId;
   highlightSession(sessionId);
   hasMsg = false;
@@ -361,60 +413,113 @@ async function loadSession(sessionId){
       renderEmpty();
     }
   } catch(e) {
-    renderEmpty();
     $("#connText").textContent = "offline";
+    window.StarityAPI.showDataUnavailable("Your conversation is temporarily unavailable.");
   }
 }
 
 /* ── discovery state (text mode) ── */
 let discoverySessionId = null;
+let discoveryStartPromise = null;
+let discoveryStartRequestId = crypto.randomUUID();
+let discoveryCompleting = false;
+let discoveryCompleted = false;
 
-async function sendDiscoveryText(msg){
-  const dnaApi = window.StarityAPI.base('careerDna');
-  if(!discoverySessionId){
-    const pid = localStorage.getItem("starity_person_id") || uid();
-    const r = await fetch(dnaApi+"/career-dna/discovery/start",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({person_id:pid})});
-    const d = await r.json();
+function addDiscoveryCompletionRetry(error){
+  const existing=document.getElementById("discoveryCompleteRetry");
+  if(existing){ existing.disabled=false; return; }
+  const reason=error&&error.message?" "+error.message:"";
+  addTurn("assistant","I couldn't finish building your Career DNA."+reason,null,false);
+  const turn=document.querySelector("#inner .turn:last-child > div:last-child");
+  if(!turn) return;
+  const retry=document.createElement("button");
+  retry.id="discoveryCompleteRetry";
+  retry.className="redo-btn";
+  retry.textContent="Retry finishing Career DNA";
+  retry.onclick=async()=>{
+    retry.disabled=true;
+    showTyping();
+    await completeDiscovery();
+    hideTyping();
+  };
+  turn.appendChild(retry);
+}
+
+async function completeDiscovery(){
+  if(!discoverySessionId||discoveryCompleted||discoveryCompleting) return discoveryCompleted;
+  discoveryCompleting=true;
+  try{
+    const path="/career-dna/discovery/"+encodeURIComponent(discoverySessionId)+"/complete";
+    const result=await jpost("careerDna",path,{});
+    if(result.status!=="completed") throw responseError(result,"Discovery completion",200);
+    discoveryCompleted=true;
+    const retry=document.getElementById("discoveryCompleteRetry");
+    if(retry){ retry.disabled=true; retry.closest(".turn").hidden=true; }
+    document.querySelectorAll(".redo-btn:not(#discoveryCompleteRetry)").forEach(button=>button.remove());
+    updateDiscoveryProgress(1,1,true);
+    addTurn("assistant","Your Career DNA has been built! Head to your profile to see the results.",null,false);
+    toast("Career DNA saved");
+    return true;
+  }catch(error){
+    addDiscoveryCompletionRetry(error);
+    return false;
+  }finally{
+    discoveryCompleting=false;
+  }
+}
+
+async function ensureDiscoverySession(){
+  if(discoverySessionId) return discoverySessionId;
+  if(discoveryStartPromise) return discoveryStartPromise;
+  discoveryStartPromise=(async()=>{
+    const d=await jpost("careerDna","/career-dna/discovery/start",{
+      person_id:uid(),
+      request_id:discoveryStartRequestId
+    });
+    if(!d.session_id) throw new Error("Discovery did not return a session id");
     discoverySessionId = d.session_id;
     addTurn("assistant", d.message || "Let's start your career discovery.");
     updateDiscoveryProgress(d.turn||1, d.max_turns||15);
-    return;
-  }
-  const r = await fetch(dnaApi+"/career-dna/discovery/"+discoverySessionId+"/message",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message:msg})});
-  const d = await r.json();
-  hideTyping();
+    return discoverySessionId;
+  })();
+  try{return await discoveryStartPromise;}finally{discoveryStartPromise=null;}
+}
+
+async function sendDiscoveryText(msg,requestId){
+  await ensureDiscoverySession();
+  const path="/career-dna/discovery/"+encodeURIComponent(discoverySessionId)+"/message";
+  const d=await jpost("careerDna",path,{message:msg,request_id:requestId});
   addTurn("assistant", d.message || "Could you say that again?");
   updateDiscoveryProgress(d.turn||1, d.max_turns||15);
   if(d.extraction_ready || d.status==="ready_to_complete"){
-    fetch(dnaApi+"/career-dna/discovery/"+discoverySessionId+"/complete",{method:"POST"})
-      .then(()=>{ addTurn("assistant","Your Career DNA has been built! Head to your profile to see the results."); toast("Career DNA saved"); })
-      .catch(()=>{});
+    await completeDiscovery();
   }
 }
 
 async function redoLastQuestion(btn){
   if(!discoverySessionId) return;
+  if(!btn.dataset.requestId) btn.dataset.requestId=crypto.randomUUID();
   btn.disabled = true;
-  const dnaApi = window.StarityAPI.base('careerDna');
   try{
-    const r = await fetch(dnaApi+"/career-dna/discovery/"+discoverySessionId+"/redo",{method:"POST"});
-    const d = await r.json();
-    if(d.message){
-      // Remove last user+assistant pair from UI
-      const turns = document.querySelectorAll("#inner .turn");
-      if(turns.length >= 2){
-        turns[turns.length-1].remove(); // assistant
-        turns[turns.length-2].remove(); // user
-      }
-      addTurn("assistant", d.message);
-      updateDiscoveryProgress(d.turn||1, d.max_turns||15);
-      toast("Question reset — answer again");
-    }
+    const path="/career-dna/discovery/"+encodeURIComponent(discoverySessionId)+"/redo";
+    const d=await jpost("careerDna",path,{request_id:btn.dataset.requestId});
+    if(!d.message) throw new Error("Discovery did not return a question");
+    // Remove the pair represented by this button, plus any completion error.
+    const assistantTurn=btn.closest(".turn");
+    const userTurn=assistantTurn&&assistantTurn.previousElementSibling;
+    const retry=document.getElementById("discoveryCompleteRetry");
+    if(retry) retry.closest(".turn")?.remove();
+    if(userTurn&&userTurn.classList.contains("you")) userTurn.remove();
+    if(assistantTurn) assistantTurn.remove();
+    addTurn("assistant", d.message);
+    updateDiscoveryProgress(d.turn||1, d.max_turns||15);
+    toast("Question reset — answer again");
   }catch(e){ toast("Could not redo"); btn.disabled = false; }
 }
 
-function updateDiscoveryProgress(turn, maxTurns){
-  const pct = Math.min(100, Math.round((turn/maxTurns)*100));
+function updateDiscoveryProgress(turn, maxTurns, completed=false){
+  const safeMax=Math.max(1,Number(maxTurns)||1);
+  const pct = completed?100:Math.min(95,Math.round(((Number(turn)||0)/safeMax)*100));
   const bar = document.getElementById("disc-bar");
   const label = document.getElementById("disc-pct");
   if(bar) bar.style.width = pct+"%";
@@ -422,34 +527,127 @@ function updateDiscoveryProgress(turn, maxTurns){
 }
 
 /* ── send ── */
+let sendInFlight=false;
+let pendingSend=null;
+
+function setSendBusy(busy){
+  sendInFlight=busy;
+  const input=$("#input");
+  input.disabled=busy;
+  input.readOnly=!busy&&Boolean(pendingSend);
+  $("#send").disabled=busy||Boolean(pendingSend)||!input.value.trim();
+  ["newBtn","newBtnTop","mic"].forEach(id=>{ const button=$("#"+id); if(button) button.disabled=busy; });
+}
+
+function abandonPendingSend(){
+  if(pendingSend&&pendingSend.retryTurn) pendingSend.retryTurn.remove();
+  pendingSend=null;
+  const input=$("#input");
+  if(!input) return;
+  input.value="";
+  input.style.height="auto";
+  input.readOnly=false;
+  input.disabled=false;
+  const send=$("#send");
+  if(send) send.disabled=true;
+}
+
+function showSendRetry(attempt,isDiscovery){
+  if(attempt.retryTurn) attempt.retryTurn.remove();
+  pendingSend=attempt;
+  attempt.userTurn.classList.add("failed");
+  const message=isDiscovery
+    ? "Your answer wasn't saved. Retry when you're ready."
+    : "Your message wasn't sent. Retry when you're ready.";
+  const turn=addTurn("assistant",message,null,false);
+  const actions=turn.querySelector("div:last-child");
+  const retry=document.createElement("button");
+  retry.className="redo-btn message-retry-btn";
+  retry.textContent=isDiscovery?"Retry answer":"Retry message";
+  retry.dataset.requestId=attempt.requestId;
+  retry.onclick=()=>retryPendingSend(attempt);
+  actions.appendChild(retry);
+  attempt.retryTurn=turn;
+  $("#input").value=attempt.text;
+  $("#input").style.height="auto";
+}
+
+async function retryPendingSend(attempt){
+  if(sendInFlight||pendingSend!==attempt) return;
+  await performSend(attempt);
+}
+
+async function performSend(attempt){
+  if(sendInFlight) return;
+  if(attempt.retryTurn){ attempt.retryTurn.remove(); attempt.retryTurn=null; }
+  if(pendingSend===attempt) pendingSend=null;
+  const input=$("#input");
+  input.value="";
+  input.style.height="auto";
+  setSendBusy(true);
+  showTyping();
+  try{
+    if(isDiscoveryMode){
+      await sendDiscoveryText(attempt.text,attempt.requestId);
+    }else{
+      const response=await jpost("brain","/brain/chat",{
+        user_id:uid(),
+        message:attempt.text,
+        session_id:attempt.sessionId,
+        request_id:attempt.requestId
+      });
+      if(!response.reply) throw new Error("Coach response was empty");
+      addTurn("assistant",response.reply);
+      if(response.session_id) currentSessionId=response.session_id;
+      loadSessions();
+    }
+    attempt.userTurn.classList.remove("failed");
+  }catch(error){
+    showSendRetry(attempt,isDiscoveryMode);
+  }finally{
+    hideTyping();
+    setSendBusy(false);
+  }
+}
+
 async function sendText(){
+  if(sendInFlight) return;
+  if(pendingSend){ await retryPendingSend(pendingSend); return; }
   const t=$("#input").value.trim(); if(!t) return;
   if(!currentSessionId) currentSessionId = newSessionId();
-  $("#input").value=""; $("#input").style.height="auto"; $("#send").disabled=true;
-  addTurn("user",t); showTyping();
-  if(isDiscoveryMode){
-    try{ await sendDiscoveryText(t); }catch(e){ hideTyping(); addTurn("assistant","Something went wrong. Try again."); }
-    return;
-  }
-  try{
-    const r=await jpost(null,"/brain/chat",{user_id:uid(),message:t,session_id:currentSessionId});
-    hideTyping();
-    addTurn("assistant",r.reply||"…");
-    if(r.session_id) currentSessionId = r.session_id;
-    loadSessions();
-  } catch(e){ hideTyping(); addTurn("assistant","I could not reach the coach just now. Try again in a moment."); }
+  const attempt={
+    text:t,
+    requestId:crypto.randomUUID(),
+    sessionId:currentSessionId,
+    userTurn:addTurn("user",t),
+    retryTurn:null
+  };
+  await performSend(attempt);
 }
 $("#send").onclick=sendText;
 $("#input").addEventListener("input",e=>{ e.target.style.height="auto"; e.target.style.height=Math.min(e.target.scrollHeight,150)+"px"; $("#send").disabled=!e.target.value.trim(); });
 $("#input").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); sendText(); } });
 
 /* ── voice with centered reactive sphere ── */
-let convo=null, voiceOn=false, ampRAF=null, voiceStartTs=0, voiceSessionId=null;
-let voiceHasFirstMsg=false;
-async function recordTurn(role,text){
+let convo=null, voiceOn=false, ampRAF=null, voiceSessionToken=null, voiceSessionPersonId=null;
+let voiceHasFirstMsg=false, voiceGeneration=0, voiceTeardownStarted=false;
+async function recordTurn(generation,role,text){
+  if(generation!==voiceGeneration||voiceTeardownStarted) return;
   if(!currentSessionId) currentSessionId = newSessionId();
-  try{ await jpost(null,"/brain/record-turn",{user_id:uid(),role,text,surface:"voice",session_id:currentSessionId}); }catch(e){}
+  try{ await jpost("brain","/brain/record-turn",{user_id:uid(),role,text,surface:"voice",session_id:currentSessionId}); }catch(e){}
+  if(generation!==voiceGeneration||voiceTeardownStarted) return;
   if(!voiceHasFirstMsg){ voiceHasFirstMsg=true; loadSessions(); }
+}
+async function finalizeVoiceSession(token,personId){
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      await jpost("brain","/voice/session/end",{user_id:personId,session_token:token});
+      return;
+    }catch(error){
+      if((error.status&&error.status<500)||attempt===2){ console.error("Voice session finalization failed",error); return; }
+      await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+    }
+  }
 }
 function setAmp(v){ document.documentElement.style.setProperty("--amp", Math.max(0,Math.min(1,v)).toFixed(3)); }
 function ampLoop(){
@@ -459,22 +657,51 @@ function ampLoop(){
   setAmp(Math.max(out, inp*0.6));
   ampRAF=requestAnimationFrame(ampLoop);
 }
-function endVoiceUI(){
-  if(voiceStartTs){ const mins=(Date.now()-voiceStartTs)/60000; voiceStartTs=0;
-    if(mins>0.03) jpost(null,"/billing/voice-usage",{user_id:uid(),minutes:mins}).catch(()=>{}); }
-  voiceOn=false; voiceHasFirstMsg=false;
-  $("#stage").classList.remove("show"); if($("#mic")) $("#mic").classList.remove("live");
-  $("#connText").textContent="Ready"; if(ampRAF){cancelAnimationFrame(ampRAF);ampRAF=null;} setAmp(0);
+function resetVoiceUI(generation){
+  if(generation!==voiceGeneration) return;
+  voiceOn=false;
+  voiceHasFirstMsg=false;
+  $("#stage").classList.remove("show");
+  if($("#mic")){ $("#mic").classList.remove("live"); $("#mic").disabled=false; }
+  $("#connText").textContent="Ready";
+  if(ampRAF){ cancelAnimationFrame(ampRAF); ampRAF=null; }
+  setAmp(0);
   loadSessions();
+}
+async function teardownVoice(generation,endProvider){
+  if(generation!==voiceGeneration||voiceTeardownStarted) return;
+  voiceTeardownStarted=true;
+  const providerConversation=convo;
+  convo=null;
+  const token=voiceSessionToken;
+  const personId=voiceSessionPersonId;
+  voiceSessionToken=null;
+  voiceSessionPersonId=null;
+  resetVoiceUI(generation);
+  const tasks=[];
+  if(endProvider&&providerConversation&&typeof providerConversation.endSession==="function"){
+    tasks.push(Promise.resolve().then(()=>providerConversation.endSession()));
+  }
+  if(token&&personId) tasks.push(finalizeVoiceSession(token,personId));
+  await Promise.allSettled(tasks);
 }
 
 $("#mic").onclick=async()=>{
-  if(voiceOn){ try{ await convo.endSession(); }catch(e){} return; }
+  if(voiceOn){ void teardownVoice(voiceGeneration,true); return; }
   if(!currentSessionId) currentSessionId = newSessionId();
+  const generation=++voiceGeneration;
+  voiceTeardownStarted=false;
+  voiceSessionToken=null;
+  voiceSessionPersonId=null;
+  convo=null;
   $("#stage").classList.add("show"); $("#vstate").textContent="Connecting"; $("#vlive").textContent=""; $("#mic").disabled=true;
   try{
-    const s=await jpost(voiceApi(),"/voice/session/start",{user_id:uid()});
-    if(!s.connection_url){ $("#vlive").textContent=(s.voice_allowed===false)?(s.provider_note||"Voice is available on Premium & Pro."):("Voice not available: "+(s.provider_note||"—")); $("#mic").disabled=false; setTimeout(endVoiceUI,3000); return; }
+    const s=await jpost("brain","/voice/session/start",{user_id:uid()});
+    if(generation!==voiceGeneration) return;
+    if(!s.connection_url){ $("#vlive").textContent=(s.voice_allowed===false)?(s.provider_note||"Voice is available on Premium & Pro."):("Voice not available: "+(s.provider_note||"—")); $("#mic").disabled=false; setTimeout(()=>void teardownVoice(generation,false),3000); return; }
+    if(!s.session_token) throw new Error("Voice session did not return a token");
+    voiceSessionToken=s.session_token;
+    voiceSessionPersonId=uid();
     // Build conversation context: combine server-side history with current on-screen turns
     let voiceContext = s.conversation_context || "";
     if(!voiceContext && currentSessionId){
@@ -487,20 +714,29 @@ $("#mic").onclick=async()=>{
       }catch(e){}
     }
     const { Conversation } = await import("https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.15.0/+esm");
-    convo=await Conversation.startSession({
+    const providerConversation=await Conversation.startSession({
       signedUrl:s.connection_url,
       dynamicVariables:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:isDiscoveryMode?"discovery":"coaching"},
       customLlmExtraBody:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:isDiscoveryMode?"discovery":"coaching"},
-      onModeChange:({mode})=>{ const sp=mode==="speaking"; $("#vstate").textContent=sp?"Speaking":"Listening"; },
-      onMessage:({message,source})=>{ if(!message) return; const role=source==="user"?"user":"assistant"; addTurn(role,message,"voice"); recordTurn(role,message); },
-      onError:e=>{ console.error("Voice error:",e); },
-      onDisconnect:endVoiceUI,
+      onModeChange:({mode})=>{ if(generation!==voiceGeneration||voiceTeardownStarted) return; const sp=mode==="speaking"; $("#vstate").textContent=sp?"Speaking":"Listening"; },
+      onMessage:({message,source})=>{ if(generation!==voiceGeneration||voiceTeardownStarted||!message) return; const role=source==="user"?"user":"assistant"; addTurn(role,message,"voice"); recordTurn(generation,role,message); },
+      onError:error=>{ if(generation!==voiceGeneration||voiceTeardownStarted) return; console.error("Voice error:",error); toast("Voice connection ended. You can reconnect when ready."); void teardownVoice(generation,true); },
+      onDisconnect:()=>void teardownVoice(generation,false),
     });
-    voiceOn=true; voiceStartTs=Date.now(); $("#mic").classList.add("live"); $("#mic").disabled=false; $("#vstate").textContent="Listening"; $("#connText").textContent="voice connected";
+    if(generation!==voiceGeneration||voiceTeardownStarted){
+      try{ await providerConversation.endSession(); }catch(error){}
+      return;
+    }
+    convo=providerConversation;
+    voiceOn=true; $("#mic").classList.add("live"); $("#mic").disabled=false; $("#vstate").textContent="Listening"; $("#connText").textContent="voice connected";
     ampLoop();
-  }catch(e){ $("#vlive").textContent="Could not start: "+(e&&e.message?e.message:e); $("#mic").disabled=false; setTimeout(endVoiceUI,2800); }
+  }catch(error){
+    if(generation!==voiceGeneration) return;
+    toast("Could not start voice: "+(error&&error.message?error.message:error));
+    await teardownVoice(generation,true);
+  }
 };
-$("#vend").onclick=()=>{ try{ convo.endSession(); }catch(e){} endVoiceUI(); };
+$("#vend").onclick=()=>void teardownVoice(voiceGeneration,true);
 
 /* ── drawers ── */
 function closeAll(){ ["roadAccDrawer"].forEach(id=>$("#"+id)&&$("#"+id).classList.remove("show")); $("#scrim").classList.remove("show"); }
@@ -520,25 +756,64 @@ function renderPlan(p,sugg){
   $("#planOut").innerHTML=h;
   if(sugg){ $("#sugg").textContent="· suggested: "+sugg; $("#freq").value=sugg; }
 }
+let planGenerationRequestId=null;
 $("#buildPlan").onclick=async()=>{ $("#planOut").innerHTML=`<div class="mut">Building your roadmap…</div>`;
-  const r=await jpost(null,"/brain/plan/generate",{user_id:uid(),message:"Build my roadmap from our conversation.",conversation_history:[],career_dna_summary:$("#dna")?.value||""});
-  renderPlan(r.plan||{},r.suggested_followup_frequency); toast("Roadmap saved"); };
+  try{
+    const planRequestKey=`starity_plan_request:${uid()}`;
+    if(!planGenerationRequestId){ planGenerationRequestId=sessionStorage.getItem(planRequestKey)||crypto.randomUUID(); sessionStorage.setItem(planRequestKey,planGenerationRequestId); }
+    const r=await jpost("brain","/brain/plan/generate",{user_id:uid(),message:"Build my roadmap from our conversation.",conversation_history:[],career_dna_summary:$("#dna")?.value||"",request_id:planGenerationRequestId});
+    if(!r.plan) throw new Error("Roadmap response was incomplete");
+    planGenerationRequestId=null;
+    sessionStorage.removeItem(planRequestKey);
+    renderPlan(r.plan,r.suggested_followup_frequency); toast("Roadmap saved");
+  }catch(error){ $("#planOut").innerHTML=`<div class="mut">Could not build your roadmap. Please try again.</div>`; toast("Roadmap was not saved"); }
+};
 $("#channel").onchange=e=>{ $("#waWrap").style.display=e.target.value==="whatsapp"?"block":"none"; };
-$("#saveFollow").onclick=async()=>{ const r=await jpost(null,"/brain/followup/consent",{user_id:uid(),consent:$("#consent").checked,channel:$("#channel").value,frequency:$("#freq").value,whatsapp_number:$("#wanum").value||null});
-  toast(r.stored?"Follow-up saved":(r.reason||"Not saved")); };
-$("#runCheck").onclick=async()=>{ $("#checkOut").innerHTML=`<div class="mut">Generating…</div>`; await jpost(null,"/brain/followup/run",{});
-  const o=await jget("/brain/followup/outbox/"+encodeURIComponent(uid()));
-  $("#checkOut").innerHTML=(o.outbox&&o.outbox.length)?o.outbox.map(c=>`<div class="check">${esc(c.body)}<div class="m">${c.channel} · ${c.status}</div></div>`).join(""):`<div class="mut">No check-ins due yet. Save a follow-up with consent first.</div>`; };
+$("#saveFollow").onclick=async()=>{
+  try{
+    const r=await jpost("brain","/brain/followup/consent",{user_id:uid(),consent:$("#consent").checked,channel:$("#channel").value,frequency:$("#freq").value,whatsapp_number:$("#wanum").value||null});
+    if(!r.stored) throw new Error(r.reason||"Follow-up was not stored");
+    toast("Follow-up saved");
+  }catch(error){ toast(error.message||"Follow-up was not saved"); }
+};
+$("#runCheck").onclick=async()=>{ $("#checkOut").innerHTML=`<div class="mut">Generating…</div>`;
+  try{
+    const preview=await jpost("brain","/brain/followup/preview/"+encodeURIComponent(uid()),{});
+    $("#checkOut").innerHTML=`<div class="check">${esc(preview.body||"No preview available.")}<div class="m">preview</div></div>`;
+  }catch(error){ $("#checkOut").innerHTML=`<div class="mut">${esc(error.message||"Could not generate a preview.")}</div>`; }
+};
 
 /* config: URL params > localStorage */
 const qp=new URLSearchParams(location.search);
-if(qp.get("api")) localStorage.setItem("gc_api",qp.get("api"));
-if(qp.get("voice")) localStorage.setItem("gc_voiceapi",qp.get("voice"));
-if(qp.get("user")) localStorage.setItem("gc_uid",qp.get("user"));
+if(IS_LOCAL_DEMO){
+  if(qp.get("api")) localStorage.setItem("gc_api",qp.get("api"));
+  if(qp.get("voice")) localStorage.setItem("starity_voice_api",qp.get("voice"));
+  if(qp.get("user")){
+    localStorage.setItem("starity_person_id",qp.get("user"));
+    localStorage.setItem("gc_uid",qp.get("user"));
+  }
+}
+
+$("#logout").onclick=async event=>{
+  event.preventDefault();
+  try{
+    const response=await window.StarityAPI.logout();
+    if(!response.ok) throw new Error("Sign-out could not be completed");
+    window.StarityAPI.clearIdentity();
+    window.StarityAPI.clearSession();
+    window.location.assign("/product/signup.html");
+  }catch(error){ toast(error.message||"Sign-out could not be completed"); }
+};
 
 /* ── init: load most recent session or show empty ── */
 (async function init(){
   if (!(await _bootstrapIdentity())) return;
+  if(isDiscoveryMode){
+    currentSessionId=newSessionId();
+    renderEmpty();
+    try{await ensureDiscoverySession();}catch(error){toast("Career discovery is temporarily unavailable");}
+    return;
+  }
   try {
     const r = await jget("/brain/sessions/"+encodeURIComponent(uid()));
     const sessions = r.sessions || [];
@@ -550,8 +825,7 @@ if(qp.get("user")) localStorage.setItem("gc_uid",qp.get("user"));
       renderEmpty();
     }
   } catch(e) {
-    currentSessionId = newSessionId();
-    renderEmpty();
+    window.StarityAPI.showDataUnavailable("Your conversations are temporarily unavailable.");
   }
 })();
 </script>

@@ -21,8 +21,6 @@
   button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
   a{color:inherit;text-decoration:none}
   .app{display:grid;grid-template-columns:238px 1fr;min-height:100dvh}
-  @media(max-width:820px){ .app{grid-template-columns:1fr} .rail{display:none} }
-
   /* rail */
   .rail{background:var(--card);border-right:.5px solid var(--line);display:flex;flex-direction:column;gap:4px;padding:16px 13px;position:sticky;top:0;height:100dvh}
   .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 16px}
@@ -35,6 +33,7 @@
   .dna .l{font-size:9.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:700}
   .dna .v{margin-top:4px;color:var(--sub);display:flex;align-items:center;gap:6px}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+  @media(max-width:820px){ .app{grid-template-columns:1fr} .rail{display:none} }
 
   /* main */
   .main{min-width:0;overflow-y:auto;height:100dvh}
@@ -115,7 +114,7 @@
     <div class="content">
 
       <!-- Account -->
-      <div class="section">
+      <div class="section" id="accountSection">
         <h2>Account</h2>
         <p class="desc">Manage your personal information and login credentials.</p>
         <div class="row2">
@@ -130,7 +129,7 @@
       </div>
 
       <!-- Password / Auth -->
-      <div class="section">
+      <div class="section" id="localAuthSection" hidden>
         <h2>Password &amp; Security</h2>
         <p class="desc">Update your password or manage authentication settings.</p>
         <div class="field"><label>Current password</label><input id="currPw" type="password" placeholder="••••••••"/></div>
@@ -174,19 +173,19 @@
         </div>
         <div class="privacy-item">
           <div class="privacy-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
-          <div><h4>GDPR compliant</h4><p>You can request a full export or deletion of your data at any time. We honour all data subject rights under GDPR and India's DPDP Act.</p></div>
+          <div><h4>Data controls</h4><p>You can export your conversation history here or permanently delete your account and associated data.</p></div>
         </div>
         <div class="privacy-item">
           <div class="privacy-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
           <div><h4>Consent-based processing</h4><p>Every data-processing purpose (coaching, follow-ups, analytics) requires your explicit opt-in. Revoke consent anytime from this page.</p></div>
         </div>
         <div style="margin-top:14px">
-          <button class="btn btn-ghost" id="exportData">Export my data</button>
+          <button class="btn btn-ghost" id="exportData">Export conversation history</button>
         </div>
       </div>
 
       <!-- Connection (dev) -->
-      <div class="section" id="devSection">
+      <div class="section" id="devSection" hidden>
         <div class="dev-banner">⚠ Development mode — these settings are hidden in production</div>
         <h2>Connection</h2>
         <p class="desc">Service endpoints for local development.</p>
@@ -223,36 +222,101 @@
 <script src="../starity-api.js"></script>
 <script>
 const $=s=>document.querySelector(s);
-const api=()=>($("#api").value.trim().replace(/\/$/,"") || window.StarityAPI.base('brain'));
 let _personId = "";
-// The field stays editable for support use; it is seeded from the session.
-const uid = () => ($("#uid").value.trim() || _personId);
+let _sessionUser = {};
+const uid = () => _personId;
 
 async function _bootstrapIdentity() {
-  _personId = await window.StarityAPI.personId();
-  if (!_personId && !window.StarityAPI.isLocalDemo()) {
-    window.location.replace("/index.html");
+  let session;
+  try {
+    session = await window.StarityAPI.session();
+  } catch (error) {
+    window.StarityAPI.showSessionUnavailable();
     return false;
   }
-  if (!$("#uid").value.trim()) $("#uid").value = _personId;
+  _sessionUser = (session && session.user) || {};
+  _personId = String(_sessionUser.person_id || (session && session.person_id) || "").trim();
+  if (!_personId && window.StarityAPI.isLocalDemo()) {
+    _personId = await window.StarityAPI.personId();
+  }
+  if (!_personId) {
+    window.location.replace(window.StarityAPI.signInURL());
+    return false;
+  }
+  $("#uid").value = _personId;
   return true;
+}
+async function responseJson(response, label) {
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = payload && typeof payload.detail === "string" ? payload.detail : "";
+    throw new Error(detail || label + " failed (" + response.status + ")");
+  }
+  return payload || {};
+}
+async function brainGet(path) {
+  return responseJson(await window.StarityAPI.brain(path), "Request");
+}
+async function brainDelete(path) {
+  return responseJson(
+    await window.StarityAPI.brain(path, {method: "DELETE"}),
+    "Deletion"
+  );
 }
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
 
-/* ── Restore saved connection config ── */
-["api","voiceapi"].forEach(id=>{
-  const el=$("#"+id), k="gc_"+id;
-  if(localStorage.getItem(k)) el.value=localStorage.getItem(k);
-  el.addEventListener("change",()=>localStorage.setItem(k,el.value));
-});
-const uidVal = localStorage.getItem("gc_uid") || "demo-junior-1";
-$("#uid").value = uidVal;
+function storedObject(key) {
+  try { return JSON.parse(localStorage.getItem(key) || "{}"); }
+  catch (error) { return {}; }
+}
 
-/* ── Load account info ── */
-const savedName = JSON.parse(localStorage.getItem("gc_account")||"{}");
-if(savedName.fname) $("#fname").value = savedName.fname;
-if(savedName.lname) $("#lname").value = savedName.lname;
-if(savedName.email) $("#email").value = savedName.email;
+function configureLocalDevelopment() {
+  if (!window.StarityAPI.isLocalDemo()) return;
+  $("#devSection").hidden = false;
+  $("#localAuthSection").hidden = false;
+  const fields = [
+    {id: "api", key: "gc_api", service: "brain"},
+    {id: "voiceapi", key: "starity_voice_api", service: "voice"},
+  ];
+  fields.forEach(config => {
+    const element = $("#" + config.id);
+    element.value = localStorage.getItem(config.key) || window.StarityAPI.base(config.service);
+    element.addEventListener("change", () => {
+      localStorage.setItem(config.key, element.value.trim());
+      toast("Connection saved. Reload to use the new endpoint.");
+    });
+  });
+
+  const params = new URLSearchParams(location.search);
+  if (params.get("api")) {
+    $("#api").value = params.get("api");
+    localStorage.setItem("gc_api", params.get("api"));
+  }
+  if (params.get("user")) {
+    localStorage.setItem("gc_uid", params.get("user"));
+  }
+}
+
+function hydrateAccount() {
+  if (window.StarityAPI.isLocalDemo()) {
+    const saved = storedObject("gc_account");
+    if (saved.fname) $("#fname").value = saved.fname;
+    if (saved.lname) $("#lname").value = saved.lname;
+    if (saved.email) $("#email").value = saved.email;
+    return;
+  }
+
+  const fullName = String(_sessionUser.name || "").trim();
+  const names = fullName ? fullName.split(" ") : [];
+  $("#fname").value = names.shift() || "";
+  $("#lname").value = names.join(" ");
+  $("#email").value = _sessionUser.email || "";
+  ["fname", "lname", "email"].forEach(id => $("#" + id).disabled = true);
+  $("#saveAccount").hidden = true;
+  $("#localAuthSection").hidden = true;
+}
+
+configureLocalDevelopment();
 
 $("#saveAccount").onclick = () => {
   const account = {fname:$("#fname").value, lname:$("#lname").value, email:$("#email").value};
@@ -265,7 +329,7 @@ $("#changePw").onclick = () => {
   if(!curr||!nw){toast("Please fill in all password fields"); return;}
   if(nw.length<8){toast("Password must be at least 8 characters"); return;}
   if(nw!==conf){toast("Passwords do not match"); return;}
-  toast("Password updated (demo — Clerk handles this in production)");
+  toast("Password updated for this local demo");
   $("#currPw").value=""; $("#newPw").value=""; $("#confirmPw").value="";
 };
 
@@ -273,8 +337,8 @@ $("#changePw").onclick = () => {
 async function loadUsage(){
   try{
     const [status, usage] = await Promise.all([
-      fetch(api()+"/billing/status/"+encodeURIComponent(uid())).then(r=>r.json()),
-      fetch(api()+"/billing/usage/"+encodeURIComponent(uid())).then(r=>r.json()),
+      brainGet("/billing/status/"+encodeURIComponent(uid())),
+      brainGet("/billing/usage/"+encodeURIComponent(uid())),
     ]);
     const plan = status.plan || "free";
     $("#planName").textContent = plan.charAt(0).toUpperCase()+plan.slice(1);
@@ -300,20 +364,27 @@ async function loadUsage(){
     }
   }catch(e){
     console.warn("Could not load usage", e);
+    toast("Could not load plan usage. Please try again.");
   }
 }
-_bootstrapIdentity().then(function (ok) { if (ok) loadUsage(); });
+_bootstrapIdentity().then(function (ok) {
+  if (!ok) return;
+  hydrateAccount();
+  loadUsage();
+});
 
 /* ── Export data ── */
 $("#exportData").onclick = async () => {
   toast("Preparing data export…");
   try{
-    const history = await fetch(api()+"/brain/history/"+encodeURIComponent(uid())).then(r=>r.json());
+    const history = await brainGet("/brain/history/"+encodeURIComponent(uid()));
     const blob = new Blob([JSON.stringify(history, null, 2)], {type:"application/json"});
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-    a.download = "genie-data-export.json"; a.click();
-    toast("Data exported");
-  }catch(e){ toast("Export failed — is the API running?"); }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url;
+    a.download = "starity-conversation-export.json"; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    toast("Conversation history exported");
+  }catch(e){ toast("Export failed. Please try again."); }
 };
 
 /* ── Delete account ── */
@@ -324,19 +395,19 @@ $("#confirmEmail").oninput = () => {
   $("#confirmDelete").disabled = !match;
 };
 $("#confirmDelete").onclick = async () => {
+  $("#confirmDelete").disabled = true;
   try{
-    await fetch(api()+"/user/"+encodeURIComponent(uid()), {method:"DELETE"});
-    localStorage.clear();
+    await brainDelete("/user/"+encodeURIComponent(uid()));
+    window.StarityAPI.clearIdentity();
+    window.StarityAPI.clearSession();
     toast("Account deleted");
-    setTimeout(()=>location.href="coach.html", 1500);
-  }catch(e){ toast("Deletion failed — try again"); }
+    setTimeout(()=>location.href="/", 1500);
+  }catch(e){
+    toast("Deletion failed. Please try again.");
+    $("#confirmDelete").disabled = false;
+  }
   $("#deleteModal").classList.remove("show");
 };
-
-/* URL params */
-const qp=new URLSearchParams(location.search);
-if(qp.get("api")){$("#api").value=qp.get("api");localStorage.setItem("gc_api",qp.get("api"));}
-if(qp.get("user")){$("#uid").value=qp.get("user");localStorage.setItem("gc_uid",qp.get("user"));}
 </script>
 </body>
 </html>

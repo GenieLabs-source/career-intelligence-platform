@@ -1,19 +1,40 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from career_dna_service.ingestion import phase1_pipeline
-from career_dna_service.main import Phase1Request
+from career_dna_service.main import DiscoveryMessageRequest, Phase1Request
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _allow_active_phase1_person(monkeypatch):
+    guarded_person_ids: list[str] = []
+
+    @asynccontextmanager
+    async def allow(person_id: str):
+        guarded_person_ids.append(person_id)
+        yield
+
+    monkeypatch.setattr(
+        phase1_pipeline.semantic_memory,
+        "person_ingestion_guard",
+        allow,
+    )
+    return guarded_person_ids
+
+
 @pytest.mark.asyncio
-async def test_phase1_preserves_multi_work_setups_and_city_choices(monkeypatch):
+async def test_phase1_preserves_multi_work_setups_and_city_choices(
+    monkeypatch,
+    _allow_active_phase1_person,
+):
     captured = []
 
     async def capture(statements):
@@ -45,10 +66,14 @@ async def test_phase1_preserves_multi_work_setups_and_city_choices(monkeypatch):
         "BehavioralProfile",
         "PersonalConstraint",
     ]
+    assert _allow_active_phase1_person == ["multi-choice-person"]
 
 
 @pytest.mark.asyncio
-async def test_phase1_keeps_legacy_scalar_answers_compatible(monkeypatch):
+async def test_phase1_keeps_legacy_scalar_answers_compatible(
+    monkeypatch,
+    _allow_active_phase1_person,
+):
     captured = []
 
     async def capture(statements):
@@ -73,6 +98,37 @@ async def test_phase1_keeps_legacy_scalar_answers_compatible(monkeypatch):
     assert behavior["props"]["work_setups"] == ["onsite"]
     assert behavior["props"]["remote_preference"] == "onsite"
     assert constraint["locations"] == ["Pune", "Mumbai"]
+    assert _allow_active_phase1_person == ["legacy-choice-person"]
+
+
+@pytest.mark.asyncio
+async def test_phase1_durable_erasure_guard_blocks_graph_write(monkeypatch):
+    graph_called = False
+
+    @asynccontextmanager
+    async def reject_erased_person(person_id: str):
+        assert person_id == "erased-phase1-person"
+        raise phase1_pipeline.semantic_memory.PersonErasedError("durably erased")
+        yield  # pragma: no cover - required for an async context manager
+
+    async def capture(_statements):
+        nonlocal graph_called
+        graph_called = True
+
+    monkeypatch.setattr(
+        phase1_pipeline.semantic_memory,
+        "person_ingestion_guard",
+        reject_erased_person,
+    )
+    monkeypatch.setattr(phase1_pipeline, "run_write_batch", capture)
+
+    with pytest.raises(phase1_pipeline.semantic_memory.PersonErasedError):
+        await phase1_pipeline.ingest_phase1(
+            person_id="erased-phase1-person",
+            salary_target=25,
+        )
+
+    assert graph_called is False
 
 
 def test_phase1_request_remains_compatible_with_scalar_and_array_answers():
@@ -101,6 +157,55 @@ def test_phase1_request_requires_a_positive_salary_target():
 
     with pytest.raises(ValidationError):
         Phase1Request(person_id="zero-salary-person", salary_target=0)
+
+
+def test_phase1_request_enforces_ui_risk_and_salary_ranges():
+    for risk_tolerance in (0, 11):
+        with pytest.raises(ValidationError):
+            Phase1Request(
+                person_id="invalid-risk-person",
+                risk_tolerance=risk_tolerance,
+                salary_target=25,
+            )
+
+    for salary_target in (4.99, 100.01):
+        with pytest.raises(ValidationError):
+            Phase1Request(
+                person_id="invalid-salary-person",
+                risk_tolerance=5,
+                salary_target=salary_target,
+            )
+
+    minimum = Phase1Request(
+        person_id="minimum-person",
+        risk_tolerance=1,
+        salary_target=5,
+    )
+    maximum = Phase1Request(
+        person_id="maximum-person",
+        risk_tolerance=10,
+        salary_target=100,
+    )
+    assert (minimum.risk_tolerance, minimum.salary_target) == (1, 5)
+    assert (maximum.risk_tolerance, maximum.salary_target) == (10, 100)
+
+
+def test_phase1_motivator_defaults_are_not_shared():
+    first = Phase1Request(person_id="first-person", salary_target=25)
+    second = Phase1Request(person_id="second-person", salary_target=25)
+
+    first.motivators.append("impact")
+
+    assert second.motivators == []
+
+
+def test_discovery_message_is_trimmed_nonblank_and_bounded():
+    assert DiscoveryMessageRequest(message="  useful answer  ").message == "useful answer"
+
+    with pytest.raises(ValidationError):
+        DiscoveryMessageRequest(message="   \n\t")
+    with pytest.raises(ValidationError):
+        DiscoveryMessageRequest(message="x" * 4001)
 
 
 def test_signup_questions_match_the_required_multiselect_contract():
@@ -153,6 +258,17 @@ def test_signup_questions_match_the_required_multiselect_contract():
     assert 'aria-multiselectable="true"' in page
     assert "handleCityOptionKey(event,this)" in page
     assert "closeCityDropdown(true)" in page
+
+
+def test_signup_exposes_only_the_supported_google_authentication():
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+
+    assert "Continue with Google" in page
+    assert "_adoptSessionUser(user);" in page
+    assert "_adoptSessionUser(me.user" in page
+    assert 'id="signup-email"' not in page
+    assert 'id="signup-pass"' not in page
+    assert "handleEmailSignup" not in page
 
 
 def test_profile_consumers_preserve_multiselect_work_preferences():

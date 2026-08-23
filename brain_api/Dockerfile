@@ -19,8 +19,14 @@ COPY --from=deps /install /usr/local
 COPY brain_api/ brain_api/
 COPY ai_gateway/ ai_gateway/
 COPY authn/ authn/
+COPY memory/ memory/
+COPY test_support/ test_support/
 COPY infra/postgres/migrations/ infra/postgres/migrations/
 COPY settings.py settings.py
+
+# Fail the image build if a local package is missing or FastAPI cannot build
+# the public schema. ECS liveness alone does not exercise lazy route imports.
+RUN python -c "from brain_api.main import app; app.openapi(); import brain_api.coaching.memory"
 
 # Non-root user for security
 RUN useradd --create-home --shell /bin/bash appuser

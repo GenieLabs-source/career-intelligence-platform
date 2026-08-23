@@ -46,7 +46,13 @@ async def current_plan(person_id: str) -> str:
     return (await get_status(person_id)).get("plan", "free")
 
 
-async def check_and_consume(person_id: str, metric: str, amount: int = 1) -> None:
+async def check_and_consume(
+    person_id: str,
+    metric: str,
+    amount: int = 1,
+    *,
+    idempotency_key: str | None = None,
+) -> bool:
     """
     Enforce a plan limit for one metered action, then consume it. Raises
     QuotaExceeded if over. Fail-open only when Redis is absent (dev).
@@ -55,16 +61,58 @@ async def check_and_consume(person_id: str, metric: str, amount: int = 1) -> Non
     limit = limit_for(plan, metric)
 
     if limit is None:
-        return  # unlimited
+        return False  # unlimited
     if isinstance(limit, bool):
         if not limit:
             raise QuotaExceeded(metric, limit, plan)
-        return  # feature enabled
+        return False  # feature enabled
 
     r = _redis()
     if r is None:
-        return  # no Redis in dev → don't block
+        return False  # no Redis in dev → don't block
     key, ttl = _key(person_id, metric)
+    if idempotency_key:
+        replay_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+        replay_key = f"usage_request:{person_id}:{metric}:{replay_hash}"
+        replay_ttl = ttl or (60 * 60 * 24 * 120)
+        script = """
+        if redis.call('EXISTS', KEYS[1]) == 1 then
+          return -1
+        end
+        if redis.call('EXISTS', KEYS[2]) == 1 then
+          return 0
+        end
+        local used = tonumber(redis.call('GET', KEYS[3]) or '0')
+        if used + tonumber(ARGV[1]) > tonumber(ARGV[2]) then
+          return -2
+        end
+        redis.call('SET', KEYS[2], ARGV[3], 'EX', ARGV[4])
+        used = redis.call('INCRBY', KEYS[3], ARGV[1])
+        if tonumber(ARGV[5]) > 0 and used == tonumber(ARGV[1]) then
+          redis.call('EXPIRE', KEYS[3], ARGV[5])
+        end
+        return 1
+        """
+        try:
+            consumed = int(await r.eval(
+                script,
+                3,
+                _erasure_key(person_id),
+                replay_key,
+                key,
+                amount,
+                int(limit),
+                person_id,
+                replay_ttl,
+                ttl or 0,
+            ))
+            if consumed == -1:
+                raise QuotaExceeded(metric, 0, "erased")
+            if consumed == -2:
+                raise QuotaExceeded(metric, limit, plan)
+            return consumed > 0
+        finally:
+            await r.aclose()
     script = """
     if redis.call('EXISTS', KEYS[1]) == 1 then
       return -1
@@ -92,6 +140,7 @@ async def check_and_consume(person_id: str, metric: str, amount: int = 1) -> Non
             raise QuotaExceeded(metric, 0, "erased")
         if used > int(limit):
             raise QuotaExceeded(metric, limit, plan)
+        return True
     finally:
         await r.aclose()
 
@@ -99,6 +148,38 @@ async def check_and_consume(person_id: str, metric: str, amount: int = 1) -> Non
 async def feature_allowed(person_id: str, feature: str) -> bool:
     plan = await current_plan(person_id)
     return bool(limit_for(plan, feature))
+
+
+async def release_consumption(
+    person_id: str,
+    metric: str,
+    idempotency_key: str | None,
+    amount: int = 1,
+) -> bool:
+    """Refund one failed idempotent reservation, at most once."""
+    if not idempotency_key:
+        return False
+    r = _redis()
+    if r is None:
+        return False
+    usage_key, _ = _key(person_id, metric)
+    replay_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+    replay_key = f"usage_request:{person_id}:{metric}:{replay_hash}"
+    script = """
+    if redis.call('EXISTS', KEYS[1]) == 0 then
+      return 0
+    end
+    redis.call('DEL', KEYS[1])
+    local used = redis.call('DECRBY', KEYS[2], ARGV[1])
+    if used <= 0 then
+      redis.call('DEL', KEYS[2])
+    end
+    return 1
+    """
+    try:
+        return bool(await r.eval(script, 2, replay_key, usage_key, amount))
+    finally:
+        await r.aclose()
 
 
 async def _used(person_id: str, metric: str) -> int:
@@ -243,6 +324,11 @@ async def erase_person_data(person_id: str) -> int:
         async for key in r.scan_iter(match="usage:*", count=100):
             if str(key).startswith(usage_prefix):
                 keys.add(str(key))
+        async for key in r.scan_iter(
+            match=f"usage_request:{person_id}:*",
+            count=100,
+        ):
+            keys.add(str(key))
 
         for pattern in ("voice_finalized:*", "voice_session:*", "voice_finalization:*"):
             async for key in r.scan_iter(match=pattern, count=100):

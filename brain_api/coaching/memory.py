@@ -5,8 +5,26 @@ import logging
 import hashlib
 import json
 
+from memory import semantic as semantic_memory
+
 from ..career_dna_client import get_narrative
+from ..privacy_erasure import person_write_allowed
 from .db import connect
+
+
+class MemoryPersistenceUnavailable(RuntimeError):
+    """A required coaching-memory write was not durable."""
+
+
+class ErasedMemorySubject(MemoryPersistenceUnavailable):
+    """The memory owner has an active privacy-erasure tombstone."""
+
+
+async def _close_quietly(conn) -> None:
+    try:
+        await conn.close()
+    except Exception:
+        pass
 
 
 _CREATE_ERASURE_TOMBSTONES_SQL = """
@@ -126,29 +144,36 @@ async def recall_context(person_id: str, *, max_turns: int = 16) -> str:
         return "\n\n".join(parts)
     finally:
         await conn.close()
+
+
 async def get_history(person_id: str, *, session_id: str | None = None, limit: int = 200) -> list[dict]:
     """Return conversation transcript (oldest→newest), optionally filtered by session."""
     if not person_id:
         return []
     try:
         conn = await connect()
-    except Exception:
-        return []
+    except Exception as exc:
+        raise MemoryPersistenceUnavailable("conversation history is unavailable") from exc
     try:
-        if session_id:
-            rows = await conn.fetch(
-                "SELECT surface, content, occurred_at FROM episodic_memory "
-                "WHERE person_id=$1 AND session_id=$2 AND turn_type='conversation_turn' "
-                "ORDER BY occurred_at ASC LIMIT $3",
-                person_id, session_id, limit,
-            )
-        else:
-            rows = await conn.fetch(
-                "SELECT surface, content, occurred_at FROM episodic_memory "
-                "WHERE person_id=$1 AND turn_type='conversation_turn' "
-                "ORDER BY occurred_at ASC LIMIT $2",
-                person_id, limit,
-            )
+        try:
+            if session_id:
+                rows = await conn.fetch(
+                    "SELECT surface, content, occurred_at FROM episodic_memory "
+                    "WHERE person_id=$1 AND session_id=$2 AND turn_type='conversation_turn' "
+                    "ORDER BY occurred_at ASC LIMIT $3",
+                    person_id, session_id, limit,
+                )
+            else:
+                rows = await conn.fetch(
+                    "SELECT surface, content, occurred_at FROM episodic_memory "
+                    "WHERE person_id=$1 AND turn_type='conversation_turn' "
+                    "ORDER BY occurred_at ASC LIMIT $2",
+                    person_id, limit,
+                )
+        except Exception as exc:
+            raise MemoryPersistenceUnavailable(
+                "conversation history could not be loaded"
+            ) from exc
         out = []
         for r in rows:
             try:
@@ -159,7 +184,7 @@ async def get_history(person_id: str, *, session_id: str | None = None, limit: i
                         "surface": r["surface"], "at": r["occurred_at"].isoformat()})
         return out
     finally:
-        await conn.close()
+        await _close_quietly(conn)
 
 
 async def list_sessions(person_id: str, *, limit: int = 50) -> list[dict]:
@@ -168,21 +193,26 @@ async def list_sessions(person_id: str, *, limit: int = 50) -> list[dict]:
         return []
     try:
         conn = await connect()
-    except Exception:
-        return []
+    except Exception as exc:
+        raise MemoryPersistenceUnavailable("conversation sessions are unavailable") from exc
     try:
-        rows = await conn.fetch(
-            """
-            SELECT DISTINCT ON (session_id)
-                session_id, content, occurred_at
-            FROM episodic_memory
-            WHERE person_id = $1
-              AND turn_type = 'conversation_turn'
-              AND session_id IS NOT NULL
-            ORDER BY session_id, occurred_at ASC
-            """,
-            person_id,
-        )
+        try:
+            rows = await conn.fetch(
+                """
+                SELECT DISTINCT ON (session_id)
+                    session_id, content, occurred_at
+                FROM episodic_memory
+                WHERE person_id = $1
+                  AND turn_type = 'conversation_turn'
+                  AND session_id IS NOT NULL
+                ORDER BY session_id, occurred_at ASC
+                """,
+                person_id,
+            )
+        except Exception as exc:
+            raise MemoryPersistenceUnavailable(
+                "conversation sessions could not be loaded"
+            ) from exc
         sessions = []
         for r in rows:
             try:
@@ -199,17 +229,21 @@ async def list_sessions(person_id: str, *, limit: int = 50) -> list[dict]:
         sessions.sort(key=lambda s: s["started_at"], reverse=True)
         return sessions[:limit]
     finally:
-        await conn.close()
+        await _close_quietly(conn)
 
 
 async def write_turn(person_id: str, *, role: str, text: str, surface: str,
-                     session_id: str | None = None) -> None:
-    """Record one conversational turn to durable memory (best-effort, non-blocking caller)."""
+                     session_id: str | None = None,
+                     idempotency_key: str | None = None,
+                     raise_on_error: bool = False) -> None:
+    """Record a turn; callers may require durability before acknowledging it."""
     if not person_id or not text:
         return
     try:
         conn = await connect()
-    except Exception:
+    except Exception as exc:
+        if raise_on_error:
+            raise MemoryPersistenceUnavailable("memory store is unavailable") from exc
         return
     try:
         await conn.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
@@ -218,6 +252,8 @@ async def write_turn(person_id: str, *, role: str, text: str, surface: str,
                 "SELECT pg_advisory_xact_lock($1)",
                 _person_erasure_lock_id(person_id),
             )
+            if not await person_write_allowed(conn, person_id):
+                raise ErasedMemorySubject("account has been erased")
             await conn.execute(
                 """
                 INSERT INTO episodic_memory
@@ -227,17 +263,42 @@ async def write_turn(person_id: str, *, role: str, text: str, surface: str,
                     SELECT 1 FROM privacy_erasure_tombstones
                     WHERE subject_id_hash=$5
                 )
+                AND (
+                    $6::text IS NULL OR NOT EXISTS (
+                        SELECT 1 FROM episodic_memory
+                        WHERE person_id=$1
+                          AND content->>'idempotency_key'=$6
+                    )
+                )
                 """,
                 person_id,
                 session_id,
                 surface,
-                json.dumps({"role": role, "text": text}),
+                json.dumps({
+                    "role": role,
+                    "text": text,
+                    **(
+                        {"idempotency_key": idempotency_key}
+                        if idempotency_key
+                        else {}
+                    ),
+                }),
                 _person_erasure_hash(person_id),
+                idempotency_key,
             )
-    except Exception:
-        pass
+    except ErasedMemorySubject:
+        if raise_on_error:
+            raise
+    except Exception as exc:
+        if raise_on_error:
+            raise MemoryPersistenceUnavailable("memory turn could not be saved") from exc
     finally:
-        await conn.close()
+        try:
+            await conn.close()
+        except Exception:
+            # A close error after the transaction resolved does not change its
+            # durable outcome and must not invite a duplicate retry.
+            pass
 
 
 # ── Ported from Updated-Starity-Merged ──
@@ -246,23 +307,35 @@ async def set_profile(person_id: str, summary: str) -> bool:
     """Store a text summary into the profiles table identity section (upsert)."""
     if not person_id:
         return False
+    # This legacy Postgres projection is still a person-scoped write. Serialize
+    # it with the shared erasure barrier so a delayed profile request cannot
+    # recreate data after account deletion.
     try:
-        conn = await connect()
-    except Exception:
-        return False
-    try:
-        await conn.execute(
-            """
-            INSERT INTO profiles (person_id, identity)
-            VALUES ($1, jsonb_build_object('summary', $2::text))
-            ON CONFLICT (person_id)
-            DO UPDATE SET identity = profiles.identity || jsonb_build_object('summary', $2::text),
-                          updated_at = now()
-            """,
-            person_id, summary,
+        async with semantic_memory.person_ingestion_guard(person_id):
+            conn = None
+            try:
+                conn = await connect()
+                await conn.execute(
+                    """
+                    INSERT INTO profiles (person_id, identity)
+                    VALUES ($1, jsonb_build_object('summary', $2::text))
+                    ON CONFLICT (person_id)
+                    DO UPDATE SET identity = profiles.identity || jsonb_build_object('summary', $2::text),
+                                  updated_at = now()
+                    """,
+                    person_id, summary,
+                )
+                return True
+            finally:
+                if conn is not None:
+                    await conn.close()
+    except semantic_memory.PersonErasedError:
+        raise
+    except Exception as exc:
+        # Preserve the legacy boolean contract, but make the failure observable
+        # without logging person data or the profile summary.
+        logging.getLogger(__name__).warning(
+            "Profile storage write failed (%s)",
+            type(exc).__name__,
         )
-        return True
-    except Exception:
         return False
-    finally:
-        await conn.close()

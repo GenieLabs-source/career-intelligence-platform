@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
-<title>Sign Up · Starity</title>
+<title>Sign in or sign up · Starity</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://accounts.google.com https://*.googleusercontent.com; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 http://localhost:8002 http://127.0.0.1:8002 https://*.ngrok-free.app https://accounts.google.com; frame-src blob: https://accounts.google.com; object-src blob: 'self';"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
@@ -304,34 +304,22 @@ textarea{resize:vertical;min-height:80px}
           <div class="step-dot pending">3</div>
         </div>
         <div class="step-labels" style="max-width:100%;margin-bottom:20px">
-          <span class="step-label active">Create account</span>
+          <span class="step-label active">Your account</span>
           <span class="step-label">Upload resume</span>
           <span class="step-label">Career profile</span>
         </div>
-        <h2 id="auth-title">Create your account</h2>
-        <div class="subtitle" id="auth-sub">Start your AI coaching journey</div>
+        <h2 id="auth-title">Sign in or create your account</h2>
+        <div class="subtitle" id="auth-sub">Use the same Google button whether you are new or returning.</div>
         <div id="google-signin" style="display:flex;justify-content:center;margin-bottom:10px"></div>
         <p id="signin-error" role="alert" style="margin:0 0 10px;font-size:13px;color:#b00020"></p>
+        <button class="btn-google" id="profile-retry" type="button" style="display:none">
+          Retry loading my profile
+        </button>
         <button class="btn-google" id="google-fallback" onclick="handleGoogleSignup()">
           <svg viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
           Continue with Google
         </button>
-        <div class="divider">or</div>
-        <div class="field">
-          <label>Full name</label>
-          <input type="text" id="signup-name" placeholder="Your full name"/>
-        </div>
-        <div class="field">
-          <label>Email</label>
-          <input type="email" id="signup-email" placeholder="you@example.com"/>
-        </div>
-        <div class="field">
-          <label>Password</label>
-          <input type="password" id="signup-pass" placeholder="8+ characters"/>
-          <div class="hint">Must be 8+ characters</div>
-        </div>
-        <button class="btn-primary" onclick="handleEmailSignup()">Create account</button>
-        <div class="footer-link" id="toggle-link">Already have an account? <a href="#" onclick="toggleAuth(event)">Sign in</a></div>
+        <p style="margin:12px 0 0;font-size:14px;line-height:1.5;color:var(--sub);text-align:center">No separate password is needed. Returning users continue to their saved profile; new users start the three-step setup.</p>
         <div class="back-link"><a href="/landing/index.html" style="color:inherit;text-decoration:none">&larr; Back to home</a></div>
       </div>
     </div>
@@ -348,7 +336,7 @@ textarea{resize:vertical;min-height:80px}
     <div class="step-dot pending">3</div>
   </div>
   <div class="step-labels">
-    <span class="step-label done">Create account</span>
+    <span class="step-label done">Your account</span>
     <span class="step-label active">Upload resume</span>
     <span class="step-label">Career profile</span>
   </div>
@@ -381,7 +369,7 @@ textarea{resize:vertical;min-height:80px}
     <div class="step-dot active">3</div>
   </div>
   <div class="step-labels">
-    <span class="step-label done">Create account</span>
+    <span class="step-label done">Your account</span>
     <span class="step-label done">Upload resume</span>
     <span class="step-label active">Career profile</span>
   </div>
@@ -505,7 +493,6 @@ const VOICE_API = window.StarityAPI.base('voice');
 
 var currentFile = null;
 var currentFileText = null;
-var isSignIn = false;
 var personId = null;
 var resumeExtraction = null;
 var resumeReady = false;
@@ -526,18 +513,6 @@ function getSelectedChips(groupId) {
 }
 
 // ── Auth ──
-function toggleAuth(e) {
-  e.preventDefault();
-  isSignIn = !isSignIn;
-  document.getElementById('auth-title').textContent = isSignIn ? 'Welcome back' : 'Create your account';
-  document.getElementById('auth-sub').textContent = isSignIn ? 'Sign in to continue coaching' : 'Start your AI coaching journey';
-  document.getElementById('toggle-link').innerHTML = isSignIn
-    ? 'Don\'t have an account? <a href="#" onclick="toggleAuth(event)">Sign up</a>'
-    : 'Already have an account? <a href="#" onclick="toggleAuth(event)">Sign in</a>';
-  const btn = document.querySelector('#card-signup .btn-primary');
-  btn.textContent = isSignIn ? 'Sign in' : 'Create account';
-}
-
 let _authConfig = null;
 
 async function _loadAuthConfig() {
@@ -587,7 +562,8 @@ async function _onGoogleCredential(response) {
     // -- the resume never reached the graph, and the interview then had
     // nothing from the CV to build its questions on.
     _adoptPersonId(authedId);
-    showPage('page-resume');
+    _adoptSessionUser(user);
+    await _continueAfterAuthentication(authedId);
   } catch (error) {
     _signinError(error.message);
   }
@@ -634,6 +610,100 @@ function _adoptPersonId(id) {
   localStorage.setItem('starity_person_id', clean);
 }
 
+function _adoptSessionUser(user) {
+  if (!user || typeof user !== 'object') return;
+  var publicUser = {
+    person_id: String(user.person_id || '').trim(),
+    name: String(user.name || '').trim(),
+    email: String(user.email || '').trim(),
+    picture: String(user.picture || '').trim()
+  };
+  localStorage.setItem('starity_user', JSON.stringify(publicUser));
+}
+
+var RETURNABLE_PRODUCT_PATHS = new Set([
+  '/product/profile.html',
+  '/product/analytics.html',
+  '/product/resume.html',
+  '/product/coach.html',
+  '/product/roadmap.html',
+  '/product/settings.html',
+  '/product/pricing.html'
+]);
+
+function _safeReturnTarget() {
+  var raw = new URLSearchParams(window.location.search).get('return_to');
+  if (!raw) return '';
+  try {
+    var target = new URL(raw, window.location.origin);
+    if (target.origin !== window.location.origin) return '';
+    if (!RETURNABLE_PRODUCT_PATHS.has(target.pathname)) return '';
+    return target.pathname + target.search + target.hash;
+  } catch (error) {
+    return '';
+  }
+}
+
+async function _profileLookupState(id) {
+  try {
+    var response = await window.StarityAPI.brain(
+      '/brain/profile/' + encodeURIComponent(id)
+    );
+    if (!response.ok) return 'unavailable';
+    var payload = await response.json();
+    return payload && (payload.profile || payload.summary) ? 'exists' : 'missing';
+  } catch (error) {
+    return 'unavailable';
+  }
+}
+
+function _showProfileRetry(id) {
+  showPage('page-signup');
+  _signinError('We could not load your profile. Your data is safe; please retry.');
+  var retry = document.getElementById('profile-retry');
+  if (!retry) return;
+  retry.style.display = 'flex';
+  retry.onclick = function() {
+    retry.disabled = true;
+    _continueAfterAuthentication(id).finally(function() {
+      retry.disabled = false;
+    });
+  };
+}
+
+async function _continueAfterAuthentication(id) {
+  var returnTarget = _safeReturnTarget();
+  var profileState = await _profileLookupState(id);
+  if (profileState === 'unavailable') {
+    _showProfileRetry(id);
+    return;
+  }
+  var retry = document.getElementById('profile-retry');
+  if (retry) retry.style.display = 'none';
+  if (profileState === 'exists') {
+    window.location.replace(returnTarget || '/product/profile.html');
+    return;
+  }
+  if (returnTarget) {
+    sessionStorage.setItem('starity_post_onboarding_return', returnTarget);
+  }
+  showPage('page-resume');
+}
+
+function _postOnboardingDestination() {
+  var target = sessionStorage.getItem('starity_post_onboarding_return') || '';
+  sessionStorage.removeItem('starity_post_onboarding_return');
+  if (!target) return 'profile.html';
+  try {
+    var parsed = new URL(target, window.location.origin);
+    if (parsed.origin !== window.location.origin) return 'profile.html';
+    if (!RETURNABLE_PRODUCT_PATHS.has(parsed.pathname)) return 'profile.html';
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch (error) {
+    return 'profile.html';
+  }
+}
+
 // A returning visitor already holds a session cookie, so adopt their real
 // person_id on load rather than waiting for another sign-in click.
 async function _resolveSessionPersonId() {
@@ -650,6 +720,8 @@ async function _resolveSessionPersonId() {
       }
       window.StarityAPI.setCSRFToken(restoredCsrf);
       _adoptPersonId(restoredId);
+      _adoptSessionUser(me.user || { person_id: restoredId });
+      await _continueAfterAuthentication(restoredId);
     }
   } catch (error) {
     // Unauthenticated visitors keep the local fallback id.
@@ -658,18 +730,6 @@ async function _resolveSessionPersonId() {
 
 document.addEventListener('DOMContentLoaded', _initGoogleSignin);
 document.addEventListener('DOMContentLoaded', _resolveSessionPersonId);
-
-function handleEmailSignup() {
-  const name = document.getElementById('signup-name').value.trim();
-  const email = document.getElementById('signup-email').value.trim();
-  const pass = document.getElementById('signup-pass').value;
-  if (!name || !email) { alert('Please fill in your name and email.'); return; }
-  // There is no email/password authentication in this platform — brain_api
-  // exposes Google sign-in only. This form previously discarded the password
-  // and marked the visitor signed in locally, which produced a session the
-  // backend would not honour. Send them to the flow that actually works.
-  window.location.href = '/index.html';
-}
 
 // ── Resume upload ──
 const dropzone = document.getElementById('dropzone');
@@ -718,6 +778,7 @@ function removeFile() {
 
 const caData = {};
 let caStep = 0;
+let caSaving = false;
 
 const cityOptions = [
   { label: 'Ahmedabad', value: 'Ahmedabad' },
@@ -870,6 +931,7 @@ function renderCard(q, idx) {
     '<h2 id="ca-question-title">' + q.title + '</h2>' +
     '<div class="ca-sub">' + q.sub + '</div>' +
     body +
+    '<p id="ca-save-error" role="alert" style="display:none;margin:16px 0 0;color:#b00020;font-size:13px"></p>' +
     '<button class="ca-next" id="ca-next-btn" onclick="nextCard()"' + disabledAttr + '>' +
     btnLabel + ' <span class="arrow">&rarr;</span></button></div>';
 }
@@ -1023,12 +1085,12 @@ document.addEventListener('click', function(event) {
   if (!event.target.closest('.ca-multiselect')) closeCityDropdown(false);
 });
 
-function nextCard() {
+async function nextCard() {
   // The last card hands off to phase 2 and hides this button, but a double
   // click or a held Enter can dispatch a second call before that happens, and
   // caQuestions[caStep] is then undefined -- which threw "Cannot read
   // properties of undefined (reading 'type')" after the handoff had run.
-  if (caStep >= caQuestions.length) return;
+  if (caSaving || caStep >= caQuestions.length) return;
   var q = caQuestions[caStep];
   var nextButton = document.getElementById('ca-next-btn');
   if (nextButton && nextButton.disabled) return;
@@ -1048,16 +1110,43 @@ function nextCard() {
     caData[q.key] = cities;
   }
 
-  caStep++;
-  updateRing();
-
-  if (caStep >= caQuestions.length) {
-    savePhase1();
-    document.getElementById('phase1').style.display = 'none';
-    document.getElementById('phase2-intro').style.display = 'block';
-    waitForResume();
+  if (caStep === caQuestions.length - 1) {
+    caSaving = true;
+    if (nextButton) {
+      nextButton.disabled = true;
+      nextButton.textContent = 'Saving your preferences...';
+    }
+    var saveError = document.getElementById('ca-save-error');
+    if (saveError) {
+      saveError.style.display = 'none';
+      saveError.textContent = '';
+    }
+    try {
+      await savePhase1();
+      caStep++;
+      updateRing();
+      document.getElementById('phase1').style.display = 'none';
+      document.getElementById('phase2-intro').style.display = 'block';
+      waitForResume();
+    } catch (error) {
+      if (saveError) {
+        saveError.textContent = error && error.message
+          ? error.message
+          : 'Your preferences could not be saved. Please retry.';
+        saveError.style.display = '';
+      }
+      if (nextButton) {
+        nextButton.disabled = false;
+        nextButton.innerHTML = 'Retry saving <span class="arrow">&rarr;</span>';
+      }
+    } finally {
+      caSaving = false;
+    }
     return;
   }
+
+  caStep++;
+  updateRing();
 
   renderCard(caQuestions[caStep], caStep);
 }
@@ -1069,7 +1158,17 @@ function updateRing() {
   document.getElementById('ring-num').textContent = caStep + '/' + caQuestions.length;
 }
 
-function savePhase1() {
+async function _requireSuccessfulResponse(response, fallback) {
+  var payload = await response.json().catch(function() { return {}; });
+  if (response.ok) return payload;
+  var detail = payload && payload.detail;
+  var message = typeof detail === 'string'
+    ? detail
+    : (detail && typeof detail.message === 'string' ? detail.message : '');
+  throw new Error(message || fallback);
+}
+
+async function savePhase1() {
   if (!personId) {
     personId = localStorage.getItem('starity_person_id') || crypto.randomUUID();
     localStorage.setItem('starity_person_id', personId);
@@ -1108,21 +1207,21 @@ function savePhase1() {
     }
   }
 
-  localStorage.setItem('starity_career_dna', JSON.stringify(profile));
-
   // Save to brain_api profile endpoint
   var summary = (profile.name || 'User') + ', ' + (profile.title || '') + ' at ' + (profile.company || '') +
     '. Career stage: ' + profile.career_stage + '. Motivators: ' + (profile.motivators || []).join(', ') +
     '. Next move: ' + profile.next_move + '. Work setup: ' + workSetups.join(', ') +
     '. Risk: ' + profile.risk_tolerance + '/10. Target: ' + salaryLpa + ' LPA. Locations: ' + locations.join(', ');
 
-  window.StarityAPI.brain('/brain/profile', {
+  var brainSave = window.StarityAPI.brain('/brain/profile', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ user_id: personId, summary: summary })
-  }).catch(function(e) { console.warn('Profile save failed:', e); });
+  }).then(function(response) {
+    return _requireSuccessfulResponse(response, 'Your coaching profile could not be saved. Please retry.');
+  });
 
   // Write typed Phase 1 data to Career DNA graph as spec-compliant nodes
-  window.StarityAPI.careerDna('/career-dna/ingest/phase1', {
+  var careerDnaSave = window.StarityAPI.careerDna('/career-dna/ingest/phase1', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       person_id: personId,
@@ -1137,7 +1236,20 @@ function savePhase1() {
       title: profile.title || '',
       company: profile.company || ''
     })
-  }).catch(function(e) { console.warn('Phase 1 graph write failed:', e); });
+  }).then(function(response) {
+    return _requireSuccessfulResponse(response, 'Your career preferences could not be saved. Please retry.');
+  });
+
+  // Wait for both stores before unlocking Retry. Promise.all rejects as soon as
+  // one request fails, which allowed a retry to overlap the still-running
+  // companion write during an outage.
+  var results = await Promise.allSettled([brainSave, careerDnaSave]);
+  var failed = results.find(function(result) { return result.status === 'rejected'; });
+  if (failed) throw failed.reason;
+  // The local cache is a read-through convenience, not proof of persistence.
+  // Publish it only once both authoritative stores accepted the answers.
+  localStorage.setItem('starity_career_dna', JSON.stringify(profile));
+  return profile;
 }
 
 function startCareerAnalysis() {
@@ -1158,6 +1270,9 @@ function startCareerAnalysis() {
   resetResumeLoadingState();
   Object.keys(caData).forEach(function(key) { delete caData[key]; });
   caStep = 0;
+  caSaving = false;
+  ivStartRequestId = null;
+  ivPendingAnswer = null;
   renderCard(caQuestions[0], 0);
 
   // Start resume upload in background — store promise so loading screen can await it
@@ -1289,7 +1404,9 @@ var ivDnaPct = 0;
 var ivIsProcessing = false;
 var ivSessionStarting = false;
 var ivStartPromise = null;
+var ivStartRequestId = null;
 var ivRetryAction = null;
+var ivPendingAnswer = null;
 
 var sampleBullets = [
   { role: 'Recent Role', text: 'Led cross-functional initiatives driving measurable business outcomes' },
@@ -1730,6 +1847,7 @@ function setInterviewInputEnabled(enabled) {
 function startDiscoverySession() {
   if (ivSessionStarting) return ivStartPromise;
   var pid = personId || localStorage.getItem('starity_person_id');
+  if (!ivStartRequestId) ivStartRequestId = crypto.randomUUID();
   var onboardingAnswers = {};
   try {
     onboardingAnswers = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
@@ -1737,6 +1855,7 @@ function startDiscoverySession() {
     console.warn('Could not read onboarding answers:', e);
   }
   ivSessionId = null;
+  ivPendingAnswer = null;
   ivSessionStarting = true;
   setInterviewInputEnabled(false);
   clearRetryAction();
@@ -1774,6 +1893,7 @@ function startDiscoverySession() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         person_id: pid,
+        request_id: ivStartRequestId,
         career_dna_summary: narrativeData.narrative || resumeSummary,
         resume_sections: resumeSectionsList,
         onboarding_answers: onboardingAnswers
@@ -1919,6 +2039,9 @@ function sendMessage() {
   if (!text || ivIsProcessing || ivSessionStarting) return;
 
   clearRetryAction();
+  if (!ivPendingAnswer || ivPendingAnswer.text !== text) {
+    ivPendingAnswer = { id: crypto.randomUUID(), text: text };
+  }
   var userMessage = addUserMessage(text);
   input.value = '';
   ivIsProcessing = true;
@@ -1927,9 +2050,9 @@ function sendMessage() {
   showTyping();
 
   if (ivSessionId) {
-    window.StarityAPI.careerDna('/career-dna/discovery/' + ivSessionId + '/message', {
+    window.StarityAPI.careerDna('/career-dna/discovery/' + encodeURIComponent(ivSessionId) + '/message', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text })
+      body: JSON.stringify({ message: text, request_id: ivPendingAnswer.id })
     }).then(function(res) {
       return res.json().catch(function() { return {}; }).then(function(data) {
         if (!res.ok) throw new Error(data.detail || data.reason || 'Discovery message failed');
@@ -1942,6 +2065,7 @@ function sendMessage() {
       var completionSignaled = data.complete || data.is_complete ||
         data.extraction_ready || data.status === 'ready_to_complete';
       if (completionSignaled && data.can_complete !== false) {
+        ivPendingAnswer = null;
         ivQCount++;
         updateDnaProgress();
         if (responseText && String(responseText).trim()) {
@@ -1952,6 +2076,7 @@ function sendMessage() {
       }
       if (!responseText) throw new Error('Discovery message returned no response');
       ivQCount++;
+      ivPendingAnswer = null;
       updateDnaProgress();
       addAiMessage(responseText);
       // Highlight the resume section the AI is asking about
@@ -1974,6 +2099,7 @@ function sendMessage() {
     hideTyping();
     if (userMessage && userMessage.isConnected) userMessage.remove();
     input.value = text;
+    ivPendingAnswer = null;
     ivIsProcessing = false;
     updateDnaProgress();
     addRetryAction('Career discovery is not connected.', startDiscoverySession);
@@ -1989,8 +2115,8 @@ function moveBullet(idx) {
   }
 }
 
-function updateDnaProgress() {
-  ivDnaPct = Math.min(100, Math.round((ivQCount / 10) * 100));
+function updateDnaProgress(completed) {
+  ivDnaPct = completed ? 100 : Math.min(95, Math.round((ivQCount / 10) * 100));
   document.getElementById('dna-pct').textContent = ivDnaPct + '%';
   document.getElementById('dna-fill').style.width = ivDnaPct + '%';
   document.getElementById('dna-progress').setAttribute('aria-valuenow', String(ivDnaPct));
@@ -2014,12 +2140,18 @@ async function completeInterview() {
       '/career-dna/discovery/' + ivSessionId + '/complete',
       { method: 'POST' }
     );
-    if (!completionRes.ok) {
-      var completionError = await completionRes.json().catch(function() { return {}; });
-      throw new Error(
-        completionError.detail || completionError.reason || 'Discovery completion failed'
-      );
+    var completionData = await completionRes.json().catch(function() { return {}; });
+    if (!completionRes.ok || completionData.status !== 'completed') {
+      var completionError = completionData || {};
+      var completionDetail = completionError.detail;
+      var completionMessage = typeof completionDetail === 'string'
+        ? completionDetail
+        : (completionDetail && typeof completionDetail.message === 'string'
+          ? completionDetail.message
+          : '');
+      throw new Error(completionMessage || completionError.reason || 'Discovery completion failed');
     }
+    updateDnaProgress(true);
   } catch(e) {
     console.warn('Discovery complete failed:', e);
     ivIsProcessing = false;
@@ -2032,10 +2164,15 @@ async function completeInterview() {
   setTimeout(async function() {
     showPage('page-analyzing');
     animateProgress();
+    // Completion is already durable. Enrichment is best-effort and must never
+    // hold the user on this screen if a downstream read stalls.
+    var destination = _postOnboardingDestination();
+    setTimeout(function() { window.location.href = destination; }, 6000);
 
     // Fetch the full Career DNA profile from the backend (graph + scores)
     try {
-      var profileRes = await window.StarityAPI.careerDna('/career-dna/profile/' + pid);
+      var profileRes = await window.StarityAPI.careerDna('/career-dna/profile/' + encodeURIComponent(pid));
+      if (!profileRes.ok) throw new Error('Career DNA profile is unavailable');
       var fullProfile = await profileRes.json();
       if (fullProfile) {
         // Merge backend profile into localStorage for profile.html
@@ -2064,7 +2201,8 @@ async function completeInterview() {
 
     // Also fetch narrative
     try {
-      var narRes = await window.StarityAPI.careerDna('/career-dna/narrative/' + pid);
+      var narRes = await window.StarityAPI.careerDna('/career-dna/narrative/' + encodeURIComponent(pid));
+      if (!narRes.ok) throw new Error('Career narrative is unavailable');
       var narData = await narRes.json();
       if (narData && narData.narrative) {
         var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
@@ -2075,7 +2213,8 @@ async function completeInterview() {
 
     // Also fetch from brain_api profiles table
     try {
-      var brainRes = await window.StarityAPI.brain('/brain/profile/' + pid);
+      var brainRes = await window.StarityAPI.brain('/brain/profile/' + encodeURIComponent(pid));
+      if (!brainRes.ok) throw new Error('Coaching profile is unavailable');
       var brainData = await brainRes.json();
       if (brainData && brainData.profile) {
         var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
@@ -2084,7 +2223,6 @@ async function completeInterview() {
       }
     } catch(e) { console.warn('Brain profile fetch failed:', e); }
 
-    setTimeout(function() { window.location.href = 'profile.html'; }, 6000);
   }, 2000);
 }
 

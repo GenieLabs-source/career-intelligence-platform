@@ -118,6 +118,8 @@ def test_api_images_include_shared_settings_and_gateway_modules():
     career_image = (ROOT / "career_dna_service/Dockerfile").read_text(
         encoding="utf-8"
     )
+    brain_image = (ROOT / "brain_api/Dockerfile").read_text(encoding="utf-8")
+    assert "COPY memory/ memory/" in brain_image
     assert "COPY infra/neo4j/init.cypher infra/neo4j/init.cypher" in career_image
 
 

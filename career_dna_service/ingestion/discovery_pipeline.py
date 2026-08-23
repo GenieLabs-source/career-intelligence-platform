@@ -12,11 +12,16 @@ Flow:
 from __future__ import annotations
 
 import asyncio
+import copy
+import hashlib
 import json
+import os
 import re as _re
 import math
 import uuid
 from typing import Any
+
+import redis.asyncio as aioredis
 
 from ai_gateway import ProviderResponseError, extract_json, gateway
 from memory import semantic as semantic_memory
@@ -426,28 +431,158 @@ def _validated_stage_message(
     )
 
 
-# ── Session state (in-memory for now, Redis-backed in production) ─────────────
+# ── Durable session state ────────────────────────────────────────────────────
 
 _sessions: dict[str, dict] = {}
 _session_locks: dict[str, asyncio.Lock] = {}
 _message_tasks: dict[tuple[str, str], asyncio.Task] = {}
 _completion_tasks: dict[str, asyncio.Task] = {}
+_start_requests: dict[tuple[str, str], str] = {}
+_redis_pool: aioredis.Redis | None = None
+_DISCOVERY_REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+_SESSION_TTL_SECONDS = 24 * 60 * 60
 
 
-def _get_session(session_id: str) -> dict | None:
-    return _sessions.get(session_id)
+class DiscoverySessionStoreUnavailable(RuntimeError):
+    """The shared discovery-session store could not be reached."""
 
 
-def get_session_person_id(session_id: str) -> str | None:
-    session = _get_session(session_id)
+def _get_redis() -> aioredis.Redis | None:
+    global _redis_pool
+    if not _DISCOVERY_REDIS_URL:
+        return None
+    if _redis_pool is None:
+        _redis_pool = aioredis.from_url(
+            _DISCOVERY_REDIS_URL,
+            decode_responses=True,
+        )
+    return _redis_pool
+
+
+def _session_key(session_id: str) -> str:
+    return f"career-dna:discovery:session:{session_id}"
+
+
+def _person_session_key(person_id: str) -> str:
+    token = hashlib.sha256(person_id.encode()).hexdigest()[:24]
+    return f"career-dna:discovery:person:{token}"
+
+
+def _start_request_key(person_id: str, request_id: str) -> str:
+    token = hashlib.sha256(person_id.encode()).hexdigest()[:24]
+    return f"career-dna:discovery:start:{token}:{request_id}"
+
+
+def _person_start_index_key(person_id: str) -> str:
+    token = hashlib.sha256(person_id.encode()).hexdigest()[:24]
+    return f"career-dna:discovery:start-index:{token}"
+
+
+async def _get_start_result(
+    person_id: str,
+    request_id: str | None,
+) -> dict[str, Any] | None:
+    if not request_id:
+        return None
+    redis_client = _get_redis()
+    if redis_client is None:
+        session_id = _start_requests.get((person_id, request_id))
+    else:
+        try:
+            session_id = await redis_client.get(
+                _start_request_key(person_id, request_id)
+            )
+        except Exception as exc:
+            raise DiscoverySessionStoreUnavailable(
+                "discovery start replay store is unavailable"
+            ) from exc
+    if not session_id:
+        return None
+    session = await _get_session(str(session_id))
+    result = session.get("start_result") if session else None
+    return result if isinstance(result, dict) else None
+
+
+async def _get_session(session_id: str) -> dict | None:
+    redis_client = _get_redis()
+    if redis_client is None:
+        return _sessions.get(session_id)
+    try:
+        payload = await redis_client.get(_session_key(session_id))
+    except Exception as exc:
+        raise DiscoverySessionStoreUnavailable(
+            "discovery session store is unavailable"
+        ) from exc
+    if not payload:
+        _sessions.pop(session_id, None)
+        return None
+    try:
+        session = json.loads(payload)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise DiscoverySessionStoreUnavailable(
+            "discovery session data is invalid"
+        ) from exc
+    if not isinstance(session, dict):
+        raise DiscoverySessionStoreUnavailable(
+            "discovery session data is invalid"
+        )
+    _sessions[session_id] = session
+    return session
+
+
+async def get_session_person_id(session_id: str) -> str | None:
+    session = await _get_session(session_id)
     if not session:
         return None
     person_id = str(session.get("person_id") or "").strip()
     return person_id or None
 
 
-def _set_session(session_id: str, data: dict) -> None:
+async def _set_session(
+    session_id: str,
+    data: dict,
+    *,
+    start_request_id: str | None = None,
+) -> None:
+    redis_client = _get_redis()
+    if redis_client is not None:
+        person_id = str(data.get("person_id") or "").strip()
+        if not person_id:
+            raise DiscoverySessionStoreUnavailable(
+                "discovery session has no owner"
+            )
+        try:
+            async with redis_client.pipeline(transaction=True) as pipeline:
+                pipeline.setex(
+                    _session_key(session_id),
+                    _SESSION_TTL_SECONDS,
+                    json.dumps(data, ensure_ascii=True),
+                )
+                pipeline.sadd(_person_session_key(person_id), session_id)
+                pipeline.expire(
+                    _person_session_key(person_id),
+                    _SESSION_TTL_SECONDS,
+                )
+                if start_request_id:
+                    start_key = _start_request_key(person_id, start_request_id)
+                    pipeline.setex(
+                        start_key,
+                        _SESSION_TTL_SECONDS,
+                        session_id,
+                    )
+                    pipeline.sadd(_person_start_index_key(person_id), start_key)
+                    pipeline.expire(
+                        _person_start_index_key(person_id),
+                        _SESSION_TTL_SECONDS,
+                    )
+                await pipeline.execute()
+        except Exception as exc:
+            raise DiscoverySessionStoreUnavailable(
+                "discovery session could not be saved"
+            ) from exc
     _sessions[session_id] = data
+    if start_request_id:
+        _start_requests[(str(data["person_id"]), start_request_id)] = session_id
 
 
 def _get_session_lock(session_id: str) -> asyncio.Lock:
@@ -474,8 +609,12 @@ async def start_discovery(
     person_id: str,
     career_dna_summary: str = "",
     onboarding_answers: dict[str, Any] | None = None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Start a new discovery session. Returns session_id + first question."""
+    cached = await _get_start_result(person_id, request_id)
+    if cached is not None:
+        return cached
     session_id = str(uuid.uuid4())
     onboarding_answers = dict(onboarding_answers or {})
     canonical_summary = await _load_canonical_summary(person_id)
@@ -504,6 +643,9 @@ async def start_discovery(
     system = DISCOVERY_SYSTEM + context
 
     async with semantic_memory.person_ingestion_guard(person_id):
+        cached = await _get_start_result(person_id, request_id)
+        if cached is not None:
+            return cached
         if onboarding_answers:
             await _persist_onboarding_evidence(person_id, onboarding_answers)
         response = await gateway.generate(
@@ -524,22 +666,7 @@ async def start_discovery(
         )
         call_usage = _response_usage(response, stage="discovery")
 
-        _set_session(session_id, {
-            "person_id": person_id,
-            "system": system,
-            "career_dna_summary": canonical_summary,
-            "onboarding_answers": onboarding_answers,
-            "messages": [
-                {"role": "user", "content": "Hi, I'm ready to start my career discovery session."},
-                {"role": "assistant", "content": first_message},
-            ],
-            "turn_count": 1,
-            "extraction_ready": False,
-            "status": "active",
-            "ai_usage": [call_usage],
-        })
-
-        return {
+        result = {
             "session_id": session_id,
             "person_id": person_id,
             "message": first_message,
@@ -557,14 +684,37 @@ async def start_discovery(
                 "cumulative": _summarize_usage([call_usage]),
             },
         }
+        await _set_session(session_id, {
+            "person_id": person_id,
+            "system": system,
+            "career_dna_summary": canonical_summary,
+            "onboarding_answers": onboarding_answers,
+            "messages": [
+                {"role": "user", "content": "Hi, I'm ready to start my career discovery session."},
+                {"role": "assistant", "content": first_message},
+            ],
+            "turn_count": 1,
+            "extraction_ready": False,
+            "status": "active",
+            "ai_usage": [call_usage],
+            "start_result": result,
+        }, start_request_id=request_id)
+        return result
 
 
-async def send_message(session_id: str, user_message: str) -> dict[str, Any]:
-    """Coalesce concurrent retries and process one session mutation at a time."""
-    request_key = (session_id, user_message)
+async def send_message(
+    session_id: str,
+    user_message: str,
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    """Coalesce concurrent retries and replay completed request IDs safely."""
+    request_token = request_id or hashlib.sha256(user_message.encode()).hexdigest()
+    request_key = (session_id, request_token)
     task = _message_tasks.get(request_key)
     if task is None:
-        task = asyncio.create_task(_send_message_once(session_id, user_message))
+        task = asyncio.create_task(
+            _send_message_once(session_id, user_message, request_id=request_id)
+        )
         _message_tasks[request_key] = task
         task.add_done_callback(
             lambda completed, key=request_key: _discard_message_task(key, completed)
@@ -576,103 +726,184 @@ async def send_message(session_id: str, user_message: str) -> dict[str, Any]:
             _discard_message_task(request_key, task)
 
 
-async def _send_message_once(session_id: str, user_message: str) -> dict[str, Any]:
+def _cached_message_result(
+    session: dict[str, Any],
+    request_id: str | None,
+    user_message: str,
+) -> dict[str, Any] | None:
+    if not request_id:
+        return None
+    entry = session.get("message_results", {}).get(request_id)
+    if not entry:
+        return None
+    message_hash = hashlib.sha256(user_message.encode()).hexdigest()
+    if entry.get("message_hash") != message_hash:
+        raise ValueError("request_id was already used for a different answer")
+    result = entry.get("result")
+    return result if isinstance(result, dict) else None
+
+
+async def _send_message_once(
+    session_id: str,
+    user_message: str,
+    *,
+    request_id: str | None = None,
+) -> dict[str, Any]:
     async with _get_session_lock(session_id):
-        session = _get_session(session_id)
+        session = await _get_session(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found or expired")
-        if session["status"] != "active":
-            raise ValueError(f"Session {session_id} is {session['status']}")
 
         async with semantic_memory.person_ingestion_guard(session["person_id"]):
-            return await _send_message_guarded(
+            # Another worker may have advanced the session while this worker
+            # waited on the durable person lock. Always reload shared state.
+            session = await _get_session(session_id)
+            if not session:
+                raise ValueError(f"Session {session_id} not found or expired")
+            cached = _cached_message_result(session, request_id, user_message)
+            if cached is not None:
+                await _persist_discovery_answer(
+                    session["person_id"],
+                    session_id,
+                    max(0, int(cached.get("turn") or 1) - 1),
+                    user_message,
+                )
+                return cached
+            if session["status"] != "active":
+                raise ValueError(f"Session {session_id} is {session['status']}")
+            result = await _send_message_guarded(
                 session_id,
                 user_message,
                 session,
+                request_id=request_id,
             )
+            return result
 
 
 async def _send_message_guarded(
     session_id: str,
     user_message: str,
     session: dict[str, Any],
+    *,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
-    await _persist_discovery_answer(
-        session["person_id"],
-        session_id,
-        session["turn_count"],
-        user_message,
-    )
-    pending_messages = [
-        *session["messages"],
-        {"role": "user", "content": user_message},
-    ]
-
-    next_turn = session["turn_count"] + 1
-    response = await gateway.generate(
-        task="discovery",
-        max_tokens=512,
-        system=_system_for_turn(session["system"], next_turn),
-        messages=pending_messages,
-    )
-
-    assistant_message = response.text.strip()
-    call_usage = _response_usage(response, stage="discovery")
-    session.setdefault("ai_usage", []).append(call_usage)
-    provider_ready = _EXTRACTION_READY_MARKER in assistant_message
-    display_message = assistant_message.replace(
-        _EXTRACTION_READY_MARKER,
-        "",
-    ).strip()
-    can_complete = next_turn >= MIN_TURNS
-
-    # A provider marker is advisory.  The server owns the minimum-conversation
-    # invariant so one overeager response cannot skip the warm-up or deeper
-    # follow-ups. If the early response contains only the marker, stage
-    # validation below supplies the safe next question instead of making the
-    # user retry an answer that the server already received.
-
-    extraction_ready = (
-        (provider_ready and can_complete)
-        or next_turn >= MAX_TURNS
-    )
-    if not extraction_ready:
-        display_message = _validated_stage_message(
-            display_message,
-            turn=next_turn,
-            canonical_summary=session.get("career_dna_summary", ""),
-            onboarding_answers=session.get("onboarding_answers", {}),
-            user_message=user_message,
+    # Work on a copy so a provider/graph/Redis failure cannot advance the
+    # process-local fallback before the durable state is committed.
+    session = copy.deepcopy(session)
+    person_id = session["person_id"]
+    turn_index = session["turn_count"]
+    answer_persisted = False
+    try:
+        await _persist_discovery_answer(
+            person_id,
+            session_id,
+            turn_index,
+            user_message,
         )
-    assistant_message = display_message
-    session["turn_count"] = next_turn
-    session["extraction_ready"] = extraction_ready
-    if extraction_ready:
-        session["status"] = "ready_to_complete"
+        answer_persisted = True
+        pending_messages = [
+            *session["messages"],
+            {"role": "user", "content": user_message},
+        ]
 
-    session["messages"] = [
-        *pending_messages,
-        {"role": "assistant", "content": assistant_message},
-    ]
-    _set_session(session_id, session)
+        next_turn = session["turn_count"] + 1
+        response = await gateway.generate(
+            task="discovery",
+            max_tokens=512,
+            system=_system_for_turn(session["system"], next_turn),
+            messages=pending_messages,
+        )
 
-    return {
-        "session_id": session_id,
-        "message": display_message,
-        "turn": session["turn_count"],
-        "phase": _discovery_phase(session["turn_count"]),
-        "min_turns": MIN_TURNS,
-        "max_turns": MAX_TURNS,
-        "extraction_ready": extraction_ready,
-        "can_complete": can_complete,
-        "status": "ready_to_complete" if extraction_ready else "active",
-        "tokens_used": call_usage["total_tokens"],
-        "estimated_cost_usd": call_usage["estimated_cost_usd"],
-        "ai_usage": {
-            "current": call_usage,
-            "cumulative": _summarize_usage(session["ai_usage"]),
-        },
-    }
+        assistant_message = response.text.strip()
+        call_usage = _response_usage(response, stage="discovery")
+        session.setdefault("ai_usage", []).append(call_usage)
+        provider_ready = _EXTRACTION_READY_MARKER in assistant_message
+        display_message = assistant_message.replace(
+            _EXTRACTION_READY_MARKER,
+            "",
+        ).strip()
+        can_complete = next_turn >= MIN_TURNS
+
+        # A provider marker is advisory. The server owns the minimum-conversation
+        # invariant so one overeager response cannot skip the deeper follow-ups.
+
+        extraction_ready = (
+            (provider_ready and can_complete)
+            or next_turn >= MAX_TURNS
+        )
+        if not extraction_ready:
+            display_message = _validated_stage_message(
+                display_message,
+                turn=next_turn,
+                canonical_summary=session.get("career_dna_summary", ""),
+                onboarding_answers=session.get("onboarding_answers", {}),
+                user_message=user_message,
+            )
+        assistant_message = display_message
+        session["turn_count"] = next_turn
+        session["extraction_ready"] = extraction_ready
+        if extraction_ready:
+            session["status"] = "ready_to_complete"
+
+        session["messages"] = [
+            *pending_messages,
+            {"role": "assistant", "content": assistant_message},
+        ]
+        result = {
+            "session_id": session_id,
+            "message": display_message,
+            "turn": session["turn_count"],
+            "phase": _discovery_phase(session["turn_count"]),
+            "min_turns": MIN_TURNS,
+            "max_turns": MAX_TURNS,
+            "extraction_ready": extraction_ready,
+            "can_complete": can_complete,
+            "status": "ready_to_complete" if extraction_ready else "active",
+            "tokens_used": call_usage["total_tokens"],
+            "estimated_cost_usd": call_usage["estimated_cost_usd"],
+            "ai_usage": {
+                "current": call_usage,
+                "cumulative": _summarize_usage(session["ai_usage"]),
+            },
+        }
+        if request_id:
+            cache = session.setdefault("message_results", {})
+            cache[request_id] = {
+                "message_hash": hashlib.sha256(user_message.encode()).hexdigest(),
+                "result": result,
+            }
+            while len(cache) > 64:
+                cache.pop(next(iter(cache)))
+        # Advanced state and replay result are one Redis transaction, so a lost
+        # HTTP response can be retried without advancing the interview twice.
+        await _set_session(session_id, session)
+        return result
+    except Exception:
+        if answer_persisted and request_id:
+            try:
+                committed_session = await _get_session(session_id)
+                committed = (
+                    _cached_message_result(
+                        committed_session or {},
+                        request_id,
+                        user_message,
+                    )
+                    if committed_session
+                    else None
+                )
+            except Exception:
+                committed = None
+            if committed is not None:
+                return committed
+        if answer_persisted:
+            try:
+                await _delete_discovery_answer(person_id, session_id, turn_index)
+            except Exception:
+                # Keep the original provider/store exception. The deterministic
+                # evidence ID ensures any retry overwrites, rather than duplicates,
+                # a compensation that could not reach Neo4j.
+                pass
+        raise
 
 
 async def complete_discovery(session_id: str) -> dict[str, Any]:
@@ -693,7 +924,7 @@ async def complete_discovery(session_id: str) -> dict[str, Any]:
 
 async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
     async with _get_session_lock(session_id):
-        session = _get_session(session_id)
+        session = await _get_session(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found")
         if session.get("completion_result") is not None:
@@ -705,6 +936,11 @@ async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
 
         person_id = session["person_id"]
         async with semantic_memory.person_ingestion_guard(person_id):
+            session = await _get_session(session_id)
+            if not session:
+                raise ValueError(f"Session {session_id} not found")
+            if session.get("completion_result") is not None:
+                return session["completion_result"]
             return await _complete_discovery_guarded(
                 session_id,
                 session,
@@ -767,8 +1003,11 @@ async def _complete_discovery_guarded(
                 usage_result=usage_result,
                 reason="extraction_parse_failed",
             )
-            session["completion_result"] = result
-            _set_session(session_id, session)
+            # Do not make one malformed provider response terminal. Concurrent
+            # callers still share the in-flight task, while an explicit later
+            # retry gets a fresh extraction attempt.
+            session["last_completion_error"] = result
+            await _set_session(session_id, session)
             return result
 
         try:
@@ -781,13 +1020,13 @@ async def _complete_discovery_guarded(
                 reason="extraction_validation_failed",
                 detail=str(exc),
             )
-            session["completion_result"] = result
-            _set_session(session_id, session)
+            session["last_completion_error"] = result
+            await _set_session(session_id, session)
             return result
 
         session["completion_extraction"] = extracted
         session["completion_extraction_usage"] = extraction_usage
-        _set_session(session_id, session)
+        await _set_session(session_id, session)
     else:
         extracted = session["completion_extraction"]
         extraction_usage = session["completion_extraction_usage"]
@@ -803,6 +1042,7 @@ async def _complete_discovery_guarded(
 
     session["status"] = "completed"
     session["extracted"] = extracted
+    session.pop("last_completion_error", None)
     result = {
         "status": "completed",
         "session_id": session_id,
@@ -815,13 +1055,13 @@ async def _complete_discovery_guarded(
         "ai_usage": usage_result,
     }
     session["completion_result"] = result
-    _set_session(session_id, session)
+    await _set_session(session_id, session)
     return result
 
 
 async def get_session_status(session_id: str) -> dict[str, Any]:
     """Return current session state without advancing it."""
-    session = _get_session(session_id)
+    session = await _get_session(session_id)
     if not session:
         raise ValueError(f"Session {session_id} not found")
     extraction_ready = session.get("extraction_ready", False)
@@ -842,12 +1082,24 @@ async def get_session_status(session_id: str) -> dict[str, Any]:
 
 
 async def erase_person_sessions(person_id: str) -> int:
-    """Remove all in-process discovery state for one erased identity."""
-    session_ids = [
+    """Remove shared and local discovery state for one erased identity."""
+    session_ids = {
         session_id
         for session_id, session in list(_sessions.items())
         if session.get("person_id") == person_id
-    ]
+    }
+    redis_client = _get_redis()
+    person_key = _person_session_key(person_id)
+    if redis_client is not None:
+        try:
+            session_ids.update(await redis_client.smembers(person_key))
+            start_keys = set(
+                await redis_client.smembers(_person_start_index_key(person_id))
+            )
+        except Exception as exc:
+            raise DiscoverySessionStoreUnavailable(
+                "discovery sessions could not be erased"
+            ) from exc
     for session_id in session_ids:
         async with _get_session_lock(session_id):
             _sessions.pop(session_id, None)
@@ -859,6 +1111,22 @@ async def erase_person_sessions(person_id: str) -> int:
         completion_task = _completion_tasks.pop(session_id, None)
         if completion_task is not None:
             completion_task.cancel()
+    if redis_client is not None:
+        try:
+            keys = [_session_key(session_id) for session_id in session_ids]
+            await redis_client.delete(
+                *keys,
+                *start_keys,
+                person_key,
+                _person_start_index_key(person_id),
+            )
+        except Exception as exc:
+            raise DiscoverySessionStoreUnavailable(
+                "discovery sessions could not be erased"
+            ) from exc
+    for request_key in list(_start_requests):
+        if request_key[0] == person_id:
+            _start_requests.pop(request_key, None)
     return len(session_ids)
 
 
@@ -987,14 +1255,14 @@ async def _persist_discovery_answer(
     turn_index: int,
     user_message: str,
 ) -> None:
-    """Persist an exact user answer before invoking the AI provider."""
+    """Persist an exact answer under a deterministic per-turn identity."""
     message = user_message
     evidence_id = str(
         uuid.uuid5(
             uuid.NAMESPACE_URL,
             (
                 f"career-dna:discovery-answer:{person_id}:{session_id}:"
-                f"{turn_index}:{message}"
+                f"{turn_index}"
             ),
         )
     )
@@ -1032,6 +1300,27 @@ async def _persist_discovery_answer(
             "session_id": session_id,
             "turn_index": turn_index,
         },
+    )])
+
+
+async def _delete_discovery_answer(
+    person_id: str,
+    session_id: str,
+    turn_index: int,
+) -> None:
+    """Compensate a graph write when provider/shared-session commit fails."""
+    evidence_id = str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"career-dna:discovery-answer:{person_id}:{session_id}:{turn_index}",
+        )
+    )
+    await run_write_batch([(
+        """
+        MATCH (ae:AdditionalEvidence {id: $evidence_id, person_id: $person_id})
+        DETACH DELETE ae
+        """,
+        {"person_id": person_id, "evidence_id": evidence_id},
     )])
 
 
@@ -1488,59 +1777,127 @@ def _append_discovery_singleton(
     ))
 
 
-async def redo_last_question(session_id: str) -> dict[str, Any]:
+async def redo_last_question(
+    session_id: str,
+    request_id: str | None = None,
+) -> dict[str, Any]:
     """Remove the last user+assistant exchange and return the previous question.
 
-    Ported from Updated-Starity-Merged. Their version drove a separate
-    redis-backed session store; this uses the in-process session helpers the
-    rest of this module already uses, so redo shares state with
-    start_discovery/send_message instead of reading a second store.
+    Redo uses the same durable session record as start, message, and complete,
+    so it remains consistent across workers and rolling deployments.
     """
     async with _get_session_lock(session_id):
-        session = _get_session(session_id)
+        session = await _get_session(session_id)
         if not session:
             raise ValueError(f"Session {session_id} not found or expired")
         if session["status"] not in {"active", "ready_to_complete"}:
             raise ValueError(f"Session {session_id} is {session['status']}")
 
-        msgs = session["messages"]
-        # Initial exchange plus at least one user/assistant pair is required.
-        if len(msgs) < 4:
-            raise ValueError("No previous answer to redo")
+        # Redo mutates person-scoped discovery state, so it must obey the same
+        # durable erasure barrier as send_message() and complete_discovery().
+        async with semantic_memory.person_ingestion_guard(session["person_id"]):
+            session = await _get_session(session_id)
+            if not session:
+                raise ValueError(f"Session {session_id} not found or expired")
+            if request_id:
+                cached = session.get("redo_results", {}).get(request_id)
+                if isinstance(cached, dict):
+                    await _delete_discovery_answer(
+                        session["person_id"],
+                        session_id,
+                        max(0, int(cached.get("turn") or 0)),
+                    )
+                    return cached
+            if session["status"] not in {"active", "ready_to_complete"}:
+                raise ValueError(f"Session {session_id} is {session['status']}")
+            session = copy.deepcopy(session)
+            msgs = session["messages"]
+            # Initial exchange plus at least one user/assistant pair is required.
+            if len(msgs) < 4:
+                raise ValueError("No previous answer to redo")
 
-        if msgs[-1]["role"] == "assistant" and msgs[-2]["role"] == "user":
-            msgs = msgs[:-2]
-        session["messages"] = msgs
-        session["turn_count"] = max(1, session["turn_count"] - 1)
-        session["extraction_ready"] = False
-        session["status"] = "active"
-        _set_session(session_id, session)
+            removed_answer = ""
+            removed_turn_index = max(0, session["turn_count"] - 1)
+            if msgs[-1]["role"] == "assistant" and msgs[-2]["role"] == "user":
+                removed_answer = str(msgs[-2].get("content") or "")
+                msgs = msgs[:-2]
+            session["messages"] = msgs
+            session["turn_count"] = max(1, session["turn_count"] - 1)
+            session["extraction_ready"] = False
+            session["status"] = "active"
+            # A previous completion attempt may have successfully extracted a
+            # payload before the graph write failed. Once the user changes an
+            # answer that extraction is stale and must never be reused.
+            for completion_key in (
+                "completion_extraction",
+                "completion_extraction_usage",
+                "completion_result",
+                "last_completion_error",
+                "extracted",
+                "message_results",
+            ):
+                session.pop(completion_key, None)
+            last_question = ""
+            for m in reversed(msgs):
+                if m["role"] == "assistant":
+                    last_question = m["content"]
+                    break
 
-        last_question = ""
-        for m in reversed(msgs):
-            if m["role"] == "assistant":
-                last_question = m["content"]
-                break
+            display = last_question
+            highlight = None
+            hl_match = _re.search(r'\{"highlight_section":\s*"([^"]+)"\}', display)
+            if hl_match:
+                highlight = hl_match.group(1)
+                display = display.replace(hl_match.group(0), "").strip()
 
-        display = last_question
-        highlight = None
-        hl_match = _re.search(r'\{"highlight_section":\s*"([^"]+)"\}', display)
-        if hl_match:
-            highlight = hl_match.group(1)
-            display = display.replace(hl_match.group(0), "").strip()
-
-        result: dict[str, Any] = {
-            "session_id": session_id,
-            "message": display,
-            "turn": session["turn_count"],
-            "phase": _discovery_phase(session["turn_count"]),
-            "min_turns": MIN_TURNS,
-            "max_turns": MAX_TURNS,
-            "extraction_ready": False,
-            "can_complete": session["turn_count"] >= MIN_TURNS,
-            "status": "active",
-            "redo": True,
-        }
-        if highlight:
-            result["highlight_section"] = highlight
-        return result
+            result: dict[str, Any] = {
+                "session_id": session_id,
+                "message": display,
+                "turn": session["turn_count"],
+                "phase": _discovery_phase(session["turn_count"]),
+                "min_turns": MIN_TURNS,
+                "max_turns": MAX_TURNS,
+                "extraction_ready": False,
+                "can_complete": session["turn_count"] >= MIN_TURNS,
+                "status": "active",
+                "redo": True,
+            }
+            if highlight:
+                result["highlight_section"] = highlight
+            if request_id:
+                redo_results = session.setdefault("redo_results", {})
+                redo_results[request_id] = result
+                while len(redo_results) > 32:
+                    redo_results.pop(next(iter(redo_results)))
+            await _delete_discovery_answer(
+                session["person_id"],
+                session_id,
+                removed_turn_index,
+            )
+            try:
+                await _set_session(session_id, session)
+            except Exception:
+                if request_id:
+                    try:
+                        committed_session = await _get_session(session_id)
+                        committed = (
+                            committed_session.get("redo_results", {}).get(request_id)
+                            if committed_session
+                            else None
+                        )
+                    except Exception:
+                        committed = None
+                    if isinstance(committed, dict):
+                        return committed
+                if removed_answer:
+                    try:
+                        await _persist_discovery_answer(
+                            session["person_id"],
+                            session_id,
+                            removed_turn_index,
+                            removed_answer,
+                        )
+                    except Exception:
+                        pass
+                raise
+            return result

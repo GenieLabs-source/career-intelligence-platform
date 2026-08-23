@@ -50,17 +50,26 @@ async def test_brain_chat_passes_the_subscribers_configured_model(monkeypatch):
     async def active(*args, **kwargs):
         return None
 
+    async def run_once(*, operation, **_kwargs):
+        return await operation()
+
+    async def write_turn(*_args, **_kwargs):
+        return None
+
     monkeypatch.setattr(main, "_require_person_owner", allow_owner)
     monkeypatch.setattr(main, "_ensure_person_active", active)
     monkeypatch.setattr(usage, "check_and_consume", consume)
     monkeypatch.setattr(usage, "coaching_model_for", selected_model)
     monkeypatch.setattr(reply_module, "coach_reply_text", coach_reply)
+    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
+    monkeypatch.setattr("brain_api.coaching.memory.write_turn", write_turn)
 
     response = await main.brain_chat(
         main.ChatRequest(
             user_id="person-openrouter",
             message="Help me plan my next move",
             session_id="session-openrouter",
+            request_id="request-openrouter",
         ),
         SimpleNamespace(),
     )

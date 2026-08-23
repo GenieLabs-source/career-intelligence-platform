@@ -94,9 +94,9 @@ resource "aws_s3_object" "frontend" {
   source       = "${local.frontend_source_directory}/${each.value}"
   source_hash  = filemd5("${local.frontend_source_directory}/${each.value}")
   content_type = lookup(local.frontend_content_types, lower(reverse(split(".", each.key))[0]), "application/octet-stream")
-  cache_control = contains(["html", "js", "css"], lower(reverse(split(".", each.key))[0])) ? (
-    "no-cache"
-  ) : "public, max-age=31536000, immutable"
+  # Frontend filenames are stable rather than content-addressed, so every
+  # object must revalidate after a deployment.
+  cache_control = "no-cache"
 }
 
 resource "aws_s3_bucket" "documents" {

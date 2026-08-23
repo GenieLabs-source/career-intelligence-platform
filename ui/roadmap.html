@@ -301,10 +301,16 @@ async function archivePlan(id) {
   loadPlans();
 }
 
+let planGenerationRequestId = null;
 $("#newPlan").onclick = async () => {
   if(!uid()){ renderIdentityRequired(); return; }
   $("#newPlan").disabled = true;
   $("#newPlan").textContent = "Building…";
+  const planRequestKey = `starity_plan_request:${uid()}`;
+  if (!planGenerationRequestId) {
+    planGenerationRequestId = sessionStorage.getItem(planRequestKey) || crypto.randomUUID();
+    sessionStorage.setItem(planRequestKey, planGenerationRequestId);
+  }
   try {
     const sessions = await jget(`/brain/sessions/${encodeURIComponent(uid())}`);
     const latestSession = (sessions.sessions || [])[0];
@@ -318,7 +324,10 @@ $("#newPlan").onclick = async () => {
       message: "Build a roadmap from our latest coaching conversation.",
       conversation_history: history,
       session_id: latestSession ? latestSession.session_id : null,
+      request_id: planGenerationRequestId,
     });
+    planGenerationRequestId = null;
+    sessionStorage.removeItem(planRequestKey);
     toast("Roadmap created!");
     loadPlans();
   } catch(e) {

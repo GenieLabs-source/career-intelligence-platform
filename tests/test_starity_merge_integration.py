@@ -419,18 +419,27 @@ async def test_plan_grounding_ignores_client_supplied_career_dna(monkeypatch):
     async def save_plan(*_args, **_kwargs):
         return "plan-1"
 
+    async def no_replay(*_args, **_kwargs):
+        return None
+
+    async def run_once(*, operation, **_kwargs):
+        return await operation()
+
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     monkeypatch.setattr(auth, "AUTH_REQUIRED", False)
     monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", consume)
     monkeypatch.setattr(memory, "recall_context", recall_context)
     monkeypatch.setattr("brain_api.coaching.plans.generate_plan", generate_plan)
     monkeypatch.setattr("brain_api.coaching.plans.save_plan", save_plan)
+    monkeypatch.setattr("brain_api.coaching.plans.get_plan_for_request", no_replay)
+    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
 
     response = await brain_main.plan_generate(
-        brain_main.ConverseRequest(
+        brain_main.PlanGenerateRequest(
             user_id="person-1",
             message="Build my plan",
             career_dna_summary="FORGED CLIENT PROFILE",
+            request_id="request-1234",
         ),
         _request({"X-Person-Id": "person-1"}),
     )
