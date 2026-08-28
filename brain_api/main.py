@@ -363,6 +363,24 @@ _CREATE_ERASURE_TOMBSTONES_SQL = """
     )
 """
 _EPISODIC_WRITE_TIMEOUT_SECONDS = 1.0
+_REQUIRED_POSTGRES_TABLES = (
+    "behavioral_memory",
+    "consent_records",
+    "episodic_memory",
+    "event_log",
+    "semantic_memory",
+)
+_REQUIRED_EPISODIC_MEMORY_COLUMNS = (
+    "content",
+    "id",
+    "occurred_at",
+    "person_id",
+    "session_id",
+    "source",
+    "surface",
+    "trace_id",
+    "turn_type",
+)
 
 
 def _person_erasure_hash(person_id: str) -> str:
@@ -375,22 +393,53 @@ def _person_erasure_lock_id(person_id: str) -> int:
 
 
 async def _runtime_dependency_readiness() -> dict[str, bool]:
-    async def postgres_ready() -> bool:
+    async def postgres_ready() -> tuple[bool, bool]:
         connection = None
         try:
             connection = await asyncio.wait_for(
                 asyncpg.connect(_asyncpg_dsn()),
                 timeout=2,
             )
-            return await asyncio.wait_for(
+            connected = await asyncio.wait_for(
                 connection.fetchval("SELECT 1"),
                 timeout=2,
             ) == 1
+            if not connected:
+                return False, False
+            schema_ready = await asyncio.wait_for(
+                connection.fetchval(
+                    """
+                    SELECT
+                        (
+                            SELECT COUNT(*)
+                            FROM information_schema.tables
+                            WHERE table_schema = 'public'
+                              AND table_name = ANY($1::text[])
+                        ) = $2
+                        AND (
+                            SELECT COUNT(*)
+                            FROM information_schema.columns
+                            WHERE table_schema = 'public'
+                              AND table_name = 'episodic_memory'
+                              AND column_name = ANY($3::text[])
+                        ) = $4
+                    """,
+                    list(_REQUIRED_POSTGRES_TABLES),
+                    len(_REQUIRED_POSTGRES_TABLES),
+                    list(_REQUIRED_EPISODIC_MEMORY_COLUMNS),
+                    len(_REQUIRED_EPISODIC_MEMORY_COLUMNS),
+                ),
+                timeout=2,
+            )
+            return True, bool(schema_ready)
         except Exception:
-            return False
+            return False, False
         finally:
             if connection is not None:
-                await connection.close()
+                try:
+                    await connection.close()
+                except Exception:
+                    pass
 
     async def redis_ready() -> bool:
         try:
@@ -405,8 +454,13 @@ async def _runtime_dependency_readiness() -> dict[str, bool]:
         except Exception:
             return False
 
-    postgres, redis = await asyncio.gather(postgres_ready(), redis_ready())
-    return {"postgres": postgres, "redis": redis}
+    postgres_state, redis = await asyncio.gather(postgres_ready(), redis_ready())
+    postgres, postgres_schema = postgres_state
+    return {
+        "postgres": postgres,
+        "postgres_schema": postgres_schema,
+        "redis": redis,
+    }
 
 
 @app.get("/health")
