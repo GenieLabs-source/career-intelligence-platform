@@ -43,8 +43,9 @@ ADR that supersedes the other.
     --secret-string '{"...":"..."}'
   ```
   If one is exposed anyway, rotate it — do not just delete the message.
-- `R2Storage` still wants explicit access keys. Fix it to use the ECS task-role
-  credential chain; **do not** create a long-lived IAM access key for a container.
+- AWS S3 uses `R2Storage` with an explicitly enabled ECS task-role credential
+  chain. Keep those credentials short-lived; **do not** create a long-lived IAM
+  access key for a container. External Cloudflare R2 may use its scoped key pair.
 - Before committing, check what you are actually staging:
   ```bash
   git diff --cached --name-only

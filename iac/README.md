@@ -26,12 +26,12 @@ in `terraform.tfvars` and the GitHub repository variable
 the repository variable unset or setting it to any other value skips the voice
 image build and ECS deployment in CI.
 
-The current application storage adapter is named `R2Storage`. Terraform grants the
-ECS task role least-privilege S3 access and supplies the S3 bucket and endpoint, but
-the adapter still requires explicit access keys and hardcodes the signing region as
-`auto`. Before document upload is production-ready, update that adapter to let
-boto3 use the ECS task-role credential chain and the configured AWS region. Do not
-create a long-lived IAM access key for the container.
+The application storage adapter is named `R2Storage` but also supports AWS S3.
+Terraform grants the Brain ECS task role least-privilege access, opts the adapter
+into boto3's refreshable task-role credential chain, and supplies the AWS signing
+region. The document bucket's CORS policy allows browser uploads from the
+configured frontend origin; each presigned URL remains a short-lived bearer
+credential. Do not create a long-lived IAM access key for the container.
 
 Document-bucket versioning is intentionally disabled. The application implements
 account erasure and object deletion, and retaining noncurrent resume versions would

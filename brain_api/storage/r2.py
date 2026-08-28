@@ -7,35 +7,68 @@ from .base import StorageProvider
 
 class R2Storage(StorageProvider):
     """
-    Cloudflare R2 (S3-compatible) adapter. Private bucket; access via presigned URLs.
-    Set: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET.
-    (The same class works for AWS S3 / MinIO by pointing R2_ENDPOINT elsewhere.)
+    S3-compatible private-object adapter used for Cloudflare R2 and AWS S3.
+
+    Cloudflare R2 may use an explicit R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY
+    pair. AWS deployments should set R2_USE_DEFAULT_CREDENTIAL_CHAIN=true so
+    boto3 obtains short-lived credentials from the ECS task role instead.
     """
     name = "r2"
 
+    _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
     def __init__(self) -> None:
-        self.account = os.environ.get("R2_ACCOUNT_ID", "")
-        self.access_key = os.environ.get("R2_ACCESS_KEY_ID", "")
-        self.secret_key = os.environ.get("R2_SECRET_ACCESS_KEY", "")
-        self.bucket = os.environ.get("R2_BUCKET", "")
-        self.endpoint = os.environ.get(
-            "R2_ENDPOINT",
-            f"https://{self.account}.r2.cloudflarestorage.com" if self.account else "",
+        self.account = os.environ.get("R2_ACCOUNT_ID", "").strip()
+        self.access_key = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
+        self.secret_key = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
+        self.bucket = os.environ.get("R2_BUCKET", "").strip()
+        explicit_endpoint = os.environ.get("R2_ENDPOINT", "").strip()
+        account_endpoint = (
+            f"https://{self.account}.r2.cloudflarestorage.com"
+            if self.account
+            else ""
+        )
+        self.endpoint = explicit_endpoint or account_endpoint
+        self.region = os.environ.get("R2_REGION", "").strip() or "auto"
+        self.use_default_credential_chain = (
+            os.environ.get("R2_USE_DEFAULT_CREDENTIAL_CHAIN", "").strip().lower()
+            in self._TRUE_VALUES
         )
         self._client = None
 
     def configured(self) -> bool:
-        return bool(self.access_key and self.secret_key and self.bucket and self.endpoint)
+        explicit_pair = bool(self.access_key and self.secret_key)
+        partial_pair = bool(self.access_key) != bool(self.secret_key)
+        credential_source_ready = bool(
+            explicit_pair
+            or (self.use_default_credential_chain and not partial_pair)
+        )
+        return bool(
+            self.bucket
+            and self.endpoint
+            and not partial_pair
+            and credential_source_ready
+        )
 
     def _c(self):
         if self._client is None:
+            if not self.configured():
+                raise RuntimeError("object storage credential source is not configured")
+
             import boto3
             from botocore.config import Config
-            self._client = boto3.client(
-                "s3", endpoint_url=self.endpoint,
-                aws_access_key_id=self.access_key, aws_secret_access_key=self.secret_key,
-                config=Config(signature_version="s3v4"), region_name="auto",
-            )
+
+            client_options = {
+                "endpoint_url": self.endpoint,
+                "config": Config(signature_version="s3v4"),
+                "region_name": self.region,
+            }
+            if self.access_key and self.secret_key:
+                client_options.update(
+                    aws_access_key_id=self.access_key,
+                    aws_secret_access_key=self.secret_key,
+                )
+            self._client = boto3.client("s3", **client_options)
         return self._client
 
     def presigned_put(self, *, key: str, content_type: str, expires: int = 900) -> str:

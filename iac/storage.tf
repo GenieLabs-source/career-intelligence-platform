@@ -123,6 +123,18 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "documents" {
   }
 }
 
+resource "aws_s3_bucket_cors_configuration" "documents" {
+  bucket = aws_s3_bucket.documents.id
+
+  cors_rule {
+    allowed_headers = ["Content-Type"]
+    allowed_methods = ["GET", "HEAD", "PUT"]
+    allowed_origins = [local.frontend_url]
+    expose_headers  = ["ETag"]
+    max_age_seconds = 3600
+  }
+}
+
 resource "aws_s3_bucket_lifecycle_configuration" "documents" {
   bucket = aws_s3_bucket.documents.id
 

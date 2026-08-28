@@ -125,6 +125,46 @@ def test_example_environment_has_safe_optional_keys_and_embedding_rate():
     assert not any(line.startswith("SERPAPI_KEY=") and line != "SERPAPI_KEY=" for line in example)
     assert not any(line.startswith("LLM_API_KEY=") and line != "LLM_API_KEY=" for line in example)
     assert "EMBEDDING_INPUT_COST_PER_MILLION=0.13" in example
+    assert "R2_ENDPOINT=" in example
+    assert "R2_REGION=auto" in example
+    assert "R2_USE_DEFAULT_CREDENTIAL_CHAIN=false" in example
+
+
+def test_brain_document_storage_uses_task_role_with_browser_upload_guards():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    ecs = (ROOT / "iac/ecs.tf").read_text(encoding="utf-8")
+    iam = (ROOT / "iac/iam.tf").read_text(encoding="utf-8")
+    storage = (ROOT / "iac/storage.tf").read_text(encoding="utf-8")
+    cloudfront = (ROOT / "iac/cloudfront.tf").read_text(encoding="utf-8")
+    nginx = (ROOT / "ui/nginx.conf").read_text(encoding="utf-8")
+
+    assert 'name  = "R2_USE_DEFAULT_CREDENTIAL_CHAIN"' in ecs
+    assert 'name  = "R2_REGION"' in ecs
+    assert 'value = var.aws_region' in ecs
+    assert "R2_ACCESS_KEY_ID" not in ecs
+    assert "R2_SECRET_ACCESS_KEY" not in ecs
+    assert "R2_ENDPOINT: ${R2_ENDPOINT:-}" in compose
+    assert "R2_REGION: ${R2_REGION:-auto}" in compose
+    assert (
+        "R2_USE_DEFAULT_CREDENTIAL_CHAIN: "
+        "${R2_USE_DEFAULT_CREDENTIAL_CHAIN:-false}"
+    ) in compose
+
+    for action in (
+        "s3:ListBucket",
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+    ):
+        assert action in iam
+
+    assert 'resource "aws_s3_bucket_cors_configuration" "documents"' in storage
+    assert 'allowed_headers = ["Content-Type"]' in storage
+    assert 'allowed_methods = ["GET", "HEAD", "PUT"]' in storage
+    assert "allowed_origins = [local.frontend_url]" in storage
+    assert 'expose_headers  = ["ETag"]' in storage
+    assert "https://s3.${var.aws_region}.amazonaws.com" in cloudfront
+    assert "https://s3.ap-south-1.amazonaws.com" in nginx
 
 
 def test_ecs_centralizes_provider_neutral_config_and_keeps_keys_in_secrets():
