@@ -3947,6 +3947,21 @@ async def brain_chat(req: ChatRequest, request: _BReq):
             "body": {"reply": reply, "session_id": sid},
         }
 
+    async def _release_chat_reservation() -> None:
+        try:
+            await release_consumption(
+                req.user_id,
+                "chat_daily",
+                req.request_id,
+            )
+        except Exception as release_exc:
+            # Releasing quota is compensating cleanup. If Redis is unavailable,
+            # preserve the original API error instead of turning it into a 500.
+            logger.warning(
+                "chat quota release failed error_type=%s",
+                type(release_exc).__name__,
+            )
+
     try:
         envelope = await run_once(
             person_id=req.user_id,
@@ -3958,11 +3973,7 @@ async def brain_chat(req: ChatRequest, request: _BReq):
     except CoachingRequestConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except CoachingOperationUnavailable as exc:
-        await release_consumption(
-            req.user_id,
-            "chat_daily",
-            req.request_id,
-        )
+        await _release_chat_reservation()
         if isinstance(exc.__cause__, QuotaExceeded):
             return _quota_response(exc.__cause__)
         raise HTTPException(
@@ -3984,11 +3995,7 @@ async def brain_chat(req: ChatRequest, request: _BReq):
             headers={"Retry-After": "2"},
         ) from exc
     except ErasedCoachingSubject as exc:
-        await release_consumption(
-            req.user_id,
-            "chat_daily",
-            req.request_id,
-        )
+        await _release_chat_reservation()
         raise HTTPException(status_code=410, detail="account has been erased") from exc
     except CoachingRequestStoreUnavailable as exc:
         raise HTTPException(

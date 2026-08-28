@@ -28,18 +28,38 @@ def _redis():
     return None
 
 
-def _key(person_id: str, metric: str) -> tuple[str, int | None]:
-    now = datetime.now(timezone.utc)
-    if metric.endswith("_daily"):
-        return f"usage:{person_id}:{metric}:{now:%Y-%m-%d}", 60 * 60 * 25
-    if metric.endswith("_monthly"):
-        return f"usage:{person_id}:{metric}:{now:%Y-%m}", 60 * 60 * 24 * 32
-    return f"usage:{person_id}:{metric}", None  # lifetime
-
-
 def _erasure_key(person_id: str) -> str:
     subject_hash = hashlib.sha256(person_id.encode()).hexdigest()
     return f"privacy_erased:{subject_hash}"
+
+
+def _person_slot_tag(person_id: str) -> str:
+    # The existing erasure marker has no Redis hash tag, so Redis hashes its
+    # entire key. Reusing that exact key as the tag payload places every other
+    # person-scoped key in the same cluster slot without changing the durable
+    # erasure marker's name or weakening its fail-closed semantics.
+    return f"{{{_erasure_key(person_id)}}}"
+
+
+def _key(person_id: str, metric: str) -> tuple[str, int | None]:
+    now = datetime.now(timezone.utc)
+    prefix = f"usage:{_person_slot_tag(person_id)}:{person_id}:{metric}"
+    if metric.endswith("_daily"):
+        return f"{prefix}:{now:%Y-%m-%d}", 60 * 60 * 25
+    if metric.endswith("_monthly"):
+        return f"{prefix}:{now:%Y-%m}", 60 * 60 * 24 * 32
+    return prefix, None  # lifetime
+
+
+def _usage_request_key(person_id: str, metric: str, replay_hash: str) -> str:
+    return (
+        f"usage_request:{_person_slot_tag(person_id)}:"
+        f"{person_id}:{metric}:{replay_hash}"
+    )
+
+
+def _voice_finalized_key(person_id: str, session_id: str) -> str:
+    return f"voice_finalized:{_person_slot_tag(person_id)}:{session_id}"
 
 
 async def current_plan(person_id: str) -> str:
@@ -73,7 +93,7 @@ async def check_and_consume(
     key, ttl = _key(person_id, metric)
     if idempotency_key:
         replay_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
-        replay_key = f"usage_request:{person_id}:{metric}:{replay_hash}"
+        replay_key = _usage_request_key(person_id, metric, replay_hash)
         replay_ttl = ttl or (60 * 60 * 24 * 120)
         script = """
         if redis.call('EXISTS', KEYS[1]) == 1 then
@@ -164,7 +184,7 @@ async def release_consumption(
         return False
     usage_key, _ = _key(person_id, metric)
     replay_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
-    replay_key = f"usage_request:{person_id}:{metric}:{replay_hash}"
+    replay_key = _usage_request_key(person_id, metric, replay_hash)
     script = """
     if redis.call('EXISTS', KEYS[1]) == 0 then
       return 0
@@ -252,7 +272,7 @@ async def consume_minutes_once(
             raise RuntimeError("Redis is required for idempotent voice accounting")
         return False
     usage_key, usage_ttl = _key(person_id, "voice_minutes_monthly")
-    finalization_key = f"voice_finalized:{session_id}"
+    finalization_key = _voice_finalized_key(person_id, session_id)
     script = """
     if redis.call('EXISTS', KEYS[1]) == 1 then
       return -1
@@ -320,15 +340,18 @@ async def erase_person_data(person_id: str) -> int:
     keys: set[str] = set()
     try:
         await r.set(_erasure_key(person_id), "1")
-        usage_prefix = f"usage:{person_id}:"
+        legacy_usage_prefix = f"usage:{person_id}:"
+        usage_prefix = f"usage:{_person_slot_tag(person_id)}:{person_id}:"
         async for key in r.scan_iter(match="usage:*", count=100):
-            if str(key).startswith(usage_prefix):
+            if str(key).startswith((legacy_usage_prefix, usage_prefix)):
                 keys.add(str(key))
-        async for key in r.scan_iter(
-            match=f"usage_request:{person_id}:*",
-            count=100,
-        ):
-            keys.add(str(key))
+        replay_patterns = (
+            f"usage_request:{person_id}:*",
+            f"usage_request:{_person_slot_tag(person_id)}:{person_id}:*",
+        )
+        for replay_pattern in replay_patterns:
+            async for key in r.scan_iter(match=replay_pattern, count=100):
+                keys.add(str(key))
 
         for pattern in ("voice_finalized:*", "voice_session:*", "voice_finalization:*"):
             async for key in r.scan_iter(match=pattern, count=100):
@@ -347,8 +370,11 @@ async def erase_person_data(person_id: str) -> int:
                 if owned:
                     keys.add(str(key))
 
-        if keys:
-            await r.delete(*sorted(keys))
+        # Redis Cluster rejects a multi-key DEL when the collected legacy and
+        # tagged records span slots. Account erasure is rare and correctness is
+        # more important than saving these few round trips.
+        for key in sorted(keys):
+            await r.delete(key)
         return len(keys)
     finally:
         await r.aclose()
