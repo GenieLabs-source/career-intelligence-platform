@@ -954,6 +954,47 @@ async def test_plan_generate_maps_persistence_failures(
     assert error.value.status_code == expected_status
 
 
+@pytest.mark.asyncio
+async def test_brain_chat_preserves_service_error_when_quota_release_fails(
+    monkeypatch,
+):
+    from brain_api.coaching.idempotency import CoachingOperationUnavailable
+
+    async def allow_owner(*_args, **_kwargs):
+        return "person-1"
+
+    async def unavailable(**_kwargs):
+        raise CoachingOperationUnavailable("operation failed") from RuntimeError(
+            "provider offline"
+        )
+
+    async def release_failed(*_args, **_kwargs):
+        raise RuntimeError("redis offline")
+
+    monkeypatch.setattr(main, "_require_person_owner", allow_owner)
+    monkeypatch.setattr(
+        "brain_api.coaching.idempotency.run_once",
+        unavailable,
+    )
+    monkeypatch.setattr(
+        "brain_api.entitlements.usage.release_consumption",
+        release_failed,
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await main.brain_chat(
+            main.ChatRequest(
+                user_id="person-1",
+                message="Help me plan my next move",
+                request_id="request-1234",
+            ),
+            _request({"X-Person-Id": "person-1"}),
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail["error"] == "chat_unavailable"
+
+
 class _SchedulerConnection:
     def __init__(self):
         self.commits = 0
