@@ -10,6 +10,13 @@
 **/.env.*
 **/*.tfvars
 !**/*.tfvars.example
+**/.terraform
+**/.terraform/**
+**/.aws
+**/.aws/**
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfplan
 .venv
 venv
 docs

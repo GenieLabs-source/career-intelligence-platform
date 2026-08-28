@@ -114,6 +114,15 @@ def test_build_context_excludes_environment_file_variants():
     assert {".env", ".env.*", "**/.env", "**/.env.*"} <= ignored
     assert "**/*.tfvars" in ignored
     assert "!**/*.tfvars.example" in ignored
+    assert {
+        "**/.terraform",
+        "**/.terraform/**",
+        "**/.aws",
+        "**/.aws/**",
+        "**/*.tfstate",
+        "**/*.tfstate.*",
+        "**/*.tfplan",
+    } <= ignored
     assert {".env", ".env.*", "!.env.example"} <= git_ignored
 
 
