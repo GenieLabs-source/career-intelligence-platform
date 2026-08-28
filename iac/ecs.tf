@@ -315,6 +315,14 @@ locals {
         value = "https://s3.${var.aws_region}.amazonaws.com"
       },
       {
+        name  = "R2_REGION"
+        value = var.aws_region
+      },
+      {
+        name  = "R2_USE_DEFAULT_CREDENTIAL_CHAIN"
+        value = "true"
+      },
+      {
         name  = "PRESIGNED_UPLOAD_TTL_SECONDS"
         value = "900"
       },

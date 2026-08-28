@@ -13,7 +13,7 @@ class StorageProvider(ABC):
 
     @abstractmethod
     def configured(self) -> bool:
-        """True when credentials/bucket are set."""
+        """True when the bucket, endpoint, and credential source are configured."""
 
     @abstractmethod
     def presigned_put(self, *, key: str, content_type: str, expires: int = 900) -> str:

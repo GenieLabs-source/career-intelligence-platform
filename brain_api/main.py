@@ -3550,8 +3550,16 @@ async def files_upload_url(req: UploadUrlRequest, request: _BReq):
         raise HTTPException(status_code=400, detail=f"kind must be one of {sorted(VALID_KINDS)}")
     storage = get_storage()
     if not storage.configured():
-        return _BJSON({"error": "storage_not_configured",
-                       "detail": "Set R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET."}, status_code=503)
+        return _BJSON(
+            {
+                "error": "storage_not_configured",
+                "detail": (
+                    "Configure the storage bucket, endpoint, and an explicit "
+                    "or workload credential source."
+                ),
+            },
+            status_code=503,
+        )
     key = make_key(req.user_id, req.kind, req.filename)
     try:
         doc_id = await create_document(
