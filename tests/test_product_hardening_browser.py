@@ -290,7 +290,8 @@ def test_product_pages_neutralize_persisted_numeric_xss(page_name: str):
             assert HTML_PAYLOAD not in report
             assert ATTRIBUTE_PAYLOAD not in report
         else:
-            assert page.locator("#s-completeness").inner_text() == "75/100"
+            assert page.locator("#s-completeness").inner_text() == "—"
+            assert page.locator("#s-pct").inner_text() == "Unavailable"
             assert HTML_PAYLOAD in page.locator("#resume-paper").inner_text()
 
         browser.close()
@@ -416,5 +417,346 @@ def test_existing_signup_honors_safe_return_target():
 
         assert page.url == f"{APP_ORIGIN}{target}"
         assert page.locator("#page-resume").count() == 0
+
+        browser.close()
+
+
+def test_resume_empty_state_reuploads_and_refreshes_current_server_profile():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        _install_deployed_routes(
+            page,
+            brain_profile=_brain_profile(0),
+            graph_profile={"person_id": PERSON_ID},
+        )
+        upload_state: dict[str, object] = {
+            "complete": False,
+            "upload_count": 0,
+            "reserve_headers": {},
+            "upload_headers": {},
+            "multipart": b"",
+        }
+
+        def route_graph(route):
+            if upload_state["complete"]:
+                route.fulfill(
+                    json={
+                        "person_id": PERSON_ID,
+                        "current_resume_fingerprint": "current-resume-fingerprint",
+                        "completeness_pct": 42,
+                        "roles": [{
+                            "id": "role-current",
+                            "title": "Staff Platform Engineer",
+                            "employer": "Northstar",
+                            "is_current": True,
+                            "start_date": "2025",
+                        }],
+                        "skills": [{"name": "Distributed Systems"}],
+                        "achievements": [],
+                        "education": [],
+                        "certifications": [],
+                        "proof_of_work": [],
+                    }
+                )
+            else:
+                route.fulfill(
+                    json={
+                        "person_id": PERSON_ID,
+                        "roles": [],
+                        "skills": [],
+                        "achievements": [],
+                        "education": [],
+                        "certifications": [],
+                    }
+                )
+
+        def route_reserve(route):
+            upload_state["reserve_headers"] = route.request.all_headers()
+            route.fulfill(
+                json={"person_id": PERSON_ID, "upload_order": 12}
+            )
+
+        def route_upload(route):
+            upload_state["upload_headers"] = route.request.all_headers()
+            upload_state["multipart"] = route.request.post_data_buffer or b""
+            upload_state["complete"] = True
+            upload_state["upload_count"] += 1
+            route.fulfill(
+                json={
+                    "status": (
+                        "ok" if upload_state["upload_count"] == 1 else "partial"
+                    ),
+                    "person_id": PERSON_ID,
+                    "filename": "replacement.txt",
+                    "memory_sync": {
+                        "status": "failed",
+                        "retryable": True,
+                    },
+                }
+            )
+
+        page.route(
+            f"{APP_ORIGIN}/api/career-dna/career-dna/profile/{PERSON_ID}",
+            route_graph,
+        )
+        page.route(
+            f"{APP_ORIGIN}/api/career-dna/career-dna/ingest/resume/reserve",
+            route_reserve,
+        )
+        page.route(
+            f"{APP_ORIGIN}/api/career-dna/career-dna/ingest/resume/upload",
+            route_upload,
+        )
+        page.goto(
+            f"{APP_ORIGIN}/product/resume.html",
+            wait_until="domcontentloaded",
+        )
+        page.get_by_role(
+            "heading", name="No résumé uploaded yet"
+        ).wait_for()
+        toolbar_upload = page.locator("#btn-upload-resume")
+        assert toolbar_upload.is_visible()
+        assert toolbar_upload.get_attribute("aria-label") == "Upload Resume"
+
+        page.locator("#resume-file").set_input_files({
+            "name": "replacement.txt",
+            "mimeType": "text/plain",
+            "buffer": (
+                b"Safe Person\nPlatform Engineer\n"
+                + b"Built reliable distributed systems for customers. " * 5
+            ),
+        })
+        page.locator(".job-role").filter(
+            has_text="Staff Platform Engineer"
+        ).wait_for()
+        reupload_button = page.locator("#btn-upload-resume")
+        assert reupload_button.is_visible()
+        assert reupload_button.get_attribute("aria-label") == (
+            "Re-upload Resume"
+        )
+        assert reupload_button.evaluate(
+            "button => button.previousElementSibling.id"
+        ) == "btn-optimize"
+
+        reserve_headers = upload_state["reserve_headers"]
+        upload_headers = upload_state["upload_headers"]
+        multipart = upload_state["multipart"]
+        assert reserve_headers["x-csrf-token"] == _session_payload()["csrf_token"]
+        assert upload_headers["x-csrf-token"] == _session_payload()["csrf_token"]
+        assert "multipart/form-data" in upload_headers["content-type"]
+        assert PERSON_ID.encode() in multipart
+        assert b"replacement.txt" in multipart
+        assert b"12" in multipart
+        assert "current résumé" in page.locator("#save-status").inner_text()
+        assert "processed successfully" in page.locator(
+            "#page-message"
+        ).inner_text()
+
+        page.locator("#resume-file").set_input_files({
+            "name": "replacement.txt",
+            "mimeType": "text/plain",
+            "buffer": (
+                b"Safe Person\nPlatform Engineer\n"
+                + b"Built reliable distributed systems for customers. " * 5
+            ),
+        })
+        page.get_by_text(
+            "semantic-memory synchronization did not finish",
+            exact=False,
+        ).wait_for()
+        assert page.locator("#page-message").get_attribute("class") == (
+            "notice error"
+        )
+        assert upload_state["upload_count"] == 2
+        assert page_errors == []
+
+        browser.close()
+
+
+def test_resume_pdf_and_ai_finalize_are_working_grounded_actions():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        brain_profile = _brain_profile(7)
+        brain_profile["summary"] = (
+            "Current salary 90 LPA; risk tolerance high; targeting Staff Engineer."
+        )
+        brain_profile["profile"]["identity"]["summary"] = (
+            "Motivated by growth; salary floor 95 LPA."
+        )
+        brain_profile["profile"]["career_history"] = [{
+            "title": "Platform Engineer",
+            "company": "Northstar",
+            "responsibilities": ["Stale Postgres responsibility"],
+        }]
+        graph_profile = _graph_profile(76)
+        graph_profile["current_resume_fingerprint"] = "resume-current"
+        graph_profile["roles"][0].update({
+            "id": "role-current",
+            "title_raw": "Platform Eng. (source title)",
+            "employer_raw": "Northstar Pvt. Ltd.",
+            "source": "resume",
+        })
+        graph_profile["achievements"] = [
+            {
+                "role_id": "role-current",
+                "description": "Reduced request latency.",
+                "metric": "38%",
+                "context": "API rollout",
+                "source": "resume",
+            },
+            {
+                "description": "Won the engineering excellence award.",
+                "source": "resume",
+            },
+        ]
+        graph_profile["additional_evidence"] = [
+            {
+                "category": "project",
+                "text": "Open-source accessibility project",
+                "source": "resume",
+            },
+            {
+                "category": "discovery_user_answer",
+                "text": "Private coaching answer: salary floor 95 LPA.",
+                "source": "discovery_chat",
+            },
+            {
+                "category": "onboarding_answers",
+                "text": "Private onboarding answer: risk tolerance is high.",
+                "source": "discovery_onboarding",
+            },
+        ]
+        _install_deployed_routes(
+            page,
+            brain_profile=brain_profile,
+            graph_profile=graph_profile,
+        )
+        captured: dict[str, object] = {}
+
+        def route_optimize(route):
+            captured["payload"] = json.loads(route.request.post_data or "{}")
+            captured["headers"] = route.request.all_headers()
+            route.fulfill(
+                json={
+                    "person_id": PERSON_ID,
+                    "job_title": "Staff Engineer",
+                    "ats_score": {
+                        "score": 78,
+                        "grade": "B",
+                        "percentile": "Top 1% of applicants",
+                        "missing_keywords": [HTML_PAYLOAD],
+                        "critical_fixes": [{
+                            "issue": "Impact is not quantified",
+                            "fix": "Add a verified delivery metric",
+                            "impact": "high",
+                        }],
+                        "resume_bullets_to_improve": [],
+                    },
+                    "bullet_improvements": {
+                        "bullets": [{
+                            "original": "Built an internal tool.",
+                            "improved": "Built an internal tool with 900% impact.",
+                            "missing_info": "A source-backed impact metric",
+                            "confidence": 0.4,
+                        }]
+                    },
+                    "achievement_verification": {
+                        "verifications": [{
+                            "claim": "Built an internal tool with 900% impact.",
+                            "status": "UNVERIFIED",
+                            "evidence": "No external evidence was supplied.",
+                            "action": "Confirm the metric from a source.",
+                        }]
+                    },
+                }
+            )
+
+        page.route(
+            f"{APP_ORIGIN}/api/brain/candidate/resume/optimize",
+            route_optimize,
+        )
+        page.goto(
+            f"{APP_ORIGIN}/product/resume.html",
+            wait_until="domcontentloaded",
+        )
+        _wait_for_product_render(page, "resume.html")
+        resume_body = page.locator("#resume-paper").inner_text()
+        assert "Current salary 90 LPA" not in resume_body
+        assert "Motivated by growth" not in resume_body
+        assert "Professional Summary" not in resume_body
+        assert "Platform Eng. (source title)" in resume_body
+        assert "Northstar Pvt. Ltd." in resume_body
+        assert "Stale Postgres responsibility" not in resume_body
+        assert "Metric: 38%" in resume_body
+        assert "Won the engineering excellence award" in resume_body
+        assert "Open-source accessibility project" in resume_body
+        assert "Private coaching answer" not in resume_body
+        assert "Private onboarding answer" not in resume_body
+        assert "Safety Board" in resume_body
+        assert page.locator("#completeness-label").inner_text() == (
+            "Career DNA completeness"
+        )
+
+        page.evaluate(
+            "window.__printCalled = 0; "
+            "window.print = () => { window.__printCalled += 1; }; void 0;"
+        )
+        page.get_by_role("button", name="Print / Save PDF").click()
+        assert page.evaluate("window.__printCalled") == 1
+
+        page.get_by_role("button", name="AI Optimize").click()
+        page.locator("#optimize-dialog").wait_for(state="visible")
+        assert captured == {}
+        assert page.locator("#optimize-role").input_value() == "Staff Engineer"
+        job_description = (
+            "Lead platform architecture and distributed systems. "
+            "Measure reliability, delivery impact, and technical leadership."
+        )
+        page.locator("#optimize-jd").fill(job_description)
+        page.get_by_role("button", name="Analyze Resume").click()
+        page.locator("#ai-review").wait_for(state="visible")
+
+        payload = captured["payload"]
+        headers = captured["headers"]
+        assert payload["person_id"] == PERSON_ID
+        assert payload["job_title"] == "Staff Engineer"
+        assert payload["job_description"] == job_description
+        assert "Safe Person" in payload["resume_text"]
+        assert "Open-source accessibility project" in payload["resume_text"]
+        assert "Private coaching answer" not in payload["resume_text"]
+        assert "Private onboarding answer" not in payload["resume_text"]
+        assert payload["career_dna_summary"] is None
+        assert headers["x-csrf-token"] == _session_payload()["csrf_token"]
+        assert page.locator("#s-ats").inner_text() == "78/100"
+        assert "Impact is not quantified" in page.locator(
+            "#ai-review"
+        ).inner_text()
+        assert "Built an internal tool with 900% impact" in page.locator(
+            "#ai-review"
+        ).inner_text()
+        assert "Missing source information" in page.locator(
+            "#ai-review"
+        ).inner_text()
+        assert "UNVERIFIED" in page.locator("#ai-review").inner_text()
+        assert "Top 1% of applicants" not in page.locator(
+            "#ai-review"
+        ).inner_text()
+        assert page.get_by_role("button", name="Apply to preview").count() == 0
+        assert HTML_PAYLOAD in page.locator("#ai-review").inner_text()
+        assert page.locator("#ai-review [data-xss-probe]").count() == 0
+        assert page.evaluate("window.__storedXssExecuted") == 0
+        assert page_errors == []
 
         browser.close()
