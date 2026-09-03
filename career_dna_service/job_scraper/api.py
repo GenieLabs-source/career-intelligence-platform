@@ -3,9 +3,16 @@ from __future__ import annotations
 """FastAPI router for job discovery endpoints."""
 
 from typing import Optional
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Query, Request
 from pydantic import BaseModel
+from memory import semantic
+from memory.semantic import PersonErasedError
 
+from ..privacy.auth import (
+    authorize_person,
+    ensure_person_not_erased,
+    require_privileged,
+)
 from .storage import get_jobs, get_job_stats, add_search_config, get_search_configs, init_tables
 from .run_scrape import run_pipeline
 
@@ -24,30 +31,40 @@ class TriggerScrapeRequest(BaseModel):
 
 @router.get("/discovered")
 async def list_discovered_jobs(
+    request: Request,
+    person_id: str = Query(..., min_length=1),
     min_score: int = 0,
     source: Optional[str] = None,
     quality: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
 ):
-    """List discovered jobs with optional filters."""
+    """List one person's discovered jobs with optional filters."""
+    if not person_id.strip():
+        raise HTTPException(status_code=422, detail="person_id must not be blank")
+    await authorize_person(request, person_id)
     try:
         await init_tables()
         jobs = await get_jobs(
+            person_id=person_id,
             min_score=min_score,
             source=source,
             quality=quality,
             limit=limit,
             offset=offset,
         )
-        return {"jobs": jobs, "count": len(jobs)}
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(500, str(exc))
+    await ensure_person_not_erased(person_id)
+    return {"jobs": jobs, "count": len(jobs)}
 
 
 @router.get("/stats")
-async def job_discovery_stats():
+async def job_discovery_stats(request: Request):
     """Get aggregate stats for the job discovery system."""
+    await require_privileged(request)
     try:
         await init_tables()
         return await get_job_stats()
@@ -56,8 +73,9 @@ async def job_discovery_stats():
 
 
 @router.get("/search-configs")
-async def list_search_configs(source: Optional[str] = None):
+async def list_search_configs(request: Request, source: Optional[str] = None):
     """List all search query configurations."""
+    await require_privileged(request)
     try:
         await init_tables()
         configs = await get_search_configs(source)
@@ -67,8 +85,9 @@ async def list_search_configs(source: Optional[str] = None):
 
 
 @router.post("/search-configs")
-async def create_search_config(req: AddSearchConfigRequest):
+async def create_search_config(req: AddSearchConfigRequest, request: Request):
     """Add a new search query to the scraping schedule."""
+    await require_privileged(request)
     try:
         await init_tables()
         config = await add_search_config(req.query, req.source)
@@ -78,11 +97,25 @@ async def create_search_config(req: AddSearchConfigRequest):
 
 
 @router.post("/scrape")
-async def trigger_scrape(req: TriggerScrapeRequest, background_tasks: BackgroundTasks):
+async def trigger_scrape(
+    req: TriggerScrapeRequest,
+    background_tasks: BackgroundTasks,
+    request: Request,
+):
     """
     Manually trigger a scraping run.
     Runs in the background — returns immediately.
     """
+    person_id = (
+        str(req.career_dna.get("person_id", "")).strip()
+        if isinstance(req.career_dna, dict)
+        else ""
+    )
+    if person_id:
+        await authorize_person(request, person_id)
+    else:
+        await require_privileged(request)
+
     async def _run():
         await run_pipeline(source=req.source, career_dna=req.career_dna)
 
@@ -104,13 +137,27 @@ class PersonScrapeRequest(BaseModel):
 
 
 @router.post("/scrape-for-person")
-async def scrape_for_person(req: PersonScrapeRequest, background_tasks: BackgroundTasks):
+async def scrape_for_person(
+    req: PersonScrapeRequest,
+    background_tasks: BackgroundTasks,
+    request: Request,
+):
     """
     Trigger job discovery for a specific person.
     1. Persists onboarding choices to semantic memory
     2. Merges with resume data already in semantic memory
     3. Builds targeted search queries; Google Jobs fetches results; 5-factor scoring
     """
+    await authorize_person(request, req.person_id)
+    try:
+        async with semantic.person_ingestion_guard(req.person_id):
+            pass
+    except PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Job discovery is disabled because this identity was erased.",
+        ) from exc
+
     # Baseline career_dna from the request (onboarding data)
     career_dna = {
         "person_id":           req.person_id,
@@ -131,7 +178,7 @@ async def scrape_for_person(req: PersonScrapeRequest, background_tasks: Backgrou
     async def _run():
         # 1. Persist onboarding choices to semantic memory
         try:
-            from memory import semantic, episodic
+            from memory import episodic
             facts = []
             if req.target_title:
                 facts.append({"fact_type": "career_intent", "fact_key": "target_role",     "fact_value": req.target_title,  "confidence": 1.0})
@@ -197,7 +244,10 @@ class JobInteractionRequest(BaseModel):
 
 
 @router.post("/interaction")
-async def record_job_interaction(req: JobInteractionRequest):
+async def record_job_interaction(
+    req: JobInteractionRequest,
+    request: Request,
+):
     """
     Record a job seeker action (save, apply, dismiss, view) to episodic memory.
     Called from the UI when user interacts with a job card.
@@ -205,6 +255,7 @@ async def record_job_interaction(req: JobInteractionRequest):
     valid_actions = {"saved", "applied", "dismissed", "viewed"}
     if req.action not in valid_actions:
         raise HTTPException(status_code=400, detail=f"action must be one of {valid_actions}")
+    await authorize_person(request, req.person_id)
 
     try:
         from memory import episodic
@@ -218,6 +269,11 @@ async def record_job_interaction(req: JobInteractionRequest):
                 "action":    req.action,
             },
         )
+    except PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Interaction logging is disabled because this identity was erased.",
+        ) from exc
     except Exception as e:
         # Non-fatal — interaction logging should never block the user
         import logging
@@ -227,10 +283,15 @@ async def record_job_interaction(req: JobInteractionRequest):
 
 
 @router.get("/interactions/{person_id}")
-async def get_job_interactions(person_id: str):
+async def get_job_interactions(person_id: str, request: Request):
     """Return saved/applied/dismissed job IDs for a person."""
+    await authorize_person(request, person_id)
     try:
         from memory import episodic
-        return await episodic.get_job_interactions(person_id)
+        interactions = await episodic.get_job_interactions(person_id)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    await ensure_person_not_erased(person_id)
+    return interactions

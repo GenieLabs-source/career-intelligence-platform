@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+
+from ..coaching.db import connect
+from ..privacy_erasure import person_write_allowed
+
+# Plan catalogue. Amounts in paise (₹1 = 100 paise). Annual options are handled via
+# separate order amounts (annual ≈ 33% off — Premium ₹3,999/yr, Pro ₹7,999/yr).
+# NOTE: the annual amounts below are 20% off twelve monthly payments, taken from
+# Updated-Starity-Merged. They do not match the "~33% off — Premium Rs3,999/yr,
+# Pro Rs7,999/yr" figures in the comment above, which were never implemented.
+# The implemented numbers are used here; reconcile the two deliberately before
+# advertising a discount.
+PLANS = {
+    "starter":        {"name": "Starter",        "amount_paise":  29900, "currency": "INR", "period_days":  30,
+                       "period": "monthly", "tagline": "Get serious about your career"},
+    "starter_annual": {"name": "Starter Annual", "amount_paise": 287000, "currency": "INR", "period_days": 365,
+                       "period": "annual", "base_plan": "starter", "tagline": "Get serious about your career"},
+    "premium":        {"name": "Premium",        "amount_paise":  99900, "currency": "INR", "period_days":  30,
+                       "period": "monthly", "tagline": "For active job seekers"},
+    "premium_annual": {"name": "Premium Annual", "amount_paise": 959000, "currency": "INR", "period_days": 365,
+                       "period": "annual", "base_plan": "premium", "tagline": "For active job seekers"},
+    "pro":            {"name": "Pro",            "amount_paise": 199900, "currency": "INR", "period_days":  30,
+                       "period": "monthly", "tagline": "Full career intelligence"},
+    "pro_annual":     {"name": "Pro Annual",     "amount_paise":1919000, "currency": "INR", "period_days": 365,
+                       "period": "annual", "base_plan": "pro", "tagline": "Full career intelligence"},
+}
+
+
+class SubscriptionStoreUnavailable(RuntimeError):
+    """Subscription state could not be read from its authoritative store."""
+
+
+def _subject_hash(person_id: str) -> str:
+    return hashlib.sha256(person_id.encode()).hexdigest()
+
+
+async def activate_plan(*, person_id: str, plan: str, order_id: str, payment_id: str,
+                        amount_paise: int, currency: str) -> bool:
+    """Activate a verified payment once; exact replays leave expiry unchanged."""
+    period = PLANS.get(plan, {}).get("period_days", 30)
+    conn = await connect()
+    try:
+        async with conn.transaction():
+            if not await person_write_allowed(conn, person_id):
+                raise ValueError("account has been erased")
+
+            # Verification and Razorpay webhooks can arrive concurrently. Lock
+            # every business identity before checking for an existing claim so a
+            # no-row race cannot activate the same payment twice.
+            lock_keys = sorted({
+                f"subscription:person:{person_id}",
+                f"subscription:order:{order_id}",
+                f"subscription:payment:{payment_id}",
+            })
+            for lock_key in lock_keys:
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext($1))",
+                    lock_key,
+                )
+
+            existing = await conn.fetchrow(
+                """
+                SELECT subject_id_hash, plan, razorpay_order_id, razorpay_payment_id,
+                       amount_paise, currency
+                FROM payment_activations
+                WHERE razorpay_payment_id=$1 OR razorpay_order_id=$2
+                FOR UPDATE
+                """,
+                payment_id,
+                order_id,
+            )
+            if existing:
+                exact_replay = (
+                    existing["subject_id_hash"] == _subject_hash(person_id)
+                    and existing["plan"] == plan
+                    and existing["razorpay_order_id"] == order_id
+                    and existing["razorpay_payment_id"] == payment_id
+                    and int(existing["amount_paise"] or 0) == int(amount_paise)
+                    and str(existing["currency"] or "").upper() == str(currency).upper()
+                )
+                if exact_replay:
+                    return False
+                raise ValueError("payment or order has already been used")
+
+            await conn.execute(
+                """
+                INSERT INTO payment_activations
+                  (subject_id_hash, plan, razorpay_order_id, razorpay_payment_id,
+                   amount_paise, currency)
+                VALUES ($1,$2,$3,$4,$5,$6)
+                """,
+                _subject_hash(person_id),
+                plan,
+                order_id,
+                payment_id,
+                amount_paise,
+                currency,
+            )
+            await conn.execute(
+                """
+                INSERT INTO subscriptions
+                  (person_id, plan, status, razorpay_order_id, razorpay_payment_id,
+                   amount_paise, currency, started_at, expires_at, updated_at)
+                VALUES (
+                  $1,$2,'active',$3,$4,$5,$6, now(),
+                  now() + make_interval(days => $7),
+                  now()
+                )
+                ON CONFLICT (person_id) DO UPDATE SET
+                  plan=$2, status='active', razorpay_order_id=$3, razorpay_payment_id=$4,
+                  amount_paise=$5, currency=$6, started_at=now(),
+                  expires_at=GREATEST(
+                    COALESCE(subscriptions.expires_at, now()),
+                    now()
+                  ) + make_interval(days => $7),
+                  updated_at=now()
+                """,
+                person_id, plan, order_id, payment_id, amount_paise, currency, period,
+            )
+            return True
+    finally:
+        await conn.close()
+
+
+async def get_status(person_id: str) -> dict:
+    """Current plan for feature-gating; only a genuine missing row is free."""
+    try:
+        conn = await connect()
+    except Exception as exc:
+        raise SubscriptionStoreUnavailable(
+            "subscription store is unavailable"
+        ) from exc
+    try:
+        try:
+            row = await conn.fetchrow(
+                "SELECT plan, status, expires_at FROM subscriptions WHERE person_id=$1",
+                person_id,
+            )
+        except Exception as exc:
+            raise SubscriptionStoreUnavailable(
+                "subscription status could not be loaded"
+            ) from exc
+        if not row:
+            return {"plan": "free", "status": "none"}
+        active = row["status"] == "active" and (
+            row["expires_at"] is None or row["expires_at"] > datetime.now(timezone.utc)
+        )
+        return {
+            "plan": row["plan"] if active else "free",
+            "status": "active" if active else "expired",
+            "expires_at": row["expires_at"].isoformat() if row["expires_at"] else None,
+        }
+    finally:
+        try:
+            await conn.close()
+        except Exception:
+            pass

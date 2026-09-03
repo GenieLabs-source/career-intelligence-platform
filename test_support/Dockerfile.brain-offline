@@ -1,0 +1,8 @@
+FROM career-intelligence-platform-brain_api:latest
+
+WORKDIR /app
+
+COPY brain_api/ brain_api/
+COPY ai_gateway/ ai_gateway/
+COPY settings.py settings.py
+COPY test_support/ test_support/

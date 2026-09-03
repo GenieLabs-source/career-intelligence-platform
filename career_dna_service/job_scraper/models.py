@@ -1,7 +1,76 @@
 from __future__ import annotations
+
+import hashlib
 from datetime import datetime
 from typing import Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
 from pydantic import BaseModel
+
+
+_TRACKING_QUERY_KEYS = {
+    "fbclid",
+    "gclid",
+    "mc_cid",
+    "mc_eid",
+    "msclkid",
+    "referrer",
+    "source_tracking",
+}
+
+
+def _is_tracking_query_key(key: str) -> bool:
+    normalized = key.casefold()
+    return normalized.startswith("utm_") or normalized in _TRACKING_QUERY_KEYS
+
+
+def is_placeholder_job_url(url: str) -> bool:
+    """Identify the non-actionable URL historically emitted by AI fallback."""
+    raw_url = url.strip()
+    if not raw_url:
+        return False
+    parsed = urlsplit(raw_url)
+    return parsed.path.rstrip("/").casefold().endswith(
+        "/job-listings-placeholder"
+    )
+
+
+def build_job_key(
+    *,
+    url: str,
+    source: str = "",
+    company: str = "",
+    title: str = "",
+    location: str = "",
+    description: str = "",
+) -> str:
+    """Build a stable identity without collapsing distinct requisition URLs."""
+    raw_url = url.strip()
+    if raw_url and not is_placeholder_job_url(raw_url):
+        parsed = urlsplit(raw_url)
+        if parsed.scheme and parsed.netloc:
+            query = urlencode(sorted(
+                (key, value)
+                for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+                if not _is_tracking_query_key(key)
+            ))
+            path = parsed.path.rstrip("/") or "/"
+            identity = urlunsplit((
+                parsed.scheme.lower(),
+                parsed.netloc.lower(),
+                path,
+                query,
+                "",
+            ))
+        else:
+            identity = raw_url
+        return f"url:{hashlib.sha256(identity.encode('utf-8')).hexdigest()}"
+
+    fallback = "|".join(
+        value.strip().casefold()
+        for value in (source, company, title, location)
+    )
+    return f"fallback:{hashlib.sha256(fallback.encode('utf-8')).hexdigest()}"
 
 
 class SearchConfig(BaseModel):
@@ -39,7 +108,14 @@ class ParsedJob(BaseModel):
     job_key: str = ""
 
     def make_key(self) -> str:
-        return f"{self.company.lower().strip()}|{self.title.lower().strip()}|{self.location.lower().strip()}"
+        return build_job_key(
+            url=self.url,
+            source=self.source,
+            company=self.company,
+            title=self.title,
+            location=self.location,
+            description=self.description,
+        )
 
 
 class ContactInfo(BaseModel):

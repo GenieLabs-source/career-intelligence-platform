@@ -5,63 +5,19 @@ import os
 from typing import Any
 
 import httpx
-from anthropic import AsyncAnthropic
+from ai_gateway import AIResponse, ProviderResponseError, gateway
 
 from .base import BaseAgent
+from ..career_dna_client import internal_headers
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
-_client = AsyncAnthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
 _DNA_URL = os.environ.get("CAREER_DNA_SERVICE_URL", "http://career_dna_service:8001")
-
-TOOLS = [
-    {
-        "name": "get_career_dna",
-        "description": "Get the full Career DNA profile for a person — roles, skills, employers, seniority progression.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "person_id": {"type": "string", "description": "The person's unique ID"}
-            },
-            "required": ["person_id"],
-        },
-    },
-    {
-        "name": "query_trajectory",
-        "description": "Find real people who made the same career transition. Returns comparable cases with days-to-transition and skills used.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "current_role": {"type": "string"},
-                "current_seniority": {"type": "string", "enum": ["junior", "mid", "senior", "principal", "exec"]},
-                "target_role": {"type": "string"},
-                "max_years": {"type": "integer", "default": 5},
-            },
-            "required": ["current_role", "target_role"],
-        },
-    },
-    {
-        "name": "query_skill_gap",
-        "description": "Find which skills the person is missing compared to people already in the target role.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "candidate_id": {"type": "string"},
-                "target_role": {"type": "string"},
-            },
-            "required": ["candidate_id", "target_role"],
-        },
-    },
-]
 
 SYSTEM = """You are the Research Agent for Job Genie's Brain — a career intelligence system.
 
-Your job is to research career questions using real Career DNA graph data. You have three tools:
-- get_career_dna: retrieve a person's full career profile
-- query_trajectory: find real people who made similar career transitions
-- query_skill_gap: identify skills the person needs to acquire
-
-Research rigorously before drawing conclusions. Use all relevant tools. Be specific and evidence-based.
-After researching, produce a structured JSON summary:
+The application has already gathered the relevant Career DNA, trajectory, and skill-gap evidence.
+Use only the supplied evidence, distinguish missing data from negative evidence, and do not invent facts.
+Be specific and evidence-based. Produce a structured JSON summary:
 {
   "findings": "2-3 paragraph evidence-based research summary",
   "key_insights": ["insight 1", "insight 2", "insight 3"],
@@ -81,71 +37,111 @@ class ResearchAgent(BaseAgent):
 
     async def execute(self, input: AgentInput, context: dict[str, Any]) -> AgentOutput:
         person_id = input.memory_handle.person_id
-        messages = [{"role": "user", "content": self._build_prompt(input, person_id)}]
-
         total_tokens = TokenUsage()
         citations: list[Citation] = []
         tool_results_summary: list[dict] = []
+        evidence: list[dict[str, Any]] = []
         steps: list[Step] = []
+        total_cost = 0.0
 
-        # ── Agentic tool-use loop ────────────────────────────────────────────
-        for _ in range(6):  # max 6 tool calls
-            response = await _client.messages.create(
-                model=self.model(),
-                max_tokens=2048,
-                system=SYSTEM,
-                tools=TOOLS,
-                messages=messages,
-            )
-            total_tokens.input += response.usage.input_tokens
-            total_tokens.output += response.usage.output_tokens
+        async def gather(tool_name: str, tool_input: dict[str, Any]) -> Any:
+            result = await self._call_tool(tool_name, tool_input, person_id)
+            tool_results_summary.append({"tool": tool_name, "input": tool_input})
+            evidence.append({"tool": tool_name, "input": tool_input, "result": result})
+            citations.append(Citation(
+                source="graph_node",
+                reference=f"{tool_name}({json.dumps(tool_input)[:80]})",
+                excerpt=str(result)[:300],
+            ))
+            steps.append(Step(
+                description=f"Called {tool_name} with {tool_input}",
+                output=result,
+                confidence=0.9,
+            ))
+            return result
 
-            if response.stop_reason == "end_turn":
-                break
+        career_dna = await gather("get_career_dna", {"person_id": person_id})
+        target_role = str(
+            input.parameters.get("target_role")
+            or input.parameters.get("job_title")
+            or ""
+        ).strip()
+        current_role, current_seniority = self._current_role_context(
+            input.parameters,
+            career_dna,
+        )
 
-            if response.stop_reason == "tool_use":
-                tool_calls = [b for b in response.content if b.type == "tool_use"]
-                tool_results = []
+        if target_role and current_role:
+            await gather("query_trajectory", {
+                "current_role": current_role,
+                "current_seniority": current_seniority,
+                "target_role": target_role,
+                "max_years": input.parameters.get("max_years", 5),
+            })
+        if target_role:
+            await gather("query_skill_gap", {
+                "candidate_id": person_id,
+                "target_role": target_role,
+            })
 
-                for tc in tool_calls:
-                    result = await self._call_tool(tc.name, tc.input, person_id)
-                    tool_results_summary.append({"tool": tc.name, "input": tc.input})
-                    citations.append(Citation(
-                        source="graph_node",
-                        reference=f"{tc.name}({json.dumps(tc.input)[:80]})",
-                        excerpt=str(result)[:300],
-                    ))
-                    steps.append(Step(
-                        description=f"Called {tc.name} with {tc.input}",
-                        output=result,
-                        confidence=0.9,
-                    ))
-                    tool_results.append({
-                        "type": "tool_result",
-                        "tool_use_id": tc.id,
-                        "content": json.dumps(result, default=str)[:4000],
-                    })
-
-                messages.append({"role": "assistant", "content": response.content})
-                messages.append({"role": "user", "content": tool_results})
-            else:
-                break
-
-        # ── Parse final response ─────────────────────────────────────────────
-        final_text = next((b.text for b in response.content if hasattr(b, "text")), "")
+        prompt = self._build_prompt(input, person_id)
+        evidence_json = json.dumps(evidence, default=str)[:12000]
+        llm_user = f"{prompt}\n\nGraph evidence:\n{evidence_json}"
+        if not hasattr(self, "_cost_budget"):
+            self.set_cost_budget(input.budget.max_cost_usd)
+        budget = self._cost_budget
+        reservation = await budget.reserve(
+            task=self.tier,
+            model=self.model(),
+            system=SYSTEM,
+            user=llm_user,
+            max_tokens=2048,
+            minimum_tokens=64,
+        )
+        spent_before = budget.spent_usd
+        response: AIResponse | None = None
         try:
-            parsed = json.loads(final_text)
-        except (json.JSONDecodeError, AttributeError):
-            parsed = {
-                "findings": final_text,
-                "key_insights": [],
-                "data_points": [],
-                "confidence": 0.6,
-                "data_quality": "low",
-                "caveats": ["JSON parse failed — raw response used"],
-            }
+            parsed, response = await gateway.generate_json(
+                task=self.tier,
+                system=SYSTEM,
+                user=llm_user,
+                max_tokens=reservation.max_tokens,
+            )
+            if not isinstance(parsed, dict):
+                raise ValueError("Research synthesis must return a JSON object")
+        except ProviderResponseError as exc:
+            response = exc.response
+            parsed = self._fallback_summary(evidence)
+        except Exception:
+            parsed = self._fallback_summary(evidence)
+        finally:
+            if response is None:
+                await budget.consume(reservation)
+            else:
+                await budget.settle(
+                    reservation,
+                    float(response.metadata.get(
+                        "estimated_cost_usd",
+                        self._cost(TokenUsage(
+                            input=response.input_tokens,
+                            output=response.output_tokens,
+                        )),
+                    )),
+                )
 
-        confidence = float(parsed.get("confidence", 0.6))
+        if response is not None:
+            total_tokens.input += response.input_tokens
+            total_tokens.output += response.output_tokens
+            tracked_tokens = getattr(self, "_tracked_tokens", None)
+            if tracked_tokens is not None:
+                tracked_tokens.input += response.input_tokens
+                tracked_tokens.output += response.output_tokens
+        total_cost += budget.spent_usd - spent_before
+
+        try:
+            confidence = max(0.0, min(1.0, float(parsed.get("confidence", 0.6))))
+        except (TypeError, ValueError):
+            confidence = 0.6
         steps.append(Step(
             description=f"Research complete — {len(tool_results_summary)} tool calls, {len(citations)} citations",
             output=parsed.get("key_insights", []),
@@ -157,7 +153,7 @@ class ResearchAgent(BaseAgent):
             confidence=confidence,
             reasoning_trace=steps,
             citations=citations,
-            cost_usd=total_tokens.total * 0.000003,
+            cost_usd=total_cost,
             tokens=total_tokens,
         )
 
@@ -174,26 +170,82 @@ class ResearchAgent(BaseAgent):
         if params.get("career_dna_summary"):
             lines.append(f"Career DNA summary: {params['career_dna_summary']}")
         lines.append(
-            "\nResearch this thoroughly using the available tools. "
-            "Start with get_career_dna to understand the person, then use other tools as needed."
+            "\nSynthesize the supplied graph evidence into the requested JSON. "
+            "Call out sparse or unavailable evidence explicitly."
         )
         return "\n".join(lines)
+
+    @staticmethod
+    def _current_role_context(
+        params: dict[str, Any],
+        career_dna: Any,
+    ) -> tuple[str, str]:
+        current_role = str(params.get("current_role") or "").strip()
+        current_seniority = str(params.get("current_seniority") or "").strip()
+
+        roles = career_dna.get("roles", []) if isinstance(career_dna, dict) else []
+        if isinstance(roles, list):
+            valid_roles = [role for role in roles if isinstance(role, dict)]
+            profile_role = next(
+                (role for role in valid_roles if role.get("is_current")),
+                valid_roles[0] if valid_roles else {},
+            )
+            current_role = current_role or str(profile_role.get("title") or "").strip()
+            current_seniority = (
+                current_seniority
+                or str(profile_role.get("seniority") or "").strip()
+            )
+
+        return current_role, current_seniority or "mid"
+
+    @staticmethod
+    def _fallback_summary(evidence: list[dict[str, Any]]) -> dict[str, Any]:
+        successful = [
+            item["tool"]
+            for item in evidence
+            if not (
+                isinstance(item.get("result"), dict)
+                and item["result"].get("error")
+            )
+        ]
+        return {
+            "findings": (
+                f"Gathered {len(successful)} of {len(evidence)} requested Career DNA "
+                "evidence sources, but the final research synthesis was unavailable. "
+                "The underlying evidence remains available in the citations and reasoning trace."
+            ),
+            "key_insights": [],
+            "data_points": [
+                {"label": "Evidence sources queried", "value": str(len(evidence))},
+                {"label": "Evidence sources available", "value": str(len(successful))},
+            ],
+            "confidence": 0.6,
+            "data_quality": "low",
+            "caveats": ["Provider JSON synthesis failed; deterministic fallback used"],
+        }
 
     async def _call_tool(self, name: str, tool_input: dict, person_id: str) -> Any:
         try:
             async with httpx.AsyncClient(timeout=10) as client:
                 if name == "get_career_dna":
                     pid = tool_input.get("person_id", person_id)
-                    resp = await client.get(f"{_DNA_URL}/career-dna/{pid}")
+                    resp = await client.get(
+                        f"{_DNA_URL}/career-dna/{pid}",
+                        headers=internal_headers(),
+                    )
                     return resp.json() if resp.status_code == 200 else {"error": f"HTTP {resp.status_code}"}
 
                 elif name == "query_trajectory":
-                    resp = await client.post(f"{_DNA_URL}/career-dna/trajectory", json={
-                        "current_role": tool_input.get("current_role", ""),
-                        "current_seniority": tool_input.get("current_seniority", "mid"),
-                        "target_role": tool_input.get("target_role", ""),
-                        "max_years": tool_input.get("max_years", 5),
-                    })
+                    resp = await client.post(
+                        f"{_DNA_URL}/career-dna/trajectory",
+                        headers=internal_headers(),
+                        json={
+                            "current_role": tool_input.get("current_role", ""),
+                            "current_seniority": tool_input.get("current_seniority", "mid"),
+                            "target_role": tool_input.get("target_role", ""),
+                            "max_years": tool_input.get("max_years", 5),
+                        },
+                    )
                     return resp.json() if resp.status_code == 200 else {"error": f"HTTP {resp.status_code}"}
 
                 elif name == "query_skill_gap":
@@ -201,6 +253,7 @@ class ResearchAgent(BaseAgent):
                     target = tool_input.get("target_role", "")
                     resp = await client.get(
                         f"{_DNA_URL}/career-dna/skill-gap",
+                        headers=internal_headers(),
                         params={"candidate_id": cid, "target_role": target},
                     )
                     return resp.json() if resp.status_code == 200 else {"error": f"HTTP {resp.status_code}"}

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy | Starity</title>
+  <meta name="description" content="Starity Privacy Policy — how we collect, use, and protect your personal information.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://starity.co/privacy">
+  <meta name="theme-color" content="#1A050D">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Manrope', sans-serif;
+      background: #0D0508;
+      color: rgba(249,241,243,0.82);
+      line-height: 1.75;
+      font-size: 15px;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: #FF6090; text-decoration: none; transition: color .18s; }
+    a:hover { color: #fff; }
+
+    .policy-header {
+      padding: clamp(40px,8vh,80px) 7% clamp(32px,5vh,56px);
+      text-align: center;
+      position: relative;
+    }
+    .policy-header::before {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse 60% 50% at 50% 0%, rgba(198,9,63,0.12) 0%, transparent 70%);
+    }
+    .policy-header .logo {
+      font-family: 'Playfair Display', serif; font-weight: 800;
+      font-size: 22px; color: #fff; letter-spacing: -.01em;
+      text-decoration: none; display: inline-block; margin-bottom: 32px;
+    }
+    .policy-header h1 {
+      font-family: 'Playfair Display', serif; font-weight: 800;
+      font-size: clamp(28px,4vw,42px); color: #fff;
+      margin-bottom: 10px; position: relative;
+    }
+    .policy-header .date {
+      font-size: 13px; color: rgba(249,241,243,0.38);
+    }
+
+    .policy-body {
+      max-width: 740px; margin: 0 auto;
+      padding: 0 7% clamp(64px,10vh,120px);
+    }
+    .policy-body h2 {
+      font-family: 'Playfair Display', serif; font-weight: 700;
+      font-size: clamp(18px,2.5vw,22px); color: #fff;
+      margin: 40px 0 14px;
+    }
+    .policy-body h3 {
+      font-size: 15px; font-weight: 600; color: rgba(249,241,243,0.92);
+      margin: 28px 0 8px;
+    }
+    .policy-body p { margin-bottom: 14px; }
+    .policy-body ul, .policy-body ol {
+      margin: 0 0 14px 24px;
+    }
+    .policy-body li { margin-bottom: 6px; }
+    /* Universal Footer */
+    #site-footer { background:#0D0508; color:rgba(249,241,243,0.72); padding:clamp(64px,9vh,100px) 7% 0; position:relative; overflow:hidden; }
+    #site-footer::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse 60% 40% at 20% 0%, rgba(198,9,63,0.10) 0%, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 100%, rgba(198,9,63,0.06) 0%, transparent 70%); }
+    .ft-inner { position:relative; z-index:1; max-width:1120px; margin:0 auto; }
+    .ft-top { display:grid; grid-template-columns:280px repeat(2,1fr); gap:clamp(28px,4vw,52px); padding-bottom:clamp(48px,7vh,72px); border-bottom:1px solid rgba(249,241,243,0.08); }
+    .ft-tagline { font-size:13px; line-height:1.6; color:rgba(249,241,243,0.52); margin-bottom:22px; }
+    .ft-social { display:flex; gap:10px; }
+    .ft-soc { width:34px; height:34px; border-radius:50%; border:1px solid rgba(249,241,243,0.14); display:flex; align-items:center; justify-content:center; color:rgba(249,241,243,0.52); font-size:13px; text-decoration:none; transition:border-color .2s, color .2s; }
+    .ft-soc:hover { border-color:rgba(198,9,63,0.70); color:#FF6090; }
+    .ft-col-head { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:rgba(249,241,243,0.38); margin-bottom:16px; }
+    .ft-col ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:9px; }
+    .ft-col a { font-size:13.5px; color:rgba(249,241,243,0.62); text-decoration:none; transition:color .18s; }
+    .ft-col a:hover { color:#FFFFFF; }
+    .ft-bottom { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:22px 0 24px; }
+    .ft-copy { font-size:12px; color:rgba(249,241,243,0.30); }
+    .ft-legal { display:flex; gap:20px; }
+    .ft-legal a { font-size:12px; color:rgba(249,241,243,0.30); text-decoration:none; transition:color .18s; }
+    .ft-legal a:hover { color:rgba(249,241,243,0.65); }
+    .ft-badge { display:flex; align-items:center; gap:7px; background:rgba(249,241,243,0.05); border:1px solid rgba(249,241,243,0.10); border-radius:999px; padding:5px 14px; font-size:11px; color:rgba(249,241,243,0.38); }
+    .ft-badge-dot { width:6px; height:6px; border-radius:50%; background:#25D366; box-shadow:0 0 6px rgba(37,211,102,0.6); }
+    @media(max-width:900px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-brand { grid-column:1/-1; } }
+    @media(max-width:520px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-bottom { flex-direction:column; align-items:flex-start; } }
+  </style>
+</head>
+<body>
+
+  <header class="policy-header">
+    <a href="index.html" class="logo"><img src="logo.png" alt="Starity" style="height:36px;width:auto;display:block;"></a>
+    <h1>Privacy Policy</h1>
+    <p class="date">Effective Date: August 1, 2026</p>
+  </header>
+
+  <main class="policy-body">
+
+    <p>Starity Technologies Pvt. Ltd. ("Starity", "we", "us", or "our") operates the Starity platform at <a href="https://starity.co">starity.co</a>. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our AI career coaching services.</p>
+    <p>By using Starity, you agree to the collection and use of information in accordance with this policy. If you do not agree, please do not use the platform.</p>
+
+    <h2>1. Information We Collect</h2>
+
+    <h3>1.1 Information You Provide</h3>
+    <ul>
+      <li><strong>Account Information:</strong> Name, email address, phone number, and profile details you provide during sign-up.</li>
+      <li><strong>Career DNA Data:</strong> Professional background, skills, strengths, values, goals, education, work history, certifications, and career aspirations you share during coaching sessions.</li>
+      <li><strong>Coaching Conversations:</strong> Text, voice transcripts, and chat messages exchanged during AI coaching sessions.</li>
+      <li><strong>Uploaded Documents:</strong> Resumes, cover letters, portfolios, and other career documents you upload for analysis.</li>
+      <li><strong>Payment Information:</strong> Billing details processed through our third-party payment processor (we do not store full payment card numbers).</li>
+    </ul>
+
+    <h3>1.2 Information Collected Automatically</h3>
+    <ul>
+      <li><strong>Usage Data:</strong> Pages visited, features used, session duration, coaching session frequency, and interaction patterns.</li>
+      <li><strong>Device Information:</strong> Browser type, operating system, device type, screen resolution, and IP address.</li>
+      <li><strong>Cookies & Tracking:</strong> We use essential cookies for authentication and analytics cookies to improve our service. See Section 7 for details.</li>
+    </ul>
+
+    <h2>2. How We Use Your Information</h2>
+    <p>We use your information to:</p>
+    <ul>
+      <li>Build and maintain your Career DNA profile for personalized coaching.</li>
+      <li>Provide AI-powered career coaching, career planning, and accountability sessions.</li>
+      <li>Generate personalized career plans, skill gap analyses, and action items.</li>
+      <li>Send weekly check-in reminders via WhatsApp, email, or in-app notifications (with your consent).</li>
+      <li>Improve and train our AI coaching models (using anonymized, aggregated data only).</li>
+      <li>Process payments and manage your subscription.</li>
+      <li>Communicate service updates, new features, and relevant career insights.</li>
+      <li>Detect, prevent, and address fraud, abuse, or technical issues.</li>
+    </ul>
+
+    <h2>3. How We Share Your Information</h2>
+    <p>We do not sell your personal information. We may share data with:</p>
+    <ul>
+      <li><strong>Service Providers:</strong> Hosting, payment processing, analytics, and communication providers who assist in operating our platform, bound by confidentiality agreements.</li>
+      <li><strong>AI Infrastructure Partners:</strong> Our AI processing partners receive anonymized session data necessary to generate coaching responses. They do not have access to your identity.</li>
+      <li><strong>Legal Obligations:</strong> When required by law, regulation, legal process, or governmental request.</li>
+      <li><strong>Business Transfers:</strong> In the event of a merger, acquisition, or sale of assets, your data may be transferred as part of the transaction.</li>
+    </ul>
+
+    <h2>4. Data Security</h2>
+    <p>We implement industry-standard security measures including:</p>
+    <ul>
+      <li>Encryption of data in transit (TLS 1.3) and at rest (AES-256).</li>
+      <li>Regular security audits and vulnerability assessments.</li>
+      <li>Access controls and role-based permissions for internal staff.</li>
+      <li>Secure deletion protocols for accounts and data upon request.</li>
+    </ul>
+    <p>While we strive to protect your data, no method of electronic transmission or storage is 100% secure. We cannot guarantee absolute security.</p>
+
+    <h2>5. Data Retention</h2>
+    <ul>
+      <li><strong>Active Accounts:</strong> We retain your data for as long as your account is active and as needed to provide services.</li>
+      <li><strong>Career DNA:</strong> Your Career DNA profile is retained for the duration of your account. You may request deletion at any time.</li>
+      <li><strong>Coaching Transcripts:</strong> Session transcripts are retained for 24 months to enable continuity in coaching. You may request earlier deletion.</li>
+      <li><strong>Deleted Accounts:</strong> Upon account deletion, we remove your personal data within 30 days, except where retention is required by law.</li>
+    </ul>
+
+    <h2>6. Your Rights</h2>
+    <p>Depending on your jurisdiction, you may have the right to:</p>
+    <ul>
+      <li><strong>Access:</strong> Request a copy of the personal data we hold about you.</li>
+      <li><strong>Correction:</strong> Request correction of inaccurate or incomplete data.</li>
+      <li><strong>Deletion:</strong> Request deletion of your personal data.</li>
+      <li><strong>Portability:</strong> Request an export of your Career DNA and coaching history in a machine-readable format.</li>
+      <li><strong>Objection:</strong> Object to processing of your data for certain purposes.</li>
+      <li><strong>Withdraw Consent:</strong> Withdraw consent for optional processing (e.g., marketing communications) at any time.</li>
+    </ul>
+    <p>To exercise any of these rights, contact us at <a href="mailto:hello@starity.co">hello@starity.co</a>.</p>
+
+    <h2>7. Cookies</h2>
+    <p>We use the following types of cookies:</p>
+    <ul>
+      <li><strong>Essential Cookies:</strong> Required for authentication, security, and core functionality. Cannot be disabled.</li>
+      <li><strong>Analytics Cookies:</strong> Help us understand usage patterns and improve the platform. You may opt out via your browser settings or our cookie preferences.</li>
+    </ul>
+    <p>We do not use advertising or third-party tracking cookies.</p>
+
+    <h2>8. Third-Party Links</h2>
+    <p>Our platform may contain links to third-party websites or services. We are not responsible for the privacy practices of those third parties. We encourage you to review their privacy policies before providing any personal information.</p>
+
+    <h2>9. Children's Privacy</h2>
+    <p>Starity is not intended for users under 16 years of age. We do not knowingly collect personal information from children. If we learn we have collected data from a child under 16, we will delete it promptly. If you believe a child has provided us with personal data, please contact us at <a href="mailto:hello@starity.co">hello@starity.co</a>.</p>
+
+    <h2>10. International Data Transfers</h2>
+    <p>Your information may be transferred to and processed in countries other than India. Where we transfer data internationally, we ensure appropriate safeguards are in place in compliance with applicable data protection laws.</p>
+
+    <h2>11. Changes to This Policy</h2>
+    <p>We may update this Privacy Policy from time to time. We will notify you of material changes by posting the updated policy on this page and updating the "Effective Date" above. Continued use of Starity after changes constitutes acceptance of the revised policy.</p>
+
+    <h2>12. Contact Us</h2>
+    <p>If you have questions about this Privacy Policy or your personal data, contact us at:</p>
+    <p>
+      Starity Technologies Pvt. Ltd.<br>
+      Email: <a href="mailto:hello@starity.co">hello@starity.co</a><br>
+      Website: <a href="https://starity.co">starity.co</a>
+    </p>
+
+  </main>
+
+    <footer id="site-footer" aria-label="Site footer">
+    <div class="ft-inner">
+      <div class="ft-top">
+        <div class="ft-brand">
+          <img src="logo.png" alt="Starity" style="height:38px;width:auto;margin-bottom:12px;display:block;">
+          <p class="ft-tagline">AI-powered career coaching that builds your Career DNA, remembers your journey, and grows with you. From career planning to offer letter.</p>
+          <div class="ft-social">
+            <a href="https://www.linkedin.com/company/starity/" class="ft-soc" aria-label="LinkedIn" target="_blank" rel="noopener">in</a>
+            <a href="https://www.instagram.com/starity.co/" class="ft-soc" aria-label="Instagram" target="_blank" rel="noopener"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="5"/><circle cx="17.5" cy="6.5" r="1.5"/></svg></a>
+          </div>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Resources</div>
+          <ul>
+            <li><a href="career-blog.html">Career Blog</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+          </ul>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Support</div>
+          <ul>
+            <li><a href="faq.html">FAQ</a></li>
+            <li><a href="contact.html">Contact</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="terms.html">Terms of Service</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="ft-bottom">
+        <span class="ft-copy">&copy; 2026 Starity Technologies Pvt. Ltd. All rights reserved.</span>
+        <div class="ft-legal">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>

@@ -1,0 +1,540 @@
+(function configureStarityAPI(global) {
+  'use strict';
+
+  var config = global.STARITY_CONFIG && typeof global.STARITY_CONFIG === 'object'
+    ? global.STARITY_CONFIG
+    : {};
+  var localHostnames = ['localhost', '127.0.0.1', '[::1]', '::1'];
+
+  function isLoopbackHostname(value) {
+    return localHostnames.includes(String(value || '').toLowerCase());
+  }
+
+  var isLocalDemo = isLoopbackHostname(global.location.hostname);
+  var csrfToken = '';
+  var csrfHydrated = false;
+  var csrfRestorePromise = null;
+  var sessionHintKey = 'starity_session_hint';
+  var unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  var configuredReadTimeout = Number(config.readTimeoutMs);
+  var readTimeoutMs = Number.isFinite(configuredReadTimeout)
+    ? Math.min(60000, Math.max(1000, configuredReadTimeout))
+    : 15000;
+  var configuredMutationTimeout = Number(config.mutationTimeoutMs);
+  var mutationTimeoutMs = Number.isFinite(configuredMutationTimeout)
+    ? Math.min(180000, Math.max(1000, configuredMutationTimeout))
+    : 75000;
+
+  function parseHTTPURL(value) {
+    try {
+      var text = String(value || '').trim();
+      if (!text) return null;
+      var parsed = new URL(text, global.location.href);
+      if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+      if (parsed.username || parsed.password) return null;
+      return parsed;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function normalizeBase(value) {
+    var parsed = parseHTTPURL(value);
+    return parsed ? parsed.href.replace(/\/+$/, '') : '';
+  }
+
+  function storedLocalBase(key) {
+    if (!isLocalDemo) return '';
+    try {
+      var parsed = parseHTTPURL(global.localStorage.getItem(key));
+      return parsed && isLoopbackHostname(parsed.hostname)
+        ? parsed.href.replace(/\/+$/, '')
+        : '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function serviceBase(configKey, storageKey, localDefault, deployedPath) {
+    var configured = normalizeBase(config[configKey]);
+    if (configured) return configured;
+    var localOverride = storedLocalBase(storageKey);
+    if (localOverride) return localOverride;
+    return isLocalDemo
+      ? localDefault
+      : global.location.origin + deployedPath;
+  }
+
+  var bases = Object.freeze({
+    brain: serviceBase(
+      'brainApi',
+      'gc_api',
+      'http://localhost:8000',
+      '/api/brain'
+    ),
+    careerDna: serviceBase(
+      'careerDnaApi',
+      'starity_dna_api',
+      'http://localhost:8001',
+      '/api/career-dna'
+    ),
+    voice: serviceBase(
+      'voiceApi',
+      'starity_voice_api',
+      'http://localhost:8002',
+      '/api/voice'
+    ),
+  });
+
+  var trustedOrigins = new Set([global.location.origin]);
+  if (Array.isArray(config.trustedApiOrigins)) {
+    config.trustedApiOrigins.forEach(function addTrustedOrigin(value) {
+      var parsed = parseHTTPURL(value);
+      if (!parsed) return;
+      if (parsed.protocol === 'https:' || isLoopbackHostname(parsed.hostname)) {
+        trustedOrigins.add(parsed.origin);
+      }
+    });
+  }
+
+  function isTrustedRequestURL(value) {
+    var parsed = parseHTTPURL(value);
+    if (!parsed) return false;
+    if (trustedOrigins.has(parsed.origin)) return true;
+    return isLocalDemo && isLoopbackHostname(parsed.hostname);
+  }
+
+  function accessToken() {
+    try {
+      return global.sessionStorage.getItem('starity_access_token')
+        || global.localStorage.getItem('starity_access_token')
+        || '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function clearAccessToken() {
+    [global.localStorage, global.sessionStorage].forEach(function clearToken(store) {
+      try {
+        store.removeItem('starity_access_token');
+      } catch (error) {
+        // Storage may be disabled by browser privacy settings.
+      }
+    });
+  }
+
+  var identityKeys = new Set([
+    'gc_account',
+    'gc_uid',
+    'pay_uid',
+    'starity_access_token',
+    'starity_career_dna',
+    'starity_person_id',
+    'starity_phase1_summary',
+    sessionHintKey,
+    'starity_user',
+  ]);
+  var identityPrefixes = [
+    'jg_',
+    'starity_discovery_',
+    'starity_plan_context:',
+    'starity_plan_request:',
+  ];
+
+  function clearIdentity() {
+    csrfToken = '';
+    csrfHydrated = false;
+    csrfRestorePromise = null;
+    [global.localStorage, global.sessionStorage].forEach(function clearStore(store) {
+      var keys = [];
+      for (var index = 0; index < store.length; index += 1) {
+        var key = store.key(index);
+        var isIdentityScoped = key && identityPrefixes.some(function hasPrefix(prefix) {
+          return key.indexOf(prefix) === 0;
+        });
+        if (key && (isIdentityScoped || identityKeys.has(key))) {
+          keys.push(key);
+        }
+      }
+      keys.forEach(function removeIdentityKey(key) {
+        store.removeItem(key);
+      });
+    });
+  }
+
+  function localDemoPersonId() {
+    if (!isLocalDemo) return '';
+    try {
+      var directKeys = ['starity_person_id', 'gc_uid', 'jg_person_id'];
+      for (var index = 0; index < directKeys.length; index += 1) {
+        var directValue = String(
+          global.localStorage.getItem(directKeys[index]) || ''
+        ).trim();
+        if (directValue) return directValue;
+      }
+      var user = JSON.parse(global.localStorage.getItem('jg_user') || '{}');
+      return String(user.personId || user.person_id || '').trim();
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function copyHeaders(initial) {
+    var result = {};
+    if (!initial) return result;
+    if (typeof initial.forEach === 'function') {
+      initial.forEach(function copyHeader(value, key) {
+        result[key] = value;
+      });
+      return result;
+    }
+    if (Array.isArray(initial)) {
+      initial.forEach(function copyHeaderPair(pair) {
+        if (Array.isArray(pair) && pair.length === 2) {
+          result[pair[0]] = pair[1];
+        }
+      });
+      return result;
+    }
+    Object.keys(initial).forEach(function copyHeader(key) {
+      result[key] = initial[key];
+    });
+    return result;
+  }
+
+  function removeHeader(result, name) {
+    Object.keys(result).forEach(function removeHeader(key) {
+      if (key.toLowerCase() === name.toLowerCase()) delete result[key];
+    });
+  }
+
+  function hasHeader(result, name) {
+    return Object.keys(result).some(function matchHeader(key) {
+      return key.toLowerCase() === name.toLowerCase();
+    });
+  }
+
+  function headers(initial, url) {
+    var result = copyHeaders(initial);
+    if (!isTrustedRequestURL(url)) {
+      removeHeader(result, 'Authorization');
+      removeHeader(result, 'X-Person-Id');
+      return result;
+    }
+    var token = accessToken();
+    if (token) {
+      removeHeader(result, 'Authorization');
+      result.Authorization = 'Bearer ' + token;
+    }
+    var parsedURL = parseHTTPURL(url);
+    var localIdentityAllowed = isLocalDemo
+      && parsedURL
+      && isLoopbackHostname(parsedURL.hostname);
+    if (!localIdentityAllowed) {
+      removeHeader(result, 'X-Person-Id');
+    } else {
+      var personId = localDemoPersonId();
+      if (personId && !hasHeader(result, 'X-Person-Id')) {
+        result['X-Person-Id'] = personId;
+      }
+    }
+    return result;
+  }
+
+  function sendRequest(url, options) {
+    var requestOptions = Object.assign({}, options || {});
+    var method = String(requestOptions.method || 'GET').toUpperCase();
+    var requestedTimeout = Number(requestOptions.timeoutMs);
+    var timeoutMs = Number.isFinite(requestedTimeout)
+      ? Math.min(180000, Math.max(1000, requestedTimeout))
+      : (unsafeMethods.has(method) ? mutationTimeoutMs : readTimeoutMs);
+    delete requestOptions.timeoutMs;
+    requestOptions.headers = headers(requestOptions.headers, url);
+    if (csrfToken && unsafeMethods.has(method)) {
+      removeHeader(requestOptions.headers, 'X-CSRF-Token');
+      requestOptions.headers['X-CSRF-Token'] = csrfToken;
+    }
+    requestOptions.credentials = 'include';
+    var controller = null;
+    var timeoutId = null;
+    if (!requestOptions.signal && typeof global.AbortController === 'function') {
+      controller = new global.AbortController();
+      requestOptions.signal = controller.signal;
+      timeoutId = global.setTimeout(function abortStalledRequest() {
+        controller.abort();
+      }, timeoutMs);
+    }
+    // Keep the controller armed after response headers arrive: fetch resolves
+    // before response.json()/blob() has consumed the body, and a stalled body
+    // must be aborted too. Failed connections can release their timer early.
+    return global.fetch(url, requestOptions).catch(function requestFailed(error) {
+      if (timeoutId !== null) global.clearTimeout(timeoutId);
+      throw error;
+    });
+  }
+
+  function hasSessionHint() {
+    var hasSessionHint = false;
+    try {
+      hasSessionHint = global.sessionStorage.getItem(sessionHintKey) === '1';
+    } catch (error) {
+      hasSessionHint = false;
+    }
+    return hasSessionHint;
+  }
+
+  function shouldRestoreSession() {
+    return (
+      !csrfToken
+      && !csrfHydrated
+      && (!isLocalDemo || hasSessionHint())
+    );
+  }
+
+  function restoreSession() {
+    if (!shouldRestoreSession()) {
+      if (isLocalDemo && !hasSessionHint()) csrfHydrated = true;
+      return Promise.resolve(null);
+    }
+    if (csrfRestorePromise) return csrfRestorePromise;
+
+    var url = bases.brain + '/auth/me';
+    csrfRestorePromise = sendRequest(url)
+      .then(function parseSession(response) {
+        if (response.status === 401 || response.status === 403) return null;
+        if (!response.ok) {
+          var error = new Error('Your session could not be checked. Please retry.');
+          error.code = 'session_unavailable';
+          throw error;
+        }
+        return response.json().catch(function invalidSessionBody() {
+          return null;
+        });
+      })
+      .then(function applySession(session) {
+        csrfHydrated = true;
+        if (session && session.authenticated === true && session.csrf_token) {
+          csrfToken = String(session.csrf_token);
+          clearAccessToken();
+        }
+        return session;
+      })
+      .finally(function clearRestorePromise() {
+        csrfRestorePromise = null;
+      });
+    return csrfRestorePromise;
+  }
+
+  function request(url, options) {
+    if (!isTrustedRequestURL(url)) {
+      return Promise.reject(new TypeError('Blocked untrusted API endpoint'));
+    }
+    if (shouldRestoreSession()) {
+      return restoreSession().then(function issuePreparedRequest() {
+        return sendRequest(url, options);
+      });
+    }
+    return sendRequest(url, options);
+  }
+
+  function isApprovedUploadURL(value) {
+    var parsed = parseHTTPURL(value);
+    if (!parsed) return false;
+    if (isLocalDemo && isLoopbackHostname(parsed.hostname)) return true;
+    if (parsed.protocol !== 'https:') return false;
+    return parsed.hostname === 's3.amazonaws.com'
+      || (parsed.hostname.startsWith('s3.') && parsed.hostname.endsWith('.amazonaws.com'))
+      || parsed.hostname.endsWith('.r2.cloudflarestorage.com');
+  }
+
+  // Presigned object-storage URLs are deliberately separate from API requests.
+  // They receive only the file and its signed Content-Type: never session cookies,
+  // bearer tokens, person identifiers, or CSRF headers.
+  function uploadPresigned(url, file, contentType, options) {
+    if (!isApprovedUploadURL(url)) {
+      return Promise.reject(new TypeError('Blocked untrusted upload endpoint'));
+    }
+    var requestedTimeout = Number(options && options.timeoutMs);
+    var timeoutMs = Number.isFinite(requestedTimeout)
+      ? Math.min(180000, Math.max(1000, requestedTimeout))
+      : mutationTimeoutMs;
+    var controller = typeof global.AbortController === 'function'
+      ? new global.AbortController()
+      : null;
+    var timeoutId = controller
+      ? global.setTimeout(function abortStalledUpload() { controller.abort(); }, timeoutMs)
+      : null;
+    var requestOptions = {
+      method: 'PUT',
+      headers: {'Content-Type': String(contentType || 'application/octet-stream')},
+      body: file,
+      credentials: 'omit',
+      mode: 'cors',
+      redirect: 'error',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    return global.fetch(url, requestOptions).finally(function clearUploadTimeout() {
+      if (timeoutId !== null) global.clearTimeout(timeoutId);
+    });
+  }
+
+  function serviceRequest(service, path, options) {
+    var base = bases[service];
+    if (!base) {
+      return Promise.reject(new TypeError('Unknown API service'));
+    }
+    var normalizedPath = String(path || '');
+    if (!normalizedPath.startsWith('/')) normalizedPath = '/' + normalizedPath;
+    return request(base + normalizedPath, options);
+  }
+
+
+  // Resolve the signed-in person from the server session. The session is the
+  // authority: localStorage is consulted only in the local demo, where there is
+  // no auth service to ask. Cached per page load; pass {refresh:true} to refetch.
+  var sessionPromise = null;
+
+  function session(options) {
+    if (!sessionPromise || (options && options.refresh)) {
+      sessionPromise = serviceRequest('brain', '/auth/me')
+        .then(function readSession(response) {
+          if (response.status === 401 || response.status === 403) return null;
+          if (!response.ok) {
+            var error = new Error('Your session could not be checked. Please retry.');
+            error.code = 'session_unavailable';
+            throw error;
+          }
+          return response.json();
+        })
+        .then(function useSession(payload) {
+          if (!payload || payload.authenticated !== true) return null;
+          if (payload.csrf_token) csrfToken = payload.csrf_token;
+          return payload;
+        })
+        .catch(function sessionUnavailable(error) {
+          sessionPromise = null;
+          if (isLocalDemo) return null;
+          if (!error.code) error.code = 'session_unavailable';
+          throw error;
+        });
+    }
+    return sessionPromise;
+  }
+
+  function personId() {
+    return session().then(function pick(payload) {
+      var user = (payload && payload.user) || {};
+      var resolved = String(user.person_id || (payload && payload.person_id) || '').trim();
+      return resolved || localDemoPersonId();
+    });
+  }
+
+  function showSessionUnavailable() {
+    if (global.document.getElementById('starity-session-unavailable')) return;
+    var panel = global.document.createElement('div');
+    panel.id = 'starity-session-unavailable';
+    panel.setAttribute('role', 'alert');
+    panel.style.cssText = 'position:fixed;inset:0;z-index:99999;display:grid;place-items:center;background:#f8f7f3;color:#171714;font-family:system-ui,sans-serif;padding:24px';
+    var card = global.document.createElement('div');
+    card.style.cssText = 'max-width:460px;background:white;border:1px solid #ddd8cc;border-radius:18px;padding:28px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.12)';
+    var title = global.document.createElement('h2');
+    title.textContent = 'We could not check your session';
+    var message = global.document.createElement('p');
+    message.textContent = 'Your data is safe. Check your connection and retry.';
+    var retry = global.document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = 'Retry';
+    retry.style.cssText = 'border:0;border-radius:999px;padding:11px 22px;background:#176b45;color:white;font-weight:700;cursor:pointer';
+    retry.onclick = function retrySession() { global.location.reload(); };
+    card.append(title, message, retry);
+    panel.appendChild(card);
+    global.document.body.appendChild(panel);
+  }
+
+  function showDataUnavailable(customMessage) {
+    showSessionUnavailable();
+    var panel = global.document.getElementById('starity-session-unavailable');
+    if (!panel) return;
+    var title = panel.querySelector('h2');
+    var message = panel.querySelector('p');
+    if (title) title.textContent = 'We could not load your career data';
+    if (message) message.textContent = customMessage || 'Your saved data is safe. Check your connection and retry.';
+  }
+
+  global.StarityAPI = Object.freeze({
+    base: function base(service) {
+      return bases[service] || '';
+    },
+    headers: headers,
+    clearAccessToken: clearAccessToken,
+    clearIdentity: clearIdentity,
+    clearSession: function clearSession() {
+      csrfToken = '';
+      csrfHydrated = false;
+      csrfRestorePromise = null;
+      try {
+        global.sessionStorage.removeItem(sessionHintKey);
+      } catch (error) {
+        // Storage may be disabled by browser privacy settings.
+      }
+    },
+    setCSRFToken: function setCSRFToken(value) {
+      csrfToken = String(value || '');
+      csrfHydrated = true;
+      if (csrfToken) {
+        clearAccessToken();
+        try {
+          global.sessionStorage.setItem(sessionHintKey, '1');
+        } catch (error) {
+          // Storage may be disabled by browser privacy settings.
+        }
+      }
+    },
+    restoreSession: restoreSession,
+    logout: function logout() {
+      return request(bases.brain + '/auth/logout', {method: 'POST'})
+        .then(function sessionEnded(response) {
+          if (response.ok) {
+            csrfToken = '';
+            csrfHydrated = false;
+            try {
+              global.sessionStorage.removeItem(sessionHintKey);
+            } catch (error) {
+              // Storage may be disabled by browser privacy settings.
+            }
+          }
+          return response;
+        });
+    },
+    session: session,
+    personId: personId,
+    showSessionUnavailable: showSessionUnavailable,
+    showDataUnavailable: showDataUnavailable,
+    isLocalDemo: function localDemo() {
+      return isLocalDemo;
+    },
+    signInURL: function signInURL() {
+      var signIn = new URL('/product/signup.html', global.location.origin);
+      signIn.searchParams.set(
+        'return_to',
+        global.location.pathname + global.location.search + global.location.hash
+      );
+      return signIn.pathname + signIn.search;
+    },
+    brain: function brain(path, options) {
+      return serviceRequest('brain', path, options);
+    },
+    careerDna: function careerDna(path, options) {
+      return serviceRequest('careerDna', path, options);
+    },
+    dna: function dna(path, options) {
+      return serviceRequest('careerDna', path, options);
+    },
+    voice: function voice(path, options) {
+      return serviceRequest('voice', path, options);
+    },
+    uploadPresigned: uploadPresigned,
+    request: request,
+  });
+}(window));

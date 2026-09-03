@@ -1,20 +1,18 @@
-version: "3.9"
-
 services:
   neo4j:
-    image: neo4j:5.18-community
+    image: neo4j:5.18-community@sha256:8f01f7bb053e5564eb84a3f1824e4ca2202d29dd415d196cf8e27c8f7e6b611e
     container_name: brain_neo4j
-    # Ports NOT exposed to host — internal Docker network only
-    expose:
-      - "7474"
-      - "7687"
+    # Expose Neo4j to the host for local API processes and E2E tests.
+    # Containers still connect on neo4j:7687; host tools use localhost:7687.
+    ports:
+      - "127.0.0.1:${NEO4J_HTTP_HOST_PORT:-7474}:7474"
+      - "127.0.0.1:${NEO4J_BOLT_HOST_PORT:-7687}:7687"
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
       NEO4J_PLUGINS: '["apoc"]'
       NEO4J_dbms_security_procedures_unrestricted: apoc.*
     volumes:
       - neo4j_data:/data
-      - ./infra/neo4j:/docker-entrypoint-initdb.d
     healthcheck:
       test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "${NEO4J_PASSWORD}", "RETURN 1"]
       interval: 15s
@@ -22,11 +20,12 @@ services:
       retries: 10
 
   postgres:
-    image: timescale/timescaledb:latest-pg16
+    image: timescale/timescaledb:latest-pg16@sha256:ba149561ad4ddff5940d6eb0a0df60aefd1355cee1a450928f271267038fc888
     container_name: brain_postgres
-    # Port NOT exposed to host — internal Docker network only
-    expose:
-      - "5432"
+    # Expose Postgres to the host for local development/testing.
+    # Containers still connect on postgres:5432; host tools use localhost:5435.
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5435}:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -41,7 +40,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
     container_name: brain_redis
     # Port NOT exposed to host — internal Docker network only
     expose:
@@ -59,17 +58,80 @@ services:
     build:
       context: .
       dockerfile: career_dna_service/Dockerfile
+    command: ["uvicorn", "career_dna_service.main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1"]
     container_name: brain_career_dna
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       NEO4J_URI: bolt://neo4j:7687
       NEO4J_USER: neo4j
       NEO4J_PASSWORD: ${NEO4J_PASSWORD}
+      NEO4J_SCHEMA_PATH: /app/infra/neo4j/init.cypher
       POSTGRES_DSN: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      LLM_API_KEY: ${LLM_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       SERPAPI_KEY: ${SERPAPI_KEY}
+      AI_PROVIDER: ${AI_PROVIDER:-anthropic}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      OPENROUTER_HTTP_REFERER: ${OPENROUTER_HTTP_REFERER:-}
+      OPENROUTER_APP_TITLE: ${OPENROUTER_APP_TITLE:-Starity Career Intelligence}
+      OPENROUTER_DATA_COLLECTION: ${OPENROUTER_DATA_COLLECTION:-deny}
+      OPENROUTER_ZDR: ${OPENROUTER_ZDR:-true}
+      OPENROUTER_PROVIDER_ORDER: ${OPENROUTER_PROVIDER_ORDER:-}
+      OPENROUTER_ALLOW_FALLBACKS: ${OPENROUTER_ALLOW_FALLBACKS:-true}
+      OPENROUTER_REQUIRE_PARAMETERS: ${OPENROUTER_REQUIRE_PARAMETERS:-false}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-60}
+      AI_MAX_INVOCATION_COST_USD: ${AI_MAX_INVOCATION_COST_USD:-1}
+      AI_MAX_RETRIES: ${AI_MAX_RETRIES:-2}
+      AI_RETRY_BASE_SECONDS: ${AI_RETRY_BASE_SECONDS:-0.25}
+      AI_RETRY_MAX_SECONDS: ${AI_RETRY_MAX_SECONDS:-2}
+      AI_MAX_TOKENS_FIELD: ${AI_MAX_TOKENS_FIELD:-}
+      AI_INSTRUCTION_ROLE: ${AI_INSTRUCTION_ROLE:-}
+      AI_INPUT_COST_PER_MILLION: ${AI_INPUT_COST_PER_MILLION:-3}
+      AI_OUTPUT_COST_PER_MILLION: ${AI_OUTPUT_COST_PER_MILLION:-3}
+      AI_MODEL_PRICING_JSON: ${AI_MODEL_PRICING_JSON:-}
+      AI_MODEL_DEFAULT: ${AI_MODEL_DEFAULT:-}
+      AI_MODEL_TRIAGE: ${AI_MODEL_TRIAGE:-}
+      AI_MODEL_REASONING: ${AI_MODEL_REASONING:-}
+      AI_MODEL_FRONTIER: ${AI_MODEL_FRONTIER:-}
+      AI_MODEL_EXTRACTION: ${AI_MODEL_EXTRACTION:-}
+      AI_MODEL_MATCHING: ${AI_MODEL_MATCHING:-}
+      AI_MODEL_SYNTHESIS: ${AI_MODEL_SYNTHESIS:-}
+      AI_MODEL_AUDIT: ${AI_MODEL_AUDIT:-}
+      AI_MODEL_RECRUITER: ${AI_MODEL_RECRUITER:-}
+      AI_MODEL_DISCOVERY: ${AI_MODEL_DISCOVERY:-}
+      AI_MODEL_BEHAVIORAL: ${AI_MODEL_BEHAVIORAL:-}
+      AI_MODEL_JOB_GENERATION: ${AI_MODEL_JOB_GENERATION:-}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-openai}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-large}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1536}
+      EMBEDDING_TIMEOUT_SECONDS: ${EMBEDDING_TIMEOUT_SECONDS:-15}
+      EMBEDDING_INPUT_COST_PER_MILLION: ${EMBEDDING_INPUT_COST_PER_MILLION:-0.13}
+      NEO4J_VECTOR_DIMENSIONS: ${NEO4J_VECTOR_DIMENSIONS:-1536}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET:-}
+      AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:-28800}
+      AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME:-job_genie_session}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      ENABLE_DEMO_JOBS: ${ENABLE_DEMO_JOBS:-false}
+      BRAIN_API_URL: http://brain_api:8000
+      BRAIN_ENV: ${BRAIN_ENV:-development}
+      CAREER_DNA_ENV: ${CAREER_DNA_ENV:-${BRAIN_ENV:-development}}
+      CAREER_DNA_AUTH_POLICY: ${CAREER_DNA_AUTH_POLICY:-}
+      CAREER_DNA_PRIVILEGED_ROLES: ${CAREER_DNA_PRIVILEGED_ROLES:-career_dna_admin,recruiter}
+      AUTH_ISSUER: ${AUTH_ISSUER:-}
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
+      AUTH_JWT_ALGORITHMS: ${AUTH_JWT_ALGORITHMS:-RS256}
+      BRAIN_INTERNAL_SHARED_SECRET: ${BRAIN_INTERNAL_SHARED_SECRET:-}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -91,19 +153,107 @@ services:
     build:
       context: .
       dockerfile: brain_api/Dockerfile
+    command: ["uvicorn", "brain_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     container_name: brain_api
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       CAREER_DNA_SERVICE_URL: http://career_dna_service:8001
+      VOICE_AGENT_SERVICE_URL: http://voice_agent_service:8002
       POSTGRES_DSN: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      LLM_API_KEY: ${LLM_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
+      AI_PROVIDER: ${AI_PROVIDER:-anthropic}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      OPENROUTER_HTTP_REFERER: ${OPENROUTER_HTTP_REFERER:-}
+      OPENROUTER_APP_TITLE: ${OPENROUTER_APP_TITLE:-Starity Career Intelligence}
+      OPENROUTER_DATA_COLLECTION: ${OPENROUTER_DATA_COLLECTION:-deny}
+      OPENROUTER_ZDR: ${OPENROUTER_ZDR:-true}
+      OPENROUTER_PROVIDER_ORDER: ${OPENROUTER_PROVIDER_ORDER:-}
+      OPENROUTER_ALLOW_FALLBACKS: ${OPENROUTER_ALLOW_FALLBACKS:-true}
+      OPENROUTER_REQUIRE_PARAMETERS: ${OPENROUTER_REQUIRE_PARAMETERS:-false}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-60}
+      AI_MAX_INVOCATION_COST_USD: ${AI_MAX_INVOCATION_COST_USD:-1}
+      AI_MAX_RETRIES: ${AI_MAX_RETRIES:-2}
+      AI_RETRY_BASE_SECONDS: ${AI_RETRY_BASE_SECONDS:-0.25}
+      AI_RETRY_MAX_SECONDS: ${AI_RETRY_MAX_SECONDS:-2}
+      AI_MAX_TOKENS_FIELD: ${AI_MAX_TOKENS_FIELD:-}
+      AI_INSTRUCTION_ROLE: ${AI_INSTRUCTION_ROLE:-}
+      AI_INPUT_COST_PER_MILLION: ${AI_INPUT_COST_PER_MILLION:-3}
+      AI_OUTPUT_COST_PER_MILLION: ${AI_OUTPUT_COST_PER_MILLION:-3}
+      AI_MODEL_PRICING_JSON: ${AI_MODEL_PRICING_JSON:-}
+      AI_MODEL_DEFAULT: ${AI_MODEL_DEFAULT:-}
+      AI_MODEL_TRIAGE: ${AI_MODEL_TRIAGE:-}
+      AI_MODEL_REASONING: ${AI_MODEL_REASONING:-}
+      AI_MODEL_FRONTIER: ${AI_MODEL_FRONTIER:-}
+      AI_MODEL_EXTRACTION: ${AI_MODEL_EXTRACTION:-}
+      AI_MODEL_MATCHING: ${AI_MODEL_MATCHING:-}
+      AI_MODEL_SYNTHESIS: ${AI_MODEL_SYNTHESIS:-}
+      AI_MODEL_AUDIT: ${AI_MODEL_AUDIT:-}
+      AI_MODEL_RECRUITER: ${AI_MODEL_RECRUITER:-}
+      AI_MODEL_DISCOVERY: ${AI_MODEL_DISCOVERY:-}
+      AI_MODEL_BEHAVIORAL: ${AI_MODEL_BEHAVIORAL:-}
+      AI_MODEL_JOB_GENERATION: ${AI_MODEL_JOB_GENERATION:-}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-openai}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-large}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1536}
+      EMBEDDING_TIMEOUT_SECONDS: ${EMBEDDING_TIMEOUT_SECONDS:-15}
+      EMBEDDING_INPUT_COST_PER_MILLION: ${EMBEDDING_INPUT_COST_PER_MILLION:-0.13}
+      NEO4J_VECTOR_DIMENSIONS: ${NEO4J_VECTOR_DIMENSIONS:-1536}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET:-}
+      AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:-28800}
+      AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME:-job_genie_session}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      AUTH_ALLOW_DEMO_LOGIN: ${AUTH_ALLOW_DEMO_LOGIN:-false}
+      AUTH_ALLOWED_GOOGLE_DOMAINS: ${AUTH_ALLOWED_GOOGLE_DOMAINS:-}
       BRAIN_ENV: ${BRAIN_ENV:-development}
+      # ── Starity AI Coach ──
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_AGENT_ID: ${ELEVENLABS_AGENT_ID:-}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      AUTH_ISSUER: ${AUTH_ISSUER:-}
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
+      AUTH_JWT_ALGORITHMS: ${AUTH_JWT_ALGORITHMS:-RS256}
+      BRAIN_PRIVILEGED_ROLES: ${BRAIN_PRIVILEGED_ROLES:-brain_admin,career_dna_admin,recruiter}
+      BRAIN_INTERNAL_SHARED_SECRET: ${BRAIN_INTERNAL_SHARED_SECRET:-}
+      VOICE_SESSION_SHARED_SECRET: ${VOICE_SESSION_SHARED_SECRET:-}
+      COACH_MODEL: ${COACH_MODEL:-}
+      PLAN_MODEL: ${PLAN_MODEL:-}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-r2}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_REGION: ${R2_REGION:-auto}
+      R2_USE_DEFAULT_CREDENTIAL_CHAIN: ${R2_USE_DEFAULT_CREDENTIAL_CHAIN:-false}
+      PRESIGNED_UPLOAD_TTL_SECONDS: ${PRESIGNED_UPLOAD_TTL_SECONDS:-900}
+      OBJECT_DELETION_SWEEP_INTERVAL_SECONDS: ${OBJECT_DELETION_SWEEP_INTERVAL_SECONDS:-60}
+      SERPAPI_KEY: ${SERPAPI_KEY:-}
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-meta_whatsapp}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v25.0}
+      FOLLOWUP_SCHEDULER_ENABLED: ${FOLLOWUP_SCHEDULER_ENABLED:-false}
+      FOLLOWUP_SCHEDULER_INTERVAL_MIN: ${FOLLOWUP_SCHEDULER_INTERVAL_MIN:-15}
     depends_on:
       career_dna_service:
         condition: service_healthy
@@ -115,16 +265,66 @@ services:
       timeout: 5s
       retries: 5
 
-  brain_ui:
-    image: nginx:alpine
-    container_name: brain_ui
+  voice_agent_service:
+    build:
+      context: .
+      dockerfile: voice_agent_service/Dockerfile
+    container_name: voice_agent_service
     ports:
-      - "3000:80"
-    volumes:
-      - ./ui:/usr/share/nginx/html:ro
+      - "127.0.0.1:8002:8002"
+    environment:
+      BRAIN_ENV: ${BRAIN_ENV:-development}
+      BRAIN_API_URL: http://brain_api:8000
+      CAREER_DNA_SERVICE_URL: http://career_dna_service:8001
+      VOICE_PROVIDER: ${VOICE_PROVIDER:-elevenlabs}
+      VOICE_CORS_ALLOWED_ORIGINS: ${VOICE_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      VOICE_SESSION_SHARED_SECRET: ${VOICE_SESSION_SHARED_SECRET:-}
+      BRIDGE_SHARED_SECRET: ${BRIDGE_SHARED_SECRET:-}
+      BRAIN_INTERNAL_SHARED_SECRET: ${BRAIN_INTERNAL_SHARED_SECRET:-}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-1800}
+      VOICE_FINALIZATION_TTL_SECONDS: ${VOICE_FINALIZATION_TTL_SECONDS:-604800}
+      VOICE_FINALIZATION_RETRY_SECONDS: ${VOICE_FINALIZATION_RETRY_SECONDS:-15}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+      GOOGLE_PROJECT_ID: ${GOOGLE_PROJECT_ID:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_AGENT_ID: ${ELEVENLABS_AGENT_ID:-}
+      POSTGRES_DSN: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
     depends_on:
       brain_api:
         condition: service_healthy
+      career_dna_service:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/ready')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  brain_ui:
+    build:
+      context: .
+      dockerfile: ui/Dockerfile
+    container_name: brain_ui
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      brain_api:
+        condition: service_healthy
+      career_dna_service:
+        condition: service_healthy
+      voice_agent_service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
 volumes:

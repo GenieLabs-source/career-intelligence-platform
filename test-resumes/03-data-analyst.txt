@@ -1,0 +1,30 @@
+Nisha Verma
+Data Analyst
+Pune, India | nisha.verma@example.test
+
+SUMMARY
+Data Analyst with 5 years of experience using SQL, Python, Pandas, Tableau, statistics, and experimentation analysis to improve marketing, product, and operations decisions.
+
+EXPERIENCE
+Data Analyst | MarketPulse | Pune / Hybrid | Apr 2022 - Present
+- Built SQL and Python pipelines to analyze product adoption, customer cohorts, campaign performance, and retention.
+- Created Tableau dashboards for executive weekly business reviews.
+- Automated recurring dashboard refreshes and saved analysts 12 hours per week.
+- Supported A/B test readouts with confidence intervals, segmentation, and experiment guardrail metrics.
+
+Marketing Analyst | RetailBay | Pune | Jun 2019 - Mar 2022
+- Built campaign reporting, funnel analysis, and cohort retention views.
+- Improved paid campaign ROI by 18% by identifying underperforming acquisition segments.
+- Partnered with marketing managers to define KPIs and campaign success metrics.
+
+SKILLS
+SQL, Python, Pandas, Tableau, Statistics, A/B Testing, Data Visualization, Cohort Analysis, Marketing Analytics, Excel
+
+EDUCATION
+B.Sc. in Statistics | Savitribai Phule Pune University | 2019
+
+CERTIFICATIONS
+Tableau Desktop Specialist | Tableau | 2021
+
+CAREER INTERESTS
+Data Analyst, Product Analyst, Marketing Analyst, BI Analyst

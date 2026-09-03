@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contact Us | Starity</title>
+  <meta name="description" content="Get in touch with Starity. Reach our support team for questions about career coaching, your account, partnerships, or anything else.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://starity.co/contact">
+  <meta name="theme-color" content="#1A050D">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;0,800;1,700&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Manrope', sans-serif; background: #0D0508; color: rgba(249,241,243,0.82); line-height: 1.75; font-size: 15px; -webkit-font-smoothing: antialiased; }
+    a { color: #FF6090; text-decoration: none; transition: color .18s; }
+    a:hover { color: #fff; }
+
+    .pg-nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 7%; position: sticky; top: 0; z-index: 100; background: rgba(13,5,8,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(249,241,243,0.06); }
+    .pg-nav-logo { font-family: 'Playfair Display', serif; font-weight: 800; font-size: 20px; color: #fff; text-decoration: none; }
+    .pg-nav-links { display: flex; gap: 24px; align-items: center; }
+    .pg-nav-links a { font-size: 13.5px; color: rgba(249,241,243,0.6); }
+    .pg-nav-links a:hover { color: #fff; }
+    .pg-nav-cta { background: #C6093F; color: #fff; padding: 8px 20px; border-radius: 8px; font-size: 13px; font-weight: 600; transition: background .2s; }
+    .pg-nav-cta:hover { background: #E0104A; color: #fff; }
+
+    .pg-header { padding: clamp(60px,10vh,100px) 7% clamp(40px,6vh,64px); text-align: center; position: relative; }
+    .pg-header::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 60% 50% at 50% 0%, rgba(198,9,63,0.12) 0%, transparent 70%); }
+    .pg-header-label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: rgba(249,241,243,0.38); margin-bottom: 16px; }
+    .pg-header h1 { font-family: 'Playfair Display', serif; font-weight: 800; font-size: clamp(32px,5vw,52px); color: #fff; margin-bottom: 14px; position: relative; }
+    .pg-header p { font-size: 16px; color: rgba(249,241,243,0.55); max-width: 480px; margin: 0 auto; }
+
+    /* Contact Layout */
+    .contact-layout {
+      max-width: 1000px; margin: 0 auto;
+      padding: 0 7% clamp(64px,10vh,120px);
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 48px;
+    }
+
+    /* Contact Info */
+    .contact-info {}
+    .contact-info h2 {
+      font-family: 'Playfair Display', serif; font-weight: 700;
+      font-size: 22px; color: #fff; margin-bottom: 20px;
+    }
+    .contact-info p { font-size: 14px; color: rgba(249,241,243,0.55); margin-bottom: 32px; }
+
+    .contact-channel {
+      display: flex; gap: 16px; align-items: flex-start;
+      margin-bottom: 28px;
+    }
+    .contact-channel-icon {
+      width: 44px; height: 44px; border-radius: 10px;
+      background: rgba(198,9,63,0.10); border: 1px solid rgba(198,9,63,0.20);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 20px; flex-shrink: 0;
+    }
+    .contact-channel-label {
+      font-family: 'JetBrains Mono', monospace; font-size: 9px;
+      letter-spacing: .12em; text-transform: uppercase;
+      color: rgba(249,241,243,0.38); margin-bottom: 4px;
+    }
+    .contact-channel-value { font-size: 15px; font-weight: 500; color: #fff; }
+    .contact-channel-note { font-size: 12px; color: rgba(249,241,243,0.38); margin-top: 2px; }
+
+    .contact-social { margin-top: 36px; }
+    .contact-social-label {
+      font-family: 'JetBrains Mono', monospace; font-size: 9px;
+      letter-spacing: .15em; text-transform: uppercase;
+      color: rgba(249,241,243,0.38); margin-bottom: 14px;
+    }
+    .contact-social-links { display: flex; flex-direction: column; gap: 10px; }
+    .contact-soc-wide {
+      display: flex; align-items: center; gap: 10px;
+      border: 1px solid rgba(249,241,243,0.14);
+      border-radius: 10px; padding: 12px 20px;
+      color: rgba(249,241,243,0.65); font-size: 14px; font-weight: 500;
+      text-decoration: none; transition: border-color .2s, color .2s, background .2s;
+    }
+    .contact-soc-wide:hover { border-color: rgba(198,9,63,0.50); color: #fff; background: rgba(198,9,63,0.08); }
+    .contact-soc-icon { font-size: 18px; width: 24px; text-align: center; }
+
+    /* Contact Form */
+    .contact-form-wrap {}
+    .contact-form-wrap h2 {
+      font-family: 'Playfair Display', serif; font-weight: 700;
+      font-size: 22px; color: #fff; margin-bottom: 20px;
+    }
+
+    .contact-form { display: flex; flex-direction: column; gap: 18px; }
+    .form-group { display: flex; flex-direction: column; gap: 6px; }
+    .form-group label {
+      font-size: 12px; font-weight: 600; color: rgba(249,241,243,0.55);
+      letter-spacing: .02em;
+    }
+    .form-group input, .form-group select, .form-group textarea {
+      background: rgba(249,241,243,0.04);
+      border: 1px solid rgba(249,241,243,0.10);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-family: 'Manrope', sans-serif;
+      font-size: 14px;
+      color: #fff;
+      transition: border-color .2s;
+      outline: none;
+    }
+    .form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+      border-color: rgba(198,9,63,0.50);
+    }
+    .form-group input::placeholder, .form-group textarea::placeholder {
+      color: rgba(249,241,243,0.25);
+    }
+    .form-group select { cursor: pointer; }
+    .form-group select option { background: #1a0a10; color: #fff; }
+    .form-group textarea { min-height: 120px; resize: vertical; }
+
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+    .form-submit {
+      background: #C6093F; color: #fff; border: none;
+      padding: 14px 32px; border-radius: 10px;
+      font-family: 'Manrope', sans-serif;
+      font-size: 14px; font-weight: 600;
+      cursor: pointer; transition: background .2s;
+      margin-top: 4px;
+    }
+    .form-submit:hover { background: #E0104A; }
+
+    .form-note {
+      font-size: 12px; color: rgba(249,241,243,0.30);
+      margin-top: -4px;
+    }
+
+    /* Universal Footer */
+    #site-footer { background:#0D0508; color:rgba(249,241,243,0.72); padding:clamp(64px,9vh,100px) 7% 0; position:relative; overflow:hidden; }
+    #site-footer::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse 60% 40% at 20% 0%, rgba(198,9,63,0.10) 0%, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 100%, rgba(198,9,63,0.06) 0%, transparent 70%); }
+    .ft-inner { position:relative; z-index:1; max-width:1120px; margin:0 auto; }
+    .ft-top { display:grid; grid-template-columns:280px repeat(2,1fr); gap:clamp(28px,4vw,52px); padding-bottom:clamp(48px,7vh,72px); border-bottom:1px solid rgba(249,241,243,0.08); }
+    .ft-tagline { font-size:13px; line-height:1.6; color:rgba(249,241,243,0.52); margin-bottom:22px; }
+    .ft-social { display:flex; gap:10px; }
+    .ft-soc { width:34px; height:34px; border-radius:50%; border:1px solid rgba(249,241,243,0.14); display:flex; align-items:center; justify-content:center; color:rgba(249,241,243,0.52); font-size:13px; text-decoration:none; transition:border-color .2s, color .2s; }
+    .ft-soc:hover { border-color:rgba(198,9,63,0.70); color:#FF6090; }
+    .ft-col-head { font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:rgba(249,241,243,0.38); margin-bottom:16px; }
+    .ft-col ul { list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:9px; }
+    .ft-col a { font-size:13.5px; color:rgba(249,241,243,0.62); text-decoration:none; transition:color .18s; }
+    .ft-col a:hover { color:#FFFFFF; }
+    .ft-bottom { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:22px 0 24px; }
+    .ft-copy { font-size:12px; color:rgba(249,241,243,0.30); }
+    .ft-legal { display:flex; gap:20px; }
+    .ft-legal a { font-size:12px; color:rgba(249,241,243,0.30); text-decoration:none; transition:color .18s; }
+    .ft-legal a:hover { color:rgba(249,241,243,0.65); }
+    .ft-badge { display:flex; align-items:center; gap:7px; background:rgba(249,241,243,0.05); border:1px solid rgba(249,241,243,0.10); border-radius:999px; padding:5px 14px; font-size:11px; color:rgba(249,241,243,0.38); }
+    .ft-badge-dot { width:6px; height:6px; border-radius:50%; background:#25D366; box-shadow:0 0 6px rgba(37,211,102,0.6); }
+
+    @media(max-width:900px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-brand { grid-column:1/-1; } }
+    @media(max-width:520px){ .ft-top { grid-template-columns:1fr 1fr; } .ft-bottom { flex-direction:column; align-items:flex-start; } }
+
+    @media(max-width:768px) {
+      .pg-nav-links { display: none; }
+      .contact-layout { grid-template-columns: 1fr; gap: 40px; }
+      .form-row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="pg-nav">
+    <a href="index.html" class="pg-nav-logo"><img src="logo.png" alt="Starity" style="height:36px;width:auto;display:block;"></a>
+    <div class="pg-nav-links">
+      <a href="index.html">Home</a>
+      <a href="career-blog.html">Blog</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contact.html" style="color:#fff;">Contact</a>
+      <a href="index.html#s7-cta" class="pg-nav-cta">Start Free Session</a>
+    </div>
+  </nav>
+
+  <header class="pg-header">
+    <div class="pg-header-label">Support</div>
+    <h1>Contact Us</h1>
+    <p>Have a question, feedback, or just want to say hi? We'd love to hear from you.</p>
+  </header>
+
+  <main class="contact-layout">
+
+    <!-- Left: Contact Info -->
+    <div class="contact-info">
+      <h2>Get in Touch</h2>
+      <p>Whether you need help with your account, want to explore partnerships, or have feedback about the platform &mdash; we're here.</p>
+
+      <div class="contact-channel">
+        <div class="contact-channel-icon">&#x2709;</div>
+        <div>
+          <div class="contact-channel-label">Email</div>
+          <div class="contact-channel-value"><a href="mailto:hello@starity.co">hello@starity.co</a></div>
+          <div class="contact-channel-note">We respond within 24 hours on business days</div>
+        </div>
+      </div>
+
+      <div class="contact-social">
+        <div class="contact-social-label">Connect With Us</div>
+        <div class="contact-social-links">
+          <a href="https://www.linkedin.com/company/starity/" class="contact-soc-wide" aria-label="LinkedIn" target="_blank" rel="noopener">
+            <span class="contact-soc-icon">in</span>
+            <span>LinkedIn</span>
+          </a>
+          <a href="https://www.instagram.com/starity.co/" class="contact-soc-wide" aria-label="Instagram" target="_blank" rel="noopener">
+            <span class="contact-soc-icon">&#x25CE;</span>
+            <span>Instagram</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Contact Form -->
+    <div class="contact-form-wrap">
+      <h2>Send a Message</h2>
+
+      <form class="contact-form" id="contact-form" action="https://formsubmit.co/ajax/hello@starity.co" method="POST">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="cf-name">Name</label>
+            <input type="text" id="cf-name" name="name" placeholder="Your name" required>
+          </div>
+          <div class="form-group">
+            <label for="cf-email">Email</label>
+            <input type="email" id="cf-email" name="email" placeholder="you@example.com" required>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="cf-topic">Topic</label>
+          <select id="cf-topic" name="topic" required>
+            <option value="" disabled selected>Select a topic</option>
+            <option value="general">General Inquiry</option>
+            <option value="account">Account &amp; Billing</option>
+            <option value="coaching">Coaching Sessions</option>
+            <option value="bug">Report a Bug</option>
+            <option value="partnership">Partnerships &amp; Business</option>
+            <option value="press">Press &amp; Media</option>
+            <option value="feedback">Feedback &amp; Suggestions</option>
+            <option value="privacy">Privacy &amp; Data Request</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="cf-message">Message</label>
+          <textarea id="cf-message" name="message" placeholder="Tell us how we can help..." required></textarea>
+        </div>
+
+        <p class="form-note">By submitting this form, you agree to our <a href="privacy.html">Privacy Policy</a>. We'll only use your information to respond to your inquiry.</p>
+
+        <input type="hidden" name="_subject" value="New Contact Form Submission — Starity">
+        <input type="hidden" name="_captcha" value="false">
+        <input type="text" name="_honey" style="display:none">
+        <button type="submit" class="form-submit" id="submit-btn">Send Message</button>
+      </form>
+
+      <div id="form-success" style="display:none; margin-top:24px; padding:24px; background:rgba(37,211,102,0.08); border:1px solid rgba(37,211,102,0.20); border-radius:12px; text-align:center;">
+        <div style="font-size:28px; margin-bottom:10px;">&#x2705;</div>
+        <div style="font-weight:700; color:#fff; font-size:18px; margin-bottom:6px;">Thank you!</div>
+        <div style="font-size:14px; color:rgba(249,241,243,0.60);">Your message has been sent successfully. We'll get back to you within 24 hours.</div>
+      </div>
+    </div>
+
+  </main>
+
+  <footer id="site-footer" aria-label="Site footer">
+    <div class="ft-inner">
+      <div class="ft-top">
+        <div class="ft-brand">
+          <img src="logo.png" alt="Starity" style="height:38px;width:auto;margin-bottom:12px;display:block;">
+          <p class="ft-tagline">AI-powered career coaching that builds your Career DNA, remembers your journey, and grows with you. From career planning to offer letter.</p>
+          <div class="ft-social">
+            <a href="https://www.linkedin.com/company/starity/" class="ft-soc" aria-label="LinkedIn" target="_blank" rel="noopener">in</a>
+            <a href="https://www.instagram.com/starity.co/" class="ft-soc" aria-label="Instagram" target="_blank" rel="noopener"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="5"/><circle cx="17.5" cy="6.5" r="1.5"/></svg></a>
+          </div>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Resources</div>
+          <ul>
+            <li><a href="career-blog.html">Career Blog</a></li>
+            <li><a href="pricing.html">Pricing</a></li>
+          </ul>
+        </div>
+        <div class="ft-col">
+          <div class="ft-col-head">Support</div>
+          <ul>
+            <li><a href="faq.html">FAQ</a></li>
+            <li><a href="contact.html">Contact</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="terms.html">Terms of Service</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="ft-bottom">
+        <span class="ft-copy">&copy; 2026 Starity Technologies Pvt. Ltd. All rights reserved.</span>
+        <div class="ft-legal">
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('contact-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      var form = this;
+      var btn = document.getElementById('submit-btn');
+      btn.textContent = 'Sending...';
+      btn.disabled = true;
+
+      var data = new FormData(form);
+      fetch(form.action, {
+        method: 'POST',
+        body: data,
+        headers: { 'Accept': 'application/json' }
+      }).then(function(res) {
+        if (res.ok) {
+          form.style.display = 'none';
+          document.getElementById('form-success').style.display = 'block';
+        } else {
+          btn.textContent = 'Send Message';
+          btn.disabled = false;
+          alert('Something went wrong. Please try again or email us at hello@starity.co');
+        }
+      }).catch(function() {
+        btn.textContent = 'Send Message';
+        btn.disabled = false;
+        alert('Network error. Please try again or email us at hello@starity.co');
+      });
+    });
+  </script>
+
+</body>
+</html>

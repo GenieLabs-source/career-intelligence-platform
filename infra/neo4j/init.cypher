@@ -11,6 +11,24 @@ CREATE CONSTRAINT employer_canonical_id IF NOT EXISTS
 CREATE CONSTRAINT role_id IF NOT EXISTS
   FOR (r:Role) REQUIRE r.id IS UNIQUE;
 
+CREATE CONSTRAINT degree_id IF NOT EXISTS
+  FOR (d:Degree) REQUIRE d.id IS UNIQUE;
+
+CREATE CONSTRAINT achievement_id IF NOT EXISTS
+  FOR (a:Achievement) REQUIRE a.id IS UNIQUE;
+
+CREATE CONSTRAINT certification_id IF NOT EXISTS
+  FOR (c:Certification) REQUIRE c.id IS UNIQUE;
+
+CREATE CONSTRAINT additional_evidence_id IF NOT EXISTS
+  FOR (ae:AdditionalEvidence) REQUIRE ae.id IS UNIQUE;
+
+CREATE CONSTRAINT resume_source_id IF NOT EXISTS
+  FOR (rs:ResumeSource) REQUIRE rs.id IS UNIQUE;
+
+CREATE CONSTRAINT institution_canonical_id IF NOT EXISTS
+  FOR (i:Institution) REQUIRE i.canonical_id IS UNIQUE;
+
 CREATE CONSTRAINT career_stage_id IF NOT EXISTS
   FOR (cs:CareerStage) REQUIRE cs.id IS UNIQUE;
 
@@ -37,24 +55,24 @@ CREATE INDEX employer_industry IF NOT EXISTS
   FOR (e:Employer) ON (e.industry);
 
 // ── VECTOR INDEXES (Neo4j 5.x) ─────────────────────────────────────────────
-// 1536-dim = OpenAI text-embedding-3-large, cosine similarity
+// Dimension is substituted from NEO4J_VECTOR_DIMENSIONS at service startup.
 CREATE VECTOR INDEX person_embedding IF NOT EXISTS
   FOR (p:Person) ON (p.embedding)
   OPTIONS { indexConfig: {
-    `vector.dimensions`: 1536,
+    `vector.dimensions`: {{NEO4J_VECTOR_DIMENSIONS}},
     `vector.similarity_function`: 'cosine'
   }};
 
 CREATE VECTOR INDEX role_embedding IF NOT EXISTS
   FOR (r:Role) ON (r.title_embedding)
   OPTIONS { indexConfig: {
-    `vector.dimensions`: 1536,
+    `vector.dimensions`: {{NEO4J_VECTOR_DIMENSIONS}},
     `vector.similarity_function`: 'cosine'
   }};
 
 CREATE VECTOR INDEX skill_embedding IF NOT EXISTS
   FOR (s:Skill) ON (s.embedding)
   OPTIONS { indexConfig: {
-    `vector.dimensions`: 1536,
+    `vector.dimensions`: {{NEO4J_VECTOR_DIMENSIONS}},
     `vector.similarity_function`: 'cosine'
   }};

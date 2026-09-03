@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from .base import BaseAgent
+from .utils import parse_json_object
 from ..models.agent import AgentInput, AgentOutput, Step, Citation, TokenUsage
 
 SYSTEM = """You are the Simulation Agent for Job Genie's Brain.
@@ -76,8 +77,8 @@ class SimulationAgent(BaseAgent):
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=1536)
 
         try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
+            parsed = parse_json_object(text)
+        except ValueError:
             parsed = {
                 "scenario": input.goal,
                 "outcomes": [{"label": "likely", "probability": 0.5, "description": text, "key_factors": [], "timeline": "unknown"}],
@@ -106,6 +107,6 @@ class SimulationAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=citations,
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )

@@ -17,19 +17,46 @@ Event types used across the product:
 
 import json
 import os
+from contextlib import asynccontextmanager
 from typing import Any
 
 import asyncpg
+from .semantic import PersonErasedError, person_erasure_hash
 
-_DSN = os.environ.get(
+def _normalize_dsn(dsn: str) -> str:
+    return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+_DSN = _normalize_dsn(os.environ.get(
     "POSTGRES_DSN",
     f"postgresql://{os.environ.get('POSTGRES_USER','brain')}:{os.environ.get('POSTGRES_PASSWORD','brainsecret')}"
-    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:5432/{os.environ.get('POSTGRES_DB','brain')}",
-)
+    f"@{os.environ.get('POSTGRES_HOST','brain_postgres')}:{os.environ.get('POSTGRES_PORT','5432')}"
+    f"/{os.environ.get('POSTGRES_DB','brain')}",
+))
+
+_source_column_ready = False
 
 
 async def _conn() -> asyncpg.Connection:
     return await asyncpg.connect(_DSN)
+
+
+async def _ensure_source_column(conn: asyncpg.Connection) -> None:
+    global _source_column_ready
+    if _source_column_ready:
+        return
+    await conn.execute("ALTER TABLE episodic_memory ADD COLUMN IF NOT EXISTS source TEXT")
+    _source_column_ready = True
+
+
+@asynccontextmanager
+async def _transaction(conn: asyncpg.Connection):
+    transaction_factory = getattr(conn, "transaction", None)
+    if transaction_factory is None:
+        yield
+        return
+    async with transaction_factory():
+        yield
 
 
 async def write_event(
@@ -39,26 +66,100 @@ async def write_event(
     session_id: str | None = None,
     surface: str = "web_app",
     trace_id: str | None = None,
+    source: str | None = None,
+    idempotency_key: str | None = None,
 ) -> str:
-    """Append one career event. Returns the row UUID."""
+    """Append one career event, or return its existing UUID on keyed replay."""
+    normalized_key = (
+        idempotency_key.strip()
+        if isinstance(idempotency_key, str)
+        else ""
+    )
+    if idempotency_key is not None and not normalized_key:
+        raise ValueError("idempotency_key must not be blank")
+    if normalized_key and trace_id is not None and trace_id != normalized_key:
+        raise ValueError(
+            "trace_id must match idempotency_key when both are provided"
+        )
+    effective_trace_id = normalized_key or trace_id
+
     conn = await _conn()
     try:
-        row_id = await conn.fetchval(
-            """
-            INSERT INTO episodic_memory
-              (person_id, session_id, surface, turn_type, content, trace_id)
-            VALUES ($1, $2, $3, $4, $5::jsonb, $6)
-            RETURNING id::text
-            """,
-            person_id,
-            session_id,
-            surface,
-            turn_type,
-            json.dumps(content),
-            trace_id,
-        )
+        await _ensure_source_column(conn)
+        async with _transaction(conn):
+            if hasattr(conn, "transaction"):
+                await conn.execute(
+                    """
+                    SELECT pg_advisory_xact_lock(
+                        hashtextextended('privacy-erasure-semantic:' || $1, 0)
+                    )
+                    """,
+                    person_id,
+                )
+            row_id = None
+            if normalized_key:
+                if hasattr(conn, "transaction"):
+                    await conn.execute(
+                        """
+                        SELECT pg_advisory_xact_lock(
+                            hashtextextended(
+                                'episodic-idempotency:' || $1 || ':' || $2 || ':' || $3,
+                                0
+                            )
+                        )
+                        """,
+                        person_id,
+                        turn_type,
+                        normalized_key,
+                    )
+                row_id = await conn.fetchval(
+                    """
+                    SELECT event.id::text
+                    FROM episodic_memory AS event
+                    WHERE event.person_id = $1
+                      AND event.turn_type = $2
+                      AND event.source IS NOT DISTINCT FROM $3
+                      AND event.trace_id = $4
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM privacy_erasure_tombstones
+                          WHERE subject_id_hash = $5
+                      )
+                    ORDER BY event.occurred_at ASC
+                    LIMIT 1
+                    """,
+                    person_id,
+                    turn_type,
+                    source,
+                    normalized_key,
+                    person_erasure_hash(person_id),
+                )
+            if row_id is None:
+                row_id = await conn.fetchval(
+                    """
+                    INSERT INTO episodic_memory
+                      (person_id, session_id, surface, turn_type, content, trace_id, source)
+                    SELECT $1, $2, $3, $4, $5::jsonb, $6, $8
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM privacy_erasure_tombstones
+                        WHERE subject_id_hash = $7
+                    )
+                    RETURNING id::text
+                    """,
+                    person_id,
+                    session_id,
+                    surface,
+                    turn_type,
+                    json.dumps(content),
+                    effective_trace_id,
+                    person_erasure_hash(person_id),
+                    source,
+                )
     finally:
         await conn.close()
+    if row_id is None:
+        raise PersonErasedError("person has a durable erasure tombstone")
     return row_id
 
 
@@ -71,6 +172,7 @@ async def get_recent_events(
     """Most recent events for a person, newest first."""
     conn = await _conn()
     try:
+        await _ensure_source_column(conn)
         filters = ["person_id = $1"]
         args: list[Any] = [person_id]
         idx = 2
@@ -86,7 +188,7 @@ async def get_recent_events(
         where = " AND ".join(filters)
         rows = await conn.fetch(
             f"""
-            SELECT id::text, occurred_at, session_id, surface, turn_type, content, trace_id
+            SELECT id::text, occurred_at, session_id, surface, turn_type, content, trace_id, source
             FROM episodic_memory
             WHERE {where}
             ORDER BY occurred_at DESC
@@ -106,6 +208,7 @@ async def get_recent_events(
             "turn_type": r["turn_type"],
             "content": json.loads(r["content"]),
             "trace_id": r["trace_id"],
+            "source": r["source"],
         }
         for r in rows
     ]
@@ -119,9 +222,10 @@ async def get_session_events(
     """All events for a specific session, chronological order."""
     conn = await _conn()
     try:
+        await _ensure_source_column(conn)
         rows = await conn.fetch(
             """
-            SELECT id::text, occurred_at, turn_type, content, trace_id
+            SELECT id::text, occurred_at, turn_type, content, trace_id, source
             FROM episodic_memory
             WHERE person_id = $1 AND session_id = $2
             ORDER BY occurred_at ASC
@@ -141,6 +245,7 @@ async def get_session_events(
             "turn_type": r["turn_type"],
             "content": json.loads(r["content"]),
             "trace_id": r["trace_id"],
+            "source": r["source"],
         }
         for r in rows
     ]

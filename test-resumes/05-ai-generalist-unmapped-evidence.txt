@@ -1,0 +1,34 @@
+Mira Sen
+AI Operations Generalist / Program Builder
+Remote | mira.sen@example.test
+
+SUMMARY
+Hybrid operator who builds AI-enabled workflows for internal teams, combining an unusual tool mix with portfolio projects, community work, and cross-functional program delivery.
+
+EXPERIENCE
+AI Operations Generalist | Northstar Labs | Remote | Feb 2023 - Present
+- Built internal AI workflow prototypes for sales research, meeting summaries, and customer insight extraction.
+- Created prompt libraries, evaluation rubrics, and workflow scorecards for non-technical teams.
+- Reduced manual account-research time by 46% using AI-assisted enrichment and review queues.
+- Coordinated adoption across sales, customer success, and operations teams.
+
+Program Builder | Independent / Fractional | Remote | Jan 2021 - Jan 2023
+- Designed onboarding playbooks, lightweight dashboards, and knowledge-base structures for early-stage teams.
+- Ran community workshops on practical AI use for operators and founders.
+
+PORTFOLIO AND COMMUNITY EVIDENCE
+- Built "Signal Garden", a personal AI workflow notebook with examples for lead research, customer discovery, and weekly planning.
+- Maintains a public collection of prompt evaluation checklists called "PromptOps Field Notes".
+- Hosted 8 community sessions on AI operations for non-engineering teams.
+
+TOOLS AND SKILLS
+Prompt Engineering, AI Workflow Design, Airtable, Notion, Zapier, Make, Clay, HubSpot, Google Sheets, Python basics, Evaluation Rubrics, Operations, Program Management
+
+EDUCATION
+B.A. in Economics | Delhi University | 2017
+
+CERTIFICATIONS
+AI Product Management Specialization | Coursera | 2024
+
+CAREER INTERESTS
+AI Operations Manager, AI Program Manager, GTM Systems Operator, Business Operations AI Lead

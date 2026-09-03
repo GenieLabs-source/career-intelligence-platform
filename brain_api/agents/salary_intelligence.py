@@ -15,17 +15,27 @@ Note: No live market API today — uses LLM knowledge + Career DNA salary record
       When a salary data API is connected (Levels.fyi, Glassdoor), plug in here.
 """
 
-import json
+from datetime import datetime, timezone
 from typing import Any
 
 from .base import BaseAgent
-from .utils import strip_json_fences as _strip_fences
+from .utils import parse_json_object
+from ..career_context import render_ai_context
 from ..models.agent import AgentInput, AgentOutput, Step
 
-SYSTEM = """You are a compensation intelligence specialist with deep knowledge of tech industry
-salary bands across India, US, UK, Singapore, UAE, and global remote roles.
 
-You provide honest, specific, data-grounded salary intelligence — not vague ranges.
+SALARY_ESTIMATE_DISCLAIMER = (
+    "AI-generated compensation estimate based on model knowledge and candidate "
+    "context; no live salary source was queried. Verify against current offers "
+    "and authoritative market data before making a decision."
+)
+
+SYSTEM = """You are a compensation intelligence specialist estimating tech industry salary
+bands across India, US, UK, Singapore, UAE, and global remote roles.
+
+You have no live salary feed in this request. Treat every number as an unverified model estimate,
+never imply that you queried Levels.fyi, LinkedIn, AmbitionBox, Glassdoor, or another current source,
+and make uncertainty visible. Still provide useful, specific ranges instead of vague language.
 
 Sources you draw from (in your training data):
 - Levels.fyi compensation data
@@ -81,6 +91,11 @@ Always respond with JSON:
   "equity_analysis": {
     "summary": "string — how to think about the equity component",
     "vesting_watch": "string or null — any cliff/acceleration clauses to ask about"
+  },
+  "data_quality": {
+    "status": "model_estimate_unverified",
+    "live_market_data_used": false,
+    "verification_required": true
   }
 }"""
 
@@ -95,14 +110,31 @@ class SalaryIntelligenceAgent(BaseAgent):
         user_prompt = _build_prompt(params)
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=3500)
 
-        raw = _strip_fences(text)
+        try:
+            parsed = parse_json_object(text)
+            market_data = parsed.get("market_data")
+            if not isinstance(market_data, dict):
+                raise ValueError("Salary intelligence must include market_data")
+            if not any(market_data.get(key) for key in ("p25", "p50_median", "p75", "p90_top")):
+                raise ValueError("Salary intelligence must include at least one market band")
+        except ValueError as exc:
+            parsed = {
+                "error": "invalid_ai_response",
+                "message": "The AI salary response did not match the required contract.",
+                "raw": text[:300],
+                "parse_error": str(exc),
+            }
+
+        _attach_data_quality(parsed)
 
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            parsed = {"error": "parse_failed", "raw": text[:300]}
-
-        confidence = parsed.get("market_data", {}).get("confidence", 0.65)
+            confidence = (
+                0.0
+                if parsed.get("error")
+                else min(max(float(parsed.get("market_data", {}).get("confidence", 0.65)), 0.0), 1.0)
+            )
+        except (TypeError, ValueError):
+            confidence = 0.0
 
         return AgentOutput(
             result=parsed,
@@ -117,9 +149,31 @@ class SalaryIntelligenceAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=[],
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
+            warnings=[] if parsed.get("error") else [SALARY_ESTIMATE_DISCLAIMER],
         )
+
+
+def _attach_data_quality(result: dict[str, Any]) -> None:
+    market_data = result.get("market_data")
+    reported_basis = None
+    if isinstance(market_data, dict):
+        reported_basis = market_data.get("data_source")
+        market_data["data_source"] = (
+            "AI model estimate; no live compensation source queried"
+        )
+        market_data["verification_status"] = "unverified_model_estimate"
+    quality = {
+        "status": "model_estimate_unverified",
+        "live_market_data_used": False,
+        "verification_required": True,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "disclaimer": SALARY_ESTIMATE_DISCLAIMER,
+    }
+    if reported_basis:
+        quality["model_reported_reference_basis"] = reported_basis
+    result["data_quality"] = quality
 
 
 def _build_prompt(params: dict) -> str:
@@ -146,7 +200,51 @@ def _build_prompt(params: dict) -> str:
     if company:
         lines.append(f"Target company: {company}")
     if career_dna:
-        lines.append(f"\nCareer DNA context:\n{career_dna[:800]}")
+        lines.append(
+            f"\nCareer DNA context:\n{render_ai_context(career_dna)}"
+        )
+    if params.get("career_dna_profile"):
+        lines.append(
+            "\nStructured Career DNA profile:\n"
+            + render_ai_context(params["career_dna_profile"])
+        )
+    lines.append(
+        "\nCareer preferences and constraints:\n"
+        + render_ai_context({
+            "goals": params.get("goals", []),
+            "motivators": params.get("motivators", []),
+            "work_style": params.get("work_style", []),
+            "constraints": params.get("constraints", []),
+        })
+    )
+    rendered_fields = {
+        "target_role",
+        "job_title",
+        "location",
+        "seniority",
+        "years_of_experience",
+        "current_ctc",
+        "ctc_inr",
+        "offer_ctc",
+        "company",
+        "career_dna_summary",
+        "career_dna_profile",
+        "goals",
+        "motivators",
+        "work_style",
+        "constraints",
+    }
+    additional_context = {
+        key: value for key, value in params.items() if key not in rendered_fields
+    }
+    if additional_context:
+        lines.append(
+            "\nAdditional or miscellaneous caller context:\n"
+            + render_ai_context(additional_context)
+        )
 
-    lines.append("\nProvide full salary intelligence JSON now.")
+    lines.append(
+        "\nProvide full salary intelligence JSON now. Every salary value is an "
+        "unverified model estimate and must be presented with that limitation."
+    )
     return "\n".join(lines)

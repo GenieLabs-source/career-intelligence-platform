@@ -1,0 +1,1507 @@
+name: Build, Push & Deploy to ECS
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  id-token: write
+  contents: write
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  ECS_CLUSTER: starity-production
+  PUBLIC_APP_URL: https://coach.starity.co
+  ECR_BRAIN_API: ${{ vars.ECR_BRAIN_API }}
+  ECR_CAREER_DNA: ${{ vars.ECR_CAREER_DNA }}
+  ECR_VOICE_AGENT: ${{ vars.ECR_VOICE_AGENT }}
+
+jobs:
+  test:
+    name: Python 3.12 Release Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+
+      - name: Run unit and local integration tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          RUN_AI_GATEWAY_INTEGRATION: "1"
+          RUN_AI_SERVICE_INTEGRATION: "1"
+        run: |
+          uv run --isolated --python 3.12 \
+            --with-requirements brain_api/requirements.txt \
+            --with-requirements career_dna_service/requirements.txt \
+            --with pytest==8.3.3 --with pytest-asyncio==0.24.0 \
+            python -m pytest -q --ignore-glob='*browser*'
+
+  browser-test:
+    name: Chromium Product Smoke Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+
+      - name: Install Chromium
+        run: |
+          uv run --isolated --python 3.12 \
+            --with playwright==1.61.0 \
+            python -m playwright install --with-deps chromium
+
+      - name: Run critical product browser tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          RUN_BROWSER_TESTS: "1"
+        run: |
+          uv run --isolated --python 3.12 \
+            --with pytest==8.3.3 --with pytest-asyncio==0.24.0 \
+            --with playwright==1.61.0 \
+            python -m pytest -q \
+            tests/test_starity_browser.py \
+            tests/test_starity_mobile_browser.py \
+            tests/test_product_coach_pricing_reliability.py \
+            tests/test_product_hardening_browser.py
+
+  service-matrix:
+    name: Select Enabled Services
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.services.outputs.build }}
+      deploy: ${{ steps.services.outputs.deploy }}
+    steps:
+      - name: Build service matrices
+        id: services
+        env:
+          ENABLE_VOICE_SERVICE: ${{ vars.ENABLE_VOICE_SERVICE }}
+        run: |
+          build='[{"name":"brain-api","dockerfile":"brain_api/Dockerfile","ecr_var":"ECR_BRAIN_API"},{"name":"career-dna","dockerfile":"career_dna_service/Dockerfile","ecr_var":"ECR_CAREER_DNA"}]'
+          deploy='[{"name":"brain-api","ecr_var":"ECR_BRAIN_API","ecs_service":"brain-api","public_path":"/api/brain","ready_service":"brain_api"},{"name":"career-dna","ecr_var":"ECR_CAREER_DNA","ecs_service":"career-dna","public_path":"/api/career-dna","ready_service":"career_dna"}]'
+
+          if [[ "$ENABLE_VOICE_SERVICE" == "true" ]]; then
+            build=$(jq -c '. + [{"name":"voice-agent","dockerfile":"voice_agent_service/Dockerfile","ecr_var":"ECR_VOICE_AGENT"}]' <<< "$build")
+            deploy=$(jq -c '. + [{"name":"voice-agent","ecr_var":"ECR_VOICE_AGENT","ecs_service":"voice-agent","public_path":"/api/voice","ready_service":"voice_agent_service"}]' <<< "$deploy")
+          fi
+
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+  version:
+    name: Bump Version
+    runs-on: ubuntu-latest
+    outputs:
+      new_tag: ${{ steps.bump.outputs.new_tag }}
+      candidate_image_tag: ${{ steps.bump.outputs.candidate_image_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get latest tag and bump minor
+        id: bump
+        run: |
+          # Fetch all tags
+          git fetch --tags
+
+          # Get latest semver tag (sorted properly)
+          LATEST_TAG=$(git tag --list 'v*' --sort=-version:refname | head -n1)
+
+          if [ -z "$LATEST_TAG" ]; then
+            NEW_TAG="1.0.0"
+          else
+            # Strip 'v' prefix if present
+            VERSION="${LATEST_TAG#v}"
+            MAJOR=$(echo "$VERSION" | cut -d. -f1)
+            MINOR=$(echo "$VERSION" | cut -d. -f2)
+            PATCH=$(echo "$VERSION" | cut -d. -f3)
+            # Bump minor, reset patch
+            NEW_MINOR=$((MINOR + 1))
+            NEW_TAG="${MAJOR}.${NEW_MINOR}.0"
+          fi
+
+          CANDIDATE_IMAGE_TAG="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "new_tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
+          echo "candidate_image_tag=$CANDIDATE_IMAGE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Version: $NEW_TAG"
+          echo "Candidate image tag: $CANDIDATE_IMAGE_TAG"
+
+  build-and-push:
+    name: Build & Push Images
+    runs-on: ubuntu-latest
+    needs: [test, browser-test, version, service-matrix]
+    strategy:
+      matrix:
+        service: ${{ fromJSON(needs.service-matrix.outputs.build) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set ECR URL
+        id: ecr-url
+        run: |
+          case "${{ matrix.service.ecr_var }}" in
+            ECR_BRAIN_API)   echo "url=${{ env.ECR_BRAIN_API }}" >> "$GITHUB_OUTPUT" ;;
+            ECR_CAREER_DNA)  echo "url=${{ env.ECR_CAREER_DNA }}" >> "$GITHUB_OUTPUT" ;;
+            ECR_VOICE_AGENT) echo "url=${{ env.ECR_VOICE_AGENT }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Build and push Docker image
+        env:
+          IMAGE_TAG: ${{ needs.version.outputs.candidate_image_tag }}
+          ECR_URL: ${{ steps.ecr-url.outputs.url }}
+        run: |
+          docker build \
+            -f ${{ matrix.service.dockerfile }} \
+            -t "$ECR_URL:$IMAGE_TAG" \
+            .
+
+          docker push "$ECR_URL:$IMAGE_TAG"
+
+  snapshot:
+    name: Snapshot Running ECS Revisions
+    runs-on: ubuntu-latest
+    needs: [service-matrix, build-and-push]
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.service-matrix.outputs.deploy) }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Capture exact running task definition
+        run: |
+          SNAPSHOT_DIR="$RUNNER_TEMP/prior-task-definition"
+          mkdir -p "$SNAPSHOT_DIR"
+          PRIOR_TASK_DEFINITION=$(aws ecs describe-services \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "${{ matrix.service.ecs_service }}" \
+            --query 'services[0].taskDefinition' \
+            --output text)
+
+          if [[ -z "$PRIOR_TASK_DEFINITION" || "$PRIOR_TASK_DEFINITION" == "None" ]]; then
+            echo "::error::Could not resolve the running task definition for ${{ matrix.service.ecs_service }}"
+            exit 1
+          fi
+          printf '%s\n' "$PRIOR_TASK_DEFINITION" > "$SNAPSHOT_DIR/prior-task-definition.txt"
+          jq -n \
+            --arg service "${{ matrix.service.ecs_service }}" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            '{service: $service, runAttempt: $run_attempt}' \
+            > "$SNAPSHOT_DIR/metadata.json"
+
+      - name: Save running task definition
+        uses: actions/upload-artifact@v7
+        with:
+          name: prior-task-definition-${{ github.run_id }}-${{ matrix.service.name }}
+          path: ${{ runner.temp }}/prior-task-definition
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  deploy:
+    name: Deploy to ECS
+    runs-on: ubuntu-latest
+    needs: [version, service-matrix, build-and-push, snapshot]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        service: ${{ fromJSON(needs.service-matrix.outputs.deploy) }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set ECR URL
+        id: ecr-url
+        run: |
+          case "${{ matrix.service.ecr_var }}" in
+            ECR_BRAIN_API)   echo "url=${{ env.ECR_BRAIN_API }}" >> "$GITHUB_OUTPUT" ;;
+            ECR_CAREER_DNA)  echo "url=${{ env.ECR_CAREER_DNA }}" >> "$GITHUB_OUTPUT" ;;
+            ECR_VOICE_AGENT) echo "url=${{ env.ECR_VOICE_AGENT }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Load pre-deploy task definition
+        uses: actions/download-artifact@v8
+        with:
+          name: prior-task-definition-${{ github.run_id }}-${{ matrix.service.name }}
+          path: ${{ runner.temp }}/prior-task-definition
+
+      - name: Prepare task definition from snapshot
+        id: task-def
+        run: |
+          SNAPSHOT_METADATA="$RUNNER_TEMP/prior-task-definition/metadata.json"
+          SNAPSHOT_ATTEMPT=$(jq -er \
+            '.runAttempt | select(type == "string" and length > 0)' \
+            "$SNAPSHOT_METADATA")
+          SNAPSHOT_SERVICE=$(jq -er \
+            '.service | select(type == "string" and length > 0)' \
+            "$SNAPSHOT_METADATA")
+          if [[ "$SNAPSHOT_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::Deployment snapshot is from run attempt $SNAPSHOT_ATTEMPT; choose Re-run all jobs"
+            exit 1
+          fi
+          if [[ "$SNAPSHOT_SERVICE" != "${{ matrix.service.ecs_service }}" ]]; then
+            echo "::error::Deployment snapshot belongs to a different ECS service"
+            exit 1
+          fi
+          IFS= read -r CURRENT_TASK_DEF < "$RUNNER_TEMP/prior-task-definition/prior-task-definition.txt"
+
+          if [[ -z "$CURRENT_TASK_DEF" || "$CURRENT_TASK_DEF" == "None" ]]; then
+            echo "::error::Could not load the pre-deploy task definition for ${{ matrix.service.ecs_service }}"
+            exit 1
+          fi
+          echo "prior_arn=$CURRENT_TASK_DEF" >> "$GITHUB_OUTPUT"
+
+          TASK_FAMILY_WITH_REVISION="${CURRENT_TASK_DEF##*/}"
+          TASK_FAMILY="${TASK_FAMILY_WITH_REVISION%:*}"
+          if [[ -z "$TASK_FAMILY" || "$TASK_FAMILY" == "$TASK_FAMILY_WITH_REVISION" ]]; then
+            echo "::error::Could not derive a task-definition family from $CURRENT_TASK_DEF"
+            exit 1
+          fi
+
+          # The service ARN remains the exact rollback target. The candidate is
+          # based on the family's latest ACTIVE revision so Terraform changes to
+          # CPU, environment, secrets, and logging are included in the next CI
+          # deployment even though Terraform does not move the running service.
+          TASK_DEF=$(aws ecs describe-task-definition \
+            --task-definition "$TASK_FAMILY" \
+            --query 'taskDefinition' \
+            --output json)
+          CANDIDATE_BASE_ARN=$(jq -r '.taskDefinitionArn // empty' <<< "$TASK_DEF")
+          if [[ -z "$CANDIDATE_BASE_ARN" ]]; then
+            echo "::error::Could not resolve the latest ACTIVE revision for $TASK_FAMILY"
+            exit 1
+          fi
+          echo "candidate_base_arn=$CANDIDATE_BASE_ARN" >> "$GITHUB_OUTPUT"
+
+          # Remove fields that can't be passed to register-task-definition
+          echo "$TASK_DEF" | jq 'del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)' > task-def.json
+
+      - name: Update image in task definition
+        env:
+          IMAGE_TAG: ${{ needs.version.outputs.candidate_image_tag }}
+          ECR_URL: ${{ steps.ecr-url.outputs.url }}
+        run: |
+          NEW_IMAGE="$ECR_URL:$IMAGE_TAG"
+          jq --arg img "$NEW_IMAGE" \
+            '.containerDefinitions[0].image = $img' \
+            task-def.json > task-def-updated.json
+
+      - name: Register new task definition
+        id: register
+        run: |
+          NEW_TASK_DEF=$(aws ecs register-task-definition \
+            --cli-input-json file://task-def-updated.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+          echo "arn=$NEW_TASK_DEF" >> "$GITHUB_OUTPUT"
+
+      - name: Update ECS service
+        run: |
+          aws ecs update-service \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --service "${{ matrix.service.ecs_service }}" \
+            --task-definition "${{ steps.register.outputs.arn }}" \
+            --force-new-deployment
+
+      - name: Wait for deployment stability
+        run: |
+          aws ecs wait services-stable \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "${{ matrix.service.ecs_service }}"
+
+      - name: Confirm requested revision is primary
+        env:
+          ECS_SERVICE: ${{ matrix.service.ecs_service }}
+          EXPECTED_TASK_DEFINITION: ${{ steps.register.outputs.arn }}
+        run: |
+          SERVICE_STATE=$(aws ecs describe-services \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "$ECS_SERVICE" \
+            --query 'services[0]' \
+            --output json)
+          ACTIVE_TASK_DEFINITION=$(jq -r '.taskDefinition // empty' <<< "$SERVICE_STATE")
+          PRIMARY_ROLLOUT_STATE=$(jq -r \
+            '[.deployments[] | select(.status == "PRIMARY")][0].rolloutState // empty' \
+            <<< "$SERVICE_STATE")
+
+          if [[ "$ACTIVE_TASK_DEFINITION" != "$EXPECTED_TASK_DEFINITION" ]]; then
+            echo "::error::ECS stabilized on $ACTIVE_TASK_DEFINITION instead of requested revision $EXPECTED_TASK_DEFINITION"
+            exit 1
+          fi
+          if [[ "$PRIMARY_ROLLOUT_STATE" != "COMPLETED" ]]; then
+            echo "::error::Primary rollout for $ECS_SERVICE is $PRIMARY_ROLLOUT_STATE, not COMPLETED"
+            exit 1
+          fi
+
+      - name: Roll back failed ECS rollout
+        if: ${{ failure() && steps.task-def.outputs.prior_arn != '' }}
+        env:
+          ECS_SERVICE: ${{ matrix.service.ecs_service }}
+          PRIOR_TASK_DEFINITION: ${{ steps.task-def.outputs.prior_arn }}
+        run: |
+          if [[ -z "$PRIOR_TASK_DEFINITION" ]]; then
+            echo "::error::Cannot roll back $ECS_SERVICE because its prior revision was not captured"
+            exit 1
+          fi
+          echo "Rolling $ECS_SERVICE back to $PRIOR_TASK_DEFINITION after rollout failure"
+          aws ecs update-service \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --service "$ECS_SERVICE" \
+            --task-definition "$PRIOR_TASK_DEFINITION" \
+            --force-new-deployment >/dev/null
+          aws ecs wait services-stable \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "$ECS_SERVICE"
+
+      - name: Verify ${{ matrix.service.name }} readiness and schema
+        env:
+          SERVICE_NAME: ${{ matrix.service.name }}
+          SERVICE_BASE_URL: ${{ env.PUBLIC_APP_URL }}${{ matrix.service.public_path }}
+          EXPECTED_READY_SERVICE: ${{ matrix.service.ready_service }}
+          ECS_SERVICE: ${{ matrix.service.ecs_service }}
+          PRIOR_TASK_DEFINITION: ${{ steps.task-def.outputs.prior_arn }}
+        run: |
+          ready_file="$RUNNER_TEMP/$SERVICE_NAME-ready.json"
+          openapi_file="$RUNNER_TEMP/$SERVICE_NAME-openapi.json"
+          ready_verified=false
+          verification_error=""
+
+          for attempt in $(seq 1 18); do
+            if curl --silent --show-error --fail-with-body \
+                --connect-timeout 5 --max-time 15 \
+                --output "$ready_file" "$SERVICE_BASE_URL/ready" \
+              && jq --arg service "$EXPECTED_READY_SERVICE" -e \
+                '.status == "ready" and .service == $service' \
+                "$ready_file" >/dev/null; then
+              ready_verified=true
+              break
+            fi
+
+            if [[ "$attempt" -lt 18 ]]; then
+              sleep 10
+            fi
+          done
+
+          if [[ "$ready_verified" != "true" ]]; then
+            verification_error="$SERVICE_NAME did not report ready after 18 attempts"
+          elif ! curl --silent --show-error --fail \
+              --connect-timeout 5 --max-time 15 \
+              --retry 6 --retry-all-errors --retry-delay 5 \
+              --output "$openapi_file" "$SERVICE_BASE_URL/openapi.json"; then
+            verification_error="$SERVICE_NAME OpenAPI endpoint was unreachable"
+          elif ! jq -e \
+              '(.openapi | type == "string") and (.paths | type == "object") and (.paths | length > 0)' \
+              "$openapi_file" >/dev/null; then
+            verification_error="$SERVICE_NAME returned an invalid OpenAPI document"
+          fi
+
+          if [[ -n "$verification_error" ]]; then
+            echo "::error::$verification_error"
+            jq -c '{status, service}' "$ready_file" 2>/dev/null || true
+            echo "Rolling $ECS_SERVICE back to $PRIOR_TASK_DEFINITION"
+            if ! aws ecs update-service \
+                --cluster "${{ env.ECS_CLUSTER }}" \
+                --service "$ECS_SERVICE" \
+                --task-definition "$PRIOR_TASK_DEFINITION" \
+                --force-new-deployment >/dev/null; then
+              echo "::error::Failed to request rollback for $ECS_SERVICE"
+              exit 1
+            fi
+            if ! aws ecs wait services-stable \
+                --cluster "${{ env.ECS_CLUSTER }}" \
+                --services "$ECS_SERVICE"; then
+              echo "::error::Rollback for $ECS_SERVICE did not stabilize"
+              exit 1
+            fi
+            echo "Rollback to $PRIOR_TASK_DEFINITION stabilized"
+            exit 1
+          fi
+
+  frontend-snapshot:
+    name: Snapshot Frontend S3 Versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [deploy]
+    env:
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Validate and snapshot frontend deployment target
+        run: |
+          case "$FRONTEND_BUCKET" in
+            ""|*/*|*:*|*" "*)
+              echo "::error::FRONTEND_BUCKET must be a plain, non-empty S3 bucket name"
+              exit 1
+              ;;
+          esac
+          case "$CLOUDFRONT_DISTRIBUTION_ID" in
+            ""|*/*|*:*|*" "*)
+              echo "::error::CLOUDFRONT_DISTRIBUTION_ID is missing or malformed"
+              exit 1
+              ;;
+          esac
+
+          AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          aws s3api head-bucket \
+            --bucket "$FRONTEND_BUCKET" \
+            --expected-bucket-owner "$AWS_ACCOUNT_ID"
+          VERSIONING_STATUS=$(aws s3api get-bucket-versioning \
+            --bucket "$FRONTEND_BUCKET" \
+            --expected-bucket-owner "$AWS_ACCOUNT_ID" \
+            --query Status \
+            --output text)
+          if [[ "$VERSIONING_STATUS" != "Enabled" ]]; then
+            echo "::error::Frontend bucket versioning must be Enabled before publishing"
+            exit 1
+          fi
+
+          DISTRIBUTION=$(aws cloudfront get-distribution \
+            --id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --output json)
+          DISTRIBUTION_STATUS=$(jq -r '.Distribution.Status // empty' <<< "$DISTRIBUTION")
+          DISTRIBUTION_ENABLED=$(jq -r '.Distribution.DistributionConfig.Enabled // false' <<< "$DISTRIBUTION")
+          ORIGIN_COUNT=$(jq \
+            '[.Distribution.DistributionConfig.Origins.Items[] | select(.Id == "frontend-s3")] | length' \
+            <<< "$DISTRIBUTION")
+          ORIGIN_DOMAIN=$(jq -r \
+            '[.Distribution.DistributionConfig.Origins.Items[] | select(.Id == "frontend-s3")][0].DomainName // empty' \
+            <<< "$DISTRIBUTION")
+          EXPECTED_ORIGIN="$FRONTEND_BUCKET.s3.${AWS_REGION}.amazonaws.com"
+
+          if [[ "$DISTRIBUTION_STATUS" != "Deployed" || "$DISTRIBUTION_ENABLED" != "true" ]]; then
+            echo "::error::CloudFront distribution must be enabled and Deployed before publishing"
+            exit 1
+          fi
+          if [[ "$ORIGIN_COUNT" != "1" || "$ORIGIN_DOMAIN" != "$EXPECTED_ORIGIN" ]]; then
+            echo "::error::CloudFront frontend-s3 origin does not match FRONTEND_BUCKET"
+            exit 1
+          fi
+
+          SNAPSHOT_DIR="$RUNNER_TEMP/frontend-s3-snapshot"
+          mkdir -p "$SNAPSHOT_DIR"
+          aws s3api list-object-versions \
+            --bucket "$FRONTEND_BUCKET" \
+            --output json > "$SNAPSHOT_DIR/versions.json"
+          jq -e 'type == "object"' "$SNAPSHOT_DIR/versions.json" >/dev/null
+          jq -n \
+            --arg bucket "$FRONTEND_BUCKET" \
+            --arg distribution_id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --arg account_id "$AWS_ACCOUNT_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            '{
+              bucket: $bucket,
+              distributionId: $distribution_id,
+              accountId: $account_id,
+              runAttempt: $run_attempt
+            }' > "$SNAPSHOT_DIR/target.json"
+
+      - name: Save frontend S3 version snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-s3-version-snapshot-${{ github.run_id }}
+          path: ${{ runner.temp }}/frontend-s3-snapshot
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  frontend:
+    name: Publish & Verify Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [frontend-snapshot]
+    env:
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load validated frontend target
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-s3-version-snapshot-${{ github.run_id }}
+          path: ${{ runner.temp }}/frontend-s3-version-snapshot
+
+      - name: Initialize frontend version ledger
+        run: |
+          mkdir -p "$RUNNER_TEMP/frontend-created-versions"
+          : > "$RUNNER_TEMP/frontend-created-versions/versions.jsonl"
+
+      - name: Validate frontend deployment target
+        run: |
+          case "$FRONTEND_BUCKET" in
+            ""|*/*|*:*|*" "*)
+              echo "::error::FRONTEND_BUCKET must be a plain, non-empty S3 bucket name"
+              exit 1
+              ;;
+          esac
+          case "$CLOUDFRONT_DISTRIBUTION_ID" in
+            ""|*/*|*:*|*" "*)
+              echo "::error::CLOUDFRONT_DISTRIBUTION_ID is missing or malformed"
+              exit 1
+              ;;
+          esac
+
+          TARGET_FILE="$RUNNER_TEMP/frontend-s3-version-snapshot/target.json"
+          SNAPSHOT_BUCKET=$(jq -er \
+            '.bucket | select(type == "string" and length > 0)' \
+            "$TARGET_FILE")
+          SNAPSHOT_DISTRIBUTION_ID=$(jq -er \
+            '.distributionId | select(type == "string" and length > 0)' \
+            "$TARGET_FILE")
+          SNAPSHOT_ATTEMPT=$(jq -er \
+            '.runAttempt | select(type == "string" and length > 0)' \
+            "$TARGET_FILE")
+          if [[ "$SNAPSHOT_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::Frontend snapshot is from run attempt $SNAPSHOT_ATTEMPT; choose Re-run all jobs"
+            exit 1
+          fi
+          if [[ "$FRONTEND_BUCKET" != "$SNAPSHOT_BUCKET" \
+              || "$CLOUDFRONT_DISTRIBUTION_ID" != "$SNAPSHOT_DISTRIBUTION_ID" ]]; then
+            echo "::error::Frontend repository variables changed after the version snapshot"
+            exit 1
+          fi
+
+          AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          aws s3api head-bucket \
+            --bucket "$FRONTEND_BUCKET" \
+            --expected-bucket-owner "$AWS_ACCOUNT_ID"
+          VERSIONING_STATUS=$(aws s3api get-bucket-versioning \
+            --bucket "$FRONTEND_BUCKET" \
+            --expected-bucket-owner "$AWS_ACCOUNT_ID" \
+            --query Status \
+            --output text)
+          if [[ "$VERSIONING_STATUS" != "Enabled" ]]; then
+            echo "::error::Frontend bucket versioning must be Enabled before publishing"
+            exit 1
+          fi
+
+          DISTRIBUTION=$(aws cloudfront get-distribution \
+            --id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --output json)
+          DISTRIBUTION_STATUS=$(jq -r '.Distribution.Status // empty' <<< "$DISTRIBUTION")
+          DISTRIBUTION_ENABLED=$(jq -r '.Distribution.DistributionConfig.Enabled // false' <<< "$DISTRIBUTION")
+          ORIGIN_COUNT=$(jq \
+            '[.Distribution.DistributionConfig.Origins.Items[] | select(.Id == "frontend-s3")] | length' \
+            <<< "$DISTRIBUTION")
+          ORIGIN_DOMAIN=$(jq -r \
+            '[.Distribution.DistributionConfig.Origins.Items[] | select(.Id == "frontend-s3")][0].DomainName // empty' \
+            <<< "$DISTRIBUTION")
+          EXPECTED_ORIGIN="$FRONTEND_BUCKET.s3.${AWS_REGION}.amazonaws.com"
+
+          if [[ "$DISTRIBUTION_STATUS" != "Deployed" || "$DISTRIBUTION_ENABLED" != "true" ]]; then
+            echo "::error::CloudFront distribution must be enabled and Deployed before publishing"
+            exit 1
+          fi
+          if [[ "$ORIGIN_COUNT" != "1" || "$ORIGIN_DOMAIN" != "$EXPECTED_ORIGIN" ]]; then
+            echo "::error::CloudFront frontend-s3 origin does not match FRONTEND_BUCKET"
+            exit 1
+          fi
+
+      - name: Publish versioned frontend objects
+        run: |
+          set -Eeuo pipefail
+          FRONTEND_STAGE="$RUNNER_TEMP/frontend-stage"
+          CREATED_VERSIONS="$RUNNER_TEMP/frontend-created-versions/versions.jsonl"
+          DESIRED_KEYS_JSONL="$RUNNER_TEMP/frontend-desired-keys.jsonl"
+          DESIRED_KEYS="$RUNNER_TEMP/frontend-desired-keys.json"
+          CURRENT_OBJECTS="$RUNNER_TEMP/frontend-current-objects.json"
+          mkdir -p "$FRONTEND_STAGE"
+          : > "$DESIRED_KEYS_JSONL"
+          rsync -a ui/ "$FRONTEND_STAGE/" \
+            --exclude 'Dockerfile' \
+            --exclude 'nginx.conf' \
+            --exclude 'serve.py' \
+            --exclude '__pycache__/' \
+            --exclude '*.pyc' \
+            --exclude '.DS_Store'
+
+          aws s3api list-objects-v2 \
+            --bucket "$FRONTEND_BUCKET" \
+            --output json > "$CURRENT_OBJECTS"
+
+          content_type_for() {
+            case "$1" in
+              *.html) echo 'text/html; charset=utf-8' ;;
+              *.css) echo 'text/css; charset=utf-8' ;;
+              *.js) echo 'application/javascript; charset=utf-8' ;;
+              *.json) echo 'application/json; charset=utf-8' ;;
+              *.ico) echo 'image/x-icon' ;;
+              *.mp4) echo 'video/mp4' ;;
+              *.png) echo 'image/png' ;;
+              *.svg) echo 'image/svg+xml' ;;
+              *.webp) echo 'image/webp' ;;
+              *) echo 'application/octet-stream' ;;
+            esac
+          }
+
+          record_created_version() {
+            local key="$1"
+            local response="$2"
+            local kind="$3"
+            local version_id
+            version_id=$(jq -er \
+              '.VersionId | select(type == "string" and length > 0)' \
+              <<< "$response")
+            jq -cn --arg key "$key" --arg version_id "$version_id" \
+              --arg kind "$kind" \
+              '{Key: $key, VersionId: $version_id, Kind: $kind}' \
+              >> "$CREATED_VERSIONS"
+          }
+
+          while IFS= read -r -d '' source_file; do
+            key="${source_file#"$FRONTEND_STAGE"/}"
+            jq -cn --arg key "$key" '$key' >> "$DESIRED_KEYS_JSONL"
+            response=$(aws s3api put-object \
+              --bucket "$FRONTEND_BUCKET" \
+              --key "$key" \
+              --body "$source_file" \
+              --server-side-encryption AES256 \
+              --cache-control 'no-cache' \
+              --content-type "$(content_type_for "$key")" \
+              --output json)
+            record_created_version "$key" "$response" put
+          done < <(find "$FRONTEND_STAGE" -type f -print0 | sort -z)
+          jq -s '.' "$DESIRED_KEYS_JSONL" > "$DESIRED_KEYS"
+
+          while IFS= read -r key_json; do
+            key=$(jq -r '.' <<< "$key_json")
+            if jq -e --arg key "$key" 'index($key) != null' \
+                "$DESIRED_KEYS" >/dev/null; then
+              continue
+            fi
+            response=$(aws s3api delete-object \
+              --bucket "$FRONTEND_BUCKET" \
+              --key "$key" \
+              --output json)
+            if [[ "$(jq -r '.DeleteMarker // false' <<< "$response")" != "true" ]]; then
+              echo "::error::S3 did not create a delete marker for stale key $key"
+              exit 1
+            fi
+            record_created_version "$key" "$response" delete-marker
+          done < <(jq -c '.Contents[]?.Key' "$CURRENT_OBJECTS")
+
+          for key in landing/index.html starity-api.js product/signup.html product/resume.html; do
+            CACHE_CONTROL=$(aws s3api head-object \
+              --bucket "$FRONTEND_BUCKET" \
+              --key "$key" \
+              --query CacheControl \
+              --output text)
+            if [[ "$CACHE_CONTROL" != "no-cache" ]]; then
+              echo "::error::$key was published without no-cache metadata"
+              exit 1
+            fi
+          done
+          for excluded_key in Dockerfile nginx.conf serve.py; do
+            if aws s3api head-object \
+                --bucket "$FRONTEND_BUCKET" \
+                --key "$excluded_key" >/dev/null 2>&1; then
+              echo "::error::Excluded frontend object $excluded_key is present in S3"
+              exit 1
+            fi
+          done
+
+      - name: Finalize frontend version ledger
+        if: ${{ always() }}
+        run: |
+          jq -s '{createdVersions: .}' \
+            "$RUNNER_TEMP/frontend-created-versions/versions.jsonl" \
+            > "$RUNNER_TEMP/frontend-created-versions/versions.json"
+          jq -e '
+            .createdVersions | type == "array"
+            and all(.[];
+              (.Key | type == "string" and length > 0)
+              and (.VersionId | type == "string" and length > 0)
+              and (.Kind == "put" or .Kind == "delete-marker"))
+          ' "$RUNNER_TEMP/frontend-created-versions/versions.json" >/dev/null
+
+      - name: Save frontend version ledger
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-created-versions-${{ github.run_id }}
+          path: ${{ runner.temp }}/frontend-created-versions/versions.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Invalidate and verify CloudFront
+        run: |
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --paths '/*' \
+            --query 'Invalidation.Id' \
+            --output text)
+          if [[ -z "$INVALIDATION_ID" || "$INVALIDATION_ID" == "None" ]]; then
+            echo "::error::CloudFront did not return an invalidation id"
+            exit 1
+          fi
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --id "$INVALIDATION_ID"
+
+          verify_frontend_file() {
+            local public_path="$1"
+            local source_file="$2"
+            local downloaded_file="$RUNNER_TEMP/cloudfront-$(basename "$source_file")"
+            if ! curl --silent --show-error --fail-with-body \
+                --connect-timeout 5 --max-time 30 \
+                --retry 6 --retry-all-errors --retry-delay 5 \
+                --output "$downloaded_file" "$PUBLIC_APP_URL$public_path"; then
+              echo "::error::CloudFront probe failed for $public_path"
+              exit 1
+            fi
+            if ! cmp --silent "$source_file" "$downloaded_file"; then
+              echo "::error::CloudFront served stale or unexpected content for $public_path"
+              exit 1
+            fi
+          }
+
+          verify_frontend_file "/" "ui/landing/index.html"
+          verify_frontend_file "/starity-api.js" "ui/starity-api.js"
+          verify_frontend_file "/product/signup.html" "ui/product/signup.html"
+          verify_frontend_file "/product/resume.html" "ui/product/resume.html"
+
+  frontend-rollback:
+    name: Restore Pre-Deploy Frontend Versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [frontend-snapshot, frontend, ecr-snapshot, promote, release, promote-rollback]
+    if: ${{ always() && needs.frontend-snapshot.result == 'success' && (needs.frontend.result == 'failure' || needs.frontend.result == 'cancelled' || needs.ecr-snapshot.result == 'failure' || needs.ecr-snapshot.result == 'cancelled' || needs.promote.result == 'failure' || needs.promote.result == 'cancelled' || needs.release.result == 'failure' || needs.release.result == 'cancelled') }}
+    env:
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load frontend S3 version snapshot
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-s3-version-snapshot-${{ github.run_id }}
+          path: ${{ runner.temp }}/frontend-s3-version-snapshot
+
+      - name: Load versions created by this frontend publish
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-created-versions-${{ github.run_id }}
+          path: ${{ runner.temp }}/frontend-created-versions
+
+      - name: Load exact frontend rollback target
+        run: |
+          TARGET_FILE="$RUNNER_TEMP/frontend-s3-version-snapshot/target.json"
+          ROLLBACK_FRONTEND_BUCKET=$(jq -er \
+            '.bucket | select(type == "string" and length > 0)' \
+            "$TARGET_FILE")
+          ROLLBACK_DISTRIBUTION_ID=$(jq -er \
+            '.distributionId | select(type == "string" and length > 0)' \
+            "$TARGET_FILE")
+          SNAPSHOT_ACCOUNT_ID=$(jq -er \
+            '.accountId | select(type == "string" and length > 0)' \
+            "$TARGET_FILE")
+          SNAPSHOT_ATTEMPT=$(jq -er \
+            '.runAttempt | select(type == "string" and length > 0)' \
+            "$TARGET_FILE")
+          if [[ "$SNAPSHOT_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::Frontend rollback snapshot is from run attempt $SNAPSHOT_ATTEMPT; choose Re-run all jobs"
+            exit 1
+          fi
+          CURRENT_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          if [[ "$CURRENT_ACCOUNT_ID" != "$SNAPSHOT_ACCOUNT_ID" ]]; then
+            echo "::error::Frontend rollback target belongs to a different AWS account"
+            exit 1
+          fi
+          aws s3api head-bucket \
+            --bucket "$ROLLBACK_FRONTEND_BUCKET" \
+            --expected-bucket-owner "$SNAPSHOT_ACCOUNT_ID"
+          echo "ROLLBACK_FRONTEND_BUCKET=$ROLLBACK_FRONTEND_BUCKET" >> "$GITHUB_ENV"
+          echo "ROLLBACK_DISTRIBUTION_ID=$ROLLBACK_DISTRIBUTION_ID" >> "$GITHUB_ENV"
+
+      - name: Remove every frontend version created by the failed publish
+        run: |
+          CREATED_VERSIONS="$RUNNER_TEMP/frontend-created-versions/versions.json"
+          RESTORED_VERSIONS="$RUNNER_TEMP/frontend-s3-restored.json"
+          if ! jq -e '
+              type == "object" and (.createdVersions | type == "array")
+              and all(.createdVersions[];
+                (.Key | type == "string" and length > 0)
+                and (.VersionId | type == "string" and length > 0))
+            ' "$CREATED_VERSIONS" >/dev/null; then
+            echo "::error::Frontend version ledger is missing or invalid"
+            exit 1
+          fi
+
+          while IFS= read -r created_version; do
+            key=$(jq -r '.Key' <<< "$created_version")
+            version_id=$(jq -r '.VersionId' <<< "$created_version")
+            aws s3api delete-object \
+              --bucket "$ROLLBACK_FRONTEND_BUCKET" \
+              --key "$key" \
+              --version-id "$version_id" >/dev/null
+          done < <(jq -c '.createdVersions[]' "$CREATED_VERSIONS")
+
+          aws s3api list-object-versions \
+            --bucket "$ROLLBACK_FRONTEND_BUCKET" \
+            --output json > "$RESTORED_VERSIONS"
+          if ! jq -e --slurpfile created "$CREATED_VERSIONS" '
+              ((.Versions // []) + (.DeleteMarkers // [])) as $remaining
+              | all($created[0].createdVersions[] as $removed;
+                  all($remaining[];
+                    .Key != $removed.Key
+                    or .VersionId != $removed.VersionId))
+            ' "$RESTORED_VERSIONS" >/dev/null; then
+            echo "::error::One or more versions created by this run still exist"
+            exit 1
+          fi
+
+      - name: Invalidate restored frontend
+        run: |
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "$ROLLBACK_DISTRIBUTION_ID" \
+            --paths '/*' \
+            --query 'Invalidation.Id' \
+            --output text)
+          if [[ -z "$INVALIDATION_ID" || "$INVALIDATION_ID" == "None" ]]; then
+            echo "::error::CloudFront did not return a rollback invalidation id"
+            exit 1
+          fi
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "$ROLLBACK_DISTRIBUTION_ID" \
+            --id "$INVALIDATION_ID"
+
+  rollback:
+    name: Restore Pre-Deploy ECS Revisions
+    runs-on: ubuntu-latest
+    needs: [service-matrix, snapshot, deploy, frontend-snapshot, frontend, ecr-snapshot, promote, release, promote-rollback, frontend-rollback]
+    if: ${{ always() && needs.snapshot.result == 'success' && (needs.deploy.result == 'failure' || needs.deploy.result == 'cancelled' || needs.frontend-snapshot.result == 'failure' || needs.frontend-snapshot.result == 'cancelled' || needs.frontend.result == 'failure' || needs.frontend.result == 'cancelled' || needs.ecr-snapshot.result == 'failure' || needs.ecr-snapshot.result == 'cancelled' || needs.promote.result == 'failure' || needs.promote.result == 'cancelled' || needs.release.result == 'failure' || needs.release.result == 'cancelled') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.service-matrix.outputs.deploy) }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load pre-deploy task definition
+        uses: actions/download-artifact@v8
+        with:
+          name: prior-task-definition-${{ github.run_id }}-${{ matrix.service.name }}
+          path: ${{ runner.temp }}/prior-task-definition
+
+      - name: Restore exact pre-deploy revision
+        env:
+          ECS_SERVICE: ${{ matrix.service.ecs_service }}
+        run: |
+          SNAPSHOT_METADATA="$RUNNER_TEMP/prior-task-definition/metadata.json"
+          SNAPSHOT_ATTEMPT=$(jq -er \
+            '.runAttempt | select(type == "string" and length > 0)' \
+            "$SNAPSHOT_METADATA")
+          SNAPSHOT_SERVICE=$(jq -er \
+            '.service | select(type == "string" and length > 0)' \
+            "$SNAPSHOT_METADATA")
+          if [[ "$SNAPSHOT_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::ECS rollback snapshot is from run attempt $SNAPSHOT_ATTEMPT; choose Re-run all jobs"
+            exit 1
+          fi
+          if [[ "$SNAPSHOT_SERVICE" != "$ECS_SERVICE" ]]; then
+            echo "::error::ECS rollback snapshot belongs to a different service"
+            exit 1
+          fi
+          IFS= read -r PRIOR_TASK_DEFINITION < "$RUNNER_TEMP/prior-task-definition/prior-task-definition.txt"
+          if [[ -z "$PRIOR_TASK_DEFINITION" || "$PRIOR_TASK_DEFINITION" == "None" ]]; then
+            echo "::error::Could not load the pre-deploy task definition for $ECS_SERVICE"
+            exit 1
+          fi
+
+          echo "Restoring $ECS_SERVICE to $PRIOR_TASK_DEFINITION"
+          aws ecs update-service \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --service "$ECS_SERVICE" \
+            --task-definition "$PRIOR_TASK_DEFINITION" \
+            --force-new-deployment >/dev/null
+          aws ecs wait services-stable \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "$ECS_SERVICE"
+
+          SERVICE_STATE=$(aws ecs describe-services \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "$ECS_SERVICE" \
+            --query 'services[0]' \
+            --output json)
+          ACTIVE_TASK_DEFINITION=$(jq -r '.taskDefinition // empty' <<< "$SERVICE_STATE")
+          PRIMARY_ROLLOUT_STATE=$(jq -r \
+            '[.deployments[] | select(.status == "PRIMARY")][0].rolloutState // empty' \
+            <<< "$SERVICE_STATE")
+
+          if [[ "$ACTIVE_TASK_DEFINITION" != "$PRIOR_TASK_DEFINITION" ]]; then
+            echo "::error::$ECS_SERVICE stabilized on $ACTIVE_TASK_DEFINITION instead of $PRIOR_TASK_DEFINITION"
+            exit 1
+          fi
+          if [[ "$PRIMARY_ROLLOUT_STATE" != "COMPLETED" ]]; then
+            echo "::error::Restored primary rollout for $ECS_SERVICE is $PRIMARY_ROLLOUT_STATE, not COMPLETED"
+            exit 1
+          fi
+
+  ecr-snapshot:
+    name: Snapshot ECR Release Aliases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [version, service-matrix, frontend]
+    env:
+      DEPLOY_SERVICES: ${{ needs.service-matrix.outputs.deploy }}
+      RELEASE_IMAGE_TAG: ${{ needs.version.outputs.new_tag }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Capture exact release alias manifests
+        run: |
+          set -Eeuo pipefail
+          SNAPSHOT_DIR="$RUNNER_TEMP/ecr-alias-snapshot"
+          mkdir -p "$SNAPSHOT_DIR"
+          if ! jq -e '
+              type == "array" and length > 0
+              and all(.[];
+                (.name | type == "string" and length > 0)
+                and (.ecr_var | type == "string" and length > 0))
+            ' <<< "$DEPLOY_SERVICES" >/dev/null; then
+            echo "::error::Enabled service matrix is empty or invalid"
+            exit 1
+          fi
+          AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          EXPECTED_ECR_REGISTRY="$AWS_ACCOUNT_ID.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          jq -n \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg release_image_tag "$RELEASE_IMAGE_TAG" \
+            '{
+              runAttempt: $run_attempt,
+              releaseImageTag: $release_image_tag
+            }' > "$SNAPSHOT_DIR/metadata.json"
+
+          ecr_url_for() {
+            case "$1" in
+              ECR_BRAIN_API) echo "${ECR_BRAIN_API:-}" ;;
+              ECR_CAREER_DNA) echo "${ECR_CAREER_DNA:-}" ;;
+              ECR_VOICE_AGENT) echo "${ECR_VOICE_AGENT:-}" ;;
+              *) return 1 ;;
+            esac
+          }
+
+          while IFS= read -r service; do
+            service_name=$(jq -r '.name' <<< "$service")
+            ecr_var=$(jq -r '.ecr_var' <<< "$service")
+            ecr_url=$(ecr_url_for "$ecr_var")
+            ecr_registry="${ecr_url%%/*}"
+            repository_name="${ecr_url#*/}"
+            if [[ -z "$service_name" || -z "$ecr_url" \
+                || "$ecr_registry" != "$EXPECTED_ECR_REGISTRY" \
+                || "$repository_name" == "$ecr_url" || -z "$repository_name" ]]; then
+              echo "::error::Could not resolve ECR repository for $service_name"
+              exit 1
+            fi
+            aws ecr describe-repositories \
+              --repository-names "$repository_name" >/dev/null
+            service_dir="$SNAPSHOT_DIR/$service_name"
+            mkdir -p "$service_dir"
+            printf '%s\n' "$repository_name" > "$service_dir/repository.txt"
+
+            for alias_name in release latest; do
+              if [[ "$alias_name" == "release" ]]; then
+                alias_tag="$RELEASE_IMAGE_TAG"
+              else
+                alias_tag="latest"
+              fi
+              response=$(aws ecr batch-get-image \
+                --repository-name "$repository_name" \
+                --image-ids "imageTag=$alias_tag" \
+                --output json)
+              if jq -e '.images | length == 1' <<< "$response" >/dev/null; then
+                jq '{
+                  present: true,
+                  imageDigest: .images[0].imageId.imageDigest,
+                  imageManifest: .images[0].imageManifest,
+                  imageManifestMediaType: (.images[0].imageManifestMediaType // "")
+                }' <<< "$response" > "$service_dir/$alias_name.json"
+              elif jq -e '
+                  (.images | length == 0)
+                  and ((.failures // []) | length >= 1)
+                  and all((.failures // [])[]; .failureCode == "ImageNotFound")
+                ' <<< "$response" >/dev/null; then
+                jq -n '{present: false}' > "$service_dir/$alias_name.json"
+              else
+                echo "::error::Could not snapshot $repository_name:$alias_tag"
+                exit 1
+              fi
+            done
+          done < <(jq -c '.[]' <<< "$DEPLOY_SERVICES")
+
+      - name: Save ECR alias snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          name: ecr-alias-snapshot-${{ github.run_id }}
+          path: ${{ runner.temp }}/ecr-alias-snapshot
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  promote:
+    name: Promote Verified Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [version, service-matrix, deploy, frontend, ecr-snapshot]
+    env:
+      DEPLOY_SERVICES: ${{ needs.service-matrix.outputs.deploy }}
+      CANDIDATE_IMAGE_TAG: ${{ needs.version.outputs.candidate_image_tag }}
+      RELEASE_IMAGE_TAG: ${{ needs.version.outputs.new_tag }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load ECR alias snapshot
+        uses: actions/download-artifact@v8
+        with:
+          name: ecr-alias-snapshot-${{ github.run_id }}
+          path: ${{ runner.temp }}/ecr-alias-snapshot
+
+      - name: Promote every candidate to release aliases
+        run: |
+          set -Eeuo pipefail
+          SNAPSHOT_DIR="$RUNNER_TEMP/ecr-alias-snapshot"
+          SNAPSHOT_ATTEMPT=$(jq -er \
+            '.runAttempt | select(type == "string" and length > 0)' \
+            "$SNAPSHOT_DIR/metadata.json")
+          SNAPSHOT_RELEASE_TAG=$(jq -er \
+            '.releaseImageTag | select(type == "string" and length > 0)' \
+            "$SNAPSHOT_DIR/metadata.json")
+          if [[ "$SNAPSHOT_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::ECR snapshot is from run attempt $SNAPSHOT_ATTEMPT; choose Re-run all jobs"
+            exit 1
+          fi
+          if [[ "$SNAPSHOT_RELEASE_TAG" != "$RELEASE_IMAGE_TAG" ]]; then
+            echo "::error::ECR snapshot belongs to a different semantic release"
+            exit 1
+          fi
+          if ! jq -e '
+              type == "array" and length > 0
+              and all(.[]; .name | type == "string" and length > 0)
+            ' <<< "$DEPLOY_SERVICES" >/dev/null; then
+            echo "::error::Enabled service matrix is empty or invalid"
+            exit 1
+          fi
+
+          put_manifest() {
+            local repository_name="$1"
+            local image_tag="$2"
+            local image_manifest="$3"
+            local media_type="$4"
+            local args=(
+              --repository-name "$repository_name"
+              --image-tag "$image_tag"
+              --image-manifest "$image_manifest"
+            )
+            if [[ -n "$media_type" && "$media_type" != "null" ]]; then
+              args+=(--image-manifest-media-type "$media_type")
+            fi
+            aws ecr put-image "${args[@]}" >/dev/null
+          }
+
+          while IFS= read -r service; do
+            service_name=$(jq -r '.name' <<< "$service")
+            repository_file="$SNAPSHOT_DIR/$service_name/repository.txt"
+            IFS= read -r repository_name < "$repository_file"
+            candidate=$(aws ecr batch-get-image \
+              --repository-name "$repository_name" \
+              --image-ids "imageTag=$CANDIDATE_IMAGE_TAG" \
+              --output json)
+            if ! jq -e '.images | length == 1' <<< "$candidate" >/dev/null; then
+              echo "::error::Candidate image is missing for $repository_name"
+              exit 1
+            fi
+            candidate_digest=$(jq -r '.images[0].imageId.imageDigest // empty' <<< "$candidate")
+            candidate_manifest=$(jq -r '.images[0].imageManifest // empty' <<< "$candidate")
+            candidate_media_type=$(jq -r '.images[0].imageManifestMediaType // empty' <<< "$candidate")
+            if [[ -z "$candidate_digest" || -z "$candidate_manifest" ]]; then
+              echo "::error::Candidate manifest is incomplete for $repository_name"
+              exit 1
+            fi
+
+            for alias_tag in "$RELEASE_IMAGE_TAG" latest; do
+              current=$(aws ecr batch-get-image \
+                --repository-name "$repository_name" \
+                --image-ids "imageTag=$alias_tag" \
+                --output json)
+              current_digest=$(jq -r '.images[0].imageId.imageDigest // empty' <<< "$current")
+              if [[ "$current_digest" != "$candidate_digest" ]]; then
+                put_manifest \
+                  "$repository_name" "$alias_tag" \
+                  "$candidate_manifest" "$candidate_media_type"
+              fi
+              promoted_digest=$(aws ecr describe-images \
+                --repository-name "$repository_name" \
+                --image-ids "imageTag=$alias_tag" \
+                --query 'imageDetails[0].imageDigest' \
+                --output text)
+              if [[ "$promoted_digest" != "$candidate_digest" ]]; then
+                echo "::error::$repository_name:$alias_tag does not reference the verified candidate"
+                exit 1
+              fi
+            done
+          done < <(jq -c '.[]' <<< "$DEPLOY_SERVICES")
+
+  promote-rollback:
+    name: Restore Pre-Promotion ECR Aliases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [version, service-matrix, ecr-snapshot, promote, release]
+    if: ${{ always() && needs.ecr-snapshot.result == 'success' && (needs.promote.result == 'failure' || needs.promote.result == 'cancelled' || needs.release.result == 'failure' || needs.release.result == 'cancelled') }}
+    env:
+      DEPLOY_SERVICES: ${{ needs.service-matrix.outputs.deploy }}
+      RELEASE_IMAGE_TAG: ${{ needs.version.outputs.new_tag }}
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Load ECR alias snapshot
+        uses: actions/download-artifact@v8
+        with:
+          name: ecr-alias-snapshot-${{ github.run_id }}
+          path: ${{ runner.temp }}/ecr-alias-snapshot
+
+      - name: Restore every release alias
+        run: |
+          set -uo pipefail
+          SNAPSHOT_DIR="$RUNNER_TEMP/ecr-alias-snapshot"
+          restore_failed=0
+          if ! SNAPSHOT_ATTEMPT=$(jq -er \
+              '.runAttempt | select(type == "string" and length > 0)' \
+              "$SNAPSHOT_DIR/metadata.json") \
+            || ! SNAPSHOT_RELEASE_TAG=$(jq -er \
+              '.releaseImageTag | select(type == "string" and length > 0)' \
+              "$SNAPSHOT_DIR/metadata.json"); then
+            echo "::error::ECR rollback metadata is missing or invalid"
+            exit 1
+          fi
+          if [[ "$SNAPSHOT_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::ECR snapshot is from run attempt $SNAPSHOT_ATTEMPT; choose Re-run all jobs"
+            exit 1
+          fi
+          if [[ "$SNAPSHOT_RELEASE_TAG" != "$RELEASE_IMAGE_TAG" ]]; then
+            echo "::error::ECR snapshot belongs to a different semantic release"
+            exit 1
+          fi
+          if ! jq -e '
+              type == "array" and length > 0
+              and all(.[]; .name | type == "string" and length > 0)
+            ' <<< "$DEPLOY_SERVICES" >/dev/null; then
+            echo "::error::Enabled service matrix is empty or invalid"
+            exit 1
+          fi
+
+          put_manifest() {
+            local repository_name="$1"
+            local image_tag="$2"
+            local image_manifest="$3"
+            local media_type="$4"
+            local args=(
+              --repository-name "$repository_name"
+              --image-tag "$image_tag"
+              --image-manifest "$image_manifest"
+            )
+            if [[ -n "$media_type" && "$media_type" != "null" ]]; then
+              args+=(--image-manifest-media-type "$media_type")
+            fi
+            aws ecr put-image "${args[@]}" >/dev/null
+          }
+
+          valid_alias_response() {
+            jq -e '
+              type == "object"
+              and (.images | type == "array")
+              and ((.failures // []) | type == "array")
+              and (
+                ((.images | length) == 1
+                  and ((.failures // []) | length) == 0)
+                or
+                ((.images | length) == 0
+                  and ((.failures // []) | length) >= 1
+                  and all((.failures // [])[];
+                    .failureCode == "ImageNotFound"))
+              )
+            ' <<< "$1" >/dev/null
+          }
+
+          while IFS= read -r service; do
+            if ! service_name=$(jq -er \
+                '.name | select(type == "string" and length > 0)' \
+                <<< "$service"); then
+              echo "::error::ECR rollback encountered an invalid service entry"
+              restore_failed=1
+              continue
+            fi
+            service_dir="$SNAPSHOT_DIR/$service_name"
+            if ! IFS= read -r repository_name < "$service_dir/repository.txt"; then
+              echo "::error::Missing ECR snapshot for $service_name"
+              restore_failed=1
+              continue
+            fi
+            if [[ -z "$repository_name" ]]; then
+              echo "::error::ECR snapshot has an empty repository for $service_name"
+              restore_failed=1
+              continue
+            fi
+
+            for alias_name in release latest; do
+              if [[ "$alias_name" == "release" ]]; then
+                alias_tag="$RELEASE_IMAGE_TAG"
+              else
+                alias_tag="latest"
+              fi
+              alias_snapshot="$service_dir/$alias_name.json"
+              if [[ ! -s "$alias_snapshot" ]]; then
+                echo "::error::Missing snapshot for $repository_name:$alias_tag"
+                restore_failed=1
+                continue
+              fi
+              if ! jq -e '(.present | type) == "boolean"' \
+                  "$alias_snapshot" >/dev/null; then
+                echo "::error::Invalid snapshot for $repository_name:$alias_tag"
+                restore_failed=1
+                continue
+              fi
+              expected_present=$(jq -r '.present' "$alias_snapshot")
+              if ! current=$(aws ecr batch-get-image \
+                  --repository-name "$repository_name" \
+                  --image-ids "imageTag=$alias_tag" \
+                  --output json); then
+                echo "::error::Could not read current alias $repository_name:$alias_tag"
+                restore_failed=1
+                continue
+              fi
+              if ! valid_alias_response "$current"; then
+                echo "::error::Invalid current alias response for $repository_name:$alias_tag"
+                restore_failed=1
+                continue
+              fi
+              current_digest=$(jq -r '.images[0].imageId.imageDigest // empty' <<< "$current")
+
+              if [[ "$expected_present" == "true" ]]; then
+                if ! expected_digest=$(jq -er \
+                    '.imageDigest | select(type == "string" and length > 0)' \
+                    "$alias_snapshot"); then
+                  echo "::error::Snapshot digest is missing for $repository_name:$alias_tag"
+                  restore_failed=1
+                  continue
+                fi
+                if [[ "$current_digest" != "$expected_digest" ]]; then
+                  if ! image_manifest=$(jq -er \
+                      '.imageManifest | select(type == "string" and length > 0)' \
+                      "$alias_snapshot"); then
+                    echo "::error::Snapshot manifest is missing for $repository_name:$alias_tag"
+                    restore_failed=1
+                    continue
+                  fi
+                  media_type=$(jq -r '.imageManifestMediaType // empty' "$alias_snapshot")
+                  if ! put_manifest \
+                      "$repository_name" "$alias_tag" \
+                      "$image_manifest" "$media_type"; then
+                    echo "::error::Could not restore $repository_name:$alias_tag"
+                    restore_failed=1
+                    continue
+                  fi
+                fi
+              elif [[ -n "$current_digest" ]]; then
+                if ! deletion=$(aws ecr batch-delete-image \
+                    --repository-name "$repository_name" \
+                    --image-ids "imageTag=$alias_tag" \
+                    --output json) \
+                  || ! jq -e '(.failures // []) | length == 0' \
+                    <<< "$deletion" >/dev/null; then
+                  echo "::error::Could not remove newly created alias $repository_name:$alias_tag"
+                  restore_failed=1
+                  continue
+                fi
+              fi
+
+              if ! restored=$(aws ecr batch-get-image \
+                  --repository-name "$repository_name" \
+                  --image-ids "imageTag=$alias_tag" \
+                  --output json); then
+                echo "::error::Could not verify restored alias $repository_name:$alias_tag"
+                restore_failed=1
+                continue
+              fi
+              if ! valid_alias_response "$restored"; then
+                echo "::error::Invalid verification response for $repository_name:$alias_tag"
+                restore_failed=1
+                continue
+              fi
+              restored_digest=$(jq -r '.images[0].imageId.imageDigest // empty' <<< "$restored")
+              if [[ "$expected_present" == "true" ]]; then
+                expected_digest=$(jq -r '.imageDigest' "$alias_snapshot")
+                if [[ "$restored_digest" != "$expected_digest" ]]; then
+                  echo "::error::$repository_name:$alias_tag was not restored"
+                  restore_failed=1
+                fi
+              elif [[ -n "$restored_digest" ]]; then
+                echo "::error::$repository_name:$alias_tag still exists after rollback"
+                restore_failed=1
+              fi
+            done
+          done < <(jq -c '.[]' <<< "$DEPLOY_SERVICES")
+
+          if [[ "$restore_failed" != "0" ]]; then
+            exit 1
+          fi
+
+  release:
+    name: Publish Verified Release Tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [version, ecr-snapshot, promote]
+    steps:
+      - name: Load ECR transaction metadata
+        uses: actions/download-artifact@v8
+        with:
+          name: ecr-alias-snapshot-${{ github.run_id }}
+          path: ${{ runner.temp }}/ecr-alias-snapshot
+
+      - name: Validate release transaction attempt
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.new_tag }}
+        run: |
+          SNAPSHOT_METADATA="$RUNNER_TEMP/ecr-alias-snapshot/metadata.json"
+          SNAPSHOT_ATTEMPT=$(jq -er \
+            '.runAttempt | select(type == "string" and length > 0)' \
+            "$SNAPSHOT_METADATA")
+          SNAPSHOT_RELEASE_TAG=$(jq -er \
+            '.releaseImageTag | select(type == "string" and length > 0)' \
+            "$SNAPSHOT_METADATA")
+          if [[ "$SNAPSHOT_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::error::Release transaction is from run attempt $SNAPSHOT_ATTEMPT; choose Re-run all jobs"
+            exit 1
+          fi
+          if [[ "$SNAPSHOT_RELEASE_TAG" != "$RELEASE_TAG" ]]; then
+            echo "::error::Release transaction belongs to a different semantic release"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create and push git tag
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.new_tag }}
+        run: |
+          set -Eeuo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          resolve_remote_tag_commit() {
+            local direct_commit
+            local peeled_commit
+            direct_commit=$(git ls-remote --refs origin \
+              "refs/tags/v$RELEASE_TAG" | cut -f1)
+            peeled_commit=$(git ls-remote origin \
+              "refs/tags/v$RELEASE_TAG^{}" | cut -f1)
+            if [[ -n "$peeled_commit" ]]; then
+              printf '%s\n' "$peeled_commit"
+            else
+              printf '%s\n' "$direct_commit"
+            fi
+          }
+
+          if git rev-parse --verify --quiet "refs/tags/v$RELEASE_TAG" >/dev/null; then
+            LOCAL_COMMIT=$(git rev-list -n1 "v$RELEASE_TAG")
+            if [[ "$LOCAL_COMMIT" != "$GITHUB_SHA" ]]; then
+              echo "::error::Local release tag resolves to a different commit"
+              exit 1
+            fi
+            echo "Fetched release tag already resolves to the verified commit"
+            exit 0
+          else
+            git tag -a "v$RELEASE_TAG" -m "Release v$RELEASE_TAG"
+          fi
+
+          for attempt in {1..6}; do
+            if git push origin "v$RELEASE_TAG"; then
+              exit 0
+            fi
+
+            if REMOTE_COMMIT=$(resolve_remote_tag_commit); then
+              if [[ "$REMOTE_COMMIT" == "$GITHUB_SHA" ]]; then
+                echo "Remote accepted the release tag despite the failed push response"
+                exit 0
+              fi
+              if [[ -n "$REMOTE_COMMIT" ]]; then
+                echo "::error::Release tag resolves to a different commit"
+                exit 1
+              fi
+            fi
+
+            if [[ "$attempt" -lt 6 ]]; then
+              sleep 5
+            fi
+          done
+
+          echo "::error::Release tag could not be published or verified"
+          exit 1

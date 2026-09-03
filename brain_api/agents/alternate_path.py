@@ -12,11 +12,11 @@ Surfaces paths that:
 - Are trending in demand (not declining sectors)
 """
 
-import json
 from typing import Any
 
 from .base import BaseAgent
-from .utils import strip_json_fences as _strip_fences
+from .utils import parse_json_object
+from ..career_context import render_ai_context
 from ..models.agent import AgentInput, AgentOutput, Step
 
 SYSTEM = """You are a non-linear career strategist. You identify career paths that most people
@@ -77,21 +77,35 @@ class AlternatePathAgent(BaseAgent):
         sim_output = ""
         for prior in context.get("prior_outputs", []):
             if hasattr(prior, "result") and prior.result.get("scenarios"):
-                sim_output = json.dumps(prior.result.get("scenarios", [])[:2])[:400]
+                sim_output = render_ai_context(prior.result.get("scenarios", []))
                 break
 
         user_prompt = _build_prompt(params, sim_output)
         text, tokens = await self._llm(SYSTEM, user_prompt, max_tokens=4096)
 
-        raw = _strip_fences(text)
-
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            parsed = {"error": "parse_failed", "raw": text[:400]}
+            parsed = parse_json_object(text)
+            paths = parsed.get("alternate_paths")
+            if not isinstance(paths, list) or not paths:
+                raise ValueError("Alternate-path response must include at least one path")
+        except ValueError as exc:
+            parsed = {
+                "error": "invalid_ai_response",
+                "message": "The AI alternate-path response did not match the required contract.",
+                "raw": text[:400],
+                "parse_error": str(exc),
+            }
 
         paths = parsed.get("alternate_paths", [])
-        confidence = sum(p.get("confidence", 0.6) for p in paths) / max(len(paths), 1)
+        confidences = []
+        for path in paths:
+            if not isinstance(path, dict):
+                continue
+            try:
+                confidences.append(min(max(float(path.get("confidence", 0.6)), 0.0), 1.0))
+            except (TypeError, ValueError):
+                continue
+        confidence = sum(confidences) / len(confidences) if confidences else 0.0
 
         return AgentOutput(
             result=parsed,
@@ -105,7 +119,7 @@ class AlternatePathAgent(BaseAgent):
                 confidence=confidence,
             )],
             citations=[],
-            cost_usd=tokens.total * 0.000003,
+            cost_usd=self._cost(tokens),
             tokens=tokens,
         )
 
@@ -117,7 +131,15 @@ def _build_prompt(params: dict, sim_output: str) -> str:
         f"Location: {params.get('location', 'unknown')}",
     ]
     if params.get("career_dna_summary"):
-        lines.append(f"\nCareer DNA:\n{params['career_dna_summary'][:1000]}")
+        lines.append(
+            "\nCareer DNA summary:\n"
+            + render_ai_context(params["career_dna_summary"])
+        )
+    if params.get("career_dna_profile"):
+        lines.append(
+            "\nFull structured Career DNA:\n"
+            + render_ai_context(params["career_dna_profile"])
+        )
     if params.get("goals"):
         lines.append(f"\nStated goals: {params['goals']}")
     if params.get("constraints"):
@@ -126,5 +148,23 @@ def _build_prompt(params: dict, sim_output: str) -> str:
         lines.append(f"\nMotivators: {params['motivators']}")
     if sim_output:
         lines.append(f"\nSimulation scenarios already explored:\n{sim_output}")
+    rendered_fields = {
+        "current_role",
+        "years_of_experience",
+        "location",
+        "career_dna_summary",
+        "career_dna_profile",
+        "goals",
+        "constraints",
+        "motivators",
+    }
+    additional_context = {
+        key: value for key, value in params.items() if key not in rendered_fields
+    }
+    if additional_context:
+        lines.append(
+            "\nAdditional or miscellaneous caller context:\n"
+            + render_ai_context(additional_context)
+        )
     lines.append("\nIdentify 3-5 non-obvious alternate career paths. Be specific and honest.")
     return "\n".join(lines)

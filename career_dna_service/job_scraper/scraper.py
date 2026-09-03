@@ -9,8 +9,9 @@ Google Jobs (via SerpAPI) is the right choice because:
   - Supports date filtering: chips=date_posted:today / 3days / week / month
   - Results sorted newest first (most relevant for job seekers)
 
-When SERPAPI_KEY is not set, falls back to AI-generated job listings using
-Anthropic so the UI is never empty.
+When SERPAPI_KEY is not set, falls back to AI-generated job listings using the
+configured provider. Local development can opt into deterministic demo listings
+with ENABLE_DEMO_JOBS=true so the UI can be tested end to end without external keys.
 """
 
 import asyncio
@@ -18,11 +19,11 @@ import os
 from typing import Optional
 
 import httpx
+from ai_gateway import AIResponse, ProviderResponseError, gateway
 
-from .models import RawSearchResult
+from .models import RawSearchResult, is_placeholder_job_url
 
 SERPAPI_KEY = os.getenv("SERPAPI_KEY", "")
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
 # Date chips in descending order of recency — we try today first, then expand
 DATE_WINDOWS = [
@@ -31,6 +32,155 @@ DATE_WINDOWS = [
     ("date_posted:week",   "last week"),
     ("date_posted:month",  "last month"),
 ]
+
+DEFAULT_SEARCH_CONFIGS = [
+    {"query": "software engineer remote India", "source": "general"},
+    {"query": "product manager Bangalore", "source": "general"},
+    {"query": "data analyst remote India", "source": "general"},
+]
+
+
+class GeneratedJobResults(list[RawSearchResult]):
+    """List-compatible AI job result carrying provider usage for cost analysis."""
+
+    def __init__(
+        self,
+        jobs: list[RawSearchResult] | None = None,
+        *,
+        tokens_used: int = 0,
+        cost_usd: float = 0.0,
+        model: str = "",
+    ) -> None:
+        super().__init__(jobs or [])
+        self.tokens_used = tokens_used
+        self.cost_usd = cost_usd
+        self.model = model
+
+
+def _generated_job_results(
+    jobs: list[RawSearchResult] | None = None,
+    response: AIResponse | None = None,
+) -> GeneratedJobResults:
+    if response is None:
+        return GeneratedJobResults(jobs)
+    return GeneratedJobResults(
+        jobs,
+        tokens_used=response.total_tokens,
+        cost_usd=float(response.metadata.get("estimated_cost_usd", 0.0)),
+        model=response.model,
+    )
+
+
+def _demo_jobs_enabled() -> bool:
+    return os.getenv("ENABLE_DEMO_JOBS", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _first_list_value(values: object, fallback: str) -> str:
+    if isinstance(values, list):
+        for value in values:
+            if str(value).strip():
+                return str(value).strip()
+    return fallback
+
+
+def _demo_role_from_query(query: str) -> str:
+    lowered = query.lower()
+    if "product" in lowered:
+        return "Product Manager"
+    if "data" in lowered or "analyst" in lowered:
+        return "Data Analyst"
+    if "backend" in lowered:
+        return "Backend Engineer"
+    if "frontend" in lowered:
+        return "Frontend Engineer"
+    if "engineer" in lowered or "software" in lowered:
+        return "Software Engineer"
+    return "Career Growth Specialist"
+
+
+def _demo_location_from_query(query: str) -> str:
+    for location in ("Bangalore", "Pune", "Mumbai", "Delhi", "Hyderabad", "Remote", "India"):
+        if location.lower() in query.lower():
+            return "Remote" if location == "India" else location
+    return "Remote"
+
+
+def _format_demo_title(template: str, role: str) -> str:
+    seniority = {"junior", "associate", "mid", "senior", "lead", "staff", "principal"}
+    prefix = template.partition("{role}")[0].strip().lower()
+    role_parts = role.split()
+    if prefix in seniority and role_parts and role_parts[0].lower() in seniority:
+        role = " ".join(role_parts[1:]) or role
+    return template.format(role=role)
+
+
+def _demo_generated_jobs(
+    queries: list[str],
+    career_dna: dict,
+    count: int,
+) -> list[RawSearchResult]:
+    roles = career_dna.get("role_keywords", []) or career_dna.get("jobFunctions", [])
+    locations = career_dna.get("preferred_locations", []) or career_dna.get("locations", [])
+    skills = career_dna.get("core_skills", []) or career_dna.get("skills", [])
+
+    base_role = (
+        career_dna.get("target_title")
+        or career_dna.get("current_title")
+        or _first_list_value(roles, "")
+    )
+    base_location = _first_list_value(locations, "")
+    top_skills = [str(skill) for skill in skills[:5] if str(skill).strip()]
+    skill_text = ", ".join(top_skills[:4]) or "problem solving, ownership, stakeholder communication"
+
+    companies = [
+        "Career Intelligence Demo Labs",
+        "Northstar Talent Systems",
+        "BluePeak Cloud",
+        "SignalWorks Analytics",
+        "Pathfinder Product Studio",
+        "OrbitScale Technologies",
+    ]
+    templates = [
+        ("Senior {role}", "{salary}", "Full-time"),
+        ("{role}, Growth", "{salary}", "Full-time Hybrid"),
+        ("Lead {role}", "{salary}", "Remote"),
+        ("{role} - Platform", "{salary}", "Full-time"),
+        ("Associate {role}", "{salary}", "Hybrid"),
+        ("Staff {role}", "{salary}", "Remote"),
+    ]
+    salaries = ["35-48 LPA", "28-42 LPA", "45-60 LPA", "22-36 LPA", "18-28 LPA", "50-70 LPA"]
+
+    query_pool = queries or [base_role or "software engineer remote India"]
+    results: list[RawSearchResult] = []
+    for idx in range(count):
+        query = query_pool[idx % len(query_pool)]
+        role = base_role or _demo_role_from_query(query)
+        location = base_location or _demo_location_from_query(query)
+        title_template, salary_template, job_type = templates[idx % len(templates)]
+        title = _format_demo_title(title_template, role)
+        salary = salary_template.format(salary=salaries[idx % len(salaries)])
+        company = companies[idx % len(companies)]
+        posted = "today" if idx < 3 else f"{idx} days ago"
+        description = (
+            f"{company} is hiring for {title} to build user-facing career products. "
+            f"The role uses {skill_text} and expects {max(2, min(idx + 2, 7))}+ years of relevant experience. "
+            "This deterministic demo listing is generated only when ENABLE_DEMO_JOBS=true."
+        )
+
+        results.append(RawSearchResult(
+            title=title,
+            company=company,
+            url=f"https://example.test/demo-jobs/{idx + 1}",
+            description=description,
+            date_posted=posted,
+            location=location,
+            source="demo",
+            salary=salary,
+            via="Local Demo",
+            job_type=job_type,
+        ))
+
+    return results
 
 
 async def search_jobs(
@@ -147,26 +297,26 @@ async def ai_generate_jobs(
     count: int = 15,
 ) -> list[RawSearchResult]:
     """
-    AI fallback: when no SERPAPI_KEY, use Anthropic to generate realistic job listings
-    that match the candidate's profile. These are clearly marked as AI-generated.
+    AI fallback: when no SERPAPI_KEY, use the configured provider to generate realistic
+    job listings that match the candidate's profile. These are clearly marked as AI-generated.
     Makes the UI useful immediately while the user sets up a SERPAPI key.
+    Without external keys, deterministic demo listings are returned only when
+    ENABLE_DEMO_JOBS=true.
     """
-    if not ANTHROPIC_API_KEY:
-        return []
-
-    import anthropic
-    import json
-
-    client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
+    if not gateway.is_configured():
+        if _demo_jobs_enabled():
+            return GeneratedJobResults(_demo_generated_jobs(queries, career_dna, count))
+        return GeneratedJobResults()
 
     roles = career_dna.get("role_keywords", []) or career_dna.get("jobFunctions", [])
     locations = career_dna.get("preferred_locations", []) or career_dna.get("locations", [])
     skills = career_dna.get("core_skills", []) or career_dna.get("skills", [])
 
     prompt = f"""Generate {count} realistic job listings for a candidate with this profile:
-Roles they're targeting: {', '.join(roles[:5]) if roles else 'not specified'}
-Locations: {', '.join(locations[:3]) if locations else 'India / Remote'}
-Key skills: {', '.join(skills[:10]) if skills else 'not specified'}
+Candidate reference: {career_dna.get('person_id') or 'global'}
+Roles they're targeting: {', '.join(roles) if roles else 'not specified'}
+Locations: {', '.join(locations) if locations else 'India / Remote'}
+Key skills: {', '.join(skills) if skills else 'not specified'}
 
 Return a JSON array of job objects. Each object:
 {{
@@ -176,7 +326,7 @@ Return a JSON array of job objects. Each object:
   "date_posted": "X hours ago" or "X days ago" (vary between 1h ago and 3 days ago),
   "salary": "₹XX-XX LPA" or "" if unknown,
   "description": "2-3 sentences covering what the role does, key requirements, and why it's interesting",
-  "apply_url": "https://www.naukri.com/job-listings-placeholder",
+  "apply_url": "real requisition URL, or an empty string when unverified",
   "source": "naukri" or "wellfound" or "linkedin"
 }}
 
@@ -186,34 +336,35 @@ Requirements:
 - Include a mix of Indian and remote-friendly companies
 - Date posted must be sorted newest first (1 hour ago first, up to 3 days ago last)
 - Descriptions must be specific to the actual role, not generic
+- Never invent an application URL or return a placeholder URL
 
 Return only the JSON array, no other text."""
 
+    response: AIResponse | None = None
     try:
-        msg = await client.messages.create(
-            model="claude-haiku-4-5-20251001",
+        jobs_data, response = await gateway.generate_json(
+            task="job_generation",
             max_tokens=3000,
-            messages=[{"role": "user", "content": prompt}],
+            user=prompt,
         )
-        text = msg.content[0].text.strip()
-        # Strip markdown fences
-        if text.startswith("```"):
-            text = text.split("```")[1]
-            if text.startswith("json"):
-                text = text[4:]
-        jobs_data = json.loads(text.strip())
 
         results = []
         for j in jobs_data:
+            apply_url = str(j.get("apply_url") or "").strip()
+            if is_placeholder_job_url(apply_url):
+                apply_url = ""
             results.append(RawSearchResult(
                 title=j.get("title", ""),
                 company=j.get("company", ""),
-                url=j.get("apply_url", ""),
+                url=apply_url,
                 description=j.get("description", ""),
                 date_posted=j.get("date_posted", ""),
                 location=j.get("location", ""),
                 source=f"ai:{j.get('source','general')}",
+                salary=j.get("salary", ""),
             ))
-        return results
+        return _generated_job_results(results, response)
+    except ProviderResponseError as exc:
+        return _generated_job_results(response=exc.response)
     except Exception:
-        return []
+        return _generated_job_results(response=response)
