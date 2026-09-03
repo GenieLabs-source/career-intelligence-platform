@@ -135,6 +135,12 @@
     sessionHintKey,
     'starity_user',
   ]);
+  var identityPrefixes = [
+    'jg_',
+    'starity_discovery_',
+    'starity_plan_context:',
+    'starity_plan_request:',
+  ];
 
   function clearIdentity() {
     csrfToken = '';
@@ -144,7 +150,10 @@
       var keys = [];
       for (var index = 0; index < store.length; index += 1) {
         var key = store.key(index);
-        if (key && (key.indexOf('jg_') === 0 || identityKeys.has(key))) {
+        var isIdentityScoped = key && identityPrefixes.some(function hasPrefix(prefix) {
+          return key.indexOf(prefix) === 0;
+        });
+        if (key && (isIdentityScoped || identityKeys.has(key))) {
           keys.push(key);
         }
       }
@@ -329,6 +338,47 @@
     return sendRequest(url, options);
   }
 
+  function isApprovedUploadURL(value) {
+    var parsed = parseHTTPURL(value);
+    if (!parsed) return false;
+    if (isLocalDemo && isLoopbackHostname(parsed.hostname)) return true;
+    if (parsed.protocol !== 'https:') return false;
+    return parsed.hostname === 's3.amazonaws.com'
+      || (parsed.hostname.startsWith('s3.') && parsed.hostname.endsWith('.amazonaws.com'))
+      || parsed.hostname.endsWith('.r2.cloudflarestorage.com');
+  }
+
+  // Presigned object-storage URLs are deliberately separate from API requests.
+  // They receive only the file and its signed Content-Type: never session cookies,
+  // bearer tokens, person identifiers, or CSRF headers.
+  function uploadPresigned(url, file, contentType, options) {
+    if (!isApprovedUploadURL(url)) {
+      return Promise.reject(new TypeError('Blocked untrusted upload endpoint'));
+    }
+    var requestedTimeout = Number(options && options.timeoutMs);
+    var timeoutMs = Number.isFinite(requestedTimeout)
+      ? Math.min(180000, Math.max(1000, requestedTimeout))
+      : mutationTimeoutMs;
+    var controller = typeof global.AbortController === 'function'
+      ? new global.AbortController()
+      : null;
+    var timeoutId = controller
+      ? global.setTimeout(function abortStalledUpload() { controller.abort(); }, timeoutMs)
+      : null;
+    var requestOptions = {
+      method: 'PUT',
+      headers: {'Content-Type': String(contentType || 'application/octet-stream')},
+      body: file,
+      credentials: 'omit',
+      mode: 'cors',
+      redirect: 'error',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    return global.fetch(url, requestOptions).finally(function clearUploadTimeout() {
+      if (timeoutId !== null) global.clearTimeout(timeoutId);
+    });
+  }
+
   function serviceRequest(service, path, options) {
     var base = bases[service];
     if (!base) {
@@ -484,6 +534,7 @@
     voice: function voice(path, options) {
       return serviceRequest('voice', path, options);
     },
+    uploadPresigned: uploadPresigned,
     request: request,
   });
 }(window));

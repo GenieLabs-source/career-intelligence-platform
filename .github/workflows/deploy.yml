@@ -724,7 +724,7 @@ jobs:
             record_created_version "$key" "$response" delete-marker
           done < <(jq -c '.Contents[]?.Key' "$CURRENT_OBJECTS")
 
-          for key in landing/index.html starity-api.js product/signup.html; do
+          for key in landing/index.html starity-api.js product/signup.html product/resume.html; do
             CACHE_CONTROL=$(aws s3api head-object \
               --bucket "$FRONTEND_BUCKET" \
               --key "$key" \
@@ -803,6 +803,7 @@ jobs:
           verify_frontend_file "/" "ui/landing/index.html"
           verify_frontend_file "/starity-api.js" "ui/starity-api.js"
           verify_frontend_file "/product/signup.html" "ui/product/signup.html"
+          verify_frontend_file "/product/resume.html" "ui/product/resume.html"
 
   frontend-rollback:
     name: Restore Pre-Deploy Frontend Versions
