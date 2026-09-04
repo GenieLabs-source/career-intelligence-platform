@@ -626,7 +626,7 @@ def test_resume_empty_state_reuploads_and_refreshes_current_server_profile():
                 + b"Built reliable distributed systems for customers. " * 5
             ),
         })
-        page.locator(".job-role").filter(
+        page.locator(".job .r").filter(
             has_text="Staff Platform Engineer"
         ).wait_for()
         reupload_button = page.locator("#btn-upload-resume")
@@ -807,10 +807,10 @@ def test_resume_pdf_and_ai_finalize_are_working_grounded_actions():
             "window.__printCalled = 0; "
             "window.print = () => { window.__printCalled += 1; }; void 0;"
         )
-        page.get_by_role("button", name="Print / Save PDF").click()
+        page.get_by_role("button", name="Print or save as PDF").click()
         assert page.evaluate("window.__printCalled") == 1
 
-        page.get_by_role("button", name="AI Optimize").click()
+        page.get_by_role("button", name="AI Finalize").click()
         page.locator("#optimize-dialog").wait_for(state="visible")
         assert captured == {}
         assert page.locator("#optimize-role").input_value() == "Staff Engineer"
