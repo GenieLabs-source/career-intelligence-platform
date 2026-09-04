@@ -4,6 +4,16 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 <title>Career Coach · Starity</title>
+<link rel="canonical" href="/product/coach.html"/>
+<script>
+/* This root-level page is a legacy deployment path. Keep one maintained coach
+   implementation and preserve deep-link mode/configuration parameters. */
+(function redirectToCanonicalCoach(){
+  const destination="/product/coach.html"+window.location.search+window.location.hash;
+  if(window.location.pathname!=="/product/coach.html") window.location.replace(destination);
+})();
+</script>
+<noscript><meta http-equiv="refresh" content="0; url=/product/coach.html"/></noscript>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>

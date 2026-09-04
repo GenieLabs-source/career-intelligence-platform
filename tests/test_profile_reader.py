@@ -201,6 +201,7 @@ async def test_full_profile_reads_resume_pipeline_schema_losslessly(resume_schem
     assert "AT_EMPLOYER" in joined_queries
     assert "EARNED_DEGREE" in joined_queries
     assert "HAS_ACHIEVEMENT" in joined_queries
+    assert "'HAS_PROOF', 'HAS_PROOF_OF_WORK'" in joined_queries
 
 
 @pytest.mark.asyncio
@@ -398,6 +399,16 @@ def test_role_linked_achievements_with_same_claim_remain_role_distinct():
     assert {row["role_id"] for row in merged} == {"role-1", "role-2"}
 
 
+_GROUNDED_DISCOVERY_PROVENANCE = {
+    "assertion_status": "grounded_ai_extracted",
+    "source_interaction_ids": ["accepted-interaction-1"],
+    "evidence_json": (
+        '{"field":{"quote":"direct evidence",'
+        '"source_interaction_id":"accepted-interaction-1"}}'
+    ),
+}
+
+
 @pytest.fixture
 def discovery_schema_graph(monkeypatch):
     queries: list[str] = []
@@ -420,6 +431,7 @@ def discovery_schema_graph(monkeypatch):
                     "priority": None,
                     "source": "discovery_chat",
                     "session_id": "discovery-session",
+                    **_GROUNDED_DISCOVERY_PROVENANCE,
                     "confidence": 0.91,
                 }
             ]
@@ -438,6 +450,7 @@ def discovery_schema_graph(monkeypatch):
                     "growth_vs_stability": "growth",
                     "source": "discovery_chat",
                     "session_id": "discovery-session",
+                    **_GROUNDED_DISCOVERY_PROVENANCE,
                     "confidence": 0.91,
                 }
             ]
@@ -457,6 +470,7 @@ def discovery_schema_graph(monkeypatch):
                     "risk_tolerance": "high",
                     "source": "discovery_chat",
                     "session_id": "discovery-session",
+                    **_GROUNDED_DISCOVERY_PROVENANCE,
                     "confidence": 0.91,
                 }
             ]
@@ -474,9 +488,31 @@ def discovery_schema_graph(monkeypatch):
                     "industry_exclusions": ["Gambling"],
                     "source": "discovery_chat",
                     "session_id": "discovery-session",
+                    **_GROUNDED_DISCOVERY_PROVENANCE,
                     "confidence": 0.91,
                 }
             ]
+
+        if "HAS_HIDDEN_STRENGTH" in query:
+            return [{
+                "description": "Systems thinking",
+                "evidence": None,
+                "source": "discovery_chat",
+                "session_id": "discovery-session",
+                **_GROUNDED_DISCOVERY_PROVENANCE,
+                "confidence": 0.91,
+            }]
+
+        if "HAS_DEFINING_STORY" in query:
+            return [{
+                "story": "Led a difficult migration.",
+                "lesson": None,
+                "era": None,
+                "source": "discovery_chat",
+                "session_id": "discovery-session",
+                **_GROUNDED_DISCOVERY_PROVENANCE,
+                "confidence": 0.91,
+            }]
 
         if "HAS_PROOF" in query:
             return [
@@ -517,6 +553,7 @@ async def test_full_profile_reads_discovery_aggregate_schema(discovery_schema_gr
             "priority": None,
             "source": "discovery_chat",
             "session_id": "discovery-session",
+            **_GROUNDED_DISCOVERY_PROVENANCE,
             "confidence": 0.91,
         }
     ]
@@ -531,6 +568,7 @@ async def test_full_profile_reads_discovery_aggregate_schema(discovery_schema_gr
             "growth_vs_stability": "growth",
             "source": "discovery_chat",
             "session_id": "discovery-session",
+            **_GROUNDED_DISCOVERY_PROVENANCE,
             "confidence": 0.91,
         }
     ]
@@ -548,6 +586,7 @@ async def test_full_profile_reads_discovery_aggregate_schema(discovery_schema_gr
             "risk_tolerance": "high",
             "source": "discovery_chat",
             "session_id": "discovery-session",
+            **_GROUNDED_DISCOVERY_PROVENANCE,
             "confidence": 0.91,
         }
     ]
@@ -563,14 +602,41 @@ async def test_full_profile_reads_discovery_aggregate_schema(discovery_schema_gr
             "industry_exclusions": ["Gambling"],
             "source": "discovery_chat",
             "session_id": "discovery-session",
+            **_GROUNDED_DISCOVERY_PROVENANCE,
             "confidence": 0.91,
         }
     ]
+    assert result["hidden_strengths"] == [{
+        "description": "Systems thinking",
+        "evidence": None,
+        "source": "discovery_chat",
+        "session_id": "discovery-session",
+        **_GROUNDED_DISCOVERY_PROVENANCE,
+        "confidence": 0.91,
+    }]
+    assert result["defining_stories"] == [{
+        "story": "Led a difficult migration.",
+        "lesson": None,
+        "era": None,
+        "source": "discovery_chat",
+        "session_id": "discovery-session",
+        **_GROUNDED_DISCOVERY_PROVENANCE,
+        "confidence": 0.91,
+    }]
     assert len(result["proof_of_work"]) == 25
 
     joined_queries = "\n".join(discovery_schema_graph)
     assert "HAS_MOTIVATOR" in joined_queries
     assert "MOTIVATED_BY" in joined_queries
+    assert joined_queries.count(
+        "['assertion_status'] = 'grounded_ai_extracted'"
+    ) >= 6
+    assert joined_queries.count("['source_interaction_ids']") >= 12
+    assert joined_queries.count("['evidence_json']") >= 12
+    assert (
+        "coalesce(ap['source'], '') NOT IN "
+        "['discovery_chat', 'discovery_onboarding']"
+    ) in joined_queries
     assert "LIMIT 20" not in joined_queries
 
 

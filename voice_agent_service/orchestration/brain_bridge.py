@@ -6,6 +6,7 @@ import hmac
 import time
 import uuid
 from typing import Any, Optional
+from urllib.parse import quote, urljoin
 
 logger = logging.getLogger("voice_agent.brain_bridge")
 
@@ -21,12 +22,189 @@ from ..session.store import resolve_record
 router = APIRouter()
 
 
+class BrainStreamFailure(RuntimeError):
+    """A public, structured Brain failure safe to forward through voice SSE."""
+
+    def __init__(
+        self,
+        *,
+        code: str,
+        message: str,
+        request_id: str,
+        status_code: int = 503,
+        interaction_stored: bool | None = None,
+        assistant_stored: bool | None = None,
+        retryable: bool = True,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.payload: dict[str, Any] = {
+            "code": code,
+            "message": message,
+            "request_id": request_id,
+            "retryable": retryable,
+        }
+        if interaction_stored is not None:
+            self.payload["interaction_stored"] = interaction_stored
+        if assistant_stored is not None:
+            self.payload["assistant_stored"] = assistant_stored
+
+
+_BRAIN_ERROR_MESSAGES = {
+    "voice_input_persistence_unavailable": (
+        "Your voice input could not be saved. Please retry."
+    ),
+    "voice_replay_unavailable": (
+        "Your voice input was saved, but its earlier response could not be "
+        "checked. Please retry."
+    ),
+    "voice_context_unavailable": (
+        "Your voice input was saved, but its context could not be loaded. "
+        "Please retry."
+    ),
+    "assistant_persistence_unavailable": (
+        "Your voice input was saved, but the coach response could not be saved. "
+        "Please retry."
+    ),
+    "voice_empty_response": (
+        "Your voice input was saved, but the coach returned no response. "
+        "Please retry."
+    ),
+    "voice_post_write_verification_unavailable": (
+        "Your voice interaction was saved, but account-state verification is "
+        "temporarily unavailable. Please retry."
+    ),
+    "assistant_replay_conflict": (
+        "This voice request conflicts with an earlier saved response."
+    ),
+    "discovery_recovery_unavailable": (
+        "Career discovery state is temporarily unavailable. Please retry."
+    ),
+    "discovery_start_unavailable": (
+        "Career discovery could not be started. Please retry."
+    ),
+    "discovery_start_post_write_verification_unavailable": (
+        "Career discovery was started, but account-state verification is "
+        "temporarily unavailable. Please retry."
+    ),
+    "discovery_processing_unavailable": (
+        "Your answer was saved, but Career Discovery could not continue. "
+        "Please retry."
+    ),
+    "discovery_post_write_verification_unavailable": (
+        "Your answer was saved, but account-state verification is temporarily "
+        "unavailable. Please retry."
+    ),
+    "discovery_message_unavailable": (
+        "Your discovery answer could not be processed. Please retry."
+    ),
+    "discovery_completion_unavailable": (
+        "Your answers were saved, but Career Discovery could not be completed. "
+        "Please retry."
+    ),
+    "discovery_completion_post_write_verification_unavailable": (
+        "Career discovery was completed, but account-state verification is "
+        "temporarily unavailable. Please retry."
+    ),
+    "discovery_extraction_failed": (
+        "Your answers were saved, but Career DNA extraction could not be "
+        "completed. Please retry."
+    ),
+    "discovery_state_invalid": (
+        "Career discovery returned invalid state. Please retry."
+    ),
+    "discovery_empty_response": (
+        "Your discovery answer was saved, but no follow-up question was "
+        "available. Please retry."
+    ),
+    "account_erased": "This account has been erased.",
+}
+
+
+def _structured_brain_failure(
+    detail: Any,
+    *,
+    request_id: str,
+    status_code: int = 503,
+) -> BrainStreamFailure:
+    """Convert upstream state to a bounded error without leaking provider text."""
+    source = detail if isinstance(detail, dict) else {}
+    raw_code = source.get("error") or source.get("code")
+    code = (
+        raw_code
+        if isinstance(raw_code, str) and raw_code in _BRAIN_ERROR_MESSAGES
+        else "brain_stream_unavailable"
+    )
+    message = _BRAIN_ERROR_MESSAGES.get(
+        code,
+        "The voice coach is temporarily unavailable. Please retry.",
+    )
+    interaction_stored = source.get("interaction_stored")
+    assistant_stored = source.get("assistant_stored")
+    return BrainStreamFailure(
+        code=code,
+        message=message,
+        request_id=request_id,
+        status_code=status_code,
+        interaction_stored=(
+            interaction_stored if isinstance(interaction_stored, bool) else None
+        ),
+        assistant_stored=(
+            assistant_stored if isinstance(assistant_stored, bool) else None
+        ),
+        retryable=(
+            source["retryable"]
+            if isinstance(source.get("retryable"), bool)
+            else status_code not in {409, 410}
+        ),
+    )
+
+
+def _structured_discovery_failure(
+    detail: Any,
+    *,
+    request_id: str,
+    status_code: int,
+    interaction_stored: bool | None = None,
+) -> BrainStreamFailure:
+    """Sanitize Career DNA failures while retaining durable-write state."""
+    if status_code == 410:
+        source: dict[str, Any] = {"error": "account_erased"}
+    else:
+        source = detail if isinstance(detail, dict) else {}
+    raw_code = source.get("error") or source.get("code")
+    code = (
+        raw_code
+        if isinstance(raw_code, str) and raw_code in _BRAIN_ERROR_MESSAGES
+        else "discovery_message_unavailable"
+    )
+    stored = source.get("interaction_stored")
+    if not isinstance(stored, bool):
+        stored = interaction_stored
+    retryable = source.get("retryable")
+    if not isinstance(retryable, bool):
+        retryable = status_code not in {400, 409, 410}
+    return BrainStreamFailure(
+        code=code,
+        message=_BRAIN_ERROR_MESSAGES[code],
+        request_id=request_id,
+        status_code=status_code,
+        interaction_stored=stored,
+        retryable=retryable,
+    )
+
+
 def _brain_headers() -> dict[str, str]:
     if not config.BRAIN_INTERNAL_SHARED_SECRET:
         return {}
     return {
         "X-Brain-Internal-Secret": config.BRAIN_INTERNAL_SHARED_SECRET,
     }
+
+
+def _career_dna_url(path: str) -> str:
+    base = config.CAREER_DNA_SERVICE_URL.rstrip("/") + "/"
+    return urljoin(base, path.lstrip("/"))
 
 
 # ── Extraction helpers ────────────────────────────────────────────────────────
@@ -78,19 +256,64 @@ def _extract_response_text(brain_json: dict[str, Any]) -> str:
     return "Sorry, I didn't quite catch that — could you say it another way?"
 
 
-async def _stream_brain_fast(*, person_id: str, session_id: str, message: str,
-                             history: list[dict[str, str]]):
+def _voice_turn_request_id(
+    *,
+    person_id: str,
+    session_id: str,
+    message: str,
+    history: list[dict[str, str]],
+    mode: str | None,
+) -> str:
+    """Return one retry-stable identity for a spoken user/assistant turn pair."""
+    request_identity = json.dumps(
+        {
+            "person_id": person_id,
+            "session_id": session_id,
+            "history": history,
+            "message": message,
+            "mode": mode,
+        },
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"starity:voice-turn:{request_identity}",
+        )
+    )
+
+
+async def _stream_brain_fast(
+    *,
+    person_id: str,
+    session_id: str,
+    message: str,
+    history: list[dict[str, str]],
+    mode: str | None,
+):
     """
     Low-latency path: stream the mentor's spoken reply from the brain's
     /brain/converse/stream endpoint, yielding text deltas as they arrive.
     """
-    career_dna_summary = await get_career_dna_summary(person_id)
+    request_id = _voice_turn_request_id(
+        person_id=person_id,
+        session_id=session_id,
+        message=message,
+        history=history,
+        mode=mode,
+    )
     body = {
         "user_id": person_id or "anonymous",
         "message": message,
         "conversation_history": history,
-        "career_dna_summary": career_dna_summary,
+        # Brain loads canonical grounding itself. Do not put a second Career-DNA
+        # network dependency in front of its durable user-turn write.
+        "career_dna_summary": "No Career DNA available yet.",
         "session_id": session_id,
+        "mode": mode,
+        "request_id": request_id,
     }
     url = f"{config.BRAIN_API_URL}{config.BRAIN_CONVERSE_STREAM_PATH}"
     async with httpx.AsyncClient(timeout=120) as client:
@@ -100,7 +323,23 @@ async def _stream_brain_fast(*, person_id: str, session_id: str, message: str,
             json=body,
             headers=_brain_headers(),
         ) as resp:
-            resp.raise_for_status()
+            status_code = int(getattr(resp, "status_code", 200))
+            if status_code >= 400:
+                try:
+                    raw_body = await resp.aread()
+                    error_body = json.loads(raw_body)
+                except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
+                    error_body = {}
+                detail = (
+                    error_body.get("detail", error_body)
+                    if isinstance(error_body, dict)
+                    else {}
+                )
+                raise _structured_brain_failure(
+                    detail,
+                    request_id=request_id,
+                    status_code=status_code,
+                )
             async for line in resp.aiter_lines():
                 if not line or not line.startswith("data:"):
                     continue
@@ -112,14 +351,23 @@ async def _stream_brain_fast(*, person_id: str, session_id: str, message: str,
                 except json.JSONDecodeError:
                     continue
                 if obj.get("error"):
-                    raise RuntimeError("Brain streaming response failed")
+                    raise _structured_brain_failure(
+                        obj,
+                        request_id=request_id,
+                    )
                 delta = obj.get("delta")
                 if delta:
                     yield delta
 
 
-async def _call_brain(*, person_id: str, session_id: str, message: str,
-                      history: list[dict[str, str]]) -> str:
+async def _call_brain(
+    *,
+    person_id: str,
+    session_id: str,
+    message: str,
+    history: list[dict[str, str]],
+    mode: str | None,
+) -> str:
     career_dna_summary = await get_career_dna_summary(person_id)
     request_body = {
         "user_id": person_id or "anonymous",
@@ -134,6 +382,7 @@ async def _call_brain(*, person_id: str, session_id: str, message: str,
             "message": message,
             "conversation_history": history,
             "career_dna_summary": career_dna_summary,
+            "mode": mode,
         },
     }
     async with httpx.AsyncClient(timeout=config.BRAIN_MAX_LATENCY_MS / 1000 + 5) as client:
@@ -148,6 +397,31 @@ async def _call_brain(*, person_id: str, session_id: str, message: str,
     return annotate(text)
 
 
+async def _record_brain_turn(
+    *,
+    person_id: str,
+    session_id: str,
+    role: str,
+    text: str,
+    request_id: str,
+) -> None:
+    """Persist a slow-path turn through Brain's existing idempotent endpoint."""
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.post(
+            f"{config.BRAIN_API_URL}/brain/record-turn",
+            json={
+                "user_id": person_id,
+                "role": role,
+                "text": text,
+                "surface": "voice",
+                "session_id": session_id,
+                "request_id": request_id,
+            },
+            headers=_brain_headers(),
+        )
+        response.raise_for_status()
+
+
 # ── OpenAI-compatible chat completions (what ElevenLabs Custom LLM calls) ──────
 
 def _openai_chunk(cid: str, created: int, model: str, delta: dict,
@@ -157,6 +431,10 @@ def _openai_chunk(cid: str, created: int, model: str, delta: dict,
         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
     }
     return f"data: {json.dumps(payload)}\n\n"
+
+
+def _openai_error(failure: BrainStreamFailure) -> str:
+    return f"data: {json.dumps({'error': {'type': 'starity_voice_error', **failure.payload}})}\n\n"
 
 
 @router.post("/v1/chat/completions")
@@ -188,6 +466,7 @@ async def chat_completions(
     messages = body.get("messages", [])
     stream = bool(body.get("stream", False))
     model = body.get("model", "genie-coach")
+    mode = _extract_mode(body)
 
     # ── Identity: resolve an OPAQUE session token → person_id, server-side. We never
     # trust a client-supplied person_id unless the caller already passed the shared
@@ -218,26 +497,148 @@ async def chat_completions(
     )
 
     message, history = _split_messages(messages)
+    voice_request_id = _voice_turn_request_id(
+        person_id=person_id,
+        session_id=session_id,
+        message=message,
+        history=history,
+        mode=mode,
+    )
     completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
     created = int(time.time())
     FALLBACK = "I'm having trouble reaching my knowledge right now. Let's try that again in a moment."
 
+    # Career Discovery owns a separate durable answer ledger and evidence-
+    # grounded extraction pipeline. Never send these turns to the generic
+    # onboarding prompt, which would reply conversationally without advancing
+    # or completing the user's Career DNA session.
+    if mode == "discovery":
+        async def _discovery_answer() -> str:
+            try:
+                return await _handle_discovery(
+                    person_id,
+                    session_id,
+                    message,
+                    request_id=voice_request_id,
+                )
+            except BrainStreamFailure:
+                raise
+            except Exception as exc:  # noqa: BLE001 - sanitize boundary failures
+                raise BrainStreamFailure(
+                    code="discovery_message_unavailable",
+                    message=_BRAIN_ERROR_MESSAGES["discovery_message_unavailable"],
+                    request_id=voice_request_id,
+                ) from exc
+
+        if stream:
+            async def _discovery_sse():
+                try:
+                    discovery_answer = await _discovery_answer()
+                except BrainStreamFailure as exc:
+                    logger.warning(
+                        "voice discovery failed code=%s",
+                        exc.payload["code"],
+                    )
+                    yield _openai_error(exc)
+                    return
+                yield _openai_chunk(
+                    completion_id,
+                    created,
+                    model,
+                    {"role": "assistant"},
+                )
+                yield _openai_chunk(
+                    completion_id,
+                    created,
+                    model,
+                    {"content": discovery_answer},
+                )
+                yield _openai_chunk(
+                    completion_id,
+                    created,
+                    model,
+                    {},
+                    finish="stop",
+                )
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(
+                _discovery_sse(),
+                media_type="text/event-stream",
+            )
+
+        try:
+            answer = await _discovery_answer()
+        except BrainStreamFailure as exc:
+            logger.warning(
+                "voice discovery failed code=%s",
+                exc.payload["code"],
+            )
+            return JSONResponse(
+                {"error": {"type": "starity_voice_error", **exc.payload}},
+                status_code=exc.status_code,
+            )
+        return JSONResponse({
+            "id": completion_id,
+            "object": "chat.completion",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": answer},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        })
+
     # ── Fast path + streaming: forward mentor tokens as they generate (low latency) ──
     if config.VOICE_FAST_PATH and stream:
         async def _sse_stream():
-            yield _openai_chunk(completion_id, created, model, {"role": "assistant"})
             got_any = False
             try:
                 async for delta in _stream_brain_fast(
                     person_id=person_id, session_id=session_id,
-                    message=message, history=history,
+                    message=message, history=history, mode=mode,
                 ):
+                    if not got_any:
+                        yield _openai_chunk(
+                            completion_id,
+                            created,
+                            model,
+                            {"role": "assistant"},
+                        )
                     got_any = True
                     yield _openai_chunk(completion_id, created, model, {"content": delta})
+            except BrainStreamFailure as exc:
+                logger.warning(
+                    "fast brain stream failed code=%s",
+                    exc.payload["code"],
+                )
+                yield _openai_error(exc)
+                return
             except Exception as exc:  # noqa: BLE001 — never hang the voice loop
-                logger.warning("fast brain stream failed person=%s: %s", person_id, exc)
-                if not got_any:
-                    yield _openai_chunk(completion_id, created, model, {"content": FALLBACK})
+                logger.warning(
+                    "fast brain stream failed error_type=%s",
+                    type(exc).__name__,
+                )
+                yield _openai_error(
+                    BrainStreamFailure(
+                        code="brain_stream_unavailable",
+                        message=(
+                            "The voice coach is temporarily unavailable. "
+                            "Please retry."
+                        ),
+                        request_id=voice_request_id,
+                    )
+                )
+                return
+            if not got_any:
+                yield _openai_chunk(
+                    completion_id,
+                    created,
+                    model,
+                    {"role": "assistant"},
+                )
             yield _openai_chunk(completion_id, created, model, {}, finish="stop")
             yield "data: [DONE]\n\n"
 
@@ -248,17 +649,55 @@ async def chat_completions(
         if config.VOICE_FAST_PATH:
             parts = [d async for d in _stream_brain_fast(
                 person_id=person_id, session_id=session_id,
-                message=message, history=history)]
+                message=message, history=history, mode=mode)]
             answer = annotate("".join(parts).strip()) or FALLBACK
         else:
+            turn_request_id = _voice_turn_request_id(
+                person_id=person_id,
+                session_id=session_id,
+                message=message,
+                history=history,
+                mode=mode,
+            )
+            # The full /brain/invoke path does not own coaching transcript
+            # persistence. Record its user turn before model work and its
+            # assistant turn only after a complete response. The browser must
+            # not duplicate these writes from display callbacks.
+            await _record_brain_turn(
+                person_id=person_id,
+                session_id=session_id,
+                role="user",
+                text=message,
+                request_id=f"{turn_request_id}:user",
+            )
             answer = await _call_brain(
                 person_id=person_id, session_id=session_id,
-                message=message, history=history,
+                message=message, history=history, mode=mode,
             )
+            await _record_brain_turn(
+                person_id=person_id,
+                session_id=session_id,
+                role="assistant",
+                text=answer,
+                request_id=f"{turn_request_id}:assistant",
+            )
+    except BrainStreamFailure as exc:
+        logger.warning("brain round-trip failed code=%s", exc.payload["code"])
+        return JSONResponse(
+            {"error": {"type": "starity_voice_error", **exc.payload}},
+            status_code=exc.status_code,
+        )
     except Exception as exc:  # noqa: BLE001 — never hang the voice loop
-        logger.warning("brain round-trip failed for person=%s session=%s: %s",
-                       person_id, session_id, exc)
-        answer = FALLBACK
+        logger.warning("brain round-trip failed error_type=%s", type(exc).__name__)
+        failure = BrainStreamFailure(
+            code="brain_stream_unavailable",
+            message="The voice coach is temporarily unavailable. Please retry.",
+            request_id=voice_request_id,
+        )
+        return JSONResponse(
+            {"error": {"type": "starity_voice_error", **failure.payload}},
+            status_code=503,
+        )
 
     if not stream:
         return JSONResponse({
@@ -286,90 +725,308 @@ async def chat_completions(
 # ── Ported from Updated-Starity-Merged ──
 
 def _extract_mode(body: dict[str, Any]) -> str | None:
-    """Extract voice mode from ElevenLabs dynamic_variables or custom_llm_extra_body."""
+    """Extract the bounded mode sent by the authenticated voice client.
+
+    Discovery is intentionally distinct from Brain's onboarding prompt: it is
+    handled by Career DNA's durable discovery workflow below. Mode is part of
+    the retry identity so the same request cannot silently change workflows.
+    """
+    allowed = {
+        "coach": None,
+        "coaching": None,
+        "onboarding": "onboarding",
+        "discovery": "discovery",
+    }
     for key in ("custom_llm_extra_body", "extra_body", "dynamic_variables"):
         d = body.get(key)
-        if isinstance(d, dict) and d.get("mode"):
-            return d["mode"]
+        if not isinstance(d, dict):
+            continue
+        value = d.get("mode")
+        if not isinstance(value, str):
+            continue
+        normalized = value.strip().lower()
+        if normalized in allowed:
+            return allowed[normalized]
     return None
 
 
-async def _discovery_start(person_id: str, voice_session_id: str) -> dict:
-    """Start a new discovery session via career_dna_service."""
-    career_dna = await get_career_dna_summary(person_id)
-    has_resume = career_dna and career_dna != "No Career DNA available yet."
+def _discovery_start_request_id(person_id: str, voice_session_id: str) -> str:
+    return str(
+        uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"starity:voice-discovery-start:{person_id}:{voice_session_id}",
+        )
+    )
 
-    body: dict[str, Any] = {"person_id": person_id}
-    if has_resume:
-        body["career_dna_summary"] = career_dna
 
-    url = f"{config.CAREER_DNA_SERVICE_URL}/career-dna/discovery/start"
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(url, json=body)
-        resp.raise_for_status()
-        result = resp.json()
+def _discovery_response_json(
+    response: Any,
+    *,
+    request_id: str,
+    interaction_stored: bool | None = None,
+    trust_upstream_storage: bool = True,
+) -> dict[str, Any]:
+    """Validate one Career DNA response without reflecting provider output."""
+    status_code = int(getattr(response, "status_code", 200))
+    try:
+        payload = response.json()
+    except (AttributeError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise BrainStreamFailure(
+            code="discovery_state_invalid",
+            message=_BRAIN_ERROR_MESSAGES["discovery_state_invalid"],
+            request_id=request_id,
+            interaction_stored=interaction_stored,
+        ) from exc
+    if status_code >= 400:
+        detail = payload.get("detail", payload) if isinstance(payload, dict) else {}
+        if not trust_upstream_storage and isinstance(detail, dict):
+            detail = {
+                key: value
+                for key, value in detail.items()
+                if key != "interaction_stored"
+            }
+        raise _structured_discovery_failure(
+            detail,
+            request_id=request_id,
+            status_code=status_code,
+            interaction_stored=interaction_stored,
+        )
+    if not isinstance(payload, dict):
+        raise BrainStreamFailure(
+            code="discovery_state_invalid",
+            message=_BRAIN_ERROR_MESSAGES["discovery_state_invalid"],
+            request_id=request_id,
+            interaction_stored=interaction_stored,
+        )
+    return payload
 
-    _discovery_sessions[voice_session_id] = {
-        "discovery_session_id": result["session_id"],
+
+async def _active_discovery(
+    person_id: str,
+    *,
+    request_id: str,
+) -> dict[str, Any] | None:
+    """Resolve shared discovery state; never rely on the voice worker process."""
+    url = _career_dna_url(
+        "career-dna/discovery/active/" + quote(person_id, safe="")
+    )
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                url,
+                params={"request_id_hint": request_id},
+                headers=_brain_headers(),
+            )
+        result = _discovery_response_json(response, request_id=request_id)
+    except BrainStreamFailure:
+        raise
+    except Exception as exc:
+        raise BrainStreamFailure(
+            code="discovery_recovery_unavailable",
+            message=_BRAIN_ERROR_MESSAGES["discovery_recovery_unavailable"],
+            request_id=request_id,
+        ) from exc
+    if result.get("active") is not True:
+        return None
+    session = result.get("session")
+    if not isinstance(session, dict):
+        raise BrainStreamFailure(
+            code="discovery_state_invalid",
+            message=_BRAIN_ERROR_MESSAGES["discovery_state_invalid"],
+            request_id=request_id,
+        )
+    return session
+
+
+async def _discovery_start(
+    person_id: str,
+    voice_session_id: str,
+    *,
+    request_id: str,
+) -> dict[str, Any]:
+    """Start or replay the session durably bound to this voice session."""
+    url = _career_dna_url("career-dna/discovery/start")
+    body = {
         "person_id": person_id,
-        "turn": result.get("turn", 1),
-        "max_turns": result.get("max_turns", 15),
+        "request_id": _discovery_start_request_id(person_id, voice_session_id),
     }
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(
+                url,
+                json=body,
+                headers=_brain_headers(),
+            )
+        # A start response describes its synthetic kickoff, not the current
+        # spoken answer. Never report that kickoff as the user's durable input.
+        return _discovery_response_json(
+            response,
+            request_id=request_id,
+            interaction_stored=False,
+            trust_upstream_storage=False,
+        )
+    except BrainStreamFailure:
+        raise
+    except Exception as exc:
+        raise BrainStreamFailure(
+            code="discovery_start_unavailable",
+            message=_BRAIN_ERROR_MESSAGES["discovery_start_unavailable"],
+            request_id=request_id,
+            interaction_stored=False,
+        ) from exc
+
+
+async def _resolve_discovery(
+    person_id: str,
+    voice_session_id: str,
+    *,
+    request_id: str,
+) -> dict[str, Any]:
+    session = await _active_discovery(person_id, request_id=request_id)
+    if session is not None:
+        return session
+    return await _discovery_start(
+        person_id,
+        voice_session_id,
+        request_id=request_id,
+    )
+
+
+async def _discovery_message(
+    discovery_session_id: str,
+    user_message: str,
+    *,
+    request_id: str,
+) -> dict[str, Any]:
+    """Persist and process one exact spoken answer through Career Discovery."""
+    url = _career_dna_url(
+        "career-dna/discovery/"
+        + quote(discovery_session_id, safe="")
+        + "/message"
+    )
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            response = await client.post(
+                url,
+                json={"message": user_message, "request_id": request_id},
+                headers=_brain_headers(),
+            )
+        return _discovery_response_json(response, request_id=request_id)
+    except BrainStreamFailure:
+        raise
+    except Exception as exc:
+        # The connection can fail after the server committed the answer. Keep
+        # storage state unknown and reuse the same request_id on the next call.
+        raise BrainStreamFailure(
+            code="discovery_message_unavailable",
+            message=_BRAIN_ERROR_MESSAGES["discovery_message_unavailable"],
+            request_id=request_id,
+        ) from exc
+
+
+async def _discovery_complete(
+    discovery_session_id: str,
+    *,
+    request_id: str,
+) -> dict[str, Any]:
+    """Run the idempotent evidence-grounded extraction and graph projection."""
+    url = _career_dna_url(
+        "career-dna/discovery/"
+        + quote(discovery_session_id, safe="")
+        + "/complete"
+    )
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            response = await client.post(url, headers=_brain_headers())
+        result = _discovery_response_json(
+            response,
+            request_id=request_id,
+            interaction_stored=True,
+        )
+    except BrainStreamFailure:
+        raise
+    except Exception as exc:
+        raise BrainStreamFailure(
+            code="discovery_completion_unavailable",
+            message=_BRAIN_ERROR_MESSAGES["discovery_completion_unavailable"],
+            request_id=request_id,
+            interaction_stored=True,
+        ) from exc
+    if result.get("status") != "completed":
+        raise BrainStreamFailure(
+            code="discovery_extraction_failed",
+            message=_BRAIN_ERROR_MESSAGES["discovery_extraction_failed"],
+            request_id=request_id,
+            status_code=502,
+            interaction_stored=True,
+        )
     return result
 
 
-async def _discovery_message(voice_session_id: str, user_message: str) -> dict:
-    """Send a user message to an active discovery session."""
-    state = _discovery_sessions.get(voice_session_id)
-    if not state:
-        raise ValueError("No active discovery session")
-
-    discovery_sid = state["discovery_session_id"]
-    url = f"{config.CAREER_DNA_SERVICE_URL}/career-dna/discovery/{discovery_sid}/message"
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(url, json={"message": user_message})
-        resp.raise_for_status()
-        result = resp.json()
-
-    state["turn"] = result.get("turn", state["turn"] + 1)
-    state["max_turns"] = result.get("max_turns", state["max_turns"])
-
-    if result.get("extraction_ready") or result.get("status") == "ready_to_complete":
-        try:
-            await _discovery_complete(voice_session_id)
-        except Exception as exc:
-            logger.warning("auto-complete discovery failed: %s", exc)
-
-    return result
-
-
-async def _discovery_complete(voice_session_id: str) -> dict:
-    """Complete a discovery session — triggers extraction and Neo4j write."""
-    state = _discovery_sessions.get(voice_session_id)
-    if not state:
-        raise ValueError("No active discovery session")
-
-    discovery_sid = state["discovery_session_id"]
-    url = f"{config.CAREER_DNA_SERVICE_URL}/career-dna/discovery/{discovery_sid}/complete"
-    async with httpx.AsyncClient(timeout=60) as client:
-        resp = await client.post(url)
-        resp.raise_for_status()
-        result = resp.json()
-
-    logger.info("discovery completed for person=%s session=%s",
-                state["person_id"], discovery_sid)
-    return result
+def _discovery_message_text(
+    result: dict[str, Any],
+    *,
+    request_id: str,
+    interaction_stored: bool,
+) -> str:
+    message = result.get("message")
+    if isinstance(message, str) and message.strip():
+        return message.strip()
+    raise BrainStreamFailure(
+        code="discovery_empty_response",
+        message=_BRAIN_ERROR_MESSAGES["discovery_empty_response"],
+        request_id=request_id,
+        interaction_stored=interaction_stored,
+    )
 
 
 async def _handle_discovery(
-    person_id: str, voice_session_id: str, message: str
+    person_id: str,
+    voice_session_id: str,
+    message: str,
+    *,
+    request_id: str,
 ) -> str:
-    """Route a voice turn through the discovery pipeline, return the AI's response text."""
-    state = _discovery_sessions.get(voice_session_id)
+    """Route a voice turn through shared, durable Career Discovery state."""
+    session = await _resolve_discovery(
+        person_id,
+        voice_session_id,
+        request_id=request_id,
+    )
+    discovery_session_id = str(session.get("session_id") or "").strip()
+    if not discovery_session_id:
+        raise BrainStreamFailure(
+            code="discovery_state_invalid",
+            message=_BRAIN_ERROR_MESSAGES["discovery_state_invalid"],
+            request_id=request_id,
+        )
 
-    if not state:
-        result = await _discovery_start(person_id, voice_session_id)
-        return result.get("message", "Let's start your career discovery.")
+    exact_message = message.strip() if isinstance(message, str) else ""
+    if not exact_message:
+        return _discovery_message_text(
+            session,
+            request_id=request_id,
+            interaction_stored=False,
+        )
 
-    result = await _discovery_message(voice_session_id, message)
-    return result.get("message", "Could you say that again?")
+    result = await _discovery_message(
+        discovery_session_id,
+        exact_message,
+        request_id=request_id,
+    )
+    answer = _discovery_message_text(
+        result,
+        request_id=request_id,
+        interaction_stored=True,
+    )
+    if result.get("extraction_ready") or result.get("status") == "ready_to_complete":
+        await _discovery_complete(
+            discovery_session_id,
+            request_id=request_id,
+        )
+        logger.info(
+            "voice discovery completed person=%s session=%s",
+            person_id,
+            discovery_session_id,
+        )
+    return answer

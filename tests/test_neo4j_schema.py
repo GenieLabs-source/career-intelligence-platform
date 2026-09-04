@@ -191,17 +191,31 @@ async def test_career_service_startup_applies_schema_before_optional_services(mo
     async def fake_init_job_tables():
         calls.append("postgres")
 
+    async def fake_reconcile_erasure():
+        calls.append("erasure_reconciliation")
+
     def fake_start_scheduler():
         calls.append("scheduler")
 
     monkeypatch.setattr(main, "get_driver", fake_get_driver)
     monkeypatch.setattr(main, "initialize_schema", fake_initialize_schema)
     monkeypatch.setattr(main, "init_job_tables", fake_init_job_tables)
+    monkeypatch.setattr(
+        main,
+        "_ensure_legacy_erasure_reconciliation",
+        fake_reconcile_erasure,
+    )
     monkeypatch.setattr(main, "start_scheduler", fake_start_scheduler)
 
     await main._startup()
 
-    assert calls == ["driver", "schema", "postgres", "scheduler"]
+    assert calls == [
+        "driver",
+        "schema",
+        "postgres",
+        "erasure_reconciliation",
+        "scheduler",
+    ]
 
 
 @pytest.mark.asyncio

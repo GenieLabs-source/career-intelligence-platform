@@ -468,6 +468,106 @@ def _json_prompt_value(prompt: str, key: str, default: str) -> str:
     return match.group(1).strip() if match and match.group(1).strip() else default
 
 
+def _accepted_discovery_source(prompt: str) -> str | None:
+    marker = "ACCEPTED discovery transcript (the only eligible evidence):"
+    before, separator, transcript = prompt.rpartition(marker)
+    if not separator or not before:
+        return None
+    try:
+        records = json.loads(transcript.strip())
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(records, list):
+        return None
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        source_id = record.get("accepted_interaction_id")
+        answer = record.get("user_answer")
+        if isinstance(source_id, str) and source_id and isinstance(answer, str) and answer:
+            return source_id
+    return None
+
+
+def _discovery_leaf_values(path: str, value: Any) -> dict[str, Any]:
+    if value is None or value in ("", [], {}):
+        return {}
+    if isinstance(value, dict):
+        return {
+            nested_path: nested_value
+            for key, item in value.items()
+            for nested_path, nested_value in _discovery_leaf_values(
+                f"{path}.{key}" if path else key,
+                item,
+            ).items()
+        }
+    if isinstance(value, list):
+        return {
+            nested_path: nested_value
+            for index, item in enumerate(value)
+            for nested_path, nested_value in _discovery_leaf_values(
+                f"{path}[{index}]",
+                item,
+            ).items()
+        }
+    return {path: value}
+
+
+def _discovery_direct_quote(value: Any) -> str:
+    if type(value) is bool:
+        return "yes" if value else "no"
+    return str(value)
+
+
+def _discovery_extraction(prompt: str) -> dict[str, Any]:
+    extraction = {
+        "goals": {
+            "target_role": "Staff Engineer",
+            "target_timeline_months": 12,
+            "target_industries": ["Fintech"],
+            "target_companies": [],
+            "target_locations": ["Remote"],
+            "salary_floor_inr": None,
+            "salary_floor_usd": None,
+        },
+        "motivators": {
+            "primary": ["impact", "technical depth"],
+            "drains": ["unclear ownership"],
+            "mission_driven": True,
+            "growth_vs_stability": "balanced",
+        },
+        "work_style": {
+            "collaboration": "small_team",
+            "structure": "mixed",
+            "pace": "steady",
+            "leadership_appetite": "ic",
+            "remote_preference": "remote",
+        },
+        "risk_tolerance": "medium",
+        "constraints": {
+            "location_locked": False,
+            "locations": ["Remote"],
+            "open_to_relocation": False,
+            "notice_period_days": 30,
+            "industry_exclusions": [],
+        },
+        "hidden_strengths": ["Systems thinking"],
+        "defining_story": "Led a difficult platform migration.",
+        "confidence": 0.88,
+    }
+    source = _accepted_discovery_source(prompt)
+    if source is not None:
+        extraction["evidence"] = {
+            path: {
+                "source_interaction_id": source,
+                "quote": _discovery_direct_quote(value),
+            }
+            for path, value in _discovery_leaf_values("", extraction).items()
+            if path != "confidence"
+        }
+    return extraction
+
+
 def completion_for(payload: dict[str, Any]) -> str:
     prompt = _messages_text(payload)
     lowered = prompt.lower()
@@ -790,41 +890,7 @@ def completion_for(payload: dict[str, Any]) -> str:
             "warning": "Validate interest in internal-platform users before committing.",
         })
     if "extract structured career intelligence" in lowered:
-        return json.dumps({
-            "goals": {
-                "target_role": "Staff Engineer",
-                "target_timeline_months": 12,
-                "target_industries": ["Fintech"],
-                "target_companies": [],
-                "target_locations": ["Remote"],
-                "salary_floor_inr": None,
-                "salary_floor_usd": None,
-            },
-            "motivators": {
-                "primary": ["impact", "technical depth"],
-                "drains": ["unclear ownership"],
-                "mission_driven": True,
-                "growth_vs_stability": "balanced",
-            },
-            "work_style": {
-                "collaboration": "small_team",
-                "structure": "mixed",
-                "pace": "steady",
-                "leadership_appetite": "ic",
-                "remote_preference": "remote",
-            },
-            "risk_tolerance": "medium",
-            "constraints": {
-                "location_locked": False,
-                "locations": ["Remote"],
-                "open_to_relocation": False,
-                "notice_period_days": 30,
-                "industry_exclusions": [],
-            },
-            "hidden_strengths": ["Systems thinking"],
-            "defining_story": "Led a difficult platform migration.",
-            "confidence": 0.88,
-        })
+        return json.dumps(_discovery_extraction(prompt))
     if "career discovery coach" in lowered:
         return "That gives me a useful picture. What kind of work would make your next role feel worthwhile?"
     if "analyze career signals" in lowered:

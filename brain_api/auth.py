@@ -36,6 +36,21 @@ class Principal:
     subject: str
     roles: frozenset[str]
     internal: bool = False
+    email: str = ""
+    name: str = ""
+
+
+def _public_identity_claim(
+    claims: dict[str, Any],
+    name: str,
+    *,
+    max_length: int,
+) -> str:
+    """Return a bounded OIDC identity claim, or no value for invalid input."""
+    value = claims.get(name)
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:max_length]
 
 
 def _google_session_allowed() -> bool:
@@ -130,6 +145,8 @@ async def current_principal(request: Request) -> Principal | None:
             return Principal(
                 subject=session_user.person_id,
                 roles=frozenset({"candidate"}),
+                email=session_user.email,
+                name=session_user.name,
             )
 
     if not AUTH_ENABLED:
@@ -170,9 +187,14 @@ async def current_principal(request: Request) -> Principal | None:
             person_id = oidc_person_id(claims)
         except ValueError:
             raise HTTPException(status_code=401, detail="token has no subject")
+        email = _public_identity_claim(claims, "email", max_length=320).lower()
+        if "@" not in email:
+            email = ""
         return Principal(
             subject=person_id,
             roles=_claim_roles(claims),
+            email=email,
+            name=_public_identity_claim(claims, "name", max_length=200),
         )
     except HTTPException:
         raise

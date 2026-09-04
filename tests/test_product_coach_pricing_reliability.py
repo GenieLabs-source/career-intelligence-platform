@@ -70,7 +70,13 @@ def test_product_coach_uses_owned_session_and_fail_closed_service_contracts():
     assert "request_id:requestId" in source
     assert "let sendInFlight=false" in source
     assert 'retry.className="redo-btn message-retry-btn"' in source
-    assert "void teardownVoice(generation,true)" in source
+    assert 'onError:error=>void handleVoiceError(generation,error)' in source
+    error_handler = source[
+        source.index("async function handleVoiceError"):
+        source.index("async function finalizeVoiceSession")
+    ]
+    assert "await recoverVoiceTranscript(generation,error)" in error_handler
+    assert "await teardownVoice(generation,true)" in error_handler
     assert "voiceTeardownStarted" in source
     assert "await Promise.allSettled(tasks)" in source
     assert "starity_plan_request:" in source

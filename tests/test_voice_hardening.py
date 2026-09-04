@@ -10,11 +10,694 @@ import pytest
 from fastapi import HTTPException
 
 import voice_agent_service.main as voice_main
+from voice_agent_service.orchestration import brain_bridge
 
 
 ROOT = Path(__file__).resolve().parents[1]
 WIDGET = ROOT / "voice_agent_service" / "widget" / "voice-coach-widget.js"
 WIDGET_README = ROOT / "voice_agent_service" / "widget" / "README.md"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("discovery", "discovery"),
+        ("ONBOARDING", "onboarding"),
+        ("coaching", None),
+        ("unknown", None),
+        (42, None),
+    ],
+)
+def test_bridge_normalizes_only_supported_voice_modes(value, expected):
+    assert brain_bridge._extract_mode(
+        {"custom_llm_extra_body": {"mode": value}}
+    ) == expected
+
+
+@pytest.mark.asyncio
+async def test_fast_voice_bridge_forwards_mode_and_stable_request_id(monkeypatch):
+    requests = []
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            yield 'data: {"delta": "hello"}'
+            yield "data: [DONE]"
+
+    class StreamContext:
+        async def __aenter__(self):
+            return Response()
+
+        async def __aexit__(self, *_args):
+            return None
+
+    class Client:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def stream(self, method, url, **kwargs):
+            requests.append((method, url, kwargs))
+            return StreamContext()
+
+    async def unexpected_summary(_person_id):
+        raise AssertionError(
+            "fast bridge must let Brain load grounding after saving the user turn"
+        )
+
+    monkeypatch.setattr(brain_bridge.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(
+        brain_bridge,
+        "get_career_dna_summary",
+        unexpected_summary,
+    )
+
+    async def run_once():
+        return "".join(
+            [
+                delta
+                async for delta in brain_bridge._stream_brain_fast(
+                    person_id="person-from-token",
+                    session_id="voice-session-1",
+                    message="Help me get started",
+                    history=[],
+                    mode="onboarding",
+                )
+            ]
+        )
+
+    assert await run_once() == "hello"
+    assert await run_once() == "hello"
+
+    first_body = requests[0][2]["json"]
+    second_body = requests[1][2]["json"]
+    assert requests[0][:2] == (
+        "POST",
+        f"{brain_bridge.config.BRAIN_API_URL}/brain/converse/stream",
+    )
+    assert first_body["user_id"] == "person-from-token"
+    assert first_body["session_id"] == "voice-session-1"
+    assert first_body["mode"] == "onboarding"
+    assert first_body["career_dna_summary"] == "No Career DNA available yet."
+    assert first_body["request_id"] == second_body["request_id"]
+
+
+@pytest.mark.asyncio
+async def test_fast_voice_bridge_preserves_non_2xx_input_storage_state(monkeypatch):
+    class Response:
+        status_code = 503
+
+        async def aread(self):
+            return (
+                b'{"detail":{"error":"voice_input_persistence_unavailable",'
+                b'"interaction_stored":false,"retryable":true}}'
+            )
+
+        async def aiter_lines(self):
+            raise AssertionError("an error response must not be read as SSE")
+            yield ""  # pragma: no cover
+
+    class StreamContext:
+        async def __aenter__(self):
+            return Response()
+
+        async def __aexit__(self, *_args):
+            return None
+
+    class Client:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def stream(self, *_args, **_kwargs):
+            return StreamContext()
+
+    monkeypatch.setattr(brain_bridge.httpx, "AsyncClient", Client)
+
+    with pytest.raises(brain_bridge.BrainStreamFailure) as error:
+        _ = [
+            delta
+            async for delta in brain_bridge._stream_brain_fast(
+                person_id="person-1",
+                session_id="voice-session-1",
+                message="Unsaved input",
+                history=[],
+                mode=None,
+            )
+        ]
+
+    assert error.value.status_code == 503
+    assert error.value.payload["code"] == "voice_input_persistence_unavailable"
+    assert error.value.payload["interaction_stored"] is False
+    assert error.value.payload["retryable"] is True
+    assert error.value.payload["request_id"]
+
+
+@pytest.mark.asyncio
+async def test_streaming_bridge_emits_pre_delta_failure_without_success_finish(
+    monkeypatch,
+):
+    async def resolve(_token):
+        return SimpleNamespace(person_id="person-1", session_id="voice-session-1")
+
+    async def failed_stream(**_kwargs):
+        raise brain_bridge.BrainStreamFailure(
+            code="voice_input_persistence_unavailable",
+            message="Your voice input could not be saved. Please retry.",
+            request_id="voice-request-1",
+            interaction_stored=False,
+            retryable=True,
+        )
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_stream_brain_fast", failed_stream)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "development")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", True)
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "stream": True,
+                "messages": [{"role": "user", "content": "Unsaved input"}],
+                "custom_llm_extra_body": {"session_token": "opaque-token"},
+            },
+        )
+
+    assert response.status_code == 200
+    assert "voice_input_persistence_unavailable" in response.text
+    assert '"interaction_stored": false' in response.text
+    assert "[DONE]" not in response.text
+    assert '"finish_reason": "stop"' not in response.text
+    assert "having trouble reaching my knowledge" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_streaming_bridge_keeps_retry_identity_for_ambiguous_network_failure(
+    monkeypatch,
+):
+    async def resolve(_token):
+        return SimpleNamespace(person_id="person-1", session_id="voice-session-1")
+
+    async def failed_stream(**_kwargs):
+        raise OSError("connection dropped before response headers")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_stream_brain_fast", failed_stream)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "development")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", True)
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "stream": True,
+                "messages": [{"role": "user", "content": "Keep this input"}],
+                "custom_llm_extra_body": {"session_token": "opaque-token"},
+            },
+        )
+
+    assert response.status_code == 200
+    assert "brain_stream_unavailable" in response.text
+    assert '"request_id":' in response.text
+    assert '"retryable": true' in response.text
+    assert "interaction_stored" not in response.text
+    assert "[DONE]" not in response.text
+    assert '"finish_reason": "stop"' not in response.text
+
+
+@pytest.mark.asyncio
+async def test_streaming_bridge_emits_post_delta_storage_failure_without_done(
+    monkeypatch,
+):
+    async def resolve(_token):
+        return SimpleNamespace(person_id="person-1", session_id="voice-session-1")
+
+    async def failed_stream(**_kwargs):
+        yield "Spoken but not saved"
+        raise brain_bridge.BrainStreamFailure(
+            code="assistant_persistence_unavailable",
+            message=(
+                "Your voice input was saved, but the coach response could not "
+                "be saved. Please retry."
+            ),
+            request_id="voice-request-2",
+            interaction_stored=True,
+            assistant_stored=False,
+            retryable=True,
+        )
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_stream_brain_fast", failed_stream)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "development")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", True)
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "stream": True,
+                "messages": [{"role": "user", "content": "Saved input"}],
+                "custom_llm_extra_body": {"session_token": "opaque-token"},
+            },
+        )
+
+    assert response.status_code == 200
+    assert "Spoken but not saved" in response.text
+    assert "assistant_persistence_unavailable" in response.text
+    assert '"interaction_stored": true' in response.text
+    assert '"assistant_stored": false' in response.text
+    assert "[DONE]" not in response.text
+    assert '"finish_reason": "stop"' not in response.text
+
+
+@pytest.mark.asyncio
+async def test_bridge_uses_opaque_session_identity_and_not_client_person_id(
+    monkeypatch,
+):
+    observed = {}
+
+    async def resolve(token):
+        assert token == "opaque-token"
+        return SimpleNamespace(
+            person_id="person-from-session",
+            session_id="voice-session-1",
+        )
+
+    async def stream_brain(**kwargs):
+        observed.update(kwargs)
+        yield "safe response"
+
+    async def unexpected_record(**_kwargs):
+        raise AssertionError("fast-path turns must not be recorded twice")
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_stream_brain_fast", stream_brain)
+    monkeypatch.setattr(brain_bridge, "_record_brain_turn", unexpected_record)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "development")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", True)
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            headers={"X-Person-Id": "forged-client-person"},
+            json={
+                "stream": True,
+                "messages": [{"role": "user", "content": "My answer"}],
+                "custom_llm_extra_body": {
+                    "session_token": "opaque-token",
+                    "mode": "onboarding",
+                },
+            },
+        )
+
+    assert response.status_code == 200
+    assert "safe response" in response.text
+    assert observed == {
+        "person_id": "person-from-session",
+        "session_id": "voice-session-1",
+        "message": "My answer",
+        "history": [],
+        "mode": "onboarding",
+    }
+
+
+@pytest.mark.asyncio
+async def test_slow_voice_bridge_is_the_single_transcript_writer(monkeypatch):
+    events = []
+
+    async def resolve(token):
+        assert token == "opaque-token"
+        return SimpleNamespace(person_id="person-1", session_id="voice-session-1")
+
+    async def record_turn(**kwargs):
+        events.append(("record", kwargs))
+
+    async def call_brain(**kwargs):
+        events.append(("provider", kwargs))
+        return "A durable reply"
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_record_brain_turn", record_turn)
+    monkeypatch.setattr(brain_bridge, "_call_brain", call_brain)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "development")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", False)
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "stream": False,
+                "messages": [{"role": "user", "content": "My answer"}],
+                "dynamic_variables": {
+                    "session_token": "opaque-token",
+                    "mode": "onboarding",
+                },
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"] == "A durable reply"
+    assert [event[0] for event in events] == ["record", "provider", "record"]
+    user_write = events[0][1]
+    provider_call = events[1][1]
+    assistant_write = events[2][1]
+    assert user_write["person_id"] == "person-1"
+    assert user_write["session_id"] == "voice-session-1"
+    assert user_write["role"] == "user"
+    assert user_write["text"] == "My answer"
+    assert user_write["request_id"].endswith(":user")
+    assert provider_call["mode"] == "onboarding"
+    assert assistant_write["role"] == "assistant"
+    assert assistant_write["text"] == "A durable reply"
+    assert assistant_write["request_id"] == (
+        user_write["request_id"].removesuffix(":user") + ":assistant"
+    )
+
+
+@pytest.mark.asyncio
+async def test_voice_discovery_uses_shared_pipeline_with_internal_auth_and_retries(
+    monkeypatch,
+):
+    calls = []
+
+    class Response:
+        def __init__(self, payload, status_code=200):
+            self.payload = payload
+            self.status_code = status_code
+
+        def json(self):
+            return self.payload
+
+    class Client:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url, **kwargs):
+            calls.append(("GET", url, kwargs))
+            # A completed session is not "active". The stable start request
+            # still replays the same durable discovery session on retry.
+            return Response({"active": False, "session": None})
+
+        async def post(self, url, **kwargs):
+            calls.append(("POST", url, kwargs))
+            if url.endswith("/discovery/start"):
+                return Response({
+                    "session_id": "career-discovery-1",
+                    "message": "Opening question from Career DNA",
+                    "status": "active",
+                })
+            if url.endswith("/message"):
+                return Response({
+                    "session_id": "career-discovery-1",
+                    "message": "Evidence-grounded follow-up",
+                    "status": "ready_to_complete",
+                    "extraction_ready": True,
+                })
+            if url.endswith("/complete"):
+                return Response({
+                    "session_id": "career-discovery-1",
+                    "status": "completed",
+                    "extracted": {"confidence": 0.9},
+                })
+            raise AssertionError(f"unexpected URL {url}")
+
+    async def unexpected_summary(_person_id):
+        raise AssertionError("Career DNA must load its own canonical context")
+
+    monkeypatch.setattr(brain_bridge.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(brain_bridge, "get_career_dna_summary", unexpected_summary)
+    monkeypatch.setattr(
+        brain_bridge.config,
+        "BRAIN_INTERNAL_SHARED_SECRET",
+        "voice-to-career-dna",
+    )
+
+    first = await brain_bridge._handle_discovery(
+        "person /1",
+        "voice-session-1",
+        "My exact spoken answer",
+        request_id="voice-discovery-request-1",
+    )
+    second = await brain_bridge._handle_discovery(
+        "person /1",
+        "voice-session-1",
+        "My exact spoken answer",
+        request_id="voice-discovery-request-1",
+    )
+
+    assert first == second == "Evidence-grounded follow-up"
+    assert not hasattr(brain_bridge, "_discovery_sessions")
+    assert all(
+        kwargs["headers"] == {
+            "X-Brain-Internal-Secret": "voice-to-career-dna"
+        }
+        for _, _, kwargs in calls
+    )
+    assert all("person%20%2F1" in url for method, url, _ in calls if method == "GET")
+    start_calls = [call for call in calls if call[1].endswith("/discovery/start")]
+    assert len(start_calls) == 2
+    assert start_calls[0][2]["json"] == start_calls[1][2]["json"]
+    assert start_calls[0][2]["json"]["person_id"] == "person /1"
+    message_calls = [call for call in calls if call[1].endswith("/message")]
+    assert len(message_calls) == 2
+    assert message_calls[0][2]["json"] == message_calls[1][2]["json"] == {
+        "message": "My exact spoken answer",
+        "request_id": "voice-discovery-request-1",
+    }
+    assert len([call for call in calls if call[1].endswith("/complete")]) == 2
+
+
+@pytest.mark.asyncio
+async def test_voice_discovery_resumes_active_session_without_starting_another(
+    monkeypatch,
+):
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        def json(self):
+            return self.payload
+
+    class Client:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url, **kwargs):
+            calls.append(("GET", url, kwargs))
+            return Response({
+                "active": True,
+                "session": {
+                    "session_id": "text-started-discovery",
+                    "person_id": "person-1",
+                    "message": "Question already shown in Coach",
+                    "status": "active",
+                },
+            })
+
+        async def post(self, url, **kwargs):
+            calls.append(("POST", url, kwargs))
+            assert url.endswith("/text-started-discovery/message")
+            return Response({
+                "session_id": "text-started-discovery",
+                "message": "Next shared question",
+                "status": "active",
+                "extraction_ready": False,
+            })
+
+    monkeypatch.setattr(brain_bridge.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(
+        brain_bridge.config,
+        "BRAIN_INTERNAL_SHARED_SECRET",
+        "voice-to-career-dna",
+    )
+
+    answer = await brain_bridge._handle_discovery(
+        "person-1",
+        "new-voice-session",
+        "Answer to the question on screen",
+        request_id="voice-discovery-request-2",
+    )
+
+    assert answer == "Next shared question"
+    assert not any(url.endswith("/discovery/start") for _, url, _ in calls)
+
+
+@pytest.mark.asyncio
+async def test_voice_discovery_propagates_saved_answer_failure_without_fallback(
+    monkeypatch,
+):
+    class Response:
+        def __init__(self, payload, status_code=200):
+            self.payload = payload
+            self.status_code = status_code
+
+        def json(self):
+            return self.payload
+
+    class Client:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, *_args, **_kwargs):
+            return Response({
+                "active": True,
+                "session": {
+                    "session_id": "career-discovery-1",
+                    "person_id": "person-1",
+                    "status": "active",
+                },
+            })
+
+        async def post(self, url, **_kwargs):
+            assert url.endswith("/message")
+            return Response(
+                {
+                    "detail": {
+                        "error": "discovery_processing_unavailable",
+                        "interaction_stored": True,
+                        "retryable": True,
+                        "provider_output": "must not escape",
+                    }
+                },
+                status_code=503,
+            )
+
+    monkeypatch.setattr(brain_bridge.httpx, "AsyncClient", Client)
+
+    with pytest.raises(brain_bridge.BrainStreamFailure) as error:
+        await brain_bridge._handle_discovery(
+            "person-1",
+            "voice-session-1",
+            "This exact answer survived",
+            request_id="voice-discovery-request-3",
+        )
+
+    assert error.value.payload == {
+        "code": "discovery_processing_unavailable",
+        "message": (
+            "Your answer was saved, but Career Discovery could not continue. "
+            "Please retry."
+        ),
+        "request_id": "voice-discovery-request-3",
+        "retryable": True,
+        "interaction_stored": True,
+    }
+    assert "provider_output" not in str(error.value.payload)
+
+
+@pytest.mark.asyncio
+async def test_streaming_discovery_bridge_bypasses_generic_brain(monkeypatch):
+    observed = {}
+
+    async def resolve(_token):
+        return SimpleNamespace(person_id="person-1", session_id="voice-session-1")
+
+    async def handle(person_id, voice_session_id, message, *, request_id):
+        observed.update({
+            "person_id": person_id,
+            "voice_session_id": voice_session_id,
+            "message": message,
+            "request_id": request_id,
+        })
+        return "Next question from durable discovery"
+
+    async def unexpected_stream(**_kwargs):
+        raise AssertionError("discovery must bypass generic Brain streaming")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_handle_discovery", handle)
+    monkeypatch.setattr(brain_bridge, "_stream_brain_fast", unexpected_stream)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "development")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", True)
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "stream": True,
+                "messages": [{"role": "user", "content": "My discovery answer"}],
+                "custom_llm_extra_body": {
+                    "session_token": "opaque-token",
+                    "mode": "discovery",
+                },
+            },
+        )
+
+    assert response.status_code == 200
+    assert "Next question from durable discovery" in response.text
+    assert "[DONE]" in response.text
+    assert observed["person_id"] == "person-1"
+    assert observed["voice_session_id"] == "voice-session-1"
+    assert observed["message"] == "My discovery answer"
+    assert observed["request_id"]
 
 
 @pytest.mark.asyncio

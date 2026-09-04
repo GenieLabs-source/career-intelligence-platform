@@ -344,10 +344,139 @@ async def test_onboarding_evidence_deep_merges_and_retains_exact_submissions(
 
 
 @pytest.mark.asyncio
-async def test_discovery_answer_is_compensated_after_provider_failure(monkeypatch):
+async def test_discovery_answer_write_is_idempotent_by_request_id(monkeypatch):
+    writes = []
+    interaction_writes = []
+
+    async def capture_interaction(**kwargs):
+        interaction_writes.append(kwargs)
+        return "interaction-event-1"
+
+    async def capture_write(statements):
+        assert len(statements) == 1
+        query, parameters = statements[0]
+        writes.append((query, dict(parameters)))
+        return [[{
+            "evidence_id": parameters["evidence_id"],
+            "data_hash": parameters["data_hash"],
+        }]]
+
+    monkeypatch.setattr(discovery, "run_write_batch", capture_write)
+    monkeypatch.setattr(
+        discovery.episodic_memory,
+        "write_event",
+        capture_interaction,
+    )
+
+    for _ in range(2):
+        await discovery._persist_discovery_answer(
+            "person-a",
+            "session-a",
+            3,
+            "I reduced deployment time by 40%.",
+            request_id="request-1234",
+        )
+
+    assert writes[0][1]["evidence_id"] == writes[1][1]["evidence_id"]
+    assert writes[0][1]["data_hash"] == writes[1][1]["data_hash"]
+    assert writes[0][1]["request_id"] == "request-1234"
+    assert writes[0][1]["interaction_event_id"] == "interaction-event-1"
+    assert "ON CREATE SET" in writes[0][0]
+    assert "ae.data_hash = $data_hash" in writes[0][0]
+    assert "ae.resume_eligible = false" in writes[0][0]
+    assert interaction_writes[0]["turn_type"] == "discovery_answer"
+    assert interaction_writes[0]["content"]["message"] == (
+        "I reduced deployment time by 40%."
+    )
+    assert interaction_writes[0]["content"]["resume_eligible"] is False
+    assert interaction_writes[0]["content"]["profile_eligible"] is False
+    assert interaction_writes[0]["idempotency_key"] == "discovery:request-1234"
+
+
+@pytest.mark.asyncio
+async def test_discovery_graph_failure_reports_already_durable_raw_answer(monkeypatch):
+    interactions = []
+
+    async def persist_interaction(**kwargs):
+        interactions.append(kwargs)
+        return "interaction-event-durable"
+
+    async def graph_unavailable(_statements):
+        raise ConnectionError("neo4j unavailable")
+
+    monkeypatch.setattr(
+        discovery.episodic_memory,
+        "write_event",
+        persist_interaction,
+    )
+    monkeypatch.setattr(discovery, "run_write_batch", graph_unavailable)
+
+    with pytest.raises(
+        discovery.DiscoveryAnswerStoredError,
+        match="answer stored",
+    ):
+        await discovery._persist_discovery_answer(
+            "person-a",
+            "session-a",
+            1,
+            "Keep this exact input",
+            request_id="request-durable-1",
+        )
+
+    assert interactions[0]["content"]["message"] == "Keep this exact input"
+    assert interactions[0]["content"]["profile_eligible"] is False
+
+
+@pytest.mark.asyncio
+async def test_discovery_answer_rejects_request_id_reuse_for_new_content(monkeypatch):
+    stored_hashes = {}
+
+    async def persist_interaction(**_kwargs):
+        return "interaction-event-1"
+
+    async def emulate_write(statements):
+        _query, parameters = statements[0]
+        evidence_id = parameters["evidence_id"]
+        existing_hash = stored_hashes.setdefault(
+            evidence_id,
+            parameters["data_hash"],
+        )
+        if existing_hash != parameters["data_hash"]:
+            return [[]]
+        return [[{
+            "evidence_id": evidence_id,
+            "data_hash": existing_hash,
+        }]]
+
+    monkeypatch.setattr(discovery, "run_write_batch", emulate_write)
+    monkeypatch.setattr(
+        discovery.episodic_memory,
+        "write_event",
+        persist_interaction,
+    )
+
+    await discovery._persist_discovery_answer(
+        "person-a",
+        "session-a",
+        3,
+        "First answer",
+        request_id="request-1234",
+    )
+    with pytest.raises(ValueError, match="different answer"):
+        await discovery._persist_discovery_answer(
+            "person-a",
+            "session-a",
+            3,
+            "Changed answer",
+            request_id="request-1234",
+        )
+
+
+@pytest.mark.asyncio
+async def test_discovery_answer_survives_provider_failure(monkeypatch):
     order = []
 
-    async def persist(*_args):
+    async def persist(*_args, **_kwargs):
         order.append("persist")
 
     async def delete(*_args):
@@ -369,22 +498,25 @@ async def test_discovery_answer_is_compensated_after_provider_failure(monkeypatc
         "turn_count": 1,
         "status": "active",
     }
-    with pytest.raises(RuntimeError, match="provider unavailable"):
+    with pytest.raises(
+        discovery.DiscoveryAnswerStoredError,
+        match="answer stored",
+    ):
         await discovery._send_message_guarded(
             "session-a",
             "This exact answer must survive.",
             session,
         )
 
-    assert order == ["persist", "provider", "delete"]
+    assert order == ["persist", "provider"]
     assert session["messages"] == []
 
 
 @pytest.mark.asyncio
-async def test_discovery_answer_is_compensated_when_shared_session_commit_fails(monkeypatch):
+async def test_discovery_answer_survives_shared_session_commit_failure(monkeypatch):
     order = []
 
-    async def persist(*_args):
+    async def persist(*_args, **_kwargs):
         order.append("persist")
 
     async def delete(*_args):
@@ -416,7 +548,10 @@ async def test_discovery_answer_is_compensated_when_shared_session_commit_fails(
         "status": "active",
         "ai_usage": [],
     }
-    with pytest.raises(ConnectionError, match="redis unavailable"):
+    with pytest.raises(
+        discovery.DiscoveryAnswerStoredError,
+        match="answer stored",
+    ):
         await discovery._send_message_guarded(
             "session-a",
             "My durable answer",
@@ -424,7 +559,7 @@ async def test_discovery_answer_is_compensated_when_shared_session_commit_fails(
             request_id="request-1234",
         )
 
-    assert order == ["persist", "provider", "session", "delete"]
+    assert order == ["persist", "provider", "session"]
     assert session["turn_count"] == 1
     assert session["messages"] == [
         {"role": "assistant", "content": "Opening question"}
@@ -432,11 +567,13 @@ async def test_discovery_answer_is_compensated_when_shared_session_commit_fails(
 
 
 @pytest.mark.asyncio
-async def test_discovery_ambiguous_redis_commit_keeps_acknowledged_evidence(monkeypatch):
+async def test_discovery_ambiguous_redis_commit_reports_accepted_status_uncertainty(
+    monkeypatch,
+):
     session_id = "ambiguous-session"
     deleted = []
 
-    async def persist(*_args):
+    async def persist(*_args, **_kwargs):
         return None
 
     async def delete(*_args):
@@ -468,15 +605,19 @@ async def test_discovery_ambiguous_redis_commit_keeps_acknowledged_evidence(monk
     monkeypatch.setattr(discovery, "_set_session", commit_then_raise)
     monkeypatch.setattr(discovery, "gateway", Gateway())
     try:
-        result = await discovery._send_message_guarded(
-            session_id,
-            "My durable answer",
-            session,
-            request_id="request-1234",
-        )
-        assert result["turn"] == 2
+        with pytest.raises(
+            discovery.DiscoveryAnswerStoredError,
+            match="answer accepted; discovery acceptance status failed",
+        ):
+            await discovery._send_message_guarded(
+                session_id,
+                "My durable answer",
+                session,
+                request_id="request-1234",
+            )
         assert deleted == []
-        assert discovery._sessions[session_id]["message_results"]["request-1234"]
+        entry = discovery._sessions[session_id]["message_results"]["request-1234"]
+        assert entry["accepted"] is True
     finally:
         discovery._sessions.pop(session_id, None)
 
@@ -734,7 +875,10 @@ async def test_discovery_message_preserves_ownership_forbidden(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await career_main.discovery_message(
             "session-b",
-            career_main.DiscoveryMessageRequest(message="private answer"),
+            career_main.DiscoveryMessageRequest(
+                message="private answer",
+                request_id="discovery-private-1",
+            ),
             _request({"X-Person-Id": "person-a"}),
         )
 

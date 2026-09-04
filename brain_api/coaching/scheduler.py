@@ -16,6 +16,10 @@ _client = get_llm_client()
 
 CHECKIN_SYSTEM = """You are Starity, a career accountability coach sending a focused check-in.
 
+Use only the supplied saved plan and person context. Never invent an action,
+deadline, status, employer, goal, metric, or personal detail. If there is no
+pending saved action, generation must stop before you are called.
+
 You have the person's active plan with specific action items and due dates. Your job:
 1. Identify the action item that's most urgent (due soonest, still pending or in_progress).
 2. Break that action into 1-2 MICRO-TASKS they can do TODAY in under 30 minutes each.
@@ -28,41 +32,69 @@ GOOD check-in: "Your system design practice is due July 20th and you haven't sta
 Keep it to 2-4 sentences. No emoji. No markdown. Sound like a direct, caring human coach — not a notification bot."""
 
 
+class CheckinGenerationUnavailable(RuntimeError):
+    """Raised when a grounded accountability check-in cannot be generated."""
+
+
 async def _generate_checkin(person_id: str) -> str:
-    context = await recall_context(person_id)
-
-    # Get active plans for plan-aware check-ins
-    from .plans import get_all_plans
-    import json
-    plans = await get_all_plans(person_id, status="active")
-    plan_context = ""
-    if plans:
-        for p in plans[:2]:
-            aps = p.get("action_points", [])
-            pending = [a for a in aps if a.get("status") in ("pending", "in_progress")]
-            if pending:
-                plan_context += f"\nPlan: {p.get('title', 'Career plan')}\nUpcoming actions:\n"
-                for a in pending[:3]:
-                    plan_context += f"- {a.get('title', '')} (due {a.get('due_date', '?')}, status: {a.get('status', 'pending')})\n"
-                    if a.get("how"):
-                        plan_context += f"  How: {a['how']}\n"
-
-    user = (
-        f"Person context:\n{context}\n\n"
-        f"Active plans and upcoming actions:\n{plan_context or 'No active plans.'}\n\n"
-        f"Today's date: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}\n\n"
-        f"Write the accountability check-in message now. Focus on the most urgent pending action."
-    )
     try:
+        context = await recall_context(person_id)
+
+        # Get active plans for plan-aware check-ins.
+        from .plans import get_all_plans
+        plans = await get_all_plans(person_id, status="active")
+        plan_context = ""
+        if plans:
+            for plan in plans[:2]:
+                action_points = plan.get("action_points", [])
+                pending = [
+                    action
+                    for action in action_points
+                    if action.get("status") in ("pending", "in_progress")
+                ]
+                if pending:
+                    plan_context += (
+                        f"\nPlan: {plan.get('title', 'Untitled plan')}"
+                        "\nUpcoming actions:\n"
+                    )
+                    for action in pending[:3]:
+                        plan_context += (
+                            f"- {action.get('title', '')} "
+                            f"(due {action.get('due_date') or 'not set'}, "
+                            f"status: {action.get('status', 'pending')})\n"
+                        )
+                        if action.get("how"):
+                            plan_context += f"  How: {action['how']}\n"
+
+        if not plan_context.strip():
+            raise CheckinGenerationUnavailable(
+                "no pending saved action is available for a grounded check-in"
+            )
+
+        user = (
+            f"Person context:\n{context}\n\n"
+            "Active plans and upcoming actions:\n"
+            f"{plan_context or 'No active plan data is available.'}\n\n"
+            f"Today's date: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}\n\n"
+            "Write the accountability check-in message now. Focus on the most "
+            "urgent pending action."
+        )
         resp = await _client.messages.create(
             model=settings.model_for("reasoning"), max_tokens=300,
             system=CHECKIN_SYSTEM, messages=[{"role": "user", "content": user}],
             task="reasoning",
             person_id=person_id, request_type="mentor_session",
         )
-        return resp.content[0].text.strip()
-    except Exception:
-        return "Quick check-in — how's progress on your most recent action item? What's blocking you?"
+        body = resp.content[0].text.strip()
+        if not body:
+            raise ValueError("check-in model returned an empty response")
+        return body
+    except CheckinGenerationUnavailable:
+        raise
+    except Exception as exc:
+        raise CheckinGenerationUnavailable(
+            "grounded check-in generation unavailable"
+        ) from exc
 
 
 async def run_due_followups() -> dict:
@@ -93,7 +125,11 @@ async def run_due_followups() -> dict:
         provider = get_messaging_provider()
         for candidate in candidates:
             pid = str(candidate["person_id"])
-            body = await _generate_checkin(pid)
+            try:
+                body = await _generate_checkin(pid)
+            except CheckinGenerationUnavailable:
+                failed += 1
+                continue
             dispatch = None
             async with conn.transaction():
                 if not await person_write_allowed(conn, pid):

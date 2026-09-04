@@ -102,9 +102,15 @@ async def _delete_person_cache_keys(person_id: str) -> int:
             keys.add(cache_key)
 
     deleted = 0
-    key_list = list(keys)
-    for offset in range(0, len(key_list), 500):
-        deleted += await r.delete(*key_list[offset:offset + 500])
+    # ElastiCache Serverless can distribute these legacy and indexed keys over
+    # different cluster slots.  A multi-key DEL then fails with CROSSSLOT and
+    # turns an otherwise successful account erasure into a partial failure.
+    # Erasure is rare, so use one-key commands and preserve strict error
+    # propagation. Keep the index until last so a retry can still discover
+    # indexed records after an interruption.
+    for cache_key in sorted(keys - {index_key}, key=lambda value: str(value)):
+        deleted += await r.delete(cache_key)
+    deleted += await r.delete(index_key)
     return deleted
 
 

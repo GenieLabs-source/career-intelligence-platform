@@ -231,6 +231,100 @@ def _wait_for_product_render(page, page_name: str) -> None:
         ).wait_for()
 
 
+def test_analytics_uses_canonical_profile_and_ignores_production_cache():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        cached_profile = json.dumps({
+            "person_id": PERSON_ID,
+            "summary": "PRIVATE LOCAL CAREER SUMMARY",
+            "work_setup": "PRIVATE LOCAL WORK SETUP",
+        })
+        page.add_init_script(
+            "localStorage.setItem('starity_career_dna', "
+            + json.dumps(cached_profile)
+            + ");"
+        )
+        calls = _install_deployed_routes(
+            page,
+            brain_profile=_brain_profile(7),
+            graph_profile=_graph_profile(72),
+        )
+        captured: dict[str, object] = {}
+
+        def route_intelligence(route):
+            captured["payload"] = json.loads(route.request.post_data or "{}")
+            route.fulfill(json=_career_intelligence())
+
+        page.route(
+            f"{APP_ORIGIN}/api/brain/candidate/career-intelligence",
+            route_intelligence,
+        )
+        page.goto(
+            f"{APP_ORIGIN}/product/analytics.html",
+            wait_until="domcontentloaded",
+        )
+        _wait_for_product_render(page, "analytics.html")
+
+        report = page.locator("#analytics-main").inner_text()
+        assert "PRIVATE LOCAL CAREER SUMMARY" not in report
+        assert "PRIVATE LOCAL WORK SETUP" not in report
+        assert captured["payload"]["career_dna_summary"] == ""
+        assert (
+            "GET",
+            f"/api/career-dna/career-dna/profile/{PERSON_ID}",
+        ) in calls
+        assert (
+            "GET",
+            f"/api/career-dna/career-dna/{PERSON_ID}",
+        ) not in calls
+
+        browser.close()
+
+
+def test_profile_uses_canonical_records_and_ignores_production_cache():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        cached_profile = json.dumps({
+            "person_id": PERSON_ID,
+            "name": "PRIVATE CACHED NAME",
+            "career_stage": "PRIVATE CACHED STAGE",
+            "work_setup": "PRIVATE CACHED WORK SETUP",
+        })
+        page.add_init_script(
+            "localStorage.setItem('starity_career_dna', "
+            + json.dumps(cached_profile)
+            + ");"
+        )
+        _install_deployed_routes(
+            page,
+            brain_profile=_brain_profile(7),
+            graph_profile=_graph_profile(72),
+        )
+
+        page.goto(
+            f"{APP_ORIGIN}/product/profile.html",
+            wait_until="domcontentloaded",
+        )
+        _wait_for_product_render(page, "profile.html")
+
+        rendered = page.locator("body").inner_text()
+        assert "PRIVATE CACHED NAME" not in rendered
+        assert "PRIVATE CACHED STAGE" not in rendered
+        assert "PRIVATE CACHED WORK SETUP" not in rendered
+        assert page.locator("#p-name").inner_text() == "Safe Person"
+        assert page.locator("#f-stage").inner_text() == "Experienced professional"
+
+        browser.close()
+
+
 @pytest.mark.parametrize(
     "page_name",
     ["profile.html", "analytics.html", "resume.html"],

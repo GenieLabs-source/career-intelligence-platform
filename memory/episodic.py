@@ -37,6 +37,30 @@ _DSN = _normalize_dsn(os.environ.get(
 _source_column_ready = False
 
 
+class IdempotencyConflictError(ValueError):
+    """A request key was replayed with a different user-authored payload."""
+
+
+async def _close_quietly(connection: asyncpg.Connection) -> None:
+    """A committed event remains authoritative if socket teardown fails."""
+    try:
+        await connection.close()
+    except Exception:
+        pass
+
+
+def _canonical_json(value: Any) -> str:
+    """Return a stable representation for payload equality checks."""
+    if isinstance(value, str):
+        value = json.loads(value)
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
 async def _conn() -> asyncpg.Connection:
     return await asyncpg.connect(_DSN)
 
@@ -112,9 +136,12 @@ async def write_event(
                         turn_type,
                         normalized_key,
                     )
-                row_id = await conn.fetchval(
+                existing = await conn.fetchrow(
                     """
-                    SELECT event.id::text
+                    SELECT event.id::text AS id,
+                           event.session_id,
+                           event.surface,
+                           event.content
                     FROM episodic_memory AS event
                     WHERE event.person_id = $1
                       AND event.turn_type = $2
@@ -134,6 +161,18 @@ async def write_event(
                     normalized_key,
                     person_erasure_hash(person_id),
                 )
+                if existing is not None:
+                    same_envelope = (
+                        existing["session_id"] == session_id
+                        and existing["surface"] == surface
+                        and _canonical_json(existing["content"])
+                        == _canonical_json(content)
+                    )
+                    if not same_envelope:
+                        raise IdempotencyConflictError(
+                            "idempotency_key was already used for different input"
+                        )
+                    row_id = str(existing["id"])
             if row_id is None:
                 row_id = await conn.fetchval(
                     """
@@ -157,7 +196,7 @@ async def write_event(
                     source,
                 )
     finally:
-        await conn.close()
+        await _close_quietly(conn)
     if row_id is None:
         raise PersonErasedError("person has a durable erasure tombstone")
     return row_id

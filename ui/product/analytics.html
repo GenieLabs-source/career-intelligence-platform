@@ -15,6 +15,7 @@
     --font:'DM Sans',-apple-system,system-ui,sans-serif;
   }
   *{box-sizing:border-box}
+  [hidden]{display:none!important}
   body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5}
   a{color:inherit;text-decoration:none}
   .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
@@ -24,14 +25,18 @@
   .side a{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:9px;color:var(--sub);font-weight:500;font-size:13.5px}
   .side a:hover{background:var(--line2)} .side a.on{background:var(--r50);color:var(--r-d);font-weight:600}
   .side .grow{flex:1}
-  .pro{background:var(--r);color:#fff;text-align:center;padding:10px;border-radius:9px;font-weight:600;font-size:13px}
+  .pro{background:var(--r);color:#fff;text-align:center;padding:10px;border-radius:9px;font-weight:600;font-size:13px;display:block}
   .side .logout{color:var(--faint);font-size:13px;margin-top:10px;padding:8px 11px}
   .top-bar{background:var(--card);border-bottom:.5px solid var(--line);display:flex;align-items:center;gap:26px;padding:0 26px;height:56px;position:sticky;top:0;z-index:5}
   .tabs{display:flex;gap:26px;height:100%}
   .tabs a{display:flex;align-items:center;height:100%;font-size:13.5px;color:var(--sub);font-weight:500;border-bottom:2px solid transparent}
   .tabs a.on{color:var(--r-d);border-color:var(--r);font-weight:600}
-  .search{margin-left:auto;background:var(--bg);border:.5px solid var(--line);border-radius:9px;padding:7px 12px;color:var(--faint);font-size:13px;width:220px}
-  .av{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#7D1739,#C8849A)}
+  .search{margin-left:auto;background:var(--bg);border:.5px solid var(--line);border-radius:9px;padding:7px 12px;color:var(--faint);font-size:13px;width:220px;display:flex;align-items:center;gap:8px}
+  .search input{border:0;background:transparent;outline:none;font:inherit;color:var(--ink);width:100%;min-width:0}
+  .search input::placeholder{color:var(--faint)}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .search-empty{background:var(--card);border:.5px solid var(--line);border-radius:var(--radius);padding:16px;font-size:13px;color:var(--sub)}
+  .av{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#7D1739,#C8849A);display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700}
 
   .main{padding:26px 30px 60px;max-width:1120px;display:grid;gap:16px}
   .card{background:var(--card);border:.5px solid var(--line);border-radius:var(--radius);box-shadow:var(--sh);padding:18px}
@@ -102,7 +107,7 @@
       <a href="settings.html">Settings</a>
     </nav>
     <div class="grow"></div>
-    <div class="pro">Upgrade to Pro</div>
+    <a class="pro" href="pricing.html">Upgrade to Pro</a>
     <a class="logout" href="#">&#8614; Logout</a>
   </aside>
 
@@ -113,13 +118,14 @@
         <a href="resume.html">Resume Optimizer</a>
         <a href="analytics.html" class="on">Career Analytics</a>
       </div>
-      <div class="search">Search analytics...</div>
-      <div class="av"></div>
+      <label class="search"><span class="sr-only">Search this report</span><input id="analytics-search" type="search" placeholder="Search analytics..." autocomplete="off"/></label>
+      <div class="av" id="top-avatar" aria-hidden="true"></div>
     </div>
 
     <div class="main" id="analytics-main">
       <div class="loading" id="analytics-loading">Loading career analytics...</div>
     </div>
+    <div class="main" style="padding-top:0"><div class="search-empty" id="analytics-search-empty" hidden>No report sections match your search.</div></div>
   </div>
 </div>
 
@@ -159,7 +165,9 @@
     (dna.brain_profile && dna.brain_profile.person_id) ||
     ''
   ).trim();
-  if (!localDemo && cachedPersonId !== pid) dna = {};
+  // Cached content is permitted only for the explicit localhost demo. Deployed
+  // reports always render the authenticated user's current server records.
+  if (!localDemo || cachedPersonId !== pid) dna = {};
   var user = localDemo ? storedObject('starity_user') : sessionUser;
 
   function esc(s){ var d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
@@ -206,7 +214,9 @@
       if (d && d.profile) bp = d.profile; else if (d && d.person_id) bp = d;
     } catch(e) { brainProfileUnavailable = true; }
     try {
-      var res2 = await window.StarityAPI.careerDna('/career-dna/' + encodeURIComponent(pid));
+      var res2 = await window.StarityAPI.careerDna(
+        '/career-dna/profile/' + encodeURIComponent(pid)
+      );
       gp = await responseJson(res2, 'Career DNA request');
     } catch(e) { graphProfileUnavailable = true; }
   }
@@ -232,8 +242,20 @@
   var name = identity.name || dna.name || user.name || '';
   var currentTitle = identity.current_title || dna.title || '';
   var targetTitle = identity.target_title || dna.next_move || '';
-  var locationRaw = identity.location || dna.locations || dna.location || 'India';
-  var location = Array.isArray(locationRaw) ? locationRaw.filter(Boolean).join(', ') : locationRaw;
+  // Market and salary intelligence are only as good as the location they are
+  // asked about. Use the locations this account actually recorded — never a
+  // hardcoded country — and omit the field entirely when none are known.
+  var constraints = (gp && gp.constraints) || [];
+  var constraintLocations = [];
+  constraints.forEach(function(c){
+    var values = c && c.locations;
+    if (Array.isArray(values)) constraintLocations = constraintLocations.concat(values);
+    else if (values) constraintLocations.push(values);
+  });
+  var locationRaw = identity.location || dna.locations || dna.location || constraintLocations;
+  var locationList = Array.isArray(locationRaw) ? locationRaw : (locationRaw ? [locationRaw] : []);
+  var location = locationList.map(function(value){ return String(value || '').trim(); })
+    .filter(Boolean).join(', ');
   var careerStage = (gp && gp.career_stage) || dna.career_stage || '';
   var completeness = finiteNumber(gp && gp.completeness_pct, 0, 100, 0);
 
@@ -253,6 +275,13 @@
     allSkillNames = skills.map(function(s){ return typeof s === 'string' ? s : s.name || s.display_name || ''; }).filter(Boolean);
   }
 
+  var topAvatar = document.getElementById('top-avatar');
+  if (topAvatar && name) {
+    topAvatar.textContent = name.split(' ')
+      .map(function(word){ return word[0]; }).join('').slice(0, 2).toUpperCase();
+    topAvatar.setAttribute('title', name);
+  }
+
   var mainEl = document.getElementById('analytics-main');
 
   if (!name && !currentTitle && !roles.length && !allSkillNames.length) {
@@ -262,10 +291,17 @@
 
   var intel = null;
   if (pid && currentTitle) {
+    var intelRequest = {
+      person_id: pid,
+      current_role: currentTitle,
+      target_role: targetTitle,
+      career_dna_summary: dna.summary || ''
+    };
+    if (location) intelRequest.location = location;
     try {
       var r = await window.StarityAPI.brain('/candidate/career-intelligence', {
         method: 'POST', headers: {'content-type': 'application/json'},
-        body: JSON.stringify({ person_id: pid, current_role: currentTitle, target_role: targetTitle, location: location, career_dna_summary: dna.summary || '' })
+        body: JSON.stringify(intelRequest)
       });
       intel = await responseJson(r, 'Career intelligence request');
     } catch(e) {}
@@ -519,6 +555,40 @@
   html += '</div>';
 
   mainEl.innerHTML = html;
+
+  // ── Search ──
+  // Filters the rendered report cards. A grid row collapses once every card in
+  // it is filtered out, so the layout never leaves an empty column behind.
+  (function wireAnalyticsSearch() {
+    var input = document.getElementById('analytics-search');
+    var empty = document.getElementById('analytics-search-empty');
+    if (!input || !empty) return;
+    var cards = Array.prototype.slice.call(mainEl.querySelectorAll('.card'));
+    var groups = Array.prototype.filter.call(mainEl.children, function (node) {
+      return node.nodeType === 1 && !node.classList.contains('card');
+    });
+    function applyFilter() {
+      var query = input.value.trim().toLowerCase();
+      var visible = 0;
+      cards.forEach(function (card) {
+        var matches = !query
+          || card.textContent.toLowerCase().indexOf(query) !== -1;
+        card.hidden = !matches;
+        if (matches) visible += 1;
+      });
+      groups.forEach(function (group) {
+        if (!group.querySelector('.card')) return;
+        var shown = Array.prototype.some.call(
+          group.querySelectorAll('.card'),
+          function (card) { return !card.hidden; }
+        );
+        group.hidden = Boolean(query) && !shown;
+      });
+      empty.hidden = !query || visible > 0;
+    }
+    input.addEventListener('input', applyFilter);
+    applyFilter();
+  }());
 })();
 </script>
 <script>

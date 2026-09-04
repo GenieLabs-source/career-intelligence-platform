@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from ..privacy_erasure import person_write_allowed
 from .db import connect
 
 # Frequency options offered to the user, mapped to an interval. The coach ties the
 # suggested frequency to the plan's timeline (short sprint → daily, 30-day → weekly).
+FollowupChannel = Literal["webapp", "whatsapp"]
+FollowupFrequency = Literal["daily", "every_2_days", "weekly", "biweekly"]
+DEFAULT_CHANNEL: FollowupChannel = "webapp"
+DEFAULT_FREQUENCY: FollowupFrequency = "weekly"
+
 FREQUENCY_OPTIONS = {
     "daily":        timedelta(days=1),
     "every_2_days": timedelta(days=2),
@@ -15,6 +21,42 @@ FREQUENCY_OPTIONS = {
 }
 
 VALID_CHANNELS = {"webapp", "whatsapp"}
+
+
+class FollowupPersistenceUnavailable(RuntimeError):
+    """Raised when saved follow-up preferences cannot be read or written."""
+
+
+def normalize_whatsapp_number(value: str | None) -> str:
+    """Return a minimally validated E.164 number without display separators."""
+    if value is None:
+        raise ValueError("whatsapp_number is required for WhatsApp follow-ups")
+    raw = value.strip()
+    removable = {" ", "-", "(", ")", "."}
+    digits_characters = set("0123456789")
+    if any(
+        not (
+            character in digits_characters
+            or character == "+"
+            or character in removable
+        )
+        for character in raw
+    ):
+        raise ValueError("whatsapp_number must be a valid international number")
+    compact = "".join(
+        character for character in raw if character not in removable
+    )
+    digits = compact[1:] if compact.startswith("+") else ""
+    if (
+        not digits.isdigit()
+        or not 8 <= len(digits) <= 15
+        or digits.startswith("0")
+        or compact.count("+") != 1
+    ):
+        raise ValueError(
+            "whatsapp_number must use E.164 format, for example +919876543210"
+        )
+    return f"+{digits}"
 
 
 def suggest_frequency(horizon: str | None) -> str:
@@ -27,54 +69,81 @@ def suggest_frequency(horizon: str | None) -> str:
     return "weekly"  # default for ~30-day plans
 
 
-async def set_preference(*, person_id: str, consent: bool, channel: str = "webapp",
-                         frequency: str = "weekly", whatsapp_number: str | None = None) -> dict:
+async def set_preference(*, person_id: str, consent: bool,
+                         channel: FollowupChannel = DEFAULT_CHANNEL,
+                         frequency: FollowupFrequency = DEFAULT_FREQUENCY,
+                         whatsapp_number: str | None = None) -> dict:
     """Record the user's follow-up consent + channel + cadence. WhatsApp requires consent."""
     if channel not in VALID_CHANNELS:
-        channel = "webapp"
+        raise ValueError(f"channel must be one of {sorted(VALID_CHANNELS)}")
     if frequency not in FREQUENCY_OPTIONS:
-        frequency = "weekly"
+        raise ValueError(f"frequency must be one of {list(FREQUENCY_OPTIONS)}")
+    if consent and channel == "whatsapp":
+        whatsapp_number = normalize_whatsapp_number(whatsapp_number)
+    else:
+        # A number has no purpose without active WhatsApp consent. Avoid
+        # retaining an unrelated number supplied by an old or custom client.
+        whatsapp_number = None
     next_due = None
     if consent:
         next_due = datetime.now(timezone.utc) + FREQUENCY_OPTIONS[frequency]
 
     try:
         conn = await connect()
-    except Exception:
-        return {"stored": False, "reason": "store unavailable"}
+    except Exception as exc:
+        raise FollowupPersistenceUnavailable(
+            "follow-up preference store unavailable"
+        ) from exc
     try:
-        async with conn.transaction():
-            if not await person_write_allowed(conn, person_id):
-                return {"stored": False, "reason": "account erased"}
-            await conn.execute(
-                """
-                INSERT INTO followup_preferences
-                  (person_id, consent, channel, frequency, whatsapp_number, next_due_at, updated_at)
-                VALUES ($1,$2,$3,$4,$5,$6, now())
-                ON CONFLICT (person_id) DO UPDATE SET
-                  consent=$2, channel=$3, frequency=$4, whatsapp_number=$5,
-                  next_due_at=$6, updated_at=now()
-                """,
-                person_id, consent, channel, frequency, whatsapp_number, next_due,
-            )
-            return {"stored": True, "consent": consent, "channel": channel,
-                    "frequency": frequency,
-                    "next_due_at": next_due.isoformat() if next_due else None}
+        try:
+            async with conn.transaction():
+                if not await person_write_allowed(conn, person_id):
+                    return {"stored": False, "reason": "account erased"}
+                await conn.execute(
+                    """
+                    INSERT INTO followup_preferences
+                      (person_id, consent, channel, frequency, whatsapp_number, next_due_at, updated_at)
+                    VALUES ($1,$2,$3,$4,$5,$6, now())
+                    ON CONFLICT (person_id) DO UPDATE SET
+                      consent=$2, channel=$3, frequency=$4, whatsapp_number=$5,
+                      next_due_at=$6, updated_at=now()
+                    """,
+                    person_id, consent, channel, frequency, whatsapp_number, next_due,
+                )
+                return {"stored": True, "consent": consent, "channel": channel,
+                        "frequency": frequency,
+                        "next_due_at": next_due.isoformat() if next_due else None}
+        except FollowupPersistenceUnavailable:
+            raise
+        except Exception as exc:
+            raise FollowupPersistenceUnavailable(
+                "follow-up preference could not be saved"
+            ) from exc
     finally:
-        await conn.close()
+        try:
+            await conn.close()
+        except Exception:
+            pass
 
 
 async def get_preference(person_id: str) -> dict | None:
     try:
         conn = await connect()
-    except Exception:
-        return None
+    except Exception as exc:
+        raise FollowupPersistenceUnavailable(
+            "follow-up preference store unavailable"
+        ) from exc
     try:
-        row = await conn.fetchrow(
-            "SELECT consent, channel, frequency, whatsapp_number, next_due_at "
-            "FROM followup_preferences WHERE person_id=$1",
-            person_id,
-        )
+        try:
+            row = await conn.fetchrow(
+                "SELECT consent, channel, frequency, whatsapp_number, next_due_at "
+                "FROM followup_preferences WHERE person_id=$1",
+                person_id,
+            )
+        except Exception as exc:
+            raise FollowupPersistenceUnavailable(
+                "follow-up preference store unavailable"
+            ) from exc
         if not row:
             return None
         return {
@@ -83,4 +152,7 @@ async def get_preference(person_id: str) -> dict | None:
             "next_due_at": row["next_due_at"].isoformat() if row["next_due_at"] else None,
         }
     finally:
-        await conn.close()
+        try:
+            await conn.close()
+        except Exception:
+            pass

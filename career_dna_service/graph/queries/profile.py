@@ -221,6 +221,13 @@ async def get_full_profile(person_id: str) -> dict:
         MATCH (p:Person {id: $pid})-[rel]->(g)
         WHERE type(rel) IN ['HAS_GOAL', 'ASPIRES_TO']
         WITH properties(g) AS gp
+        WHERE coalesce(gp['source'], '') <> 'discovery_chat'
+           OR (
+             gp['profile_eligible'] = true
+             AND gp['assertion_status'] = 'grounded_ai_extracted'
+             AND size(coalesce(gp['source_interaction_ids'], [])) > 0
+             AND trim(coalesce(gp['evidence_json'], '')) <> ''
+           )
         RETURN gp['description'] AS description, gp['target_role'] AS target_role,
                gp['next_move'] AS next_move,
                gp['timeline_years'] AS timeline_years,
@@ -233,6 +240,9 @@ async def get_full_profile(person_id: str) -> dict:
                gp['priority'] AS priority,
                gp['source'] AS source,
                gp['session_id'] AS session_id,
+               gp['assertion_status'] AS assertion_status,
+               gp['source_interaction_ids'] AS source_interaction_ids,
+               gp['evidence_json'] AS evidence_json,
                gp['confidence'] AS confidence
         ORDER BY priority ASC
     """, {"pid": person_id})
@@ -241,6 +251,13 @@ async def get_full_profile(person_id: str) -> dict:
         MATCH (p:Person {id: $pid})-[rel]->(m)
         WHERE type(rel) IN ['MOTIVATED_BY', 'HAS_MOTIVATOR']
         WITH properties(m) AS mp
+        WHERE coalesce(mp['source'], '') <> 'discovery_chat'
+           OR (
+             mp['profile_eligible'] = true
+             AND mp['assertion_status'] = 'grounded_ai_extracted'
+             AND size(coalesce(mp['source_interaction_ids'], [])) > 0
+             AND trim(coalesce(mp['evidence_json'], '')) <> ''
+           )
         RETURN mp['type'] AS type, mp['description'] AS description,
                mp['strength'] AS strength,
                mp['primary_drivers'] AS primary_drivers,
@@ -249,6 +266,9 @@ async def get_full_profile(person_id: str) -> dict:
                mp['growth_vs_stability'] AS growth_vs_stability,
                mp['source'] AS source,
                mp['session_id'] AS session_id,
+               mp['assertion_status'] AS assertion_status,
+               mp['source_interaction_ids'] AS source_interaction_ids,
+               mp['evidence_json'] AS evidence_json,
                mp['confidence'] AS confidence
         ORDER BY strength DESC
     """, {"pid": person_id})
@@ -257,6 +277,13 @@ async def get_full_profile(person_id: str) -> dict:
         MATCH (p:Person {id: $pid})-[rel]->(ws)
         WHERE type(rel) IN ['HAS_WORK_STYLE', 'HAS_BEHAVIORAL_PROFILE']
         WITH properties(ws) AS wsp
+        WHERE coalesce(wsp['source'], '') <> 'discovery_chat'
+           OR (
+             wsp['profile_eligible'] = true
+             AND wsp['assertion_status'] = 'grounded_ai_extracted'
+             AND size(coalesce(wsp['source_interaction_ids'], [])) > 0
+             AND trim(coalesce(wsp['evidence_json'], '')) <> ''
+           )
         RETURN wsp['dimension'] AS dimension, wsp['value'] AS value,
                wsp['description'] AS description,
                wsp['collaboration'] AS collaboration,
@@ -268,6 +295,9 @@ async def get_full_profile(person_id: str) -> dict:
                wsp['risk_tolerance'] AS risk_tolerance,
                wsp['source'] AS source,
                wsp['session_id'] AS session_id,
+               wsp['assertion_status'] AS assertion_status,
+               wsp['source_interaction_ids'] AS source_interaction_ids,
+               wsp['evidence_json'] AS evidence_json,
                wsp['confidence'] AS confidence
     """, {"pid": person_id})
 
@@ -276,6 +306,13 @@ async def get_full_profile(person_id: str) -> dict:
         MATCH (p:Person {id: $pid})-[rel]->(c)
         WHERE type(rel) IN ['HAS_CONSTRAINT', 'CONSTRAINED_BY']
         WITH properties(c) AS cp
+        WHERE coalesce(cp['source'], '') <> 'discovery_chat'
+           OR (
+             cp['profile_eligible'] = true
+             AND cp['assertion_status'] = 'grounded_ai_extracted'
+             AND size(coalesce(cp['source_interaction_ids'], [])) > 0
+             AND trim(coalesce(cp['evidence_json'], '')) <> ''
+           )
         RETURN cp['type'] AS type, cp['description'] AS description,
                cp['is_hard'] AS is_hard,
                cp['location_locked'] AS location_locked,
@@ -285,6 +322,9 @@ async def get_full_profile(person_id: str) -> dict:
                cp['industry_exclusions'] AS industry_exclusions,
                cp['source'] AS source,
                cp['session_id'] AS session_id,
+               cp['assertion_status'] AS assertion_status,
+               cp['source_interaction_ids'] AS source_interaction_ids,
+               cp['evidence_json'] AS evidence_json,
                cp['confidence'] AS confidence
     """, {"pid": person_id})
 
@@ -293,8 +333,18 @@ async def get_full_profile(person_id: str) -> dict:
         MATCH (p:Person {id: $pid})-[rel]->(hs)
         WHERE type(rel) = 'HAS_HIDDEN_STRENGTH'
         WITH properties(hs) AS hsp
+        WHERE coalesce(hsp['source'], '') <> 'discovery_chat'
+           OR (
+             hsp['profile_eligible'] = true
+             AND hsp['assertion_status'] = 'grounded_ai_extracted'
+             AND size(coalesce(hsp['source_interaction_ids'], [])) > 0
+             AND trim(coalesce(hsp['evidence_json'], '')) <> ''
+           )
         RETURN hsp['description'] AS description, hsp['evidence'] AS evidence,
                hsp['source'] AS source, hsp['session_id'] AS session_id,
+               hsp['assertion_status'] AS assertion_status,
+               hsp['source_interaction_ids'] AS source_interaction_ids,
+               hsp['evidence_json'] AS evidence_json,
                hsp['confidence'] AS confidence
     """, {"pid": person_id})
 
@@ -303,8 +353,18 @@ async def get_full_profile(person_id: str) -> dict:
         MATCH (p:Person {id: $pid})-[rel]->(ds)
         WHERE type(rel) = 'HAS_DEFINING_STORY'
         WITH properties(ds) AS dsp
+        WHERE coalesce(dsp['source'], '') <> 'discovery_chat'
+           OR (
+             dsp['profile_eligible'] = true
+             AND dsp['assertion_status'] = 'grounded_ai_extracted'
+             AND size(coalesce(dsp['source_interaction_ids'], [])) > 0
+             AND trim(coalesce(dsp['evidence_json'], '')) <> ''
+           )
         RETURN dsp['story'] AS story, dsp['lesson'] AS lesson, dsp['era'] AS era,
                dsp['source'] AS source, dsp['session_id'] AS session_id,
+               dsp['assertion_status'] AS assertion_status,
+               dsp['source_interaction_ids'] AS source_interaction_ids,
+               dsp['evidence_json'] AS evidence_json,
                dsp['confidence'] AS confidence
     """, {"pid": person_id})
 
@@ -321,7 +381,7 @@ async def get_full_profile(person_id: str) -> dict:
     # ── Proof of Work ──────────────────────────────────────────────────────────
     proof = await run_query("""
         MATCH (p:Person {id: $pid})-[rel]->(pw)
-        WHERE type(rel) = 'HAS_PROOF'
+        WHERE type(rel) IN ['HAS_PROOF', 'HAS_PROOF_OF_WORK']
         WITH properties(pw) AS pwp
         RETURN pwp['platform'] AS platform, pwp['title'] AS title, pwp['url'] AS url,
                pwp['description'] AS description, pwp['stars'] AS stars,
@@ -349,6 +409,8 @@ async def get_full_profile(person_id: str) -> dict:
     additional_evidence_rows = await run_query("""
         MATCH (p:Person {id: $pid})-[:HAS_ADDITIONAL_EVIDENCE]->(ae:AdditionalEvidence)
         WITH ae, properties(ae) AS ap
+        WHERE coalesce(ap['profile_eligible'], true) = true
+          AND coalesce(ap['source'], '') NOT IN ['discovery_chat', 'discovery_onboarding']
         RETURN coalesce(ap['id'], elementId(ae)) AS id,
                ap['category'] AS category,
                ap['reason'] AS reason,
@@ -356,6 +418,10 @@ async def get_full_profile(person_id: str) -> dict:
                ap['text'] AS text,
                ap['data_json'] AS data_json,
                ap['data_hash'] AS data_hash,
+               ap['source_interaction_id'] AS source_interaction_id,
+               ap['assertion_status'] AS assertion_status,
+               ap['profile_eligible'] AS profile_eligible,
+               ap['resume_eligible'] AS resume_eligible,
                ap['resume_fingerprint'] AS resume_fingerprint,
                toString(ap['created_at']) AS created_at
         ORDER BY created_at DESC
@@ -366,6 +432,7 @@ async def get_full_profile(person_id: str) -> dict:
     additional_evidence = [
         _normalize_additional_evidence_row(row)
         for row in additional_evidence_rows
+        if row.get("profile_eligible") is not False
     ]
 
     # ── Career Stage (Phase 1) ────────────────────────────────────────────────

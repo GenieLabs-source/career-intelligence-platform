@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ import brain_api.career_dna_client as career_dna_client
 import brain_api.main as main
 import brain_api.privacy_erasure as privacy_erasure
 import brain_api.workspaces as workspaces
-from brain_api.coaching import plans, scheduler
+from brain_api.coaching import followup, plans, scheduler
 from brain_api.models import OrchestratorRequest
 
 
@@ -43,6 +44,152 @@ async def test_history_and_subscription_outages_are_not_reported_as_empty(monkey
     monkeypatch.setattr(billing_store, "connect", unavailable)
     with pytest.raises(billing_store.SubscriptionStoreUnavailable):
         await billing_store.get_status("person-1")
+
+
+@pytest.mark.asyncio
+async def test_followup_outage_is_not_reported_as_missing_preference(monkeypatch):
+    async def unavailable():
+        raise OSError("database offline")
+
+    monkeypatch.setattr(followup, "connect", unavailable)
+
+    with pytest.raises(followup.FollowupPersistenceUnavailable):
+        await followup.get_preference("person-1")
+
+
+@pytest.mark.asyncio
+async def test_checkin_generation_failure_has_no_canned_user_message(monkeypatch):
+    async def unavailable(_person_id):
+        raise OSError("conversation store offline")
+
+    monkeypatch.setattr(scheduler, "recall_context", unavailable)
+
+    with pytest.raises(scheduler.CheckinGenerationUnavailable):
+        await scheduler._generate_checkin("person-1")
+
+    source = (ROOT / "brain_api" / "coaching" / "scheduler.py").read_text(
+        encoding="utf-8"
+    )
+    assert "Quick check-in" not in source
+
+
+@pytest.mark.asyncio
+async def test_checkin_requires_a_saved_pending_action(monkeypatch):
+    async def context(_person_id):
+        return "Grounded person context"
+
+    async def no_plans(_person_id, *, status):
+        assert status == "active"
+        return []
+
+    async def unexpected_provider_call(**_kwargs):
+        raise AssertionError("provider must not invent a check-in without a plan")
+
+    monkeypatch.setattr(scheduler, "recall_context", context)
+    monkeypatch.setattr(plans, "get_all_plans", no_plans)
+    monkeypatch.setattr(
+        scheduler._client.messages,
+        "create",
+        unexpected_provider_call,
+    )
+
+    with pytest.raises(scheduler.CheckinGenerationUnavailable):
+        await scheduler._generate_checkin("person-1")
+
+
+@pytest.mark.asyncio
+async def test_invalid_plan_model_output_is_not_recast_as_static_user_data(monkeypatch):
+    async def create(**_kwargs):
+        return SimpleNamespace(
+            content=[SimpleNamespace(text="The model could not produce JSON.")]
+        )
+
+    monkeypatch.setattr(plans._client.messages, "create", create)
+
+    with pytest.raises(plans.PlanGenerationInvalid):
+        await plans.generate_plan(
+            person_id="person-1",
+            message="Build a plan from my conversation",
+            conversation_history=[{"role": "user", "content": "My real goal"}],
+            career_dna_summary="Grounded Career DNA",
+        )
+
+
+@pytest.mark.asyncio
+async def test_incomplete_structured_plan_is_rejected(monkeypatch):
+    async def create(**_kwargs):
+        return SimpleNamespace(
+            content=[SimpleNamespace(text=json.dumps({
+                "title": "Grounded plan",
+                "horizon": "30 days",
+                "summary": "Uses the supplied goal.",
+                "action_points": [],
+            }))]
+        )
+
+    monkeypatch.setattr(plans._client.messages, "create", create)
+
+    with pytest.raises(plans.PlanGenerationInvalid):
+        await plans.generate_plan(
+            person_id="person-1",
+            message="Build a plan from my conversation",
+            conversation_history=[{"role": "user", "content": "My real goal"}],
+            career_dna_summary="Grounded Career DNA",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "error_code"),
+    [
+        ("outbox", "followup_store_unavailable"),
+        ("preference", "followup_store_unavailable"),
+        ("preview", "checkin_generation_unavailable"),
+    ],
+)
+async def test_followup_routes_return_retryable_errors(
+    monkeypatch, route, error_code
+):
+    from brain_api.coaching import db as coaching_db
+
+    async def authorized(*_args, **_kwargs):
+        return None
+
+    async def unavailable(*_args, **_kwargs):
+        if route == "preference":
+            raise followup.FollowupPersistenceUnavailable("offline")
+        if route == "preview":
+            raise scheduler.CheckinGenerationUnavailable("offline")
+        raise OSError("database offline")
+
+    monkeypatch.setattr(main, "_require_person_owner", authorized)
+    if route == "outbox":
+        monkeypatch.setattr(coaching_db, "connect", unavailable)
+        call = main.brain_followup_outbox("person-1", _request())
+    elif route == "preference":
+        monkeypatch.setattr(followup, "get_preference", unavailable)
+        call = main.followup_get("person-1", _request())
+    else:
+        monkeypatch.setattr(scheduler, "_generate_checkin", unavailable)
+        call = main.followup_preview("person-1", _request())
+
+    with pytest.raises(HTTPException) as error:
+        await call
+
+    assert error.value.status_code == 503
+    assert error.value.detail == {
+        "error": error_code,
+        "message": (
+            "A grounded check-in could not be generated. Please retry."
+            if route == "preview"
+            else (
+                "Your recent check-ins could not be loaded. Please retry."
+                if route == "outbox"
+                else "Your follow-up settings could not be loaded. Please retry."
+            )
+        ),
+        "retryable": True,
+    }
 
 
 @pytest.mark.asyncio

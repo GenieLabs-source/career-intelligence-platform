@@ -33,11 +33,55 @@ from ai_gateway import AIResponse, gateway
 import career_dna_service.ingestion.discovery_pipeline as discovery_pipeline
 
 _load_canonical_summary = discovery_pipeline._load_canonical_summary
+_persist_onboarding_evidence = discovery_pipeline._persist_onboarding_evidence
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 PERSON_ID = "test-discovery-person-001"
+TEST_SOURCE_INTERACTION_ID = "accepted-test-interaction"
+TEST_SOURCE_ANSWER = (
+    "answer; Answer 0; Climate Works; Earth Systems; Product Lead; "
+    "Staff Engineer; Principal Engineer; Staff Platform Engineer; "
+    "Principal Platform Engineer; Systems thinking; mission impact; "
+    "technical autonomy; bureaucracy; small_team; high; yes; no; "
+    "I learned to lead through a difficult migration."
+)
+
+
+def _test_evidence_quote(value):
+    if type(value) is bool:
+        return "yes" if value else "no"
+    return str(value)
+
+
+def _grounded(payload, *, source_id=TEST_SOURCE_INTERACTION_ID):
+    grounded = json.loads(json.dumps(payload))
+    validated = discovery_pipeline._validate_discovery_extraction(grounded)
+    grounded["evidence"] = {
+        path: {
+            "source_interaction_id": source_id,
+            "quote": _test_evidence_quote(value),
+        }
+        for path, value in (
+            discovery_pipeline._discovery_fact_evidence_values(validated).items()
+        )
+    }
+    return grounded
+
+
+def _accepted_interactions(
+    *,
+    source_id=TEST_SOURCE_INTERACTION_ID,
+    answer=TEST_SOURCE_ANSWER,
+):
+    return {
+        source_id: {
+            "message": answer,
+            "question": "What matters in your next role?",
+            "turn_index": 1,
+        }
+    }
 
 
 def _require_paid_provider():
@@ -65,6 +109,34 @@ def _isolate_discovery_erasure_guard(monkeypatch):
         async def no_persistence(*_args, **_kwargs):
             return None
 
+        async def accepted_discovery_events(_person_id, _session_id, *, limit):
+            assert limit == 100
+            raw_content = {
+                "question": "What matters in your next role?",
+                "message": TEST_SOURCE_ANSWER,
+                "turn_index": 1,
+                "profile_eligible": False,
+                "resume_eligible": False,
+            }
+            return [
+                {
+                    "id": TEST_SOURCE_INTERACTION_ID,
+                    "turn_type": "discovery_answer",
+                    "source": "user",
+                    "content": raw_content,
+                },
+                {
+                    "id": "accepted-marker-test",
+                    "turn_type": "discovery_answer_accepted",
+                    "source": "user",
+                    "content": {
+                        **raw_content,
+                        "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                        "coaching_eligible": True,
+                    },
+                },
+            ]
+
         monkeypatch.setattr(
             discovery_pipeline,
             "_load_canonical_summary",
@@ -84,6 +156,11 @@ def _isolate_discovery_erasure_guard(monkeypatch):
             discovery_pipeline,
             "_delete_discovery_answer",
             no_persistence,
+        )
+        monkeypatch.setattr(
+            discovery_pipeline.episodic_memory,
+            "get_session_events",
+            accepted_discovery_events,
         )
 
 
@@ -170,7 +247,10 @@ async def test_send_message_provider_failure_does_not_duplicate_answer(monkeypat
     monkeypatch.setattr(discovery_pipeline, "gateway", fake_gateway)
 
     try:
-        with pytest.raises(RuntimeError, match="provider unavailable"):
+        with pytest.raises(
+            discovery_pipeline.DiscoveryAnswerStoredError,
+            match="answer stored",
+        ):
             await discovery_pipeline.send_message(session_id, "My answer")
 
         assert _sessions[session_id]["messages"] == original_messages
@@ -794,16 +874,18 @@ async def test_discovery_graph_preserves_companies_and_does_not_invent_defaults(
 
     await _write_discovery_to_graph(
         "discovery-lossless-person",
-        {
+        _grounded({
             "goals": {
                 "target_role": "Staff Engineer",
+                "target_industries": [],
                 "target_companies": ["Climate Works", "Earth Systems"],
             },
             "motivators": {"primary": ["mission impact"]},
             "constraints": {"location_locked": False},
             "defining_story": "I learned to lead through a difficult migration.",
-        },
+        }),
         "session-lossless",
+        accepted_interactions=_accepted_interactions(),
     )
 
     by_label = {label: params["properties"] for query, params in writes for label in (
@@ -826,26 +908,505 @@ async def test_discovery_graph_preserves_companies_and_does_not_invent_defaults(
     assert "locations" not in by_label["Constraint"]
     assert "WorkStyle" not in by_label
     assert len(batches) == 1
-    assert all(" += $properties" in query for query, _ in batches[0])
+    cleanup_query = batches[0][0][0]
+    assert "node.source = 'discovery_chat'" in cleanup_query
+    assert "phase1_mcq" not in cleanup_query
+    assert all(" = $properties" in query for query, _ in batches[0][1:])
 
     await _write_discovery_to_graph(
         "discovery-lossless-person",
-        {
+        _grounded({
             "goals": {"target_role": "Principal Engineer"},
             "confidence": 0.91,
-        },
+        }),
         "session-replacement",
+        accepted_interactions=_accepted_interactions(),
     )
 
-    replacement_query, replacement_params = batches[1][0]
-    assert "SET g += $properties" in replacement_query
+    assert len(batches[1]) == 2
+    replacement_query, replacement_params = batches[1][1]
+    assert "source: 'discovery_chat'" in replacement_query
+    assert "SET g = $properties" in replacement_query
     assert replacement_params["properties"] == {
         "person_id": "discovery-lossless-person",
         "target_role": "Principal Engineer",
         "source": "discovery_chat",
         "session_id": "session-replacement",
-        "schema_version": 2,
+        "schema_version": 3,
+        "assertion_status": "grounded_ai_extracted",
+        "profile_eligible": True,
+        "resume_eligible": False,
+        "grounding_version": 1,
+        "source_interaction_ids": [TEST_SOURCE_INTERACTION_ID],
+        "evidence_json": json.dumps(
+            {
+                "goals.target_role": {
+                    "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                    "quote": "Principal Engineer",
+                }
+            },
+            ensure_ascii=True,
+            sort_keys=True,
+        ),
         "confidence": 0.91,
+    }
+
+
+@pytest.mark.asyncio
+async def test_discovery_rerun_replaces_only_discovery_owned_projection(monkeypatch):
+    batches = []
+
+    async def capture_graph_write(statements):
+        batches.append(statements)
+
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        capture_graph_write,
+    )
+    accepted = _accepted_interactions()
+    await _write_discovery_to_graph(
+        PERSON_ID,
+        _grounded({
+            "goals": {
+                "target_role": "Staff Engineer",
+                "target_companies": ["Climate Works"],
+            },
+            "motivators": {"primary": ["mission impact"]},
+            "hidden_strengths": ["Systems thinking"],
+            "defining_story": (
+                "I learned to lead through a difficult migration."
+            ),
+        }),
+        "first-discovery-session",
+        accepted_interactions=accepted,
+    )
+    await _write_discovery_to_graph(
+        PERSON_ID,
+        _grounded({
+            "goals": {"target_role": "Principal Engineer"},
+        }),
+        "replacement-discovery-session",
+        accepted_interactions=accepted,
+    )
+
+    assert len(batches) == 2
+    motivator_query = next(
+        query
+        for query, _params in batches[0]
+        if "MERGE (m:Motivator" in query
+    )
+    assert "source: 'discovery_chat'" in motivator_query
+    assert "SET m = $properties" in motivator_query
+    cleanup_query = batches[1][0][0]
+    assert "node.source = 'discovery_chat'" in cleanup_query
+    assert "phase1_mcq" not in cleanup_query
+    # Cleanup and recreation share the single run_write_batch transaction.
+    assert len(batches[1]) == 2
+    goal_query, goal_params = batches[1][1]
+    assert "MERGE (g:Goal" in goal_query
+    assert "source: 'discovery_chat'" in goal_query
+    assert "SET g = $properties" in goal_query
+    assert goal_params["properties"]["target_role"] == "Principal Engineer"
+    assert "target_companies" not in goal_params["properties"]
+    assert not any(
+        "MERGE (m:Motivator" in query
+        or "MERGE (hs:HiddenStrength" in query
+        or "MERGE (ds:DefiningStory" in query
+        for query, _params in batches[1][1:]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "target_role",
+        "evidence_source_id",
+        "evidence_quote",
+        "expected_detail",
+    ),
+    [
+        (
+            "Staff Engineer",
+            "hallucinated-interaction-id",
+            "Staff Engineer",
+            "unknown accepted interaction",
+        ),
+        (
+            "Staff Engineer",
+            "durable-accepted-answer",
+            "staff engineer",
+            "quote is not verbatim",
+        ),
+        (
+            "Astronaut",
+            "durable-accepted-answer",
+            "I want",
+            "quote does not contain the extracted value",
+        ),
+    ],
+)
+async def test_unsupported_discovery_evidence_never_reaches_neo4j(
+    monkeypatch,
+    target_role,
+    evidence_source_id,
+    evidence_quote,
+    expected_detail,
+):
+    session_id = f"unsupported-evidence-{uuid.uuid4()}"
+    raw_answer = "I want a Staff Engineer role in climate technology."
+    raw_content = {
+        "question": "What do you want next?",
+        "message": raw_answer,
+        "turn_index": 2,
+        "profile_eligible": False,
+        "resume_eligible": False,
+    }
+    ledger_events = [
+        {
+            "id": "durable-accepted-answer",
+            "turn_type": "discovery_answer",
+            "source": "user",
+            "content": raw_content,
+        },
+        {
+            "id": "durable-acceptance-marker",
+            "turn_type": "discovery_answer_accepted",
+            "source": "user",
+            "content": {
+                **raw_content,
+                "source_interaction_id": "durable-accepted-answer",
+                "coaching_eligible": True,
+            },
+        },
+    ]
+    original_ledger = json.loads(json.dumps(ledger_events))
+
+    async def load_ledger(_person_id, seen_session_id, *, limit):
+        assert seen_session_id == session_id
+        assert limit == 100
+        return ledger_events
+
+    class UnsupportedEvidenceGateway:
+        async def generate(self, **_kwargs):
+            return AIResponse(
+                text=json.dumps({
+                    "goals": {"target_role": target_role},
+                    "evidence": {
+                        "goals.target_role": {
+                            "source_interaction_id": evidence_source_id,
+                            "quote": evidence_quote,
+                        }
+                    },
+                    "confidence": 0.99,
+                }),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    graph_batches = []
+
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(
+        discovery_pipeline.episodic_memory,
+        "get_session_events",
+        load_ledger,
+    )
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "gateway",
+        UnsupportedEvidenceGateway(),
+    )
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        capture_graph_write,
+    )
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": raw_answer}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    try:
+        result = await discovery_pipeline.complete_discovery(session_id)
+
+        assert result["status"] == "error"
+        assert result["reason"] == "extraction_validation_failed"
+        assert expected_detail in result["detail"]
+        assert graph_batches == []
+        assert "completion_extraction" not in _sessions[session_id]
+        assert _sessions[session_id]["status"] == "active"
+        # Validation is read-only with respect to the immutable raw-answer
+        # ledger, so rejected model output cannot discard the user's answer.
+        assert ledger_events == original_ledger
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_grounded_discovery_projects_node_scoped_evidence(monkeypatch):
+    session_id = "grounded-evidence-success"
+    source_id = "durable-grounded-answer"
+    raw_answer = (
+        "I want a Staff Engineer role in climate technology. No, I cannot "
+        "relocate from Pune."
+    )
+    raw_content = {
+        "question": "What do you want next, and what constraints matter?",
+        "message": raw_answer,
+        "turn_index": 3,
+        "profile_eligible": False,
+        "resume_eligible": False,
+    }
+    unaccepted_answer = "I want to be CEO instead."
+    ledger_events = [
+        {
+            "id": source_id,
+            "turn_type": "discovery_answer",
+            "source": "user",
+            "content": raw_content,
+        },
+        {
+            "id": "unaccepted-raw-answer",
+            "turn_type": "discovery_answer",
+            "source": "user",
+            "content": {
+                **raw_content,
+                "message": unaccepted_answer,
+                "turn_index": 4,
+            },
+        },
+        {
+            "id": "durable-grounded-marker",
+            "turn_type": "discovery_answer_accepted",
+            "source": "user",
+            "content": {
+                **raw_content,
+                "source_interaction_id": source_id,
+                "coaching_eligible": True,
+            },
+        },
+    ]
+    extraction_payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "constraints": {"open_to_relocation": False},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": source_id,
+                "quote": "Staff Engineer",
+            },
+            "constraints.open_to_relocation": {
+                "source_interaction_id": source_id,
+                "quote": "No",
+            },
+        },
+        "confidence": 0.91,
+    }
+    extraction_calls = []
+
+    async def load_ledger(_person_id, seen_session_id, *, limit):
+        assert seen_session_id == session_id
+        assert limit == 100
+        return ledger_events
+
+    class GroundedGateway:
+        async def generate(self, **kwargs):
+            extraction_calls.append(kwargs)
+            return AIResponse(
+                text=json.dumps(extraction_payload),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    graph_batches = []
+
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(
+        discovery_pipeline.episodic_memory,
+        "get_session_events",
+        load_ledger,
+    )
+    monkeypatch.setattr(discovery_pipeline, "gateway", GroundedGateway())
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        capture_graph_write,
+    )
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": "untrusted cache text"}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    try:
+        result = await discovery_pipeline.complete_discovery(session_id)
+
+        assert result["status"] == "completed"
+        assert len(graph_batches) == 1
+        prompt = extraction_calls[0]["user"]
+        assert f'"accepted_interaction_id": "{source_id}"' in prompt
+        assert f'"user_answer": "{raw_answer}"' in prompt
+        assert unaccepted_answer not in prompt
+
+        node_properties = {
+            label: params["properties"]
+            for query, params in graph_batches[0]
+            for label in ("Goal", "Constraint")
+            if f":{label}" in query
+        }
+        assert node_properties["Goal"]["source_interaction_ids"] == [source_id]
+        assert node_properties["Constraint"]["source_interaction_ids"] == [source_id]
+        assert json.loads(node_properties["Goal"]["evidence_json"]) == {
+            "goals.target_role": extraction_payload["evidence"][
+                "goals.target_role"
+            ]
+        }
+        assert json.loads(node_properties["Constraint"]["evidence_json"]) == {
+            "constraints.open_to_relocation": extraction_payload["evidence"][
+                "constraints.open_to_relocation"
+            ]
+        }
+        assert node_properties["Goal"]["assertion_status"] == (
+            "grounded_ai_extracted"
+        )
+        assert node_properties["Goal"]["profile_eligible"] is True
+        assert node_properties["Goal"]["resume_eligible"] is False
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_graph_writer_revalidates_grounding_before_batch(monkeypatch):
+    graph_batches = []
+
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        capture_graph_write,
+    )
+    payload = {
+        "goals": {"target_role": "Invented executive role"},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": "not-in-ledger",
+                "quote": "Invented executive role",
+            }
+        },
+    }
+
+    with pytest.raises(
+        discovery_pipeline.ProviderResponseError,
+        match="unknown accepted interaction",
+    ):
+        await _write_discovery_to_graph(
+            PERSON_ID,
+            payload,
+            "direct-writer-grounding-check",
+            accepted_interactions=_accepted_interactions(),
+        )
+
+    assert graph_batches == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extracted_integer", [1, 5, 15])
+async def test_decimal_quote_cannot_support_an_integer(
+    monkeypatch,
+    extracted_integer,
+):
+    graph_batches = []
+
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        capture_graph_write,
+    )
+    source_id = "accepted-decimal-answer"
+    payload = {
+        "goals": {"target_timeline_months": extracted_integer},
+        "evidence": {
+            "goals.target_timeline_months": {
+                "source_interaction_id": source_id,
+                "quote": "1.5",
+            }
+        },
+    }
+
+    with pytest.raises(
+        discovery_pipeline.ProviderResponseError,
+        match="quote does not contain the extracted value",
+    ):
+        await _write_discovery_to_graph(
+            PERSON_ID,
+            payload,
+            f"decimal-is-not-{extracted_integer}",
+            accepted_interactions=_accepted_interactions(
+                source_id=source_id,
+                answer="My timeline is 1.5 years.",
+            ),
+        )
+
+    assert graph_batches == []
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["5,000,000", "50,00,000", "5_000_000"],
+)
+def test_integer_grounding_accepts_unambiguous_digit_grouping(quote):
+    assert discovery_pipeline._evidence_quote_supports_value(5_000_000, quote)
+
+
+@pytest.mark.asyncio
+async def test_discovery_onboarding_audit_node_is_not_page_eligible(monkeypatch):
+    graph_batches = []
+
+    async def no_existing_evidence(_query, _params):
+        return []
+
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(discovery_pipeline, "run_query", no_existing_evidence)
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        capture_graph_write,
+    )
+
+    await _persist_onboarding_evidence(
+        PERSON_ID,
+        {"career_stage": "Growth Phase"},
+    )
+
+    assert len(graph_batches) == 1
+    query, params = graph_batches[0][0]
+    assert "ae.source = 'discovery_onboarding'" in query
+    assert "ae.assertion_status = 'user_asserted'" in query
+    assert "ae.provenance = 'explicit_onboarding_input'" in query
+    assert "ae.profile_eligible = false" in query
+    assert "ae.resume_eligible = false" in query
+    assert json.loads(params["data_json"]) == {
+        "career_stage": "Growth Phase"
     }
 
 
@@ -868,10 +1429,10 @@ async def test_complete_discovery_retry_reuses_completed_result(monkeypatch):
         async def generate(self, **kwargs):
             self.calls += 1
             return AIResponse(
-                text=json.dumps({
+                text=json.dumps(_grounded({
                     "goals": {"target_role": "Staff Engineer"},
                     "confidence": 0.9,
-                }),
+                })),
                 provider="test-provider",
                 model="extract-model",
             )
@@ -920,11 +1481,11 @@ async def test_concurrent_completion_retries_share_extraction_and_graph_write(mo
             started.set()
             await release.wait()
             return AIResponse(
-                text=json.dumps({
+                text=json.dumps(_grounded({
                     "goals": {"target_role": "Staff Engineer"},
                     "hidden_strengths": ["Systems thinking"],
                     "confidence": 0.9,
-                }),
+                })),
                 provider="test-provider",
                 model="extract-model",
             )
@@ -957,7 +1518,7 @@ async def test_concurrent_completion_retries_share_extraction_and_graph_write(mo
         hidden_strengths = [
             params["description"]
             for query, params in graph_batches[0]
-            if "HiddenStrength" in query
+            if "HiddenStrength" in query and "description" in params
         ]
         assert hidden_strengths == ["Systems thinking"]
     finally:
@@ -1027,10 +1588,10 @@ async def test_discovery_extraction_rejects_malformed_shapes_and_ranges(
 
         async def generate(self, **kwargs):
             self.calls += 1
-            response_payload = payload if self.calls == 1 else {
+            response_payload = payload if self.calls == 1 else _grounded({
                 "goals": {"target_role": "Staff Engineer"},
                 "confidence": 0.9,
-            }
+            })
             return AIResponse(
                 text=json.dumps(response_payload),
                 provider="test-provider",
@@ -1082,10 +1643,10 @@ async def test_complete_discovery_graph_failure_retries_without_provider_charge(
         async def generate(self, **kwargs):
             self.calls += 1
             return AIResponse(
-                text=json.dumps({
+                text=json.dumps(_grounded({
                     "goals": {"target_role": "Staff Engineer"},
                     "confidence": 0.9,
-                }),
+                })),
                 provider="test-provider",
                 model="extract-model",
             )
@@ -1125,10 +1686,10 @@ async def test_discovery_returns_and_aggregates_provider_usage(monkeypatch):
         async def generate(self, **kwargs):
             if kwargs["task"] == "extraction":
                 return AIResponse(
-                    text=json.dumps({
+                    text=json.dumps(_grounded({
                         "goals": {"target_companies": ["Climate Works"]},
                         "confidence": 0.82,
-                    }),
+                    })),
                     provider="test-provider",
                     model="extract-model",
                     input_tokens=20,
@@ -1197,10 +1758,10 @@ async def test_onboarding_answers_ground_ai_and_ignore_untrusted_caller_summary(
             calls.append(kwargs)
             if kwargs["task"] == "extraction":
                 return AIResponse(
-                    text=json.dumps({
+                    text=json.dumps(_grounded({
                         "goals": {"target_role": "Product Lead"},
                         "confidence": 0.86,
-                    }),
+                    })),
                     provider="test-provider",
                     model="extract-model",
                 )
@@ -1252,13 +1813,22 @@ async def test_onboarding_answers_ground_ai_and_ignore_untrusted_caller_summary(
         )
         assert "Canonical resume narrative" in extraction_call["user"]
         assert "UNTRUSTED CALLER SUMMARY" not in extraction_call["user"]
+        allowlisted_onboarding = {
+            key: value
+            for key, value in onboarding.items()
+            if key != "custom_answer"
+        }
         assert json.dumps(
-            onboarding,
+            allowlisted_onboarding,
             ensure_ascii=True,
             sort_keys=True,
         ) in extraction_call["user"]
+        assert "custom_answer" not in extraction_call["user"]
 
-        assert persisted == [("onboarding-lossless-person", onboarding)]
+        assert persisted == [(
+            "onboarding-lossless-person",
+            allowlisted_onboarding,
+        )]
     finally:
         _sessions.pop(session_id, None)
 
@@ -1348,6 +1918,345 @@ class _FakeRedis:
         for key in keys:
             self.values.pop(key, None)
             self.sets.pop(key, None)
+
+
+@pytest.mark.asyncio
+async def test_current_discovery_session_is_owner_scoped_and_sanitized(monkeypatch):
+    monkeypatch.setattr(discovery_pipeline, "_DISCOVERY_REDIS_URL", "")
+    monkeypatch.setattr(discovery_pipeline, "_redis_pool", None)
+    session_id = "resume-owned-session"
+    foreign_id = "resume-foreign-session"
+    _sessions[session_id] = {
+        "person_id": "resume-owner",
+        "system": "private system prompt",
+        "onboarding_answers": {"salary_target": 25},
+        "messages": [
+            {
+                "role": "user",
+                "content": discovery_pipeline._DISCOVERY_KICKOFF_MESSAGE,
+            },
+            {"role": "assistant", "content": "What impact are you proud of?"},
+            {"role": "user", "content": "I reduced latency by 40%."},
+            {"role": "assistant", "content": "What made that meaningful?"},
+        ],
+        "turn_count": 2,
+        "extraction_ready": False,
+        "status": "active",
+        "created_at_epoch": 10.0,
+        "updated_at_epoch": 50.0,
+        "message_results": {
+            "stable-request-1": {
+                "message_hash": "private",
+                "result": {"message": "private replay data"},
+                "accepted": True,
+            },
+            "legacy-request": {
+                "message_hash": "legacy-private",
+                "result": {"message": "legacy replay data"},
+            },
+        },
+    }
+    _sessions[foreign_id] = {
+        "person_id": "another-owner",
+        "messages": [{"role": "assistant", "content": "Foreign question"}],
+        "turn_count": 9,
+        "extraction_ready": False,
+        "status": "active",
+        "created_at_epoch": 30.0,
+        "updated_at_epoch": 40.0,
+    }
+    try:
+        state = await discovery_pipeline.get_current_discovery_session(
+            "resume-owner",
+            session_id_hint=foreign_id,
+        )
+    finally:
+        _sessions.pop(session_id, None)
+        _sessions.pop(foreign_id, None)
+
+    assert state["session_id"] == session_id
+    assert state["person_id"] == "resume-owner"
+    assert state["messages"] == [
+        {"role": "assistant", "content": "What impact are you proud of?"},
+        {"role": "user", "content": "I reduced latency by 40%."},
+        {"role": "assistant", "content": "What made that meaningful?"},
+    ]
+    assert state["message"] == "What made that meaningful?"
+    assert state["completed_request_ids"] == [
+        "stable-request-1",
+        "legacy-request",
+    ]
+    assert "system" not in state
+    assert "onboarding_answers" not in state
+    assert "message_results" not in state
+
+
+@pytest.mark.asyncio
+async def test_current_discovery_session_uses_latest_started_server_state(monkeypatch):
+    monkeypatch.setattr(discovery_pipeline, "_DISCOVERY_REDIS_URL", "")
+    monkeypatch.setattr(discovery_pipeline, "_redis_pool", None)
+    old_id = "resume-old-session"
+    newest_id = "resume-newest-session"
+    _sessions[old_id] = {
+        "person_id": "resume-owner",
+        "messages": [{"role": "assistant", "content": "Old question"}],
+        "turn_count": 5,
+        "extraction_ready": False,
+        "status": "active",
+        "created_at_epoch": 10.0,
+        "updated_at_epoch": 100.0,
+    }
+    _sessions[newest_id] = {
+        "person_id": "resume-owner",
+        "messages": [{"role": "assistant", "content": "New question"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "created_at_epoch": 30.0,
+        "updated_at_epoch": 40.0,
+    }
+    try:
+        state = await discovery_pipeline.get_current_discovery_session(
+            "resume-owner",
+            session_id_hint=old_id,
+        )
+    finally:
+        _sessions.pop(old_id, None)
+        _sessions.pop(newest_id, None)
+
+    assert state["session_id"] == newest_id
+
+
+@pytest.mark.asyncio
+async def test_completed_latest_session_does_not_resurrect_older_active(monkeypatch):
+    monkeypatch.setattr(discovery_pipeline, "_DISCOVERY_REDIS_URL", "")
+    monkeypatch.setattr(discovery_pipeline, "_redis_pool", None)
+    old_id = "resume-abandoned-session"
+    completed_id = "resume-completed-session"
+    _sessions[old_id] = {
+        "person_id": "resume-owner",
+        "messages": [{"role": "assistant", "content": "Abandoned question"}],
+        "turn_count": 5,
+        "extraction_ready": False,
+        "status": "active",
+        "created_at_epoch": 10.0,
+        "updated_at_epoch": 100.0,
+    }
+    _sessions[completed_id] = {
+        "person_id": "resume-owner",
+        "messages": [{"role": "assistant", "content": "Finished"}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "completed",
+        "created_at_epoch": 30.0,
+        "updated_at_epoch": 40.0,
+    }
+    try:
+        state = await discovery_pipeline.get_current_discovery_session(
+            "resume-owner",
+            session_id_hint=old_id,
+        )
+    finally:
+        _sessions.pop(old_id, None)
+        _sessions.pop(completed_id, None)
+
+    assert state is None
+
+
+@pytest.mark.asyncio
+async def test_request_hint_recovers_completed_session_for_lost_voice_response(
+    monkeypatch,
+):
+    monkeypatch.setattr(discovery_pipeline, "_DISCOVERY_REDIS_URL", "")
+    monkeypatch.setattr(discovery_pipeline, "_redis_pool", None)
+    old_id = "resume-abandoned-session"
+    completed_id = "voice-completed-session"
+    request_id = "voice-final-answer-request"
+    _sessions[old_id] = {
+        "person_id": "resume-owner",
+        "messages": [{"role": "assistant", "content": "Abandoned question"}],
+        "turn_count": 5,
+        "extraction_ready": False,
+        "status": "active",
+        "created_at_epoch": 10.0,
+        "updated_at_epoch": 100.0,
+    }
+    _sessions[completed_id] = {
+        "person_id": "resume-owner",
+        "messages": [
+            {"role": "assistant", "content": "What is your constraint?"},
+            {"role": "user", "content": "I need to stay in Pune."},
+            {"role": "assistant", "content": "Thanks, I have enough context."},
+        ],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "completed",
+        "created_at_epoch": 30.0,
+        "updated_at_epoch": 40.0,
+        "message_results": {
+            request_id: {
+                "message_hash": "private",
+                "result": {
+                    "message": "Thanks, I have enough context.",
+                    "turn": MIN_TURNS,
+                },
+                "accepted": True,
+            }
+        },
+    }
+    try:
+        state = await discovery_pipeline.get_current_discovery_session(
+            "resume-owner",
+            session_id_hint=old_id,
+            request_id_hint=request_id,
+        )
+    finally:
+        _sessions.pop(old_id, None)
+        _sessions.pop(completed_id, None)
+
+    assert state["session_id"] == completed_id
+    assert state["status"] == "completed"
+    assert state["completed_request_ids"] == [request_id]
+
+
+@pytest.mark.asyncio
+async def test_current_discovery_session_recovers_through_redis_index(monkeypatch):
+    fake_redis = _FakeRedis()
+    monkeypatch.setattr(discovery_pipeline, "_DISCOVERY_REDIS_URL", "redis://shared")
+    monkeypatch.setattr(discovery_pipeline, "_redis_pool", fake_redis)
+    session_id = "resume-shared-session"
+    await discovery_pipeline._set_session(session_id, {
+        "person_id": "resume-shared-owner",
+        "messages": [{"role": "assistant", "content": "Shared question"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+    })
+    _sessions.clear()
+
+    try:
+        state = await discovery_pipeline.get_current_discovery_session(
+            "resume-shared-owner"
+        )
+    finally:
+        _sessions.pop(session_id, None)
+
+    assert state["session_id"] == session_id
+    assert state["messages"] == [
+        {"role": "assistant", "content": "Shared question"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_recovery_keeps_request_pending_until_acceptance_marker_is_durable(
+    monkeypatch,
+):
+    fake_redis = _FakeRedis()
+    monkeypatch.setattr(discovery_pipeline, "_DISCOVERY_REDIS_URL", "redis://shared")
+    monkeypatch.setattr(discovery_pipeline, "_redis_pool", fake_redis)
+    session_id = "acceptance-repair-session"
+    request_id = "acceptance-repair-request"
+    await discovery_pipeline._set_session(session_id, {
+        "person_id": "acceptance-repair-owner",
+        "system": "system",
+        "career_dna_summary": "",
+        "onboarding_answers": {},
+        "messages": [{"role": "assistant", "content": "What changed?"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    })
+
+    class CountingGateway:
+        calls = 0
+
+        async def generate(self, **_kwargs):
+            self.calls += 1
+            return AIResponse(
+                text="What did you learn from that result?",
+                provider="test-provider",
+                model="test-model",
+                input_tokens=5,
+                output_tokens=5,
+                metadata={},
+            )
+
+    gateway = CountingGateway()
+    acceptance_calls = 0
+
+    async def persist_answer(*_args, **_kwargs):
+        return "durable-answer-event"
+
+    async def record_acceptance(*_args, **_kwargs):
+        nonlocal acceptance_calls
+        acceptance_calls += 1
+        if acceptance_calls == 1:
+            raise discovery_pipeline.DiscoveryAnswerStoredError(
+                "acceptance marker unavailable"
+            )
+
+    @asynccontextmanager
+    async def person_guard(_person_id):
+        yield
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway)
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "_persist_discovery_answer",
+        persist_answer,
+    )
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "_record_discovery_answer_accepted",
+        record_acceptance,
+    )
+    monkeypatch.setattr(
+        discovery_pipeline.semantic_memory,
+        "person_ingestion_guard",
+        person_guard,
+    )
+
+    try:
+        with pytest.raises(discovery_pipeline.DiscoveryAnswerStoredError):
+            await send_message(
+                session_id,
+                "I reduced deployment time by 40%.",
+                request_id=request_id,
+            )
+
+        cached_session = await discovery_pipeline._get_session(session_id)
+        cached_entry = cached_session["message_results"][request_id]
+        assert cached_entry["accepted"] is False
+        assert "accepted_interactions" not in cached_session
+        pending_state = discovery_pipeline._public_session_state(
+            session_id,
+            cached_session,
+        )
+        assert pending_state["completed_request_ids"] == []
+
+        _sessions.clear()  # Recovery lands on another worker.
+        recovered_state = await discovery_pipeline.get_current_discovery_session(
+            "acceptance-repair-owner"
+        )
+        assert recovered_state["completed_request_ids"] == [request_id]
+
+        replay = await send_message(
+            session_id,
+            "I reduced deployment time by 40%.",
+            request_id=request_id,
+        )
+        repaired_state = await discovery_pipeline.get_current_discovery_session(
+            "acceptance-repair-owner"
+        )
+    finally:
+        _sessions.pop(session_id, None)
+        discovery_pipeline._message_tasks.pop((session_id, request_id), None)
+
+    assert replay["turn"] == 2
+    assert gateway.calls == 1
+    assert acceptance_calls == 3
+    assert repaired_state["completed_request_ids"] == [request_id]
 
 
 @pytest.mark.asyncio
@@ -1457,7 +2366,7 @@ async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch)
     from career_dna_service.graph.queries.profile import get_full_profile
 
     person_id = f"discovery-integration-{uuid.uuid4().hex}"
-    payload = {
+    payload = _grounded({
         "goals": {
             "target_role": "Staff Platform Engineer",
             "target_companies": ["Climate Works"],
@@ -1470,16 +2379,33 @@ async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch)
         "risk_tolerance": "high",
         "constraints": {"location_locked": False},
         "confidence": 0.87,
-    }
+    })
 
     try:
-        await _write_discovery_to_graph(person_id, payload, "integration-session")
-        await _write_discovery_to_graph(person_id, payload, "integration-session")
+        await _write_discovery_to_graph(
+            person_id,
+            payload,
+            "integration-session",
+            accepted_interactions=_accepted_interactions(),
+        )
+        await _write_discovery_to_graph(
+            person_id,
+            payload,
+            "integration-session",
+            accepted_interactions=_accepted_interactions(),
+        )
         profile = await get_full_profile(person_id)
 
         assert len(profile["goals"]) == 1
         assert profile["goals"][0]["target_companies"] == ["Climate Works"]
         assert profile["goals"][0]["source"] == "discovery_chat"
+        assert profile["goals"][0]["assertion_status"] == (
+            "grounded_ai_extracted"
+        )
+        assert profile["goals"][0]["source_interaction_ids"] == [
+            TEST_SOURCE_INTERACTION_ID
+        ]
+        assert profile["goals"][0]["evidence_json"]
         assert profile["goals"][0]["confidence"] == 0.87
         assert len(profile["motivators"]) == 1
         assert profile["motivators"][0]["primary_drivers"] == ["mission impact"]
@@ -1492,11 +2418,11 @@ async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch)
         assert profile["constraints"][0]["location_locked"] is False
         assert profile["constraints"][0]["open_to_relocation"] is None
 
-        replacement = {
+        replacement = _grounded({
             "goals": {"target_role": "Principal Platform Engineer"},
             "motivators": {"primary": ["technical autonomy"]},
             "confidence": 0.93,
-        }
+        })
         real_run_write_batch = discovery_pipeline.run_write_batch
 
         async def failing_batch(statements):
@@ -1511,6 +2437,7 @@ async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch)
                 person_id,
                 replacement,
                 "failed-replacement-session",
+                accepted_interactions=_accepted_interactions(),
             )
 
         rolled_back = await get_full_profile(person_id)
@@ -1527,12 +2454,13 @@ async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch)
             person_id,
             replacement,
             "replacement-session",
+            accepted_interactions=_accepted_interactions(),
         )
         merged = await get_full_profile(person_id)
 
         assert len(merged["goals"]) == 1
         assert merged["goals"][0]["target_role"] == "Principal Platform Engineer"
-        assert merged["goals"][0]["target_companies"] == ["Climate Works"]
+        assert merged["goals"][0]["target_companies"] is None
         assert merged["goals"][0]["source"] == "discovery_chat"
         assert merged["goals"][0]["session_id"] == "replacement-session"
         assert merged["goals"][0]["confidence"] == 0.93
@@ -1540,7 +2468,7 @@ async def test_discovery_live_neo4j_round_trip_preserves_provenance(monkeypatch)
         assert merged["motivators"][0]["primary_drivers"] == [
             "technical autonomy"
         ]
-        assert merged["motivators"][0]["drains"] == ["bureaucracy"]
+        assert merged["motivators"][0]["drains"] is None
         assert merged["motivators"][0]["session_id"] == "replacement-session"
     finally:
         try:

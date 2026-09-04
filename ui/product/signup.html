@@ -671,8 +671,33 @@ function _showProfileRetry(id) {
   };
 }
 
+function _showDiscoveryRecoveryRetry(id) {
+  showPage('page-signup');
+  _signinError('We could not restore your Career Discovery. Your answers are safe; please retry.');
+  var retry = document.getElementById('profile-retry');
+  if (!retry) return;
+  retry.style.display = 'flex';
+  retry.onclick = function() {
+    retry.disabled = true;
+    _continueAfterAuthentication(id).finally(function() {
+      retry.disabled = false;
+    });
+  };
+}
+
 async function _continueAfterAuthentication(id) {
   var returnTarget = _safeReturnTarget();
+  try {
+    if (await resumeDiscoveryAfterAuthentication(id)) {
+      if (returnTarget) {
+        sessionStorage.setItem('starity_post_onboarding_return', returnTarget);
+      }
+      return;
+    }
+  } catch (error) {
+    _showDiscoveryRecoveryRetry(id);
+    return;
+  }
   var profileState = await _profileLookupState(id);
   if (profileState === 'unavailable') {
     _showProfileRetry(id);
@@ -777,8 +802,10 @@ function removeFile() {
 // ════════════════════════════════════════════════
 
 const caData = {};
+const caAnswerRequests = {};
 let caStep = 0;
 let caSaving = false;
+let caCompletionRequestId = null;
 
 const cityOptions = [
   { label: 'Ahmedabad', value: 'Ahmedabad' },
@@ -1085,6 +1112,39 @@ document.addEventListener('click', function(event) {
   if (!event.target.closest('.ca-multiselect')) closeCityDropdown(false);
 });
 
+function phase1RequestId(answerKey, value) {
+  var serialized = JSON.stringify(value);
+  var existing = caAnswerRequests[answerKey];
+  if (existing && existing.value === serialized) return existing.requestId;
+  var requestId = crypto.randomUUID();
+  caAnswerRequests[answerKey] = { value: serialized, requestId: requestId };
+  return requestId;
+}
+
+async function persistPhase1Answer(question) {
+  if (!personId) {
+    personId = localStorage.getItem('starity_person_id') || crypto.randomUUID();
+    localStorage.setItem('starity_person_id', personId);
+  }
+  var value = caData[question.key];
+  var payload = {
+    person_id: personId,
+    answer_key: question.key,
+    question: question.title,
+    request_id: phase1RequestId(question.key, value)
+  };
+  payload[question.key] = value;
+  var response = await window.StarityAPI.careerDna('/career-dna/ingest/phase1', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  return _requireSuccessfulResponse(
+    response,
+    'Your answer could not be saved. Please retry.'
+  );
+}
+
 async function nextCard() {
   // The last card hands off to phase 2 and hides this button, but a double
   // click or a held Enter can dispatch a second call before that happens, and
@@ -1110,45 +1170,47 @@ async function nextCard() {
     caData[q.key] = cities;
   }
 
-  if (caStep === caQuestions.length - 1) {
-    caSaving = true;
-    if (nextButton) {
-      nextButton.disabled = true;
-      nextButton.textContent = 'Saving your preferences...';
-    }
-    var saveError = document.getElementById('ca-save-error');
-    if (saveError) {
-      saveError.style.display = 'none';
-      saveError.textContent = '';
-    }
-    try {
+  var isLastCard = caStep === caQuestions.length - 1;
+  caSaving = true;
+  if (nextButton) {
+    nextButton.disabled = true;
+    nextButton.textContent = isLastCard ? 'Saving your preferences...' : 'Saving...';
+  }
+  var saveError = document.getElementById('ca-save-error');
+  if (saveError) {
+    saveError.style.display = 'none';
+    saveError.textContent = '';
+  }
+  try {
+    // Persist the exact answer before advancing or starting any downstream AI
+    // work. A retry reuses the same request ID for the same value.
+    await persistPhase1Answer(q);
+    if (isLastCard) {
       await savePhase1();
       caStep++;
       updateRing();
       document.getElementById('phase1').style.display = 'none';
       document.getElementById('phase2-intro').style.display = 'block';
       waitForResume();
-    } catch (error) {
-      if (saveError) {
-        saveError.textContent = error && error.message
-          ? error.message
-          : 'Your preferences could not be saved. Please retry.';
-        saveError.style.display = '';
-      }
-      if (nextButton) {
-        nextButton.disabled = false;
-        nextButton.innerHTML = 'Retry saving <span class="arrow">&rarr;</span>';
-      }
-    } finally {
-      caSaving = false;
+      return;
     }
-    return;
+    caStep++;
+    updateRing();
+    renderCard(caQuestions[caStep], caStep);
+  } catch (error) {
+    if (saveError) {
+      saveError.textContent = error && error.message
+        ? error.message
+        : 'Your answer could not be saved. Please retry.';
+      saveError.style.display = '';
+    }
+    if (nextButton) {
+      nextButton.disabled = false;
+      nextButton.innerHTML = 'Retry saving <span class="arrow">&rarr;</span>';
+    }
+  } finally {
+    caSaving = false;
   }
-
-  caStep++;
-  updateRing();
-
-  renderCard(caQuestions[caStep], caStep);
 }
 
 function updateRing() {
@@ -1234,7 +1296,10 @@ async function savePhase1() {
       salary_target: salaryLpa,
       locations: locations,
       title: profile.title || '',
-      company: profile.company || ''
+      company: profile.company || '',
+      answer_key: 'completed',
+      question: 'Completed career preferences',
+      request_id: caCompletionRequestId || (caCompletionRequestId = crypto.randomUUID())
     })
   }).then(function(response) {
     return _requireSuccessfulResponse(response, 'Your career preferences could not be saved. Please retry.');
@@ -1269,9 +1334,15 @@ function startCareerAnalysis() {
   document.getElementById('phase2').classList.remove('interview-active');
   resetResumeLoadingState();
   Object.keys(caData).forEach(function(key) { delete caData[key]; });
+  Object.keys(caAnswerRequests).forEach(function(key) { delete caAnswerRequests[key]; });
   caStep = 0;
   caSaving = false;
-  ivStartRequestId = null;
+  caCompletionRequestId = null;
+  clearDiscoveryStorage();
+  ivSessionId = null;
+  ivRecoveryAttempted = true;
+  ivStartRequestId = crypto.randomUUID();
+  writeDiscoveryStorage('start_request', ivStartRequestId);
   ivPendingAnswer = null;
   renderCard(caQuestions[0], 0);
 
@@ -1405,8 +1476,70 @@ var ivIsProcessing = false;
 var ivSessionStarting = false;
 var ivStartPromise = null;
 var ivStartRequestId = null;
+var ivRecoveryAttempted = false;
 var ivRetryAction = null;
 var ivPendingAnswer = null;
+
+function discoveryOwnerId() {
+  return String(personId || localStorage.getItem('starity_person_id') || '').trim();
+}
+
+function discoveryStorageKey(kind) {
+  return 'starity_discovery_' + kind + ':' + discoveryOwnerId();
+}
+
+function readDiscoveryStorage(kind) {
+  try { return sessionStorage.getItem(discoveryStorageKey(kind)) || ''; }
+  catch (error) { return ''; }
+}
+
+function writeDiscoveryStorage(kind, value) {
+  try {
+    if (value) sessionStorage.setItem(discoveryStorageKey(kind), String(value));
+    else sessionStorage.removeItem(discoveryStorageKey(kind));
+  } catch (error) {}
+}
+
+function clearDiscoveryStorage() {
+  ['session', 'start_request', 'pending'].forEach(function(kind) {
+    writeDiscoveryStorage(kind, '');
+  });
+}
+
+function getDiscoveryStartRequestId() {
+  if (ivStartRequestId) return ivStartRequestId;
+  ivStartRequestId = readDiscoveryStorage('start_request') || crypto.randomUUID();
+  writeDiscoveryStorage('start_request', ivStartRequestId);
+  return ivStartRequestId;
+}
+
+function storeDiscoveryPending(interactionStored) {
+  if (!ivPendingAnswer) return;
+  try {
+    sessionStorage.setItem(discoveryStorageKey('pending'), JSON.stringify({
+      session_id: ivSessionId || '',
+      request_id: ivPendingAnswer.id,
+      text: ivPendingAnswer.text,
+      interaction_stored: interactionStored === true
+    }));
+  } catch (error) {}
+}
+
+function readDiscoveryPending() {
+  try {
+    var value = JSON.parse(readDiscoveryStorage('pending') || 'null');
+    if (!value || typeof value !== 'object') return null;
+    var requestId = String(value.request_id || '').trim();
+    var text = String(value.text || '').trim();
+    if (requestId.length < 8 || !text) return null;
+    return {
+      sessionId: String(value.session_id || '').trim(),
+      id: requestId,
+      text: text,
+      interactionStored: value.interaction_stored === true
+    };
+  } catch (error) { return null; }
+}
 
 var sampleBullets = [
   { role: 'Recent Role', text: 'Led cross-functional initiatives driving measurable business outcomes' },
@@ -1844,13 +1977,111 @@ function setInterviewInputEnabled(enabled) {
   document.getElementById('iv-mic').disabled = !enabled;
 }
 
+async function fetchActiveDiscoverySession(pid) {
+  var hint = readDiscoveryStorage('session');
+  var query = hint ? '?session_id_hint=' + encodeURIComponent(hint) : '';
+  var response = await window.StarityAPI.careerDna(
+    '/career-dna/discovery/active/' + encodeURIComponent(pid) + query
+  );
+  var payload = await response.json().catch(function() { return {}; });
+  if (!response.ok) {
+    var detail = payload && payload.detail;
+    var message = typeof detail === 'string'
+      ? detail
+      : (detail && detail.message) || 'Career discovery state is unavailable';
+    throw new Error(message);
+  }
+  return payload.active === true && payload.session ? payload.session : null;
+}
+
+function showDiscoveryInterviewShell() {
+  showPage('page-analysis');
+  document.getElementById('phase1').style.display = 'none';
+  document.getElementById('phase2-intro').style.display = 'none';
+  var interview = document.getElementById('phase2');
+  interview.classList.add('interview-active');
+  interview.style.display = 'block';
+  document.getElementById('phase-label').textContent = 'Career Discovery';
+  document.getElementById('phase-sub').textContent = 'Voice or text · ~5-8 min';
+  document.getElementById('iv-resume-preview').innerHTML =
+    '<div style="padding:24px;text-align:center;color:var(--faint);font-size:13px">' +
+    'Your uploaded resume remains safely available to Career Discovery. ' +
+    'The local preview is unavailable after a refresh.</div>';
+  loadBullets();
+}
+
+function applyRecoveredDiscoverySession(session) {
+  ivSessionId = String(session.session_id || '').trim();
+  if (!ivSessionId) throw new Error('Discovery recovery returned no session id');
+  writeDiscoveryStorage('session', ivSessionId);
+  ivSessionStarting = false;
+  ivStartPromise = null;
+  ivIsProcessing = false;
+  ivPendingAnswer = null;
+  clearRetryAction();
+
+  var messages = Array.isArray(session.messages) ? session.messages : [];
+  var container = document.getElementById('iv-messages');
+  container.replaceChildren();
+  messages.forEach(function(item) {
+    if (!item || !item.content) return;
+    if (item.role === 'user') addUserMessage(String(item.content));
+    else if (item.role === 'assistant') addAiMessage(String(item.content));
+  });
+  ivQCount = Math.max(0, Number(session.turn || session.turn_count || 1) - 1);
+  updateDnaProgress();
+  setInterviewInputEnabled(true);
+
+  var saved = readDiscoveryPending();
+  if (saved && saved.sessionId === ivSessionId) {
+    var completedIds = Array.isArray(session.completed_request_ids)
+      ? session.completed_request_ids : [];
+    if (completedIds.indexOf(saved.id) !== -1) {
+      writeDiscoveryStorage('pending', '');
+    } else {
+      ivPendingAnswer = {
+        id: saved.id,
+        text: saved.text,
+        interactionStored: saved.interactionStored
+      };
+      document.getElementById('iv-input').value = saved.text;
+      addRetryAction(
+        saved.interactionStored
+          ? 'Your answer is saved, but the interview still needs to continue.'
+          : 'Your last answer needs a safe retry before the interview can continue.',
+        sendMessage
+      );
+    }
+  }
+
+  if (session.extraction_ready || session.status === 'ready_to_complete') {
+    completeInterview();
+  }
+}
+
+async function resumeDiscoveryAfterAuthentication(pid) {
+  var session = await fetchActiveDiscoverySession(pid);
+  if (!session) return false;
+  ivRecoveryAttempted = true;
+  showDiscoveryInterviewShell();
+  applyRecoveredDiscoverySession(session);
+  return true;
+}
+
 function startDiscoverySession() {
   if (ivSessionStarting) return ivStartPromise;
   var pid = personId || localStorage.getItem('starity_person_id');
-  if (!ivStartRequestId) ivStartRequestId = crypto.randomUUID();
   var onboardingAnswers = {};
   try {
-    onboardingAnswers = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+    var cachedCareerDna = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+    [
+      'name', 'title', 'company', 'career_stage', 'motivators',
+      'next_move', 'work_setup', 'risk_tolerance', 'salary_target', 'locations'
+    ].forEach(function(key) {
+      if (Object.prototype.hasOwnProperty.call(cachedCareerDna, key)) {
+        onboardingAnswers[key] = cachedCareerDna[key];
+      }
+    });
   } catch(e) {
     console.warn('Could not read onboarding answers:', e);
   }
@@ -1870,11 +2101,21 @@ function startDiscoverySession() {
       .catch(function() { return {}; });
   }
 
-  ivStartPromise = Promise.all([
-    optionalCareerDna('/career-dna/narrative/' + encodeURIComponent(pid)),
-    optionalCareerDna('/career-dna/profile/' + encodeURIComponent(pid))
-  ])
-  .then(function(results) {
+  ivStartPromise = (async function() {
+    if (!ivRecoveryAttempted) {
+      ivRecoveryAttempted = true;
+      var recovered = await fetchActiveDiscoverySession(pid);
+      if (recovered) return { recovered: recovered };
+      writeDiscoveryStorage('session', '');
+      writeDiscoveryStorage('pending', '');
+      writeDiscoveryStorage('start_request', '');
+      ivStartRequestId = null;
+    }
+
+    var results = await Promise.all([
+      optionalCareerDna('/career-dna/narrative/' + encodeURIComponent(pid)),
+      optionalCareerDna('/career-dna/profile/' + encodeURIComponent(pid))
+    ]);
     var narrativeData = results[0] || {};
     var profile = results[1] || {};
     hydrateDiscoveryBullets(profile);
@@ -1889,31 +2130,39 @@ function startDiscoverySession() {
       return title + (company ? ' @ ' + company : '');
     }).filter(Boolean);
 
-    return window.StarityAPI.careerDna('/career-dna/discovery/start', {
+    var response = await window.StarityAPI.careerDna('/career-dna/discovery/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         person_id: pid,
-        request_id: ivStartRequestId,
+        request_id: getDiscoveryStartRequestId(),
         career_dna_summary: narrativeData.narrative || resumeSummary,
         resume_sections: resumeSectionsList,
         onboarding_answers: onboardingAnswers
       })
     });
-  })
-  .then(function(res) {
-    return res.json().catch(function() { return {}; }).then(function(data) {
-      if (!res.ok) throw new Error(data.detail || data.reason || 'Discovery session start failed');
-      return data;
-    });
-  })
-  .then(function(data) {
+    var data = await response.json().catch(function() { return {}; });
+    if (!response.ok) {
+      var detail = data && data.detail;
+      var message = typeof detail === 'string'
+        ? detail
+        : (detail && detail.message) || data.reason || 'Discovery session start failed';
+      throw new Error(message);
+    }
+    return { started: data };
+  })().then(function(result) {
+    hideTyping();
+    if (result.recovered) {
+      applyRecoveredDiscoverySession(result.recovered);
+      return;
+    }
+    var data = result.started || {};
     if (!data.session_id) throw new Error('Discovery session did not return an id');
     var firstMessage = data.message || data.question;
     if (!firstMessage || !String(firstMessage).trim()) {
       throw new Error('Discovery session did not return an opening message');
     }
-    hideTyping();
     ivSessionId = data.session_id;
+    writeDiscoveryStorage('session', ivSessionId);
     ivSessionStarting = false;
     ivStartPromise = null;
     setInterviewInputEnabled(true);
@@ -2040,8 +2289,13 @@ function sendMessage() {
 
   clearRetryAction();
   if (!ivPendingAnswer || ivPendingAnswer.text !== text) {
-    ivPendingAnswer = { id: crypto.randomUUID(), text: text };
+    ivPendingAnswer = {
+      id: crypto.randomUUID(),
+      text: text,
+      interactionStored: false
+    };
   }
+  storeDiscoveryPending(ivPendingAnswer.interactionStored === true);
   var userMessage = addUserMessage(text);
   input.value = '';
   ivIsProcessing = true;
@@ -2055,7 +2309,18 @@ function sendMessage() {
       body: JSON.stringify({ message: text, request_id: ivPendingAnswer.id })
     }).then(function(res) {
       return res.json().catch(function() { return {}; }).then(function(data) {
-        if (!res.ok) throw new Error(data.detail || data.reason || 'Discovery message failed');
+        if (!res.ok) {
+          var detail = data && data.detail;
+          var error = new Error(
+            (typeof detail === 'string' ? detail : (detail && detail.message)) ||
+            data.reason ||
+            'Discovery message failed'
+          );
+          error.interactionStored = Boolean(
+            detail && detail.interaction_stored === true
+          );
+          throw error;
+        }
         return data;
       });
     })
@@ -2066,6 +2331,7 @@ function sendMessage() {
         data.extraction_ready || data.status === 'ready_to_complete';
       if (completionSignaled && data.can_complete !== false) {
         ivPendingAnswer = null;
+        writeDiscoveryStorage('pending', '');
         ivQCount++;
         updateDnaProgress();
         if (responseText && String(responseText).trim()) {
@@ -2077,6 +2343,7 @@ function sendMessage() {
       if (!responseText) throw new Error('Discovery message returned no response');
       ivQCount++;
       ivPendingAnswer = null;
+      writeDiscoveryStorage('pending', '');
       updateDnaProgress();
       addAiMessage(responseText);
       // Highlight the resume section the AI is asking about
@@ -2088,18 +2355,32 @@ function sendMessage() {
     }).catch(function(error) {
       hideTyping();
       console.warn('Discovery message failed:', error);
+      if (ivPendingAnswer) {
+        ivPendingAnswer.interactionStored = Boolean(
+          ivPendingAnswer.interactionStored || (error && error.interactionStored)
+        );
+      }
+      storeDiscoveryPending(
+        ivPendingAnswer && ivPendingAnswer.interactionStored === true
+      );
       if (userMessage && userMessage.isConnected) userMessage.remove();
       input.value = text;
       ivIsProcessing = false;
       setInterviewInputEnabled(true);
       updateDnaProgress();
-      addRetryAction('Your answer was not saved.', sendMessage);
+      addRetryAction(
+        error && error.interactionStored
+          ? 'Your answer is saved, but the interview could not continue.'
+          : 'The interview could not continue. Retry to safely save and process your answer.',
+        sendMessage
+      );
     });
   } else {
     hideTyping();
     if (userMessage && userMessage.isConnected) userMessage.remove();
     input.value = text;
     ivPendingAnswer = null;
+    writeDiscoveryStorage('pending', '');
     ivIsProcessing = false;
     updateDnaProgress();
     addRetryAction('Career discovery is not connected.', startDiscoverySession);
@@ -2151,6 +2432,7 @@ async function completeInterview() {
           : '');
       throw new Error(completionMessage || completionError.reason || 'Discovery completion failed');
     }
+    clearDiscoveryStorage();
     updateDnaProgress(true);
   } catch(e) {
     console.warn('Discovery complete failed:', e);

@@ -22,10 +22,31 @@ class QuotaExceeded(Exception):
         super().__init__(f"quota exceeded for {metric} (limit {limit} on {plan})")
 
 
+class UsageStoreUnavailable(RuntimeError):
+    """Metered entitlement state could not be read or updated reliably."""
+
+
+def _redis_required() -> bool:
+    return os.environ.get("BRAIN_ENV", "development").strip().lower() in {
+        "staging",
+        "production",
+    }
+
+
 def _redis():
     if _aioredis and REDIS_URL:
         return _aioredis.from_url(REDIS_URL, decode_responses=True)
     return None
+
+
+def _metering_redis():
+    try:
+        client = _redis()
+    except Exception as exc:
+        raise UsageStoreUnavailable("usage store unavailable") from exc
+    if client is None and _redis_required():
+        raise UsageStoreUnavailable("Redis is required for metered entitlements")
+    return client
 
 
 def _erasure_key(person_id: str) -> str:
@@ -75,7 +96,8 @@ async def check_and_consume(
 ) -> bool:
     """
     Enforce a plan limit for one metered action, then consume it. Raises
-    QuotaExceeded if over. Fail-open only when Redis is absent (dev).
+    QuotaExceeded if over. A missing Redis is tolerated only in local/test
+    environments; staging and production fail closed.
     """
     plan = await current_plan(person_id)
     limit = limit_for(plan, metric)
@@ -87,7 +109,7 @@ async def check_and_consume(
             raise QuotaExceeded(metric, limit, plan)
         return False  # feature enabled
 
-    r = _redis()
+    r = _metering_redis()
     if r is None:
         return False  # no Redis in dev → don't block
     key, ttl = _key(person_id, metric)
@@ -131,6 +153,10 @@ async def check_and_consume(
             if consumed == -2:
                 raise QuotaExceeded(metric, limit, plan)
             return consumed > 0
+        except QuotaExceeded:
+            raise
+        except Exception as exc:
+            raise UsageStoreUnavailable("usage reservation unavailable") from exc
         finally:
             await r.aclose()
     script = """
@@ -147,7 +173,7 @@ async def check_and_consume(
     return used
     """
     try:
-        used = await r.eval(
+        used = int(await r.eval(
             script,
             2,
             _erasure_key(person_id),
@@ -155,12 +181,16 @@ async def check_and_consume(
             amount,
             ttl or 0,
             int(limit),
-        )
-        if int(used) < 0:
+        ))
+        if used < 0:
             raise QuotaExceeded(metric, 0, "erased")
         if used > int(limit):
             raise QuotaExceeded(metric, limit, plan)
         return True
+    except QuotaExceeded:
+        raise
+    except Exception as exc:
+        raise UsageStoreUnavailable("usage reservation unavailable") from exc
     finally:
         await r.aclose()
 
@@ -179,7 +209,7 @@ async def release_consumption(
     """Refund one failed idempotent reservation, at most once."""
     if not idempotency_key:
         return False
-    r = _redis()
+    r = _metering_redis()
     if r is None:
         return False
     usage_key, _ = _key(person_id, metric)
@@ -198,18 +228,22 @@ async def release_consumption(
     """
     try:
         return bool(await r.eval(script, 2, replay_key, usage_key, amount))
+    except Exception as exc:
+        raise UsageStoreUnavailable("usage release unavailable") from exc
     finally:
         await r.aclose()
 
 
 async def _used(person_id: str, metric: str) -> int:
-    r = _redis()
+    r = _metering_redis()
     if r is None:
         return 0
     try:
         key, _ = _key(person_id, metric)
         v = await r.get(key)
         return int(v) if v else 0
+    except Exception as exc:
+        raise UsageStoreUnavailable("usage lookup unavailable") from exc
     finally:
         await r.aclose()
 
@@ -218,11 +252,13 @@ async def voice_allowance(person_id: str) -> dict:
     """Can this person start a voice call, and how many minutes remain this month?"""
     plan = await current_plan(person_id)
     limit = limit_for(plan, "voice_minutes_monthly")
+    # Read the usage store before deciding. In production this prevents an
+    # unreachable Redis from being mistaken for zero usage or unlimited voice.
+    used = await _used(person_id, "voice_minutes_monthly")
     if limit is None:
         return {"allowed": True, "remaining": None, "limit": None, "plan": plan}
     if not limit:  # 0 → not on plan
         return {"allowed": False, "remaining": 0, "limit": 0, "plan": plan}
-    used = await _used(person_id, "voice_minutes_monthly")
     remaining = max(0, int(limit) - used)
     return {"allowed": remaining > 0, "remaining": remaining, "limit": int(limit), "plan": plan}
 
@@ -230,7 +266,7 @@ async def voice_allowance(person_id: str) -> dict:
 async def consume_minutes(person_id: str, minutes: float) -> None:
     """Record voice minutes used this month (rounded up, min 1). Best-effort."""
     mins = max(1, int(minutes + 0.999))
-    r = _redis()
+    r = _metering_redis()
     if r is not None:
         script = """
         if redis.call('EXISTS', KEYS[1]) == 1 then
@@ -252,6 +288,8 @@ async def consume_minutes(person_id: str, minutes: float) -> None:
                 mins,
                 ttl or 0,
             )
+        except Exception as exc:
+            raise UsageStoreUnavailable("voice usage update unavailable") from exc
         finally:
             await r.aclose()
 
@@ -263,13 +301,8 @@ async def consume_minutes_once(
 ) -> bool:
     """Atomically finalize one voice session and increment monthly usage once."""
     mins = max(1, int(minutes + 0.999))
-    r = _redis()
+    r = _metering_redis()
     if r is None:
-        if os.environ.get("BRAIN_ENV", "development").strip().lower() in {
-            "staging",
-            "production",
-        }:
-            raise RuntimeError("Redis is required for idempotent voice accounting")
         return False
     usage_key, usage_ttl = _key(person_id, "voice_minutes_monthly")
     finalization_key = _voice_finalized_key(person_id, session_id)
@@ -300,6 +333,8 @@ async def consume_minutes_once(
             usage_ttl or 0,
         )
         return int(recorded) > 0
+    except Exception as exc:
+        raise UsageStoreUnavailable("voice usage update unavailable") from exc
     finally:
         await r.aclose()
 
@@ -307,7 +342,7 @@ async def consume_minutes_once(
 async def get_usage(person_id: str) -> dict:
     """{used, limit} per metered metric — powers the 'X of Y used' UI."""
     plan = await current_plan(person_id)
-    r = _redis()
+    r = _metering_redis()
     out: dict[str, dict] = {}
     try:
         for metric in METERED:
@@ -318,6 +353,8 @@ async def get_usage(person_id: str) -> dict:
                 v = await r.get(key)
                 used = int(v) if v else 0
             out[metric] = {"used": used, "limit": limit}
+    except Exception as exc:
+        raise UsageStoreUnavailable("usage lookup unavailable") from exc
     finally:
         if r is not None:
             await r.aclose()

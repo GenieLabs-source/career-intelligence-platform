@@ -7,7 +7,13 @@ import math
 from datetime import date
 from typing import Any
 
-from ai_gateway import ProviderResponseError, extract_json, gateway
+from ai_gateway import (
+    ProviderConfigurationError,
+    ProviderError,
+    ProviderResponseError,
+    extract_json,
+    gateway,
+)
 from memory import semantic as semantic_memory
 
 from ..graph.neo4j_client import run_query, run_write, run_write_batch
@@ -113,6 +119,62 @@ Rules:
 - in_role_sequence: 1 = most recent role"""
 
 
+# Reasons that mean "the AI vendor could not serve this request", as opposed to
+# "this résumé is unusable". Callers map these onto a 503 so a provider outage or
+# an exhausted account balance is never reported as a bad upload.
+AI_PROVIDER_ERROR_REASONS = frozenset(
+    {
+        "ai_provider_credentials_rejected",
+        "ai_provider_unavailable",
+        "llm_provider_not_configured",
+        "missing_anthropic_api_key",
+    }
+)
+
+
+def _provider_failure_response(error: ProviderError) -> dict[str, Any]:
+    """Normalize an AI provider failure into a structured ingestion error.
+
+    Nothing has been written to the graph at this point, so every branch tells
+    the caller their résumé is unchanged rather than leaving them guessing.
+    """
+    status_code = getattr(error, "status_code", None)
+    if isinstance(error, ProviderConfigurationError):
+        return {
+            "status": "error",
+            "reason": "llm_provider_not_configured",
+            "message": (
+                "Résumé analysis is unavailable because the AI provider is not "
+                "configured. Your saved résumé data was not changed."
+            ),
+            "retryable": False,
+            "provider_status_code": status_code,
+        }
+    if status_code in {401, 402, 403}:
+        return {
+            "status": "error",
+            "reason": "ai_provider_credentials_rejected",
+            "message": (
+                "Résumé analysis is unavailable because the AI provider "
+                "rejected this account's credential or balance. Your saved "
+                "résumé data was not changed."
+            ),
+            "retryable": False,
+            "provider_status_code": status_code,
+        }
+    return {
+        "status": "error",
+        "reason": "ai_provider_unavailable",
+        "message": (
+            "Résumé analysis is temporarily unavailable because the AI "
+            "provider did not respond. Your saved résumé data was not "
+            "changed. Please retry in a few minutes."
+        ),
+        "retryable": True,
+        "provider_status_code": status_code,
+    }
+
+
 async def ingest_resume(
     person_id: str,
     resume_text: str,
@@ -136,6 +198,7 @@ async def ingest_resume(
                 if anthropic_default
                 else "Configure the selected AI provider to enable resume extraction."
             ),
+            "retryable": False,
         }
 
     resume_fingerprint = _resume_fingerprint(resume_text)
@@ -186,12 +249,18 @@ async def ingest_resume(
         )
 
     # ── Step 1: LLM extraction ──────────────────────────────────────────────
-    response = await gateway.generate(
-        task="extraction",
-        max_tokens=4096,
-        system=EXTRACTION_SYSTEM,
-        user=f"Résumé text:\n\n{resume_text}",
-    )
+    # A provider outage, an exhausted account balance, or a revoked key must not
+    # escape as an unhandled 500. The caller needs a reason it can map onto a
+    # retryable status and a message the résumé page can show verbatim.
+    try:
+        response = await gateway.generate(
+            task="extraction",
+            max_tokens=4096,
+            system=EXTRACTION_SYSTEM,
+            user=f"Résumé text:\n\n{resume_text}",
+        )
+    except ProviderError as exc:
+        return _provider_failure_response(exc)
     raw = response.text.strip()
     tokens_used = response.total_tokens
     extraction_usage = _response_usage(response)

@@ -23,18 +23,30 @@ async def ingest_phase1(
     motivators: list[str] | None = None,
     next_move: str = "",
     work_setup: str | list[str] = "",
-    risk_tolerance: int | float = 5,
-    salary_target: int | float = 0,
+    risk_tolerance: int | float | None = None,
+    salary_target: int | float | None = None,
     locations: str | list[str] = "",
     name: str = "",
     title: str = "",
     company: str = "",
+    source_interaction_id: str | None = None,
+    submitted_fields: set[str] | None = None,
 ) -> dict[str, Any]:
     """Write Phase 1 MCQ data as typed Career DNA graph nodes."""
 
     statements: list[tuple[str, dict[str, Any] | None]] = []
+    explicitly_submitted = set(submitted_fields or ())
     work_setups = _normalize_work_setups(work_setup)
     location_list = _normalize_string_list(locations)
+
+    def provenance(field_path: str) -> dict[str, Any]:
+        values: dict[str, Any] = {
+            "assertion_status": "user_asserted",
+            "source_field_path": field_path,
+        }
+        if source_interaction_id:
+            values["source_interaction_id"] = source_interaction_id
+        return values
 
     # Ensure Person node exists
     statements.append((
@@ -55,10 +67,23 @@ async def ingest_phase1(
             SET cs.stage = $stage,
                 cs.source = 'phase1_mcq',
                 cs.schema_version = 2,
+                cs += $provenance,
                 cs.updated_at = datetime()
             MERGE (p)-[:IN_CAREER_STAGE]->(cs)
             """,
-            {"person_id": person_id, "stage": career_stage},
+            {
+                "person_id": person_id,
+                "stage": career_stage,
+                "provenance": provenance("career_stage"),
+            },
+        ))
+    elif "career_stage" in explicitly_submitted:
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[:IN_CAREER_STAGE]->(cs:CareerStage)
+            DETACH DELETE cs
+            """,
+            {"person_id": person_id},
         ))
 
     # SalaryExpectation node
@@ -71,10 +96,24 @@ async def ingest_phase1(
                 se.currency = 'INR',
                 se.source = 'phase1_mcq',
                 se.schema_version = 2,
+                se += $provenance,
                 se.updated_at = datetime()
             MERGE (p)-[:HAS_SALARY_EXPECTATION]->(se)
             """,
-            {"person_id": person_id, "target": float(salary_target)},
+            {
+                "person_id": person_id,
+                "target": float(salary_target),
+                "provenance": provenance("salary_target"),
+            },
+        ))
+    elif "salary_target" in explicitly_submitted:
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[:HAS_SALARY_EXPECTATION]
+                  ->(se:SalaryExpectation)
+            DETACH DELETE se
+            """,
+            {"person_id": person_id},
         ))
 
     # Aspiration / Goal node from next_move
@@ -85,10 +124,24 @@ async def ingest_phase1(
             MERGE (a:Aspiration {person_id: $person_id, source: 'phase1_mcq'})
             SET a.next_move = $next_move,
                 a.schema_version = 2,
+                a += $provenance,
                 a.updated_at = datetime()
             MERGE (p)-[:ASPIRES_TO]->(a)
             """,
-            {"person_id": person_id, "next_move": next_move},
+            {
+                "person_id": person_id,
+                "next_move": next_move,
+                "provenance": provenance("next_move"),
+            },
+        ))
+    elif "next_move" in explicitly_submitted:
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[:ASPIRES_TO]
+                  ->(a:Aspiration {source: 'phase1_mcq'})
+            DETACH DELETE a
+            """,
+            {"person_id": person_id},
         ))
 
     # BehavioralProfile node from work_setup + risk_tolerance
@@ -98,7 +151,13 @@ async def ingest_phase1(
             "person_id": person_id,
             "source": "phase1_mcq",
             "schema_version": 2,
+            "assertion_status": "user_asserted",
         }
+        if source_interaction_id:
+            if work_setups:
+                props["work_setup_source_interaction_id"] = source_interaction_id
+            if risk_label:
+                props["risk_source_interaction_id"] = source_interaction_id
         if work_setups:
             # Preserve every explicit selection for the new multi-select while
             # retaining a scalar for readers built against the original schema.
@@ -106,8 +165,10 @@ async def ingest_phase1(
             props["remote_preference"] = (
                 work_setups[0] if len(work_setups) == 1 else "flexible"
             )
+            props["work_setup_source_field_path"] = "work_setup"
         if risk_label:
             props["risk_tolerance"] = risk_label
+            props["risk_source_field_path"] = "risk_tolerance"
         statements.append((
             """
             MERGE (p:Person {id: $person_id})
@@ -118,6 +179,29 @@ async def ingest_phase1(
             """,
             {"person_id": person_id, "props": props},
         ))
+    if "work_setup" in explicitly_submitted and not work_setups:
+        statements.append((
+            """
+            MATCH (:Person {id: $person_id})-[:HAS_BEHAVIORAL_PROFILE]
+                  ->(bp:BehavioralProfile)
+            REMOVE bp.work_setups,
+                   bp.remote_preference,
+                   bp.work_setup_source_field_path,
+                   bp.work_setup_source_interaction_id
+            """,
+            {"person_id": person_id},
+        ))
+    if "risk_tolerance" in explicitly_submitted and not risk_label:
+        statements.append((
+            """
+            MATCH (:Person {id: $person_id})-[:HAS_BEHAVIORAL_PROFILE]
+                  ->(bp:BehavioralProfile)
+            REMOVE bp.risk_tolerance,
+                   bp.risk_source_field_path,
+                   bp.risk_source_interaction_id
+            """,
+            {"person_id": person_id},
+        ))
 
     # PersonalConstraint node from locations
     if location_list:
@@ -127,10 +211,24 @@ async def ingest_phase1(
             MERGE (pc:PersonalConstraint {person_id: $person_id, source: 'phase1_mcq'})
             SET pc.locations = $locations,
                 pc.schema_version = 2,
+                pc += $provenance,
                 pc.updated_at = datetime()
             MERGE (p)-[:CONSTRAINED_BY]->(pc)
             """,
-            {"person_id": person_id, "locations": location_list},
+            {
+                "person_id": person_id,
+                "locations": location_list,
+                "provenance": provenance("locations"),
+            },
+        ))
+    elif "locations" in explicitly_submitted:
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[:CONSTRAINED_BY]
+                  ->(pc:PersonalConstraint {source: 'phase1_mcq'})
+            DETACH DELETE pc
+            """,
+            {"person_id": person_id},
         ))
 
     # Motivator nodes
@@ -141,10 +239,24 @@ async def ingest_phase1(
             MERGE (mo:Motivator {person_id: $person_id, source: 'phase1_mcq'})
             SET mo.primary_drivers = $drivers,
                 mo.schema_version = 2,
+                mo += $provenance,
                 mo.updated_at = datetime()
             MERGE (p)-[:HAS_MOTIVATOR]->(mo)
             """,
-            {"person_id": person_id, "drivers": motivators},
+            {
+                "person_id": person_id,
+                "drivers": motivators,
+                "provenance": provenance("motivators"),
+            },
+        ))
+    elif "motivators" in explicitly_submitted:
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[:HAS_MOTIVATOR]
+                  ->(mo:Motivator {source: 'phase1_mcq'})
+            DETACH DELETE mo
+            """,
+            {"person_id": person_id},
         ))
 
     if not statements:
@@ -177,7 +289,7 @@ async def ingest_phase1(
     }
 
 
-def _risk_label(value: int | float) -> str:
+def _risk_label(value: int | float | None) -> str:
     if isinstance(value, (int, float)):
         if value <= 3:
             return "low"
@@ -196,7 +308,11 @@ def _normalize_work_setup(raw: str) -> str:
         return "hybrid"
     if "office" in low or "onsite" in low or "on-site" in low:
         return "onsite"
-    return "flexible"
+    if low == "flexible":
+        return "flexible"
+    # Unknown client values stay in the immutable interaction record, but are
+    # not promoted into a different structured preference by guesswork.
+    return ""
 
 
 def _normalize_work_setups(raw: str | list[str]) -> list[str]:
@@ -205,7 +321,7 @@ def _normalize_work_setups(raw: str | list[str]) -> list[str]:
     normalized: list[str] = []
     for value in _normalize_string_list(raw):
         work_setup = _normalize_work_setup(value)
-        if work_setup not in normalized:
+        if work_setup and work_setup not in normalized:
             normalized.append(work_setup)
     return normalized
 

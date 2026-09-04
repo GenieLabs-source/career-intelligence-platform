@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import math
 import os
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request, Response, UploadFile, File, Form
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
@@ -19,11 +20,18 @@ from settings import settings as app_settings
 from .graph.neo4j_client import close_driver, get_driver, initialize_schema, reset_driver
 from .graph.queries.trajectory import trajectory_query
 from .graph.queries.skill_gap import skill_gap_query
-from .ingestion.resume_pipeline import ingest_resume, reserve_resume_upload_order
+from .ingestion.resume_pipeline import (
+    AI_PROVIDER_ERROR_REASONS,
+    ingest_resume,
+    reserve_resume_upload_order,
+)
 from .ingestion.discovery_pipeline import (
+    DiscoveryAnswerStoredError,
+    DiscoverySessionStoreUnavailable,
     start_discovery,
     send_message,
     complete_discovery,
+    get_current_discovery_session,
     get_session_status,
     redo_last_question,
 )
@@ -55,23 +63,90 @@ from .privacy.auth import (
     require_privileged,
     require_recruiter,
 )
+from memory import episodic as episodic_memory
 from memory import semantic as semantic_memory
+
+
+_legacy_erasure_reconciliation_complete = False
+_legacy_erasure_reconciliation_lock = asyncio.Lock()
+_LEGACY_ERASURE_RECONCILIATION_TIMEOUT_SECONDS = 10
+
+
+async def _ensure_legacy_erasure_reconciliation() -> None:
+    """Make the Postgres tombstone the complete cross-store write barrier.
+
+    Older deployments could leave an erasure marker only on the Neo4j Person.
+    Reconcile those identities once per service process before accepting authored
+    input. Current deletion establishes the Postgres marker first, so after this
+    pass transient graph outages must not prevent the exact input ledger write.
+    """
+    global _legacy_erasure_reconciliation_complete
+    if _legacy_erasure_reconciliation_complete:
+        return
+
+    async with _legacy_erasure_reconciliation_lock:
+        if _legacy_erasure_reconciliation_complete:
+            return
+
+        from .graph.neo4j_client import run_query
+        rows = await run_query(
+            """
+            MATCH (person:Person)
+            WHERE person.deleted_at IS NOT NULL
+            RETURN person.id AS person_id
+            """,
+            {},
+        )
+        erased_person_ids = []
+        for row in rows:
+            try:
+                person_id = str(row["person_id"] or "").strip()
+            except (KeyError, TypeError):
+                continue
+            if person_id:
+                erased_person_ids.append(person_id)
+
+        for person_id in erased_person_ids:
+            # The barrier must precede cleanup so concurrent writers stop, but
+            # reconciliation must also remove rows that survived the legacy
+            # graph-only erasure or arrived before this process saw it.
+            await _purge_postgres_person_data(person_id)
+
+        _legacy_erasure_reconciliation_complete = True
+        logging.getLogger(__name__).info(
+            "Legacy erasure reconciliation complete count=%d",
+            len(erased_person_ids),
+        )
 
 
 async def _startup():
     get_driver()
+    graph_initialized = False
     try:
         await initialize_schema()
+        graph_initialized = True
     except Exception as exc:  # noqa: BLE001 - the graph is optional at boot
         # A missing or unreachable graph must not take the whole service down.
-        # Postgres-backed routes (jobs, consent, discovery sessions) keep
-        # working; graph-backed ones already surface _graph_unavailable() per
-        # request, and /ready reports neo4j=false so the degradation is visible.
+        # Independent Postgres-backed routes (for example jobs and consent)
+        # keep working. Authored profile input remains fail-closed until the
+        # graph reconnects once and legacy erasure markers are reconciled;
+        # /ready reports neo4j=false so the degradation is visible.
         logging.getLogger(__name__).warning(
             "Neo4j schema initialisation failed; starting without the graph: %s",
             exc,
         )
     await init_job_tables()
+    if graph_initialized:
+        try:
+            await asyncio.wait_for(
+                _ensure_legacy_erasure_reconciliation(),
+                timeout=_LEGACY_ERASURE_RECONCILIATION_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001 - readiness remains degraded
+            logging.getLogger(__name__).warning(
+                "Legacy erasure reconciliation is not ready: %s",
+                type(exc).__name__,
+            )
     start_scheduler()
 
 
@@ -216,10 +291,22 @@ async def _runtime_dependency_readiness() -> dict[str, bool]:
                     get_driver().verify_connectivity(),
                     timeout=5,
                 )
-                return True
             except Exception:
                 if attempt == 1:
                     await reset_driver()
+                    continue
+                return False
+            try:
+                await asyncio.wait_for(
+                    _ensure_legacy_erasure_reconciliation(),
+                    timeout=_LEGACY_ERASURE_RECONCILIATION_TIMEOUT_SECONDS,
+                )
+            except Exception:
+                # A healthy graph must not be discarded because Postgres or
+                # reconciliation is unavailable. The overall probe still
+                # fails closed until the cross-store barrier is complete.
+                return False
+            return True
         return False
 
     postgres, redis, neo4j = await asyncio.gather(
@@ -758,6 +845,25 @@ class ResumeUploadReservationRequest(BaseModel):
     person_id: str
 
 
+def _raise_for_resume_ingest_error(result: dict[str, Any]) -> None:
+    """Map a failed ingestion result onto the status code it deserves.
+
+    An AI provider outage or an exhausted provider balance is a dependency
+    failure, not a bad upload: report it as 503 so callers, monitors, and the
+    résumé page can tell "retry later" apart from "this file is unusable".
+    """
+    if result.get("status") != "error":
+        return
+    reason = result.get("reason")
+    if reason == "person_erased":
+        status_code = 410
+    elif reason in AI_PROVIDER_ERROR_REASONS:
+        status_code = 503
+    else:
+        status_code = 422
+    raise HTTPException(status_code=status_code, detail=result)
+
+
 @app.post("/career-dna/ingest/resume/reserve")
 async def reserve_resume_upload(
     req: ResumeUploadReservationRequest,
@@ -797,11 +903,7 @@ async def ingest_resume_endpoint(
         resume_text=req.resume_text,
         upload_order=upload_order,
     )
-    if result.get("status") == "error":
-        raise HTTPException(
-            status_code=410 if result.get("reason") == "person_erased" else 422,
-            detail=result,
-        )
+    _raise_for_resume_ingest_error(result)
 
     if result.get("status") == "superseded":
         return result
@@ -878,11 +980,7 @@ async def upload_resume_file(
         resume_text=resume_text,
         upload_order=upload_order,
     )
-    if result.get("status") == "error":
-        raise HTTPException(
-            status_code=410 if result.get("reason") == "person_erased" else 422,
-            detail=result,
-        )
+    _raise_for_resume_ingest_error(result)
 
     if result.get("status") == "superseded":
         return {
@@ -1214,17 +1312,76 @@ async def get_platforms_endpoint(
 
 # ── Pipeline 2 — Discovery Chat ─────────────────────────────────────────────
 
+_DISCOVERY_ONBOARDING_STRING_FIELDS = {
+    "name",
+    "title",
+    "company",
+    "career_stage",
+    "next_move",
+}
+_DISCOVERY_ONBOARDING_LIST_FIELDS = {
+    "motivators",
+    "work_setup",
+    "locations",
+}
+_DISCOVERY_ONBOARDING_NUMBER_FIELDS = {
+    "risk_tolerance",
+    "salary_target",
+}
+
+
 class DiscoveryStartRequest(BaseModel):
     person_id: str
     career_dna_summary: str = ""
     onboarding_answers: dict[str, Any] = Field(default_factory=dict)
-    request_id: str | None = Field(default=None, min_length=8, max_length=100)
+    request_id: str = Field(min_length=8, max_length=100)
+
+    @field_validator("onboarding_answers", mode="before")
+    @classmethod
+    def allowlist_onboarding_answers(cls, value: Any) -> dict[str, Any]:
+        """Accept only bounded, typed onboarding facts as discovery context."""
+        if value in (None, ""):
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("onboarding_answers must be an object")
+
+        allowed: dict[str, Any] = {}
+        for key in _DISCOVERY_ONBOARDING_STRING_FIELDS:
+            if key not in value:
+                continue
+            item = value[key]
+            if not isinstance(item, str) or len(item) > 300:
+                raise ValueError(f"onboarding_answers.{key} must be a short string")
+            allowed[key] = item
+        for key in _DISCOVERY_ONBOARDING_LIST_FIELDS:
+            if key not in value:
+                continue
+            raw_items = value[key]
+            if isinstance(raw_items, str):
+                raw_items = [raw_items]
+            if (
+                not isinstance(raw_items, list)
+                or len(raw_items) > 20
+                or any(not isinstance(item, str) or len(item) > 200 for item in raw_items)
+            ):
+                raise ValueError(
+                    f"onboarding_answers.{key} must be a bounded string list"
+                )
+            allowed[key] = list(raw_items)
+        for key in _DISCOVERY_ONBOARDING_NUMBER_FIELDS:
+            if key not in value:
+                continue
+            item = value[key]
+            if isinstance(item, bool) or not isinstance(item, (int, float)):
+                raise ValueError(f"onboarding_answers.{key} must be numeric")
+            if not math.isfinite(float(item)):
+                raise ValueError(f"onboarding_answers.{key} must be finite")
+            allowed[key] = item
+        return allowed
 
     @field_validator("request_id")
     @classmethod
-    def validate_request_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
+    def validate_request_id(cls, value: str) -> str:
         normalized = value.strip()
         if len(normalized) < 8:
             raise ValueError("request_id must contain at least 8 characters")
@@ -1233,7 +1390,7 @@ class DiscoveryStartRequest(BaseModel):
 
 class DiscoveryMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
-    request_id: str | None = Field(default=None, min_length=8, max_length=100)
+    request_id: str = Field(min_length=8, max_length=100)
 
     @field_validator("message")
     @classmethod
@@ -1245,9 +1402,7 @@ class DiscoveryMessageRequest(BaseModel):
 
     @field_validator("request_id")
     @classmethod
-    def validate_request_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
+    def validate_request_id(cls, value: str) -> str:
         normalized = value.strip()
         if len(normalized) < 8:
             raise ValueError("request_id must contain at least 8 characters")
@@ -1260,14 +1415,46 @@ async def discovery_start(
     request: Request = None,
 ) -> dict[str, Any]:
     await authorize_person(request, req.person_id)
-    await _require_graph_person_active(req.person_id)
     try:
+        await _ensure_legacy_erasure_reconciliation()
+        await _require_graph_person_active(req.person_id)
         result = await start_discovery(
             req.person_id,
             onboarding_answers=req.onboarding_answers,
             request_id=req.request_id,
         )
-        await _require_active_person(req.person_id)
+        try:
+            await _require_active_person(req.person_id)
+        except HTTPException as exc:
+            if exc.status_code == 410:
+                raise
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "discovery_start_post_write_verification_unavailable",
+                    "message": (
+                        "Career discovery was started, but account-state "
+                        "verification is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "session_stored": True,
+                    "retryable": True,
+                },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "discovery_start_post_write_verification_unavailable",
+                    "message": (
+                        "Career discovery was started, but account-state "
+                        "verification is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "session_stored": True,
+                    "retryable": True,
+                },
+            ) from exc
         return result
     except semantic_memory.PersonErasedError as exc:
         raise HTTPException(
@@ -1291,23 +1478,144 @@ async def discovery_start(
         ) from exc
 
 
+@app.get("/career-dna/discovery/active/{person_id}")
+async def active_discovery_session(
+    person_id: str,
+    request: Request = None,
+    session_id_hint: str | None = Query(default=None, max_length=200),
+    request_id_hint: str | None = None,
+) -> dict[str, Any]:
+    """Return current state or the exact session needed for a safe retry."""
+    await authorize_person(request, person_id)
+    try:
+        await _ensure_legacy_erasure_reconciliation()
+        await ensure_person_not_erased(person_id)
+        session = await get_current_discovery_session(
+            person_id,
+            session_id_hint=session_id_hint,
+            request_id_hint=request_id_hint,
+        )
+        # Suppress a response if erasure won the race with the Redis read.
+        await ensure_person_not_erased(person_id)
+        return {
+            "person_id": person_id,
+            "active": session is not None,
+            "session": session,
+        }
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Discovery is disabled because this identity was erased.",
+        ) from exc
+    except HTTPException:
+        raise
+    except DiscoverySessionStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "discovery_recovery_unavailable",
+                "message": (
+                    "Career discovery state is temporarily unavailable. "
+                    "Please retry."
+                ),
+                "retryable": True,
+            },
+        ) from exc
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Discovery recovery failed (%s)",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "discovery_recovery_unavailable",
+                "message": (
+                    "Career discovery state is temporarily unavailable. "
+                    "Please retry."
+                ),
+                "retryable": True,
+            },
+        ) from exc
+
+
 @app.post("/career-dna/discovery/{session_id}/message")
 async def discovery_message(
     session_id: str,
     req: DiscoveryMessageRequest,
     request: Request = None,
 ) -> dict[str, Any]:
+    person_id: str | None = None
     try:
         status = await get_session_status(session_id)
-        await authorize_person(request, status["person_id"])
-        await _require_graph_person_active(status["person_id"])
+        person_id = status["person_id"]
+        await authorize_person(request, person_id)
+        # Session start already validated the graph identity, and the one-time
+        # legacy reconciliation makes Postgres the complete write barrier.
+        # Do not let a later Neo4j outage prevent the exact authored answer
+        # from reaching the Postgres interaction ledger.
+        await _ensure_legacy_erasure_reconciliation()
         result = await send_message(
             session_id,
             req.message,
             request_id=req.request_id,
         )
-        await _require_active_person(status["person_id"])
+        try:
+            await _require_active_person(person_id)
+        except HTTPException as exc:
+            if exc.status_code == 410:
+                raise
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "discovery_post_write_verification_unavailable",
+                    "message": (
+                        "Your answer was saved, but account-state verification "
+                        "is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "retryable": True,
+                },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "discovery_post_write_verification_unavailable",
+                    "message": (
+                        "Your answer was saved, but account-state verification "
+                        "is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "retryable": True,
+                },
+            ) from exc
         return result
+    except DiscoveryAnswerStoredError as exc:
+        try:
+            if person_id is not None:
+                await _require_active_person(person_id)
+        except HTTPException as active_exc:
+            if active_exc.status_code == 410:
+                raise active_exc from exc
+        except Exception:
+            # The exact answer is already durable. Preserve that fact while
+            # keeping the downstream processing failure retryable.
+            pass
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "discovery_processing_unavailable",
+                "message": (
+                    "Your answer was saved, but Career Discovery could not "
+                    "continue. Please retry."
+                ),
+                "interaction_stored": True,
+                "retryable": True,
+            },
+        ) from exc
+    except episodic_memory.IdempotencyConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except semantic_memory.PersonErasedError as exc:
@@ -1326,7 +1634,8 @@ async def discovery_message(
             status_code=503,
             detail={
                 "error": "discovery_message_unavailable",
-                "message": "Your answer could not be saved. Please retry.",
+                "message": "Your answer could not be processed. Please retry.",
+                "interaction_stored": False,
                 "retryable": True,
             },
         ) from exc
@@ -1342,7 +1651,6 @@ async def discovery_complete(
         await authorize_person(request, status["person_id"])
         await _require_graph_person_active(status["person_id"])
         result = await complete_discovery(session_id)
-        await _require_active_person(status["person_id"])
         if result.get("status") != "completed":
             # An invalid extraction is an upstream AI failure, not a successful
             # completion. Keep the response retryable and structured without
@@ -1362,6 +1670,38 @@ async def discovery_complete(
                 if key in result:
                     detail[key] = result[key]
             raise HTTPException(status_code=502, detail=detail)
+        try:
+            await _require_active_person(status["person_id"])
+        except HTTPException as exc:
+            if exc.status_code == 410:
+                raise
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "discovery_completion_post_write_verification_unavailable",
+                    "message": (
+                        "Career discovery was completed, but account-state "
+                        "verification is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "completion_stored": True,
+                    "retryable": True,
+                },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "discovery_completion_post_write_verification_unavailable",
+                    "message": (
+                        "Career discovery was completed, but account-state "
+                        "verification is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "completion_stored": True,
+                    "retryable": True,
+                },
+            ) from exc
         return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2059,16 +2399,84 @@ async def tombstone_person(
 
 class Phase1Request(BaseModel):
     person_id: str = Field(min_length=1, max_length=200)
-    career_stage: str = ""
+    career_stage: str = Field(default="", max_length=200)
     motivators: list[str] = Field(default_factory=list)
-    next_move: str = ""
+    next_move: str = Field(default="", max_length=200)
     work_setup: str | list[str] = ""
-    risk_tolerance: float = Field(default=5, ge=1, le=10)
-    salary_target: float = Field(ge=5, le=100)
+    risk_tolerance: float | None = Field(default=None, ge=1, le=10)
+    salary_target: float | None = Field(default=None, ge=5, le=100)
     locations: str | list[str] = ""
-    name: str = ""
-    title: str = ""
-    company: str = ""
+    name: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=200)
+    company: str = Field(default="", max_length=200)
+    answer_key: Literal[
+        "career_stage",
+        "motivators",
+        "next_move",
+        "work_setup",
+        "risk_tolerance",
+        "salary_target",
+        "locations",
+        "completed",
+    ] | None = None
+    question: str = Field(default="", max_length=300)
+    request_id: str | None = Field(default=None, min_length=8, max_length=100)
+
+    @field_validator("request_id")
+    @classmethod
+    def normalize_request_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if len(normalized) < 8:
+            raise ValueError("request_id must contain at least 8 characters")
+        return normalized
+
+
+_PHASE1_ANSWER_FIELDS = (
+    "career_stage",
+    "motivators",
+    "next_move",
+    "work_setup",
+    "risk_tolerance",
+    "salary_target",
+    "locations",
+)
+
+
+def _phase1_interaction_content(req: Phase1Request) -> dict[str, Any]:
+    """Build an allowlisted, exact envelope for the raw interaction ledger."""
+    if req.answer_key and req.answer_key != "completed":
+        answer_keys = (req.answer_key,)
+    else:
+        answer_keys = _PHASE1_ANSWER_FIELDS
+    answers = {key: getattr(req, key) for key in answer_keys}
+    return {
+        "schema_version": 1,
+        "provenance": "user_asserted",
+        "answer_key": req.answer_key or "completed",
+        "question": req.question,
+        "answers": answers,
+        "profile_eligible": True,
+        "resume_eligible": False,
+    }
+
+
+def _phase1_idempotency_key(
+    req: Phase1Request,
+    content: dict[str, Any],
+) -> str:
+    if req.request_id:
+        return req.request_id
+    digest = hashlib.sha256(
+        json.dumps(
+            content,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+    return f"phase1:{digest}"
 
 
 class DiscoveryRedoRequest(BaseModel):
@@ -2091,26 +2499,26 @@ async def ingest_phase1_endpoint(
     request: Request = None,
 ) -> dict[str, Any]:
     await authorize_person(request, req.person_id)
-    # A legacy/partial erasure may exist only as a Neo4j tombstone. Check it
-    # before the durable ingestion lock so onboarding cannot attach fresh nodes
-    # to an already-erased graph identity.
-    await _require_graph_person_active(req.person_id)
+    interaction_content = _phase1_interaction_content(req)
     try:
-        result = await ingest_phase1(
+        # Once legacy graph-only tombstones have been copied to Postgres, the
+        # interaction ledger can accept this exact answer without depending on
+        # Neo4j availability. The graph projection happens afterward.
+        await _ensure_legacy_erasure_reconciliation()
+        interaction_event_id = await episodic_memory.write_event(
             person_id=req.person_id,
-            career_stage=req.career_stage,
-            motivators=req.motivators or None,
-            next_move=req.next_move,
-            work_setup=req.work_setup,
-            risk_tolerance=req.risk_tolerance,
-            salary_target=req.salary_target,
-            locations=req.locations,
-            name=req.name,
-            title=req.title,
-            company=req.company,
+            turn_type=(
+                "onboarding_completed"
+                if interaction_content["answer_key"] == "completed"
+                else "onboarding_answer"
+            ),
+            content=interaction_content,
+            surface="signup",
+            source="user",
+            idempotency_key=_phase1_idempotency_key(req, interaction_content),
         )
-        await _require_active_person(req.person_id)
-        return result
+    except episodic_memory.IdempotencyConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except semantic_memory.PersonErasedError as exc:
         raise HTTPException(
             status_code=410,
@@ -2119,7 +2527,111 @@ async def ingest_phase1_endpoint(
     except HTTPException:
         raise
     except Exception as exc:
-        raise _graph_unavailable(exc) from exc
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "interaction_persistence_unavailable",
+                "message": "Your answer could not be saved. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    try:
+        selected_key = (
+            req.answer_key
+            if req.answer_key and req.answer_key != "completed"
+            else None
+        )
+
+        def selected(field_name: str, empty: Any) -> Any:
+            if selected_key and selected_key != field_name:
+                return empty
+            return getattr(req, field_name)
+
+        result = await ingest_phase1(
+            person_id=req.person_id,
+            career_stage=selected("career_stage", ""),
+            motivators=selected("motivators", None),
+            next_move=selected("next_move", ""),
+            work_setup=selected("work_setup", ""),
+            risk_tolerance=selected("risk_tolerance", None),
+            salary_target=selected("salary_target", None),
+            locations=selected("locations", ""),
+            name=req.name if selected_key is None else "",
+            title=req.title if selected_key is None else "",
+            company=req.company if selected_key is None else "",
+            source_interaction_id=interaction_event_id,
+            submitted_fields=(
+                {selected_key}
+                if selected_key is not None
+                else set(_PHASE1_ANSWER_FIELDS)
+            ),
+        )
+        try:
+            await _require_active_person(req.person_id)
+        except HTTPException as exc:
+            if exc.status_code == 410:
+                raise
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "phase1_post_write_verification_unavailable",
+                    "message": (
+                        "Your answer was saved, but account-state verification "
+                        "is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "interaction_event_id": interaction_event_id,
+                    "retryable": True,
+                },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "phase1_post_write_verification_unavailable",
+                    "message": (
+                        "Your answer was saved, but account-state verification "
+                        "is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "interaction_event_id": interaction_event_id,
+                    "retryable": True,
+                },
+            ) from exc
+        return {
+            **result,
+            "interaction_stored": True,
+            "interaction_event_id": interaction_event_id,
+        }
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Onboarding is disabled because this identity was erased.",
+        ) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        try:
+            await _require_active_person(req.person_id)
+        except HTTPException as active_exc:
+            if active_exc.status_code == 410:
+                raise active_exc from exc
+        except Exception:
+            # The immutable interaction event was already committed. Preserve
+            # its retry identity even if the follow-up status check is down.
+            pass
+        graph_error = _graph_unavailable(exc)
+        graph_error.detail = {
+            "error": "career_graph_unavailable",
+            "message": (
+                "Your answer was saved, but Career DNA could not be updated. "
+                "Please retry."
+            ),
+            "interaction_stored": True,
+            "interaction_event_id": interaction_event_id,
+            "retryable": True,
+        }
+        raise graph_error from exc
 
 
 @app.post("/career-dna/discovery/{session_id}/redo")

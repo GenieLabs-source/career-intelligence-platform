@@ -382,6 +382,14 @@ def test_frontend_publish_is_validated_probed_and_release_gated():
         'verify_frontend_file "/product/signup.html" "ui/product/signup.html"'
         in scripts
     )
+    assert (
+        'verify_frontend_file "/product/resume.html" "ui/product/resume.html"'
+        in scripts
+    )
+    assert (
+        "for key in landing/index.html starity-api.js "
+        "product/signup.html product/resume.html"
+    ) in scripts
     assert "cmp --silent" in scripts
 
     assert _needs(frontend_rollback) == {

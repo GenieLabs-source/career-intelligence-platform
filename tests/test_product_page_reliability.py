@@ -36,6 +36,92 @@ def test_profile_consumers_use_session_scoped_identity_and_shared_api_client():
         assert "fetch(" not in source
 
 
+def test_resume_page_uses_current_server_sources_and_real_actions():
+    source = _page("resume.html")
+
+    assert "/career-dna/profile/" in source
+    assert "/career-dna/ingest/resume/reserve" in source
+    assert "/career-dna/ingest/resume/upload" in source
+    assert source.index("/career-dna/ingest/resume/reserve") < source.index(
+        "/career-dna/ingest/resume/upload"
+    )
+    assert 'id="btn-upload-resume"' in source
+    assert "Re-upload Resume" in source
+    assert "AI Optimize" in source
+    assert source.index('id="btn-optimize"') < source.index(
+        'id="btn-upload-resume"'
+    )
+    assert 'data-upload-resume' in source
+    assert 'id="resume-file"' in source
+    assert 'accept=".pdf,.docx,.txt' in source
+    assert "/candidate/resume/optimize" in source
+    assert "/candidate/peer-benchmark" not in source
+    benchmark = source[source.index('id="btn-benchmark"'):]
+    assert "disabled" in benchmark.split(">", 1)[0]
+    assert "verified, current market-data source" in source
+    assert "/career-dna/proof/manual" in source
+    assert "/files/upload-url" in source
+    assert "/files/confirm" in source
+    assert "window.StarityAPI.uploadPresigned(" in source
+    assert "window.print()" in source
+    assert "if (!localDemo || cachedPersonId !== pid) dna = {};" in source
+    assert "resumeUploadInFlight" in source
+    assert "result.status === 'partial'" in source
+    assert "additional_evidence" in source
+    assert "resumeEvidenceSources" in source
+    assert "gp.additional_evidence.filter(isResumeEligibleEvidence)" in source
+    assert "resumeEvidenceSources.has(source)" in source
+    assert "item.resume_eligible === false" in source
+    assert "'discovery_chat'" not in source[
+        source.index("var resumeEvidenceSources"):
+        source.index("function deriveModel()")
+    ]
+    assert "title_raw" in source
+    assert "employer_raw" in source
+    assert "['bullets', 'improved_bullets'" in source
+    assert "data-apply-suggestion" not in source
+    assert "identity.summary" not in source
+    assert "brainSummary" not in source
+    assert "var filled" not in source
+    assert "No replacement score was calculated" in source
+    assert "Sarah Mitchell" not in source
+    assert "CloudEdge" not in source
+    assert "Top 14%" not in source
+    assert "AI ATS estimate</span><b id=\"s-ats\">Not run" in source
+
+
+def test_analytics_uses_canonical_profile_and_demo_only_browser_cache():
+    source = _page("analytics.html")
+
+    assert "'/career-dna/profile/' + encodeURIComponent(pid)" in source
+    assert "'/career-dna/' + encodeURIComponent(pid)" not in source
+    assert "if (!localDemo || cachedPersonId !== pid) dna = {};" in source
+
+
+def test_profile_uses_server_records_and_demo_only_browser_cache():
+    source = _page("profile.html")
+
+    assert "'/career-dna/profile/' + encodeURIComponent(pid)" in source
+    assert "if (!localDemo || cachedPersonId !== pid) dna = {};" in source
+
+
+def test_presigned_uploads_do_not_receive_api_credentials():
+    source = (ROOT / "ui" / "starity-api.js").read_text(encoding="utf-8")
+    upload = source[
+        source.index("function isApprovedUploadURL"):
+        source.index("function serviceRequest")
+    ]
+
+    assert "Blocked untrusted upload endpoint" in upload
+    assert "parsed.protocol !== 'https:'" in upload
+    assert ".amazonaws.com" in upload
+    assert ".r2.cloudflarestorage.com" in upload
+    assert "credentials: 'omit'" in upload
+    assert "Authorization" not in upload
+    assert "X-CSRF-Token" not in upload
+    assert "X-Person-Id" not in upload
+
+
 def test_analytics_write_uses_csrf_aware_shared_api_client():
     source = _page("analytics.html")
     request = source[
@@ -66,6 +152,63 @@ def test_roadmap_actions_fail_closed_and_preview_is_owner_scoped():
     assert "starity_plan_request:" in source
     assert "request_id: planGenerationRequestId" in source
     assert "sessionStorage.removeItem(planRequestKey)" in source
+
+
+def test_coach_has_one_backend_writer_and_retries_only_ui_owned_voice_turns():
+    source = _page("coach.html")
+    record_turn = source[
+        source.index("async function recordTurn"):
+        source.index("async function finalizeVoiceSession")
+    ]
+
+    assert "const requestId=requestIdOverride||crypto.randomUUID();" in record_turn
+    assert "for(let attempt=0;attempt<3&&!saved;attempt++)" in record_turn
+    assert "request_id:requestId" in record_turn
+    assert "if(error&&error.interactionStored)" in record_turn
+    assert record_turn.index("if(error&&error.interactionStored)") < record_turn.index(
+        'console.error("Voice transcript persistence failed",error)'
+    )
+    assert "Voice transcript persistence failed" in record_turn
+    assert "catch(e){}" not in record_turn
+    assert "voicePersistenceSessionId=s.session_id||currentSessionId" in source
+    assert "if(s.session_id) currentSessionId=s.session_id" in source
+    on_message = source[
+        source.index("onMessage:({message,source})"):
+        source.index("onError:error=>")
+    ]
+    user_branch = on_message[
+        on_message.index('if(role==="user"){'):
+        on_message.index('}else if(!voiceBackendConversationStarted){')
+    ]
+    assert "recordTurn" not in user_branch
+    assert "void recordTurn(generation,role,message);" in on_message
+    assert "Provider greetings happen entirely" in on_message
+    assert 'mode:isDiscoveryMode?"discovery":"coaching"' in source
+    recovery = source[
+        source.index("async function recoverVoiceTranscript"):
+        source.index("async function handleVoiceError")
+    ]
+    assert "state.retryable!==true" in recovery
+    assert "state.interaction_stored!==true&&voicePendingUserTurn" in recovery
+    assert "state.assistant_stored===false&&" in recovery
+    assert 'voiceRecoveryRequestId(state,"user")' in recovery
+    assert 'voiceRecoveryRequestId(state,"assistant")' in recovery
+    assert 'onError:error=>void handleVoiceError(generation,error)' in source
+    assert "Your answer is saved, but I couldn't continue" in source
+    assert "Your message is saved, but I couldn't reply" in source
+
+
+def test_legacy_coach_redirects_to_canonical_product_page_without_losing_state():
+    source = (ROOT / "ui" / "coach.html").read_text(encoding="utf-8")
+    redirect = source[
+        source.index("function redirectToCanonicalCoach"):
+        source.index("</script>", source.index("function redirectToCanonicalCoach"))
+    ]
+
+    assert '<link rel="canonical" href="/product/coach.html"/>' in source
+    assert '"/product/coach.html"+window.location.search+window.location.hash' in redirect
+    assert "window.location.replace(destination)" in redirect
+    assert source.index("redirectToCanonicalCoach") < source.index("const $=s=>")
 
 
 def test_settings_uses_session_owner_and_checks_destructive_response():
@@ -99,3 +242,52 @@ def test_settings_mobile_rule_overrides_desktop_rail():
     mobile_rule = source.index("@media(max-width:820px)")
     assert desktop_rail < mobile_rule
     assert ".rail{display:none}" in source[mobile_rule:]
+
+
+def test_discovery_pages_resume_from_owner_scoped_server_state():
+    coach = _page("coach.html")
+    signup = _page("signup.html")
+
+    for source in (coach, signup):
+        assert "/career-dna/discovery/active/" in source
+        assert "session_id_hint=" in source
+        assert "starity_discovery_" in source
+        assert "completed_request_ids" in source
+        assert "sessionStorage.setItem" in source
+        assert "sessionStorage.removeItem" in source
+        assert "start_request" in source
+        assert "request_id" in source
+        assert "pending" in source
+
+    coach_start = coach[
+        coach.index("async function ensureDiscoverySession"):
+        coach.index("async function sendDiscoveryText")
+    ]
+    assert coach_start.index("recoverDiscoverySession") < coach_start.index(
+        '"/career-dna/discovery/start"'
+    )
+    assert "payload.active!==true" in coach
+    coach_recovery = coach[
+        coach.index("function renderRecoveredDiscovery"):
+        coach.index("async function recoverDiscoverySession")
+    ]
+    assert "renderedUserTurns" in coach_recovery
+    assert "matchingTurn?matchingTurn.turn:addTurn" in coach_recovery
+
+    signup_continue = signup[
+        signup.index("async function _continueAfterAuthentication"):
+        signup.index("function _postOnboardingDestination")
+    ]
+    assert signup_continue.index("resumeDiscoveryAfterAuthentication") < (
+        signup_continue.index("_profileLookupState")
+    )
+    assert "payload.active === true" in signup
+    signup_recovery = signup[
+        signup.index("function applyRecoveredDiscoverySession"):
+        signup.index("async function resumeDiscoveryAfterAuthentication")
+    ]
+    signup_pending = signup_recovery[signup_recovery.index("var saved ="):]
+    assert "addUserMessage" not in signup_pending
+    assert "clearDiscoveryStorage();" in signup[
+        signup.index("async function completeInterview"):
+    ]

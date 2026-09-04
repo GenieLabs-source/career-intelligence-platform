@@ -15,15 +15,18 @@ import asyncio
 import copy
 import hashlib
 import json
+import math
 import os
 import re as _re
-import math
+import time
+import unicodedata
 import uuid
 from typing import Any
 
 import redis.asyncio as aioredis
 
 from ai_gateway import ProviderResponseError, extract_json, gateway
+from memory import episodic as episodic_memory
 from memory import semantic as semantic_memory
 
 from ..graph.neo4j_client import run_query, run_write_batch
@@ -138,6 +141,22 @@ Topic areas to cover (not necessarily in this order):
 EXTRACTION_SYSTEM = """Extract structured career intelligence from this discovery conversation.
 Return valid JSON only, no markdown fences.
 
+Only extract facts supported by the ACCEPTED discovery interactions supplied in
+the transcript. Every non-null, non-empty career fact must have one evidence
+entry containing that interaction's exact ID and a verbatim, case-sensitive
+quote copied from its USER_ANSWER. Do not cite background context, assistant
+text, an unknown interaction, or a paraphrase. For list values, cite every item
+separately using its zero-based path. Confidence is model metadata and does not
+need evidence.
+
+The fact value must also be directly recoverable from its quote. Copy string and
+list values from the user's wording; enum values may only normalize underscores,
+punctuation, whitespace, and letter case (for example, "small team" supports
+"small_team"). An integer's digits must be explicitly present. A boolean may be
+used only when its quote contains an unambiguous literal yes/true for true or
+no/false for false. Omit any fact that would require a synonym, interpretation,
+conversion, or other semantic inference that the server cannot verify.
+
 Schema:
 {
   "goals": {
@@ -172,8 +191,25 @@ Schema:
   },
   "hidden_strengths": ["string — things not on résumé"],
   "defining_story": "string — one key experience that shaped how they work",
+  "evidence": {
+    "goals.target_role": {
+      "source_interaction_id": "exact accepted interaction ID",
+      "quote": "exact substring copied from that USER_ANSWER"
+    },
+    "goals.target_industries[0]": {
+      "source_interaction_id": "exact accepted interaction ID",
+      "quote": "exact substring copied from that USER_ANSWER"
+    },
+    "hidden_strengths[0]": {
+      "source_interaction_id": "exact accepted interaction ID",
+      "quote": "exact substring copied from that USER_ANSWER"
+    }
+  },
   "confidence": 0.0-1.0
-}"""
+}
+
+The evidence object must contain exactly one entry for every populated career
+fact path and no entries for absent, null, or empty facts."""
 
 
 def _discovery_phase(turn: int) -> str:
@@ -437,6 +473,12 @@ _sessions: dict[str, dict] = {}
 _session_locks: dict[str, asyncio.Lock] = {}
 _message_tasks: dict[tuple[str, str], asyncio.Task] = {}
 _completion_tasks: dict[str, asyncio.Task] = {}
+
+
+class DiscoveryAnswerStoredError(RuntimeError):
+    """The raw answer is durable, but downstream discovery processing failed."""
+
+
 _start_requests: dict[tuple[str, str], str] = {}
 _redis_pool: aioredis.Redis | None = None
 _DISCOVERY_REDIS_URL = os.environ.get("REDIS_URL", "").strip()
@@ -544,6 +586,9 @@ async def _set_session(
     *,
     start_request_id: str | None = None,
 ) -> None:
+    now = time.time()
+    data.setdefault("created_at_epoch", now)
+    data["updated_at_epoch"] = now
     redis_client = _get_redis()
     if redis_client is not None:
         person_id = str(data.get("person_id") or "").strip()
@@ -605,6 +650,283 @@ def _discard_completion_task(session_id: str, task: asyncio.Task) -> None:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+
+_ONBOARDING_CONTEXT_FIELDS = {
+    "name",
+    "title",
+    "company",
+    "career_stage",
+    "motivators",
+    "next_move",
+    "work_setup",
+    "risk_tolerance",
+    "salary_target",
+    "locations",
+}
+
+_DISCOVERY_KICKOFF_MESSAGE = "Hi, I'm ready to start my career discovery session."
+_RESUMABLE_DISCOVERY_STATUSES = {"active", "ready_to_complete"}
+
+
+def _public_session_state(
+    session_id: str,
+    session: dict[str, Any],
+) -> dict[str, Any]:
+    """Return only browser-safe state needed to resume the interview."""
+    messages: list[dict[str, str]] = []
+    raw_messages = session.get("messages")
+    if isinstance(raw_messages, list):
+        for index, raw_message in enumerate(raw_messages):
+            if not isinstance(raw_message, dict):
+                continue
+            raw_role = raw_message.get("role")
+            raw_content = raw_message.get("content")
+            if not isinstance(raw_role, str) or not isinstance(raw_content, str):
+                continue
+            role = raw_role.strip()
+            content = raw_content.strip()
+            if role not in {"user", "assistant"} or not content:
+                continue
+            if index == 0 and role == "user" and content == _DISCOVERY_KICKOFF_MESSAGE:
+                continue
+            messages.append({"role": role, "content": content})
+
+    turn_count = session.get("turn_count", 0)
+    if (
+        isinstance(turn_count, bool)
+        or not isinstance(turn_count, (int, float))
+        or not math.isfinite(float(turn_count))
+    ):
+        turn_count = 0
+    turn_count = max(0, int(turn_count))
+    extraction_ready = bool(session.get("extraction_ready", False))
+    status = str(session.get("status") or "active")
+    if status == "active" and extraction_ready:
+        status = "ready_to_complete"
+    latest_assistant = next(
+        (
+            item["content"]
+            for item in reversed(messages)
+            if item["role"] == "assistant"
+        ),
+        "",
+    )
+    raw_message_results = session.get("message_results")
+    completed_request_ids: list[str] = []
+    if isinstance(raw_message_results, dict):
+        for request_id, entry in raw_message_results.items():
+            if not isinstance(request_id, str) or not isinstance(entry, dict):
+                continue
+            if entry.get("accepted") is False:
+                continue
+            # Results cached before acceptance flags were introduced count as
+            # completed for backward compatibility.
+            completed_request_ids.append(request_id)
+    return {
+        "session_id": session_id,
+        "person_id": str(session.get("person_id") or ""),
+        "messages": messages,
+        "message": latest_assistant,
+        "turn": turn_count,
+        "turn_count": turn_count,
+        "phase": _discovery_phase(turn_count),
+        "min_turns": MIN_TURNS,
+        "max_turns": MAX_TURNS,
+        "status": status,
+        "extraction_ready": extraction_ready,
+        "can_complete": turn_count >= MIN_TURNS,
+        "completed_request_ids": completed_request_ids,
+    }
+
+
+def _session_recency(
+    session_id: str,
+    session: dict[str, Any],
+) -> tuple[float, float, int, str]:
+    def finite_timestamp(value: Any) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return 0.0
+        return float(value) if math.isfinite(float(value)) else 0.0
+
+    turn_count = session.get("turn_count", 0)
+    if (
+        isinstance(turn_count, bool)
+        or not isinstance(turn_count, (int, float))
+        or not math.isfinite(float(turn_count))
+    ):
+        turn_count = 0
+    return (
+        finite_timestamp(session.get("created_at_epoch")),
+        finite_timestamp(session.get("updated_at_epoch")),
+        max(0, int(turn_count)),
+        session_id,
+    )
+
+
+async def _repair_pending_session_acceptance(
+    session_id: str,
+    person_id: str,
+) -> dict[str, Any] | None:
+    """Finish durable acceptance for replies cached before a transient failure."""
+    async with _get_session_lock(session_id):
+        session = await _get_session(session_id)
+        if not session or str(session.get("person_id") or "") != person_id:
+            return session
+        message_results = session.get("message_results")
+        if not isinstance(message_results, dict) or not any(
+            isinstance(entry, dict) and entry.get("accepted") is False
+            for entry in message_results.values()
+        ):
+            return session
+
+        async with semantic_memory.person_ingestion_guard(person_id):
+            session = await _get_session(session_id)
+            if not session or str(session.get("person_id") or "") != person_id:
+                return session
+            repaired_session = copy.deepcopy(session)
+            repaired_results = repaired_session.get("message_results")
+            if not isinstance(repaired_results, dict):
+                return session
+            for request_id, entry in repaired_results.items():
+                if not isinstance(entry, dict) or entry.get("accepted") is not False:
+                    continue
+                result = entry.get("result")
+                turn = result.get("turn") if isinstance(result, dict) else None
+                message = entry.get("message")
+                question = entry.get("question")
+                source_interaction_id = entry.get("source_interaction_id")
+                if (
+                    isinstance(turn, bool)
+                    or not isinstance(turn, (int, float))
+                    or not math.isfinite(float(turn))
+                    or not isinstance(message, str)
+                    or not message
+                    or not isinstance(question, str)
+                    or not isinstance(source_interaction_id, str)
+                    or not source_interaction_id
+                ):
+                    raise DiscoverySessionStoreUnavailable(
+                        "pending discovery acceptance state is incomplete"
+                    )
+                turn_index = max(0, int(turn) - 1)
+                await _record_discovery_answer_accepted(
+                    person_id,
+                    session_id,
+                    turn_index,
+                    message,
+                    question=question,
+                    source_interaction_id=source_interaction_id,
+                )
+                entry["accepted"] = True
+                repaired_session.setdefault("accepted_interactions", {})[
+                    str(turn_index)
+                ] = source_interaction_id
+            await _set_session(session_id, repaired_session)
+            return repaired_session
+
+
+async def get_current_discovery_session(
+    person_id: str,
+    *,
+    session_id_hint: str | None = None,
+    request_id_hint: str | None = None,
+) -> dict[str, Any] | None:
+    """Recover the owner's current resumable session from shared state.
+
+    The browser's ID is only a discovery hint. Ownership, status, and recency
+    are determined from server-side state. The latest-started interview wins,
+    even if an older tab was touched later. If that newest interview completed,
+    an older abandoned session is deliberately not resurrected. A request-ID
+    hint may recover the exact session that already processed a retrying turn,
+    including a session that completed before its HTTP response reached a voice
+    worker.
+    """
+    candidate_ids: set[str] = set()
+    normalized_hint = str(session_id_hint or "").strip()
+    if normalized_hint:
+        candidate_ids.add(normalized_hint)
+
+    redis_client = _get_redis()
+    if redis_client is None:
+        candidate_ids.update(
+            session_id
+            for session_id, session in _sessions.items()
+            if str(session.get("person_id") or "") == person_id
+        )
+    else:
+        try:
+            indexed_ids = await redis_client.smembers(_person_session_key(person_id))
+        except Exception as exc:
+            raise DiscoverySessionStoreUnavailable(
+                "discovery session index is unavailable"
+            ) from exc
+        for raw_session_id in indexed_ids:
+            if isinstance(raw_session_id, bytes):
+                raw_session_id = raw_session_id.decode("utf-8", errors="strict")
+            normalized_session_id = str(raw_session_id).strip()
+            if normalized_session_id:
+                candidate_ids.add(normalized_session_id)
+
+    owned_sessions: list[tuple[str, dict[str, Any]]] = []
+    for session_id in candidate_ids:
+        session = await _get_session(session_id)
+        if not session:
+            continue
+        if str(session.get("person_id") or "") != person_id:
+            continue
+        owned_sessions.append((session_id, session))
+
+    if not owned_sessions:
+        return None
+    normalized_request_id = str(request_id_hint or "").strip()
+    if normalized_request_id:
+        replay_sessions = []
+        for session_id, session in owned_sessions:
+            message_results = session.get("message_results")
+            if (
+                isinstance(message_results, dict)
+                and normalized_request_id in message_results
+            ):
+                replay_sessions.append((session_id, session))
+        if replay_sessions:
+            session_id, session = max(
+                replay_sessions,
+                key=lambda item: _session_recency(item[0], item[1]),
+            )
+            session = await _repair_pending_session_acceptance(
+                session_id,
+                person_id,
+            )
+            return (
+                _public_session_state(session_id, session)
+                if session is not None
+                else None
+            )
+    session_id, session = max(
+        owned_sessions,
+        key=lambda item: _session_recency(item[0], item[1]),
+    )
+    if str(session.get("status") or "active") not in _RESUMABLE_DISCOVERY_STATUSES:
+        return None
+    session = await _repair_pending_session_acceptance(session_id, person_id)
+    if not session:
+        return None
+    if str(session.get("status") or "active") not in _RESUMABLE_DISCOVERY_STATUSES:
+        return None
+    return _public_session_state(session_id, session)
+
+
+def _allowlisted_onboarding_context(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Drop cached profile/resume fields that are not onboarding answers."""
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        key: copy.deepcopy(value)
+        for key, value in raw.items()
+        if key in _ONBOARDING_CONTEXT_FIELDS
+    }
+
+
 async def start_discovery(
     person_id: str,
     career_dna_summary: str = "",
@@ -616,7 +938,7 @@ async def start_discovery(
     if cached is not None:
         return cached
     session_id = str(uuid.uuid4())
-    onboarding_answers = dict(onboarding_answers or {})
+    onboarding_answers = _allowlisted_onboarding_context(onboarding_answers)
     canonical_summary = await _load_canonical_summary(person_id)
 
     context_parts = []
@@ -652,7 +974,7 @@ async def start_discovery(
             task="discovery",
             max_tokens=512,
             system=_system_for_turn(system, 1),
-            user="Hi, I'm ready to start my career discovery session.",
+            user=_DISCOVERY_KICKOFF_MESSAGE,
         )
         first_message = response.text.replace(
             _EXTRACTION_READY_MARKER,
@@ -690,7 +1012,7 @@ async def start_discovery(
             "career_dna_summary": canonical_summary,
             "onboarding_answers": onboarding_answers,
             "messages": [
-                {"role": "user", "content": "Hi, I'm ready to start my career discovery session."},
+                {"role": "user", "content": _DISCOVERY_KICKOFF_MESSAGE},
                 {"role": "assistant", "content": first_message},
             ],
             "turn_count": 1,
@@ -743,6 +1065,24 @@ def _cached_message_result(
     return result if isinstance(result, dict) else None
 
 
+def _latest_assistant_question(session: dict[str, Any]) -> str:
+    for message in reversed(session.get("messages") or []):
+        if message.get("role") == "assistant":
+            return str(message.get("content") or "")
+    return ""
+
+
+def _cached_message_question(
+    session: dict[str, Any],
+    request_id: str | None,
+) -> str:
+    if request_id:
+        entry = session.get("message_results", {}).get(request_id)
+        if isinstance(entry, dict) and isinstance(entry.get("question"), str):
+            return entry["question"]
+    return ""
+
+
 async def _send_message_once(
     session_id: str,
     user_message: str,
@@ -762,12 +1102,38 @@ async def _send_message_once(
                 raise ValueError(f"Session {session_id} not found or expired")
             cached = _cached_message_result(session, request_id, user_message)
             if cached is not None:
-                await _persist_discovery_answer(
+                question = _cached_message_question(session, request_id)
+                turn_index = max(0, int(cached.get("turn") or 1) - 1)
+                interaction_event_id = await _persist_discovery_answer(
                     session["person_id"],
                     session_id,
-                    max(0, int(cached.get("turn") or 1) - 1),
+                    turn_index,
                     user_message,
+                    request_id=request_id,
+                    question=question,
                 )
+                await _record_discovery_answer_accepted(
+                    session["person_id"],
+                    session_id,
+                    turn_index,
+                    user_message,
+                    question=question,
+                    source_interaction_id=interaction_event_id,
+                )
+                repaired_session = copy.deepcopy(session)
+                entry = repaired_session.get("message_results", {}).get(request_id)
+                if isinstance(entry, dict):
+                    entry["accepted"] = True
+                    entry["source_interaction_id"] = interaction_event_id
+                repaired_session.setdefault("accepted_interactions", {})[
+                    str(turn_index)
+                ] = interaction_event_id
+                try:
+                    await _set_session(session_id, repaired_session)
+                except Exception as exc:
+                    raise DiscoveryAnswerStoredError(
+                        "answer accepted; discovery acceptance status failed"
+                    ) from exc
                 return cached
             if session["status"] != "active":
                 raise ValueError(f"Session {session_id} is {session['status']}")
@@ -792,15 +1158,20 @@ async def _send_message_guarded(
     session = copy.deepcopy(session)
     person_id = session["person_id"]
     turn_index = session["turn_count"]
-    answer_persisted = False
+    question = _latest_assistant_question(session)
+    # The raw answer is the user's durable record. Persist it before any
+    # provider work and keep it even if response generation or the ephemeral
+    # discovery-session commit fails. A retry uses the same request identity and
+    # therefore replays this write without creating another evidence node.
+    interaction_event_id = await _persist_discovery_answer(
+        person_id,
+        session_id,
+        turn_index,
+        user_message,
+        request_id=request_id,
+        question=question,
+    )
     try:
-        await _persist_discovery_answer(
-            person_id,
-            session_id,
-            turn_index,
-            user_message,
-        )
-        answer_persisted = True
         pending_messages = [
             *session["messages"],
             {"role": "user", "content": user_message},
@@ -870,16 +1241,44 @@ async def _send_message_guarded(
             cache = session.setdefault("message_results", {})
             cache[request_id] = {
                 "message_hash": hashlib.sha256(user_message.encode()).hexdigest(),
+                "message": user_message,
+                "question": question,
                 "result": result,
+                "accepted": False,
+                "source_interaction_id": interaction_event_id,
             }
             while len(cache) > 64:
                 cache.pop(next(iter(cache)))
         # Advanced state and replay result are one Redis transaction, so a lost
         # HTTP response can be retried without advancing the interview twice.
         await _set_session(session_id, session)
+        await _record_discovery_answer_accepted(
+            person_id,
+            session_id,
+            turn_index,
+            user_message,
+            question=question,
+            source_interaction_id=interaction_event_id,
+        )
+        if request_id:
+            entry = session.get("message_results", {}).get(request_id)
+            if isinstance(entry, dict):
+                entry["accepted"] = True
+                entry["source_interaction_id"] = interaction_event_id
+        session.setdefault("accepted_interactions", {})[
+            str(turn_index)
+        ] = interaction_event_id
+        try:
+            await _set_session(session_id, session)
+        except Exception as exc:
+            raise DiscoveryAnswerStoredError(
+                "answer accepted; discovery acceptance status failed"
+            ) from exc
         return result
-    except Exception:
-        if answer_persisted and request_id:
+    except DiscoveryAnswerStoredError:
+        raise
+    except Exception as exc:
+        if request_id:
             try:
                 committed_session = await _get_session(session_id)
                 committed = (
@@ -894,16 +1293,32 @@ async def _send_message_guarded(
             except Exception:
                 committed = None
             if committed is not None:
+                await _record_discovery_answer_accepted(
+                    person_id,
+                    session_id,
+                    turn_index,
+                    user_message,
+                    question=question,
+                    source_interaction_id=interaction_event_id,
+                )
+                repaired_session = copy.deepcopy(committed_session)
+                entry = repaired_session.get("message_results", {}).get(request_id)
+                if isinstance(entry, dict):
+                    entry["accepted"] = True
+                    entry["source_interaction_id"] = interaction_event_id
+                repaired_session.setdefault("accepted_interactions", {})[
+                    str(turn_index)
+                ] = interaction_event_id
+                try:
+                    await _set_session(session_id, repaired_session)
+                except Exception as status_exc:
+                    raise DiscoveryAnswerStoredError(
+                        "answer accepted; discovery acceptance status failed"
+                    ) from status_exc
                 return committed
-        if answer_persisted:
-            try:
-                await _delete_discovery_answer(person_id, session_id, turn_index)
-            except Exception:
-                # Keep the original provider/store exception. The deterministic
-                # evidence ID ensures any retry overwrites, rather than duplicates,
-                # a compensation that could not reach Neo4j.
-                pass
-        raise
+        raise DiscoveryAnswerStoredError(
+            "answer stored; discovery response generation failed"
+        ) from exc
 
 
 async def complete_discovery(session_id: str) -> dict[str, Any]:
@@ -948,17 +1363,121 @@ async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
             )
 
 
+def _event_content(event: dict[str, Any]) -> dict[str, Any]:
+    content = event.get("content")
+    if isinstance(content, dict):
+        return content
+    if isinstance(content, str):
+        try:
+            decoded = json.loads(content)
+        except json.JSONDecodeError:
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
+
+
+async def _load_accepted_discovery_interactions(
+    person_id: str,
+    session_id: str,
+) -> dict[str, dict[str, Any]]:
+    """Load accepted, non-retracted user answers from the durable ledger."""
+    events = await episodic_memory.get_session_events(
+        person_id,
+        session_id,
+        limit=100,
+    )
+    raw_answers: dict[str, dict[str, Any]] = {}
+    accepted: dict[str, dict[str, Any]] = {}
+    retracted: set[str] = set()
+
+    for event in events:
+        content = _event_content(event)
+        turn_type = event.get("turn_type")
+        if turn_type == "discovery_answer":
+            event_id = str(event.get("id") or "").strip()
+            message = content.get("message")
+            if (
+                event_id
+                and event.get("source") == "user"
+                and isinstance(message, str)
+                and message.strip()
+                and content.get("profile_eligible") is False
+                and content.get("resume_eligible") is False
+            ):
+                raw_answers[event_id] = content
+            continue
+
+        source_id = str(content.get("source_interaction_id") or "").strip()
+        if not source_id:
+            continue
+        if turn_type == "discovery_answer_retracted":
+            retracted.add(source_id)
+            accepted.pop(source_id, None)
+            continue
+        if (
+            turn_type == "discovery_answer_accepted"
+            and event.get("source") == "user"
+            and content.get("coaching_eligible") is True
+            and content.get("profile_eligible") is False
+            and content.get("resume_eligible") is False
+        ):
+            accepted[source_id] = content
+
+    grounded: dict[str, dict[str, Any]] = {}
+    for source_id, marker in accepted.items():
+        if source_id in retracted:
+            continue
+        raw = raw_answers.get(source_id)
+        if raw is None:
+            continue
+        raw_message = raw.get("message")
+        if marker.get("message") != raw_message:
+            continue
+        if marker.get("turn_index") != raw.get("turn_index"):
+            continue
+        if marker.get("question") != raw.get("question"):
+            continue
+        grounded[source_id] = {
+            "message": raw_message,
+            "question": raw.get("question") or "",
+            "turn_index": raw.get("turn_index"),
+        }
+    return grounded
+
+
+def _accepted_extraction_transcript(
+    accepted_interactions: dict[str, dict[str, Any]],
+) -> str:
+    """Render only durable accepted answers with their stable source IDs."""
+    records = [
+        {
+            "accepted_interaction_id": source_id,
+            "turn_index": record.get("turn_index"),
+            "assistant_question": record.get("question") or "",
+            "user_answer": record.get("message") or "",
+        }
+        for source_id, record in accepted_interactions.items()
+    ]
+    records.sort(key=lambda record: (
+        record["turn_index"]
+        if isinstance(record["turn_index"], int)
+        else MAX_TURNS + 1,
+        record["accepted_interaction_id"],
+    ))
+    return json.dumps(records, ensure_ascii=True, indent=2)
+
+
 async def _complete_discovery_guarded(
     session_id: str,
     session: dict[str, Any],
     person_id: str,
 ) -> dict[str, Any]:
+    accepted_interactions = await _load_accepted_discovery_interactions(
+        person_id,
+        session_id,
+    )
     if session.get("completion_extraction") is None:
-        transcript = "\n".join(
-            f"{m['role'].upper()}: {m['content']}"
-            for m in session["messages"]
-            if m["role"] in ("user", "assistant")
-        )
+        transcript = _accepted_extraction_transcript(accepted_interactions)
         source_context = []
         if session.get("career_dna_summary"):
             source_context.append(
@@ -980,8 +1499,10 @@ async def _complete_discovery_guarded(
             max_tokens=2048,
             system=EXTRACTION_SYSTEM,
             user=(
-                f"Source context:\n\n{source_context_text}\n\n"
-                f"Discovery conversation:\n\n{transcript}"
+                "Background context (not eligible as extraction evidence):\n\n"
+                f"{source_context_text}\n\n"
+                "ACCEPTED discovery transcript (the only eligible evidence):\n\n"
+                f"{transcript}"
             ),
         )
 
@@ -1011,7 +1532,10 @@ async def _complete_discovery_guarded(
             return result
 
         try:
-            extracted = _validate_discovery_extraction(extracted)
+            extracted = _validate_grounded_discovery_extraction(
+                extracted,
+                accepted_interactions,
+            )
         except ProviderResponseError as exc:
             result = _extraction_error_result(
                 session_id=session_id,
@@ -1038,6 +1562,7 @@ async def _complete_discovery_guarded(
         person_id,
         extracted,
         session_id,
+        accepted_interactions=accepted_interactions,
     )
 
     session["status"] = "completed"
@@ -1113,13 +1638,17 @@ async def erase_person_sessions(person_id: str) -> int:
             completion_task.cancel()
     if redis_client is not None:
         try:
-            keys = [_session_key(session_id) for session_id in session_ids]
-            await redis_client.delete(
-                *keys,
-                *start_keys,
+            # Session IDs, replay records, and indexes predate Redis Cluster
+            # hash tags and can occupy different slots.  Keep the indexes until
+            # last so a failed pass remains discoverable and retryable.
+            keys = [
+                *sorted(_session_key(session_id) for session_id in session_ids),
+                *sorted(start_keys),
                 person_key,
                 _person_start_index_key(person_id),
-            )
+            ]
+            for key in dict.fromkeys(keys):
+                await redis_client.delete(key)
         except Exception as exc:
             raise DiscoverySessionStoreUnavailable(
                 "discovery sessions could not be erased"
@@ -1234,6 +1763,10 @@ async def _persist_onboarding_evidence(
             ae.history_json = $history_json,
             ae.data_hash = $data_hash,
             ae.source = 'discovery_onboarding',
+            ae.assertion_status = 'user_asserted',
+            ae.provenance = 'explicit_onboarding_input',
+            ae.profile_eligible = false,
+            ae.resume_eligible = false,
             ae.schema_version = 1,
             ae.updated_at = datetime()
         MERGE (p)-[has_evidence:HAS_ADDITIONAL_EVIDENCE]->(ae)
@@ -1254,53 +1787,176 @@ async def _persist_discovery_answer(
     session_id: str,
     turn_index: int,
     user_message: str,
-) -> None:
-    """Persist an exact answer under a deterministic per-turn identity."""
+    *,
+    request_id: str | None = None,
+    question: str = "",
+) -> str:
+    """Persist an exact answer under a deterministic idempotency identity."""
     message = user_message
+    if request_id:
+        identity = f"request:{request_id}"
+    else:
+        message_hash = hashlib.sha256(message.encode()).hexdigest()
+        identity = f"turn:{turn_index}:message:{message_hash}"
     evidence_id = str(
         uuid.uuid5(
             uuid.NAMESPACE_URL,
-            (
-                f"career-dna:discovery-answer:{person_id}:{session_id}:"
-                f"{turn_index}"
-            ),
+            f"career-dna:discovery-answer:{person_id}:{session_id}:{identity}",
         )
     )
     payload = {
         "session_id": session_id,
         "turn_index": turn_index,
+        "question": question,
         "message": message,
+        "request_id": request_id,
     }
-    data_json = json.dumps(payload, ensure_ascii=True, sort_keys=True)
-    await run_write_batch([(
-        """
-        MERGE (p:Person {id: $person_id})
-        MERGE (ae:AdditionalEvidence {id: $evidence_id})
-          ON CREATE SET ae.created_at = datetime()
-        SET ae.person_id = $person_id,
-            ae.category = 'discovery_user_answer',
-            ae.reason = 'user_provided_miscellaneous',
-            ae.text = $message,
-            ae.data_json = $data_json,
-            ae.data_hash = $data_hash,
-            ae.source = 'discovery_chat',
-            ae.session_id = $session_id,
-            ae.turn_index = $turn_index,
-            ae.schema_version = 1,
-            ae.updated_at = datetime()
-        MERGE (p)-[has_evidence:HAS_ADDITIONAL_EVIDENCE]->(ae)
-        SET has_evidence.source = 'discovery_chat'
-        """,
-        {
-            "person_id": person_id,
-            "evidence_id": evidence_id,
+    interaction_event_id = await episodic_memory.write_event(
+        person_id=person_id,
+        turn_type="discovery_answer",
+        content={
+            "schema_version": 1,
+            "provenance": "user_asserted",
+            "question": question,
             "message": message,
-            "data_json": data_json,
-            "data_hash": str(uuid.uuid5(uuid.NAMESPACE_URL, data_json)),
-            "session_id": session_id,
             "turn_index": turn_index,
+            # Keep every authored attempt in the durable ledger, but do not
+            # treat unstructured or abandoned text as a profile fact. Only the
+            # validated extraction from an accepted discovery transcript may
+            # populate Career DNA pages.
+            "profile_eligible": False,
+            "resume_eligible": False,
         },
-    )])
+        session_id=session_id,
+        surface="discovery",
+        source="user",
+        idempotency_key=(
+            f"discovery:{request_id}"
+            if request_id
+            else f"discovery:{identity}"
+        ),
+    )
+    data_json = json.dumps(payload, ensure_ascii=True, sort_keys=True)
+    data_hash = str(uuid.uuid5(uuid.NAMESPACE_URL, data_json))
+    try:
+        write_results = await run_write_batch([(
+            """
+            MERGE (p:Person {id: $person_id})
+            MERGE (ae:AdditionalEvidence {id: $evidence_id})
+              ON CREATE SET ae.created_at = datetime(),
+                            ae.person_id = $person_id,
+                            ae.category = 'discovery_user_answer',
+                            ae.reason = 'user_provided_miscellaneous',
+                            ae.text = $message,
+                            ae.data_json = $data_json,
+                            ae.data_hash = $data_hash,
+                            ae.source = 'discovery_chat',
+                            ae.session_id = $session_id,
+                            ae.turn_index = $turn_index,
+                            ae.request_id = $request_id,
+                            ae.source_interaction_id = $interaction_event_id,
+                            ae.assertion_status = 'user_asserted',
+                            ae.profile_eligible = false,
+                            ae.resume_eligible = false,
+                            ae.schema_version = 1
+            WITH p, ae
+            WHERE ae.person_id = $person_id AND ae.data_hash = $data_hash
+            SET ae.updated_at = datetime()
+            MERGE (p)-[has_evidence:HAS_ADDITIONAL_EVIDENCE]->(ae)
+            SET has_evidence.source = 'discovery_chat'
+            RETURN ae.id AS evidence_id, ae.data_hash AS data_hash
+            """,
+            {
+                "person_id": person_id,
+                "evidence_id": evidence_id,
+                "message": message,
+                "data_json": data_json,
+                "data_hash": data_hash,
+                "session_id": session_id,
+                "turn_index": turn_index,
+                "request_id": request_id,
+                "interaction_event_id": interaction_event_id,
+            },
+        )])
+    except Exception as exc:
+        # PostgreSQL is the immutable interaction ledger. At this point the
+        # exact answer is durable even if the non-profile graph audit copy or
+        # the subsequent AI response is temporarily unavailable.
+        raise DiscoveryAnswerStoredError(
+            "answer stored; discovery evidence projection failed"
+        ) from exc
+    rows = write_results[0] if write_results else []
+    if not rows:
+        raise ValueError("request_id was already used for a different answer")
+    return interaction_event_id
+
+
+async def _record_discovery_answer_accepted(
+    person_id: str,
+    session_id: str,
+    turn_index: int,
+    user_message: str,
+    *,
+    question: str,
+    source_interaction_id: str | None,
+) -> None:
+    """Mark a raw answer reusable only after its discovery turn is accepted."""
+    # Lightweight test doubles and pre-ledger legacy sessions have no source
+    # event. They cannot create a trustworthy acceptance link.
+    if not source_interaction_id:
+        return
+    try:
+        await episodic_memory.write_event(
+            person_id=person_id,
+            turn_type="discovery_answer_accepted",
+            content={
+                "schema_version": 1,
+                "provenance": "user_asserted",
+                "question": question,
+                "message": user_message,
+                "turn_index": turn_index,
+                "source_interaction_id": source_interaction_id,
+                "coaching_eligible": True,
+                "profile_eligible": False,
+                "resume_eligible": False,
+            },
+            session_id=session_id,
+            surface="discovery",
+            source="user",
+            idempotency_key=f"discovery-accepted:{source_interaction_id}",
+        )
+    except Exception as exc:
+        raise DiscoveryAnswerStoredError(
+            "answer stored; discovery acceptance marker failed"
+        ) from exc
+
+
+async def _record_discovery_answer_retracted(
+    person_id: str,
+    session_id: str,
+    turn_index: int,
+    *,
+    source_interaction_id: str | None,
+) -> None:
+    """Append a marker so a redone answer is excluded from future recall."""
+    if not source_interaction_id:
+        return
+    await episodic_memory.write_event(
+        person_id=person_id,
+        turn_type="discovery_answer_retracted",
+        content={
+            "schema_version": 1,
+            "turn_index": turn_index,
+            "source_interaction_id": source_interaction_id,
+            "coaching_eligible": False,
+            "profile_eligible": False,
+            "resume_eligible": False,
+        },
+        session_id=session_id,
+        surface="discovery",
+        source="user",
+        idempotency_key=f"discovery-retracted:{source_interaction_id}",
+    )
 
 
 async def _delete_discovery_answer(
@@ -1308,19 +1964,22 @@ async def _delete_discovery_answer(
     session_id: str,
     turn_index: int,
 ) -> None:
-    """Compensate a graph write when provider/shared-session commit fails."""
-    evidence_id = str(
-        uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            f"career-dna:discovery-answer:{person_id}:{session_id}:{turn_index}",
-        )
-    )
+    """Retract answers for a turn only when the user explicitly requests redo."""
     await run_write_batch([(
         """
-        MATCH (ae:AdditionalEvidence {id: $evidence_id, person_id: $person_id})
+        MATCH (ae:AdditionalEvidence {
+          person_id: $person_id,
+          source: 'discovery_chat',
+          session_id: $session_id,
+          turn_index: $turn_index
+        })
         DETACH DELETE ae
         """,
-        {"person_id": person_id, "evidence_id": evidence_id},
+        {
+            "person_id": person_id,
+            "session_id": session_id,
+            "turn_index": turn_index,
+        },
     )])
 
 
@@ -1438,7 +2097,13 @@ _DISCOVERY_TOP_LEVEL_FIELDS = {
     "risk_tolerance",
     "hidden_strengths",
     "defining_story",
+    "evidence",
     "confidence",
+}
+
+_DISCOVERY_EVIDENCE_FIELDS = {
+    "source_interaction_id",
+    "quote",
 }
 
 
@@ -1493,6 +2158,10 @@ def _validate_discovery_extraction(data: dict[str, Any]) -> dict[str, Any]:
             choices=None,
             path="defining_story",
         )
+    if "evidence" in data:
+        validated["evidence"] = _validate_discovery_evidence_shape(
+            data["evidence"]
+        )
     if "confidence" in data:
         validated["confidence"] = _validate_discovery_value(
             data["confidence"],
@@ -1504,12 +2173,248 @@ def _validate_discovery_extraction(data: dict[str, Any]) -> dict[str, Any]:
     has_career_data = any(
         _contains_discovery_information(value)
         for key, value in validated.items()
-        if key != "confidence"
+        if key not in {"confidence", "evidence"}
     )
     if not has_career_data:
         raise ProviderResponseError(
             "Discovery extraction must contain at least one career intelligence field"
         )
+    return validated
+
+
+def _validate_discovery_evidence_shape(value: Any) -> dict[str, dict[str, str]]:
+    if not isinstance(value, dict):
+        raise ProviderResponseError("evidence must be a JSON object")
+    validated: dict[str, dict[str, str]] = {}
+    for raw_path, raw_record in value.items():
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ProviderResponseError("evidence paths must be non-empty strings")
+        if raw_path != raw_path.strip():
+            raise ProviderResponseError("evidence paths must not contain outer whitespace")
+        if not isinstance(raw_record, dict):
+            raise ProviderResponseError(
+                f"evidence.{raw_path} must be a JSON object"
+            )
+        unexpected = sorted(set(raw_record) - _DISCOVERY_EVIDENCE_FIELDS)
+        missing = sorted(_DISCOVERY_EVIDENCE_FIELDS - set(raw_record))
+        if unexpected or missing:
+            raise ProviderResponseError(
+                f"evidence.{raw_path} must contain exactly "
+                "source_interaction_id and quote"
+            )
+        source_id = raw_record["source_interaction_id"]
+        quote = raw_record["quote"]
+        if (
+            not isinstance(source_id, str)
+            or not source_id.strip()
+            or source_id != source_id.strip()
+            or len(source_id) > 200
+        ):
+            raise ProviderResponseError(
+                f"evidence.{raw_path}.source_interaction_id is invalid"
+            )
+        if not isinstance(quote, str) or not quote.strip():
+            raise ProviderResponseError(
+                f"evidence.{raw_path}.quote must be a non-empty string"
+            )
+        validated[raw_path] = {
+            "source_interaction_id": source_id,
+            "quote": quote,
+        }
+    return validated
+
+
+def _fact_evidence_values(path: str, value: Any) -> dict[str, Any]:
+    if value is None or value in ("", [], {}):
+        return {}
+    if isinstance(value, list):
+        return {
+            nested_path: nested_value
+            for index, item in enumerate(value)
+            for nested_path, nested_value in _fact_evidence_values(
+                f"{path}[{index}]",
+                item,
+            ).items()
+        }
+    return {path: value}
+
+
+def _discovery_fact_evidence_values(data: dict[str, Any]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for object_name, schema in _DISCOVERY_OBJECT_SCHEMAS.items():
+        value = data.get(object_name)
+        if not isinstance(value, dict):
+            continue
+        for field_name in schema:
+            if field_name in value:
+                values.update(_fact_evidence_values(
+                    f"{object_name}.{field_name}",
+                    value[field_name],
+                ))
+    for field_name in ("risk_tolerance", "hidden_strengths", "defining_story"):
+        if field_name in data:
+            values.update(_fact_evidence_values(field_name, data[field_name]))
+    return values
+
+
+def _discovery_fact_evidence_paths(data: dict[str, Any]) -> list[str]:
+    return list(_discovery_fact_evidence_values(data))
+
+
+def _normalized_evidence_tokens(value: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    words = []
+    current = []
+    for character in normalized:
+        if character.isalnum():
+            current.append(character)
+        elif current:
+            words.append("".join(current))
+            current = []
+    if current:
+        words.append("".join(current))
+    return words
+
+
+def _contains_token_sequence(haystack: list[str], needle: list[str]) -> bool:
+    if not needle or len(needle) > len(haystack):
+        return False
+    width = len(needle)
+    return any(
+        haystack[index:index + width] == needle
+        for index in range(len(haystack) - width + 1)
+    )
+
+
+def _explicit_integers(quote: str) -> set[int]:
+    """Read integers with only unambiguous comma/underscore digit grouping."""
+    values: set[int] = set()
+    token: list[str] = []
+    separators = {",", "_"}
+
+    def commit() -> None:
+        if not token:
+            return
+        candidate = "".join(token).strip(",_")
+        token.clear()
+        if not candidate or not any(character.isdigit() for character in candidate):
+            return
+        if "," in candidate and "_" in candidate:
+            return
+        if "_" in candidate:
+            groups = candidate.split("_")
+            valid_grouping = all(group and group.isdigit() for group in groups)
+        elif "," in candidate:
+            groups = candidate.split(",")
+            western_grouping = (
+                1 <= len(groups[0]) <= 3
+                and all(len(group) == 3 for group in groups[1:])
+            )
+            indian_grouping = (
+                len(groups) >= 3
+                and 1 <= len(groups[0]) <= 2
+                and len(groups[-1]) == 3
+                and all(len(group) == 2 for group in groups[1:-1])
+            )
+            valid_grouping = (
+                all(group.isdigit() for group in groups)
+                and (western_grouping or indian_grouping)
+            )
+        else:
+            valid_grouping = candidate.isdigit()
+        if not valid_grouping:
+            return
+        try:
+            values.add(int(candidate.replace(",", "").replace("_", "")))
+        except ValueError:
+            pass
+
+    normalized_quote = unicodedata.normalize("NFKC", quote)
+    for index, character in enumerate(normalized_quote):
+        if character.isdigit():
+            token.append(character)
+        elif character in separators and token:
+            token.append(character)
+        elif (
+            character == "."
+            and index + 1 < len(normalized_quote)
+            and normalized_quote[index + 1].isdigit()
+        ):
+            # Keep a decimal together so neither side can masquerade as an
+            # independently asserted integer. The parser below rejects dots.
+            token.append(character)
+        else:
+            commit()
+    commit()
+    return values
+
+
+def _evidence_quote_supports_value(value: Any, quote: str) -> bool:
+    quote_tokens = _normalized_evidence_tokens(quote)
+    if type(value) is bool:
+        true_markers = {"yes", "true"}
+        false_markers = {"no", "false"}
+        present_true = bool(true_markers.intersection(quote_tokens))
+        present_false = bool(false_markers.intersection(quote_tokens))
+        return (
+            present_true and not present_false
+            if value
+            else present_false and not present_true
+        )
+    if type(value) is int:
+        return value in _explicit_integers(quote)
+    if isinstance(value, str):
+        return _contains_token_sequence(
+            quote_tokens,
+            _normalized_evidence_tokens(value),
+        )
+    return False
+
+
+def _validate_grounded_discovery_extraction(
+    data: dict[str, Any],
+    accepted_interactions: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Require exact evidence for every projected discovery fact."""
+    validated = _validate_discovery_extraction(data)
+    fact_values = _discovery_fact_evidence_values(validated)
+    expected_paths = set(fact_values)
+    evidence = validated.get("evidence")
+    if not isinstance(evidence, dict):
+        raise ProviderResponseError(
+            "evidence is required for every populated career fact"
+        )
+
+    supplied_paths = set(evidence)
+    missing_paths = sorted(expected_paths - supplied_paths)
+    unexpected_paths = sorted(supplied_paths - expected_paths)
+    if missing_paths:
+        raise ProviderResponseError(
+            "evidence is missing for: " + ", ".join(missing_paths)
+        )
+    if unexpected_paths:
+        raise ProviderResponseError(
+            "evidence has no matching fact for: " + ", ".join(unexpected_paths)
+        )
+
+    for path in sorted(expected_paths):
+        evidence_record = evidence[path]
+        source_id = evidence_record["source_interaction_id"]
+        accepted = accepted_interactions.get(source_id)
+        if accepted is None:
+            raise ProviderResponseError(
+                f"evidence.{path} references an unknown accepted interaction"
+            )
+        answer = accepted.get("message")
+        quote = evidence_record["quote"]
+        if not isinstance(answer, str) or quote not in answer:
+            raise ProviderResponseError(
+                f"evidence.{path}.quote is not verbatim in the accepted answer"
+            )
+        if not _evidence_quote_supports_value(fact_values[path], quote):
+            raise ProviderResponseError(
+                f"evidence.{path}.quote does not contain the extracted value"
+            )
     return validated
 
 
@@ -1580,12 +2485,41 @@ async def _write_discovery_to_graph(
     session_id: str,
     *,
     onboarding_answers: dict[str, Any] | None = None,
+    accepted_interactions: dict[str, dict[str, Any]],
 ) -> None:
-    """Upsert discovery facts without manufacturing values for unanswered fields."""
+    """Atomically replace discovery-owned facts with one grounded snapshot."""
 
-    data = _validate_discovery_extraction(data)
+    # This is deliberately repeated at the graph boundary. A caller must not be
+    # able to bypass the provider-response validation (or replay a legacy cached
+    # extraction) and project an unsupported fact into Career DNA.
+    data = _validate_grounded_discovery_extraction(
+        data,
+        accepted_interactions,
+    )
     confidence = data.get("confidence")
-    graph_statements: list[tuple[str, dict[str, Any] | None]] = []
+    evidence = data["evidence"]
+    # A completed discovery session is a replacement snapshot, not a patch.
+    # Remove only nodes owned by the discovery projection, then recreate the
+    # current grounded snapshot in this same Neo4j transaction. Phase-1 and
+    # resume-owned nodes have different sources and remain untouched.
+    graph_statements: list[tuple[str, dict[str, Any] | None]] = [(
+        """
+        MATCH (p:Person {id: $person_id})-[rel]->(node)
+        WHERE node.person_id = $person_id
+          AND node.source = 'discovery_chat'
+          AND (
+            (type(rel) = 'HAS_GOAL' AND 'Goal' IN labels(node)) OR
+            (type(rel) = 'HAS_MOTIVATOR' AND 'Motivator' IN labels(node)) OR
+            (type(rel) = 'HAS_WORK_STYLE' AND 'WorkStyle' IN labels(node)) OR
+            (type(rel) = 'HAS_CONSTRAINT' AND 'Constraint' IN labels(node)) OR
+            (type(rel) = 'HAS_HIDDEN_STRENGTH' AND 'HiddenStrength' IN labels(node)) OR
+            (type(rel) = 'HAS_DEFINING_STORY' AND 'DefiningStory' IN labels(node))
+          )
+        WITH DISTINCT node
+        DETACH DELETE node
+        """,
+        {"person_id": person_id},
+    )]
     goals = data.get("goals") if isinstance(data.get("goals"), dict) else {}
     motivators = data.get("motivators") if isinstance(data.get("motivators"), dict) else {}
     work_style = data.get("work_style") if isinstance(data.get("work_style"), dict) else {}
@@ -1612,6 +2546,10 @@ async def _write_discovery_to_graph(
             person_id=person_id,
             session_id=session_id,
             confidence=confidence,
+            evidence=_discovery_evidence_subset(
+                evidence,
+                prefixes=("goals.",),
+            ),
             properties=goal_properties,
         )
 
@@ -1633,6 +2571,10 @@ async def _write_discovery_to_graph(
             person_id=person_id,
             session_id=session_id,
             confidence=confidence,
+            evidence=_discovery_evidence_subset(
+                evidence,
+                prefixes=("motivators.",),
+            ),
             properties=motivator_properties,
         )
 
@@ -1657,6 +2599,11 @@ async def _write_discovery_to_graph(
             person_id=person_id,
             session_id=session_id,
             confidence=confidence,
+            evidence=_discovery_evidence_subset(
+                evidence,
+                exact_paths=("risk_tolerance",),
+                prefixes=("work_style.",),
+            ),
             properties=work_style_properties,
         )
 
@@ -1679,22 +2626,39 @@ async def _write_discovery_to_graph(
             person_id=person_id,
             session_id=session_id,
             confidence=confidence,
+            evidence=_discovery_evidence_subset(
+                evidence,
+                prefixes=("constraints.",),
+            ),
             properties=constraint_properties,
         )
 
-    for strength in data.get("hidden_strengths") or []:
+    for strength_index, strength in enumerate(data.get("hidden_strengths") or []):
         if not isinstance(strength, str) or not strength.strip():
             continue
+        strength_path = f"hidden_strengths[{strength_index}]"
         properties = {
             "person_id": person_id,
             "description": strength,
-            **_discovery_metadata(session_id, confidence),
+            **_discovery_metadata(
+                session_id,
+                confidence,
+                evidence=_discovery_evidence_subset(
+                    evidence,
+                    exact_paths=(strength_path,),
+                ),
+            ),
         }
         graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
-            MERGE (hs:HiddenStrength {person_id: $person_id, description: $description})
+            MERGE (hs:HiddenStrength {
+              person_id: $person_id,
+              source: 'discovery_chat',
+              description: $description
+            })
             SET hs = $properties,
+                hs.created_at = datetime(),
                 hs.updated_at = datetime()
             MERGE (p)-[:HAS_HIDDEN_STRENGTH]->(hs)
             """,
@@ -1710,17 +2674,31 @@ async def _write_discovery_to_graph(
         properties = {
             "person_id": person_id,
             "story": defining_story,
-            **_discovery_metadata(session_id, confidence),
+            **_discovery_metadata(
+                session_id,
+                confidence,
+                evidence=_discovery_evidence_subset(
+                    evidence,
+                    exact_paths=("defining_story",),
+                ),
+            ),
         }
         graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
-            MERGE (ds:DefiningStory {person_id: $person_id})
-            SET ds += $properties,
+            MERGE (ds:DefiningStory {
+              person_id: $person_id,
+              source: 'discovery_chat'
+            })
+            SET ds = $properties,
+                ds.created_at = datetime(),
                 ds.updated_at = datetime()
             MERGE (p)-[:HAS_DEFINING_STORY]->(ds)
             """,
-            {"person_id": person_id, "properties": properties},
+            {
+                "person_id": person_id,
+                "properties": properties,
+            },
         ))
 
     await run_write_batch(graph_statements)
@@ -1730,7 +2708,8 @@ def _mapped_properties(source: dict[str, Any], mapping: dict[str, str]) -> dict[
     return {
         destination: source[source_key]
         for source_key, destination in mapping.items()
-        if source_key in source and source[source_key] is not None
+        if source_key in source
+        and _contains_discovery_information(source[source_key])
     }
 
 
@@ -1738,11 +2717,49 @@ def _has_information(properties: dict[str, Any]) -> bool:
     return any(value not in (None, "", [], {}) for value in properties.values())
 
 
-def _discovery_metadata(session_id: str, confidence: Any) -> dict[str, Any]:
+def _discovery_evidence_subset(
+    evidence: dict[str, dict[str, str]],
+    *,
+    exact_paths: tuple[str, ...] = (),
+    prefixes: tuple[str, ...] = (),
+) -> dict[str, dict[str, str]]:
+    """Select the fact-level evidence owned by one projected graph node."""
+    selected = {
+        path: dict(record)
+        for path, record in evidence.items()
+        if path in exact_paths or any(path.startswith(prefix) for prefix in prefixes)
+    }
+    return dict(sorted(selected.items()))
+
+
+def _discovery_metadata(
+    session_id: str,
+    confidence: Any,
+    *,
+    evidence: dict[str, dict[str, str]],
+) -> dict[str, Any]:
+    if not evidence:
+        raise ProviderResponseError(
+            "A projected discovery node must have grounded fact evidence"
+        )
+    source_interaction_ids = list(dict.fromkeys(
+        record["source_interaction_id"]
+        for record in evidence.values()
+    ))
     metadata: dict[str, Any] = {
         "source": "discovery_chat",
         "session_id": session_id,
-        "schema_version": 2,
+        "schema_version": 3,
+        "assertion_status": "grounded_ai_extracted",
+        "profile_eligible": True,
+        "resume_eligible": False,
+        "grounding_version": 1,
+        "source_interaction_ids": source_interaction_ids,
+        "evidence_json": json.dumps(
+            evidence,
+            ensure_ascii=True,
+            sort_keys=True,
+        ),
     }
     if confidence is not None:
         metadata["confidence"] = confidence
@@ -1758,22 +2775,34 @@ def _append_discovery_singleton(
     person_id: str,
     session_id: str,
     confidence: Any,
+    evidence: dict[str, dict[str, str]],
     properties: dict[str, Any],
 ) -> None:
     node_properties = {
         "person_id": person_id,
         **properties,
-        **_discovery_metadata(session_id, confidence),
+        **_discovery_metadata(
+            session_id,
+            confidence,
+            evidence=evidence,
+        ),
     }
     graph_statements.append((
         f"""
         MERGE (p:Person {{id: $person_id}})
-        MERGE ({variable}:{label} {{person_id: $person_id}})
-        SET {variable} += $properties,
+        MERGE ({variable}:{label} {{
+          person_id: $person_id,
+          source: 'discovery_chat'
+        }})
+        SET {variable} = $properties,
+            {variable}.created_at = datetime(),
             {variable}.updated_at = datetime()
         MERGE (p)-[:{relationship}]->({variable})
         """,
-        {"person_id": person_id, "properties": node_properties},
+        {
+            "person_id": person_id,
+            "properties": node_properties,
+        },
     ))
 
 
@@ -1802,10 +2831,19 @@ async def redo_last_question(
             if request_id:
                 cached = session.get("redo_results", {}).get(request_id)
                 if isinstance(cached, dict):
+                    source_interaction_id = session.get(
+                        "redo_source_interactions", {}
+                    ).get(request_id)
                     await _delete_discovery_answer(
                         session["person_id"],
                         session_id,
                         max(0, int(cached.get("turn") or 0)),
+                    )
+                    await _record_discovery_answer_retracted(
+                        session["person_id"],
+                        session_id,
+                        max(0, int(cached.get("turn") or 0)),
+                        source_interaction_id=source_interaction_id,
                     )
                     return cached
             if session["status"] not in {"active", "ready_to_complete"}:
@@ -1818,6 +2856,9 @@ async def redo_last_question(
 
             removed_answer = ""
             removed_turn_index = max(0, session["turn_count"] - 1)
+            removed_source_interaction_id = session.get(
+                "accepted_interactions", {}
+            ).get(str(removed_turn_index))
             if msgs[-1]["role"] == "assistant" and msgs[-2]["role"] == "user":
                 removed_answer = str(msgs[-2].get("content") or "")
                 msgs = msgs[:-2]
@@ -1825,6 +2866,10 @@ async def redo_last_question(
             session["turn_count"] = max(1, session["turn_count"] - 1)
             session["extraction_ready"] = False
             session["status"] = "active"
+            session.setdefault("accepted_interactions", {}).pop(
+                str(removed_turn_index),
+                None,
+            )
             # A previous completion attempt may have successfully extracted a
             # payload before the graph write failed. Once the user changes an
             # answer that extraction is stale and must never be reused.
@@ -1869,6 +2914,9 @@ async def redo_last_question(
                 redo_results[request_id] = result
                 while len(redo_results) > 32:
                     redo_results.pop(next(iter(redo_results)))
+                session.setdefault("redo_source_interactions", {})[
+                    request_id
+                ] = removed_source_interaction_id
             await _delete_discovery_answer(
                 session["person_id"],
                 session_id,
@@ -1888,6 +2936,12 @@ async def redo_last_question(
                     except Exception:
                         committed = None
                     if isinstance(committed, dict):
+                        await _record_discovery_answer_retracted(
+                            session["person_id"],
+                            session_id,
+                            removed_turn_index,
+                            source_interaction_id=removed_source_interaction_id,
+                        )
                         return committed
                 if removed_answer:
                     try:
@@ -1900,4 +2954,10 @@ async def redo_last_question(
                     except Exception:
                         pass
                 raise
+            await _record_discovery_answer_retracted(
+                session["person_id"],
+                session_id,
+                removed_turn_index,
+                source_interaction_id=removed_source_interaction_id,
+            )
             return result

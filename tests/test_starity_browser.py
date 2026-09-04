@@ -528,6 +528,81 @@ def test_protected_product_redirect_preserves_only_same_origin_return_target():
     assert rejected_external == ""
 
 
+def test_signup_persists_each_answer_before_advancing_to_the_next_card():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let releaseSave;
+              let requestBody;
+              window.fetch = async (url, options = {}) => {
+                const path = String(url);
+                if (!path.endsWith('/career-dna/ingest/phase1')) {
+                  throw new Error('Unexpected request: ' + path);
+                }
+                requestBody = JSON.parse(options.body);
+                return new Promise(resolve => {
+                  releaseSave = () => resolve({
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                      interaction_stored: true,
+                      interaction_event_id: 'event-1'
+                    })
+                  });
+                });
+              };
+              _adoptPersonId('first-answer-person');
+              caStep = 0;
+              renderCard(caQuestions[0], 0);
+              document.querySelector('#ca-card-slot .ca-opt[data-idx="2"]').click();
+
+              const saving = nextCard();
+              await new Promise(resolve => setTimeout(resolve, 20));
+              const whilePending = {
+                step: caStep,
+                saving: caSaving,
+                disabled: document.getElementById('ca-next-btn').disabled,
+                label: document.getElementById('ca-next-btn').textContent.trim()
+              };
+              releaseSave();
+              await saving;
+              return {
+                whilePending,
+                step: caStep,
+                saving: caSaving,
+                requestBody,
+                nextQuestion: document.getElementById('ca-question-title').textContent
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result["whilePending"] == {
+        "step": 0,
+        "saving": True,
+        "disabled": True,
+        "label": "Saving...",
+    }
+    assert result["step"] == 1
+    assert result["saving"] is False
+    assert result["nextQuestion"] == "What drives you?"
+    assert result["requestBody"]["person_id"] == "first-answer-person"
+    assert result["requestBody"]["answer_key"] == "career_stage"
+    assert result["requestBody"]["career_stage"] == "Growth Phase"
+    assert result["requestBody"]["question"] == "Where are you in your career?"
+    assert len(result["requestBody"]["request_id"]) >= 8
+
+
 def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
     sync_api = _require_browser_tests()
 
@@ -1176,7 +1251,10 @@ def test_signup_discovery_message_http_failure_restores_answer_for_retry(
         "dnaPct": 20,
         "displayedPct": "20%",
         "fillWidth": "20%",
-        "messages": "Your answer was not saved.Retry",
+        "messages": (
+            "The interview could not continue. Retry to safely save and "
+            "process your answer.Retry"
+        ),
     }
     assert len(result["requestBodies"]) == 2
     assert all(
@@ -1280,6 +1358,94 @@ def test_api_client_ignores_nonlocal_demo_override_and_blocks_token_exfiltration
             "personId": "",
         }
     ]
+
+
+def test_api_client_presigned_upload_sends_only_file_and_content_type():
+    sync_api = _require_browser_tests()
+    api_client = (
+        Path(__file__).resolve().parents[1] / "ui" / "starity-api.js"
+    ).read_bytes()
+
+    def serve_harness(route):
+        path = urlparse(route.request.url).path
+        if path == "/starity-api.js":
+            route.fulfill(
+                body=api_client,
+                content_type="application/javascript",
+            )
+            return
+        route.fulfill(
+            body="<!doctype html><script src='/starity-api.js'></script>",
+            content_type="text/html",
+        )
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = browser.new_page()
+        page.route("https://app.starity.test/**", serve_harness)
+        page.goto(
+            "https://app.starity.test/upload-harness",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              localStorage.setItem('starity_access_token', 'never-send-this');
+              StarityAPI.setCSRFToken('never-send-csrf');
+              let captured = null;
+              window.fetch = async (url, options = {}) => {
+                captured = {
+                  url: String(url),
+                  method: options.method,
+                  headers: options.headers,
+                  credentials: options.credentials,
+                  mode: options.mode,
+                  redirect: options.redirect,
+                  bodySize: options.body.size
+                };
+                return {ok: true, status: 200};
+              };
+              const file = new Blob(
+                ['private evidence'],
+                {type: 'application/pdf'}
+              );
+              await StarityAPI.uploadPresigned(
+                'https://s3.ap-south-1.amazonaws.com/private/key?signature=x',
+                file,
+                'application/pdf'
+              );
+              let blockedError = '';
+              try {
+                await StarityAPI.uploadPresigned(
+                  'https://uploads.example.test/collect',
+                  file,
+                  'application/pdf'
+                );
+              } catch (error) {
+                blockedError = error.message;
+              }
+              return {captured, blockedError};
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "captured": {
+            "url": (
+                "https://s3.ap-south-1.amazonaws.com/"
+                "private/key?signature=x"
+            ),
+            "method": "PUT",
+            "headers": {"Content-Type": "application/pdf"},
+            "credentials": "omit",
+            "mode": "cors",
+            "redirect": "error",
+            "bodySize": 16,
+        },
+        "blockedError": "Blocked untrusted upload endpoint",
+    }
 
 
 def test_api_client_adds_local_demo_identity_only_on_loopback():

@@ -21,6 +21,10 @@ class PlanPersistenceUnavailable(RuntimeError):
     """The generated plan could not be durably persisted."""
 
 
+class PlanGenerationInvalid(RuntimeError):
+    """The model did not return a usable, structured roadmap."""
+
+
 class PlanRequestConflict(ValueError):
     """A request ID was replayed with different roadmap inputs."""
 
@@ -33,19 +37,28 @@ class PlanActionNotFound(LookupError):
     """The requested action index does not exist on the stored plan."""
 
 
-PLAN_SYSTEM = """You are a career strategist with 20 years of experience turning coaching conversations into battle-tested execution plans.
+PLAN_SYSTEM = """You are a career strategist turning coaching conversations into battle-tested execution plans while applying strict source discipline.
 
-Your plans are NOT generic to-do lists. Every action point must be SPECIFIC and ACTIONABLE with:
-- The exact resource/platform/tool to use (with cost if applicable)
-- The specific time commitment per day/week
-- The measurable outcome that proves it's done
-- Why THIS action matters for THIS person specifically (tied to their Career DNA, gaps, or goals)
+SOURCE DISCIPLINE:
+- Treat the supplied Career DNA and conversation as the only facts about this person.
+- Never invent or assume an employer, role, skill, score, gap, achievement, metric,
+  salary, location, target company, constraint, or preference.
+- Distinguish recommendations from known facts. A proposed action is not evidence
+  that the person has a particular background or gap.
+- Do not state current prices, salary figures, market rates, visa rules, course
+  availability, response rates, or other changeable facts unless that exact fact
+  appears in the supplied context. Instead, make verification of that fact part
+  of the action.
+- If the sources are too thin for a personalized plan, create a discovery plan
+  whose actions collect the missing information. Do not fill gaps with guesses.
 
-BAD action point: "Improve system design skills"
-GOOD action point: "Complete chapters 5-9 of Designing Data-Intensive Applications (Martin Kleppmann, free PDF available). Do one Excalidraw diagram per chapter summarizing the key patterns. Time: 45 min/day for 2 weeks. Outcome: portfolio of 5 architecture diagrams demonstrating distributed systems fluency — directly addresses the 45% system design score gap blocking your Staff Engineer path."
-
-BAD action point: "Network with professionals in your target industry"
-GOOD action point: "Send 5 personalized LinkedIn connection requests per week to Senior PMs at your target companies (Razorpay, CRED, Zerodha). Use this template: reference a specific blog post or product decision they made + one sentence about your relevant experience. Track responses in a spreadsheet. Expected response rate: 15-25%. Goal: 3 informational calls within 3 weeks."
+Every action point must be specific and executable, including:
+- a concrete task using resources actually named by the person, or a step to
+  research and select a suitable resource;
+- the time commitment;
+- a measurable completion condition; and
+- why the action follows from an exact fact in the supplied sources. If no such
+  fact exists, say which missing fact the action will establish.
 
 Output ONLY valid JSON:
 {
@@ -66,9 +79,13 @@ Output ONLY valid JSON:
 Rules:
 - 4-8 action points, sequenced logically (dependencies first).
 - Each action must pass this test: "Could someone execute this without googling anything else?" If not, add more detail.
-- Space due dates realistically. Account for the person having a full-time job.
-- Include costs where relevant (courses, certifications, tools).
-- If the conversation doesn't have enough substance for a deep plan, say so in the summary and create a "discovery plan" that gathers the missing information first."""
+- Space due dates realistically using only time constraints stated in the sources.
+- Do not assume the person has a full-time job; use only constraints present in
+  the source data.
+- Include costs only when the supplied sources establish them; otherwise include
+  a step to verify cost.
+- If the conversation does not have enough substance for a deep plan, say so in
+  the summary and create a discovery plan that gathers the missing information."""
 
 
 def _text(value, *, limit: int) -> str:
@@ -101,6 +118,39 @@ def _normalize_plan(plan) -> dict:
         "summary": _text(source.get("summary"), limit=4000),
         "action_points": actions,
     }
+
+
+def _validate_generated_plan(plan: dict) -> dict:
+    """Reject incomplete model output instead of manufacturing roadmap fields."""
+    normalized = _normalize_plan(plan)
+    if not _text(plan.get("title"), limit=500):
+        raise PlanGenerationInvalid("roadmap response had no title")
+    if not _text(plan.get("horizon"), limit=100):
+        raise PlanGenerationInvalid("roadmap response had no horizon")
+    if not _text(plan.get("summary"), limit=4000):
+        raise PlanGenerationInvalid("roadmap response had no summary")
+    raw_actions = plan.get("action_points")
+    if not isinstance(raw_actions, list) or not raw_actions or len(raw_actions) > 8:
+        raise PlanGenerationInvalid(
+            "roadmap response must contain between one and eight actions"
+        )
+    required_action_fields = ("title", "why", "how", "done_when", "due_date")
+    for index, action in enumerate(raw_actions):
+        if not isinstance(action, dict):
+            raise PlanGenerationInvalid(
+                f"roadmap action {index + 1} was not an object"
+            )
+        if any(not _text(action.get(field), limit=4000) for field in required_action_fields):
+            raise PlanGenerationInvalid(
+                f"roadmap action {index + 1} was incomplete"
+            )
+        try:
+            date.fromisoformat(_text(action.get("due_date"), limit=32))
+        except ValueError as exc:
+            raise PlanGenerationInvalid(
+                f"roadmap action {index + 1} had an invalid due date"
+            ) from exc
+    return normalized
 
 
 def _plan_status(value) -> str:
@@ -137,11 +187,20 @@ async def generate_plan(*, person_id: str, message: str, conversation_history: l
     text = resp.content[0].text
     try:
         start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end < start:
+            raise ValueError("response did not contain a JSON object")
         plan = json.loads(text[start:end + 1])
-    except Exception:
-        plan = {"title": "Career plan", "horizon": "30 days", "summary": text[:200],
-                "action_points": []}
-    return _normalize_plan(plan)
+        if not isinstance(plan, dict):
+            raise ValueError("roadmap response was not an object")
+        if not _text(plan.get("title"), limit=500):
+            raise ValueError("roadmap response had no title")
+        if not isinstance(plan.get("action_points"), list):
+            raise ValueError("roadmap response had no action point list")
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise PlanGenerationInvalid(
+            "roadmap model returned an invalid structured response"
+        ) from exc
+    return _validate_generated_plan(plan)
 
 
 async def save_plan(

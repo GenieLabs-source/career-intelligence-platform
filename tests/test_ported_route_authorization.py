@@ -146,18 +146,132 @@ async def test_discovery_redo_rejects_cross_account_session(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_active_discovery_recovery_rejects_cross_account_owner(monkeypatch):
+    recovery_called = False
+
+    async def recover(*_args, **_kwargs):
+        nonlocal recovery_called
+        recovery_called = True
+        return None
+
+    monkeypatch.setattr(career_auth, "_google_session_allowed", lambda: True)
+    monkeypatch.setattr(career_main, "get_current_discovery_session", recover)
+
+    with pytest.raises(HTTPException) as error:
+        await career_main.active_discovery_session(
+            "victim-person",
+            _request("attacker-person"),
+            session_id_hint="victim-session",
+        )
+
+    assert error.value.status_code == 403
+    assert error.value.detail == "resource belongs to another user"
+    assert recovery_called is False
+
+
+@pytest.mark.asyncio
+async def test_active_discovery_recovery_uses_postgres_erasure_barrier(monkeypatch):
+    checks = []
+
+    async def authorize(_request, _person_id):
+        return None
+
+    async def reconcile():
+        checks.append("reconcile")
+
+    async def not_erased(person_id):
+        checks.append(("not_erased", person_id))
+
+    async def recover(
+        person_id,
+        *,
+        session_id_hint=None,
+        request_id_hint=None,
+    ):
+        checks.append((
+            "recover",
+            person_id,
+            session_id_hint,
+            request_id_hint,
+        ))
+        return {
+            "session_id": "owned-session",
+            "person_id": person_id,
+            "messages": [],
+        }
+
+    async def graph_check(*_args, **_kwargs):
+        raise AssertionError("Redis recovery must not preflight Neo4j")
+
+    monkeypatch.setattr(career_main, "authorize_person", authorize)
+    monkeypatch.setattr(career_main, "_ensure_legacy_erasure_reconciliation", reconcile)
+    monkeypatch.setattr(career_main, "ensure_person_not_erased", not_erased)
+    monkeypatch.setattr(career_main, "get_current_discovery_session", recover)
+    monkeypatch.setattr(career_main, "_require_graph_person_active", graph_check)
+
+    result = await career_main.active_discovery_session(
+        "owner-person",
+        session_id_hint="browser-hint",
+        request_id_hint="voice-request-id",
+    )
+
+    assert result["active"] is True
+    assert result["session"]["session_id"] == "owned-session"
+    assert checks == [
+        "reconcile",
+        ("not_erased", "owner-person"),
+        ("recover", "owner-person", "browser-hint", "voice-request-id"),
+        ("not_erased", "owner-person"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_active_discovery_recovery_sanitizes_reconciliation_failure(monkeypatch):
+    async def authorize(_request, _person_id):
+        return None
+
+    async def fail_reconciliation():
+        raise RuntimeError("private database diagnostics")
+
+    monkeypatch.setattr(career_main, "authorize_person", authorize)
+    monkeypatch.setattr(
+        career_main,
+        "_ensure_legacy_erasure_reconciliation",
+        fail_reconciliation,
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await career_main.active_discovery_session(
+            "owner-person",
+            session_id_hint=None,
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail == {
+        "error": "discovery_recovery_unavailable",
+        "message": "Career discovery state is temporarily unavailable. Please retry.",
+        "retryable": True,
+    }
+    assert "private database diagnostics" not in str(error.value.detail)
+
+
+@pytest.mark.asyncio
 async def test_phase1_route_surfaces_durable_erasure_as_gone(monkeypatch):
     async def authorize(_request, _person_id):
         return None
 
-    async def active(_person_id):
+    async def active():
         return None
 
     async def erased(**_kwargs):
         raise career_main.semantic_memory.PersonErasedError("durably erased")
 
+    async def persist(**_kwargs):
+        return "phase1-event-id"
+
     monkeypatch.setattr(career_main, "authorize_person", authorize)
-    monkeypatch.setattr(career_main, "_require_graph_person_active", active)
+    monkeypatch.setattr(career_main, "_ensure_legacy_erasure_reconciliation", active)
+    monkeypatch.setattr(career_main.episodic_memory, "write_event", persist)
     monkeypatch.setattr(career_main, "ingest_phase1", erased)
 
     with pytest.raises(HTTPException) as error:
@@ -172,13 +286,13 @@ async def test_phase1_route_surfaces_durable_erasure_as_gone(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_phase1_route_rejects_graph_tombstone_before_write(monkeypatch):
+async def test_phase1_route_rejects_unreconciled_legacy_tombstone_before_write(monkeypatch):
     ingest_called = False
 
     async def authorize(_request, _person_id):
         return None
 
-    async def graph_tombstone(_person_id):
+    async def graph_tombstone():
         raise HTTPException(status_code=410, detail="identity is graph-tombstoned")
 
     async def ingest(**_kwargs):
@@ -187,7 +301,11 @@ async def test_phase1_route_rejects_graph_tombstone_before_write(monkeypatch):
         return {"status": "ok"}
 
     monkeypatch.setattr(career_main, "authorize_person", authorize)
-    monkeypatch.setattr(career_main, "_require_graph_person_active", graph_tombstone)
+    monkeypatch.setattr(
+        career_main,
+        "_ensure_legacy_erasure_reconciliation",
+        graph_tombstone,
+    )
     monkeypatch.setattr(career_main, "ingest_phase1", ingest)
 
     with pytest.raises(HTTPException) as error:
@@ -408,25 +526,71 @@ async def test_discovery_message_sanitizes_unexpected_provider_failure(monkeypat
     async def fail(_session_id, _message, *, request_id=None):
         nonlocal called
         called = True
-        assert request_id is None
+        assert request_id == "discovery-private-2"
         raise RuntimeError("provider body containing private answer")
 
     monkeypatch.setattr(career_main, "get_session_status", status)
     monkeypatch.setattr(career_main, "authorize_person", allow)
-    monkeypatch.setattr(career_main, "_require_graph_person_active", allow)
+    monkeypatch.setattr(career_main, "_ensure_legacy_erasure_reconciliation", allow)
+    monkeypatch.setattr(career_main, "_require_active_person", allow)
     monkeypatch.setattr(career_main, "send_message", fail)
 
     with pytest.raises(HTTPException) as error:
         await career_main.discovery_message(
             "session-4",
-            career_main.DiscoveryMessageRequest(message="A private answer"),
+            career_main.DiscoveryMessageRequest(
+                message="A private answer",
+                request_id="discovery-private-2",
+            ),
         )
 
     assert error.value.status_code == 503
     assert error.value.detail == {
         "error": "discovery_message_unavailable",
-        "message": "Your answer could not be saved. Please retry.",
+        "message": "Your answer could not be processed. Please retry.",
+        "interaction_stored": False,
         "retryable": True,
     }
     assert called is True
     assert "private answer" not in str(error.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_discovery_message_reports_when_answer_survived_provider_failure(
+    monkeypatch,
+):
+    async def status(_session_id):
+        return {"person_id": "owner-person"}
+
+    async def allow(*_args, **_kwargs):
+        return None
+
+    async def fail(*_args, **_kwargs):
+        raise career_main.DiscoveryAnswerStoredError("private provider body")
+
+    monkeypatch.setattr(career_main, "get_session_status", status)
+    monkeypatch.setattr(career_main, "authorize_person", allow)
+    monkeypatch.setattr(career_main, "_ensure_legacy_erasure_reconciliation", allow)
+    monkeypatch.setattr(career_main, "_require_active_person", allow)
+    monkeypatch.setattr(career_main, "send_message", fail)
+
+    with pytest.raises(HTTPException) as error:
+        await career_main.discovery_message(
+            "session-4",
+            career_main.DiscoveryMessageRequest(
+                message="A durable private answer",
+                request_id="discovery-request-1",
+            ),
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail == {
+        "error": "discovery_processing_unavailable",
+        "message": (
+            "Your answer was saved, but Career Discovery could not continue. "
+            "Please retry."
+        ),
+        "interaction_stored": True,
+        "retryable": True,
+    }
+    assert "private provider body" not in str(error.value.detail)

@@ -4,8 +4,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
+import career_dna_service.main as career_main
 from career_dna_service.ingestion import phase1_pipeline
 from career_dna_service.main import DiscoveryMessageRequest, Phase1Request
 
@@ -102,6 +104,57 @@ async def test_phase1_keeps_legacy_scalar_answers_compatible(
 
 
 @pytest.mark.asyncio
+async def test_partial_phase1_projection_does_not_invent_risk_or_salary(
+    monkeypatch,
+    _allow_active_phase1_person,
+):
+    captured = []
+
+    async def capture(statements):
+        captured.extend(statements)
+
+    monkeypatch.setattr(phase1_pipeline, "run_write_batch", capture)
+
+    result = await phase1_pipeline.ingest_phase1(
+        person_id="partial-person",
+        career_stage="Growth Phase",
+        source_interaction_id="interaction-event-1",
+    )
+
+    queries = "\n".join(query for query, _params in captured)
+    assert "SalaryExpectation" not in queries
+    assert "BehavioralProfile" not in queries
+    stage = next(params for query, params in captured if "CareerStage" in query)
+    assert stage["provenance"] == {
+        "assertion_status": "user_asserted",
+        "source_field_path": "career_stage",
+        "source_interaction_id": "interaction-event-1",
+    }
+    assert result["nodes_written"] == ["CareerStage"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_work_setup_is_not_promoted_as_flexible(
+    monkeypatch,
+    _allow_active_phase1_person,
+):
+    captured = []
+
+    async def capture(statements):
+        captured.extend(statements)
+
+    monkeypatch.setattr(phase1_pipeline, "run_write_batch", capture)
+
+    result = await phase1_pipeline.ingest_phase1(
+        person_id="unknown-work-style-person",
+        work_setup="A setup the schema does not recognize",
+    )
+
+    assert all("BehavioralProfile" not in query for query, _params in captured)
+    assert "BehavioralProfile" not in result["nodes_written"]
+
+
+@pytest.mark.asyncio
 async def test_phase1_durable_erasure_guard_blocks_graph_write(monkeypatch):
     graph_called = False
 
@@ -151,9 +204,16 @@ def test_phase1_request_remains_compatible_with_scalar_and_array_answers():
     assert current.locations == ["Bengaluru", "Pune"]
 
 
-def test_phase1_request_requires_a_positive_salary_target():
-    with pytest.raises(ValidationError):
-        Phase1Request(person_id="missing-salary-person")
+def test_phase1_request_allows_partial_answers_without_inventing_salary():
+    partial = Phase1Request(
+        person_id="partial-person",
+        answer_key="career_stage",
+        career_stage="Growth Phase",
+        request_id="partial-answer-1",
+    )
+
+    assert partial.salary_target is None
+    assert partial.risk_tolerance is None
 
     with pytest.raises(ValidationError):
         Phase1Request(person_id="zero-salary-person", salary_target=0)
@@ -199,13 +259,185 @@ def test_phase1_motivator_defaults_are_not_shared():
     assert second.motivators == []
 
 
+@pytest.mark.asyncio
+async def test_phase1_endpoint_persists_exact_answer_before_graph_projection(
+    monkeypatch,
+):
+    calls = []
+
+    async def authorize(_request, person_id):
+        assert person_id == "answer-person"
+
+    async def active():
+        return None
+
+    async def persist(**kwargs):
+        calls.append(("persist", kwargs))
+        return "interaction-event-1"
+
+    async def project(**kwargs):
+        calls.append(("project", kwargs))
+        return {"status": "ok", "nodes_written": ["CareerStage"]}
+
+    async def active_after(_person_id):
+        return None
+
+    monkeypatch.setattr(career_main, "authorize_person", authorize)
+    monkeypatch.setattr(career_main, "_ensure_legacy_erasure_reconciliation", active)
+    monkeypatch.setattr(career_main, "_require_active_person", active_after)
+    monkeypatch.setattr(career_main.episodic_memory, "write_event", persist)
+    monkeypatch.setattr(career_main, "ingest_phase1", project)
+
+    result = await career_main.ingest_phase1_endpoint(Phase1Request(
+        person_id="answer-person",
+        answer_key="career_stage",
+        question="Where are you in your career?",
+        request_id="phase1-answer-1",
+        career_stage="Growth Phase",
+        salary_target=99,
+    ))
+
+    assert [name for name, _kwargs in calls] == ["persist", "project"]
+    persisted = calls[0][1]
+    assert persisted == {
+        "person_id": "answer-person",
+        "turn_type": "onboarding_answer",
+        "content": {
+            "schema_version": 1,
+            "provenance": "user_asserted",
+            "answer_key": "career_stage",
+            "question": "Where are you in your career?",
+            "answers": {"career_stage": "Growth Phase"},
+            "profile_eligible": True,
+            "resume_eligible": False,
+        },
+        "surface": "signup",
+        "source": "user",
+        "idempotency_key": "phase1-answer-1",
+    }
+    projected = calls[1][1]
+    assert projected["career_stage"] == "Growth Phase"
+    assert projected["salary_target"] is None
+    assert projected["risk_tolerance"] is None
+    assert projected["source_interaction_id"] == "interaction-event-1"
+    assert projected["submitted_fields"] == {"career_stage"}
+    assert result["interaction_stored"] is True
+    assert result["interaction_event_id"] == "interaction-event-1"
+
+
+@pytest.mark.asyncio
+async def test_phase1_endpoint_does_not_project_when_raw_input_cannot_be_saved(
+    monkeypatch,
+):
+    projected = False
+
+    async def authorize(_request, _person_id):
+        return None
+
+    async def active():
+        return None
+
+    async def unavailable(**_kwargs):
+        raise RuntimeError("postgres unavailable")
+
+    async def project(**_kwargs):
+        nonlocal projected
+        projected = True
+
+    monkeypatch.setattr(career_main, "authorize_person", authorize)
+    monkeypatch.setattr(career_main, "_ensure_legacy_erasure_reconciliation", active)
+    monkeypatch.setattr(career_main.episodic_memory, "write_event", unavailable)
+    monkeypatch.setattr(career_main, "ingest_phase1", project)
+
+    with pytest.raises(HTTPException) as error:
+        await career_main.ingest_phase1_endpoint(Phase1Request(
+            person_id="answer-person",
+            answer_key="career_stage",
+            request_id="phase1-answer-2",
+            career_stage="Growth Phase",
+        ))
+
+    assert error.value.status_code == 503
+    assert error.value.detail["error"] == "interaction_persistence_unavailable"
+    assert projected is False
+
+
+@pytest.mark.asyncio
+async def test_explicit_empty_phase1_answer_clears_stale_graph_projection(
+    monkeypatch,
+):
+    captured = []
+
+    async def capture(statements):
+        captured.extend(statements)
+
+    monkeypatch.setattr(phase1_pipeline, "run_write_batch", capture)
+
+    result = await phase1_pipeline.ingest_phase1(
+        person_id="clear-location-person",
+        locations=[],
+        submitted_fields={"locations"},
+        source_interaction_id="clear-location-event",
+    )
+
+    clear_query = next(
+        query for query, _params in captured
+        if "PersonalConstraint" in query
+    )
+    assert "DETACH DELETE pc" in clear_query
+    assert result["nodes_written"] == []
+
+
+@pytest.mark.asyncio
+async def test_behavioral_fields_keep_independent_source_interaction_ids(
+    monkeypatch,
+):
+    batches = []
+
+    async def capture(statements):
+        batches.append(statements)
+
+    monkeypatch.setattr(phase1_pipeline, "run_write_batch", capture)
+
+    await phase1_pipeline.ingest_phase1(
+        person_id="behavior-source-person",
+        work_setup=["Remote"],
+        source_interaction_id="work-answer-event",
+        submitted_fields={"work_setup"},
+    )
+    await phase1_pipeline.ingest_phase1(
+        person_id="behavior-source-person",
+        risk_tolerance=8,
+        source_interaction_id="risk-answer-event",
+        submitted_fields={"risk_tolerance"},
+    )
+
+    work_props = next(params["props"] for _query, params in batches[0] if "props" in params)
+    risk_props = next(params["props"] for _query, params in batches[1] if "props" in params)
+    assert work_props["work_setup_source_interaction_id"] == "work-answer-event"
+    assert "risk_source_interaction_id" not in work_props
+    assert risk_props["risk_source_interaction_id"] == "risk-answer-event"
+    assert "work_setup_source_interaction_id" not in risk_props
+
+
 def test_discovery_message_is_trimmed_nonblank_and_bounded():
-    assert DiscoveryMessageRequest(message="  useful answer  ").message == "useful answer"
+    assert DiscoveryMessageRequest(
+        message="  useful answer  ",
+        request_id="discovery-message-1",
+    ).message == "useful answer"
 
     with pytest.raises(ValidationError):
-        DiscoveryMessageRequest(message="   \n\t")
+        DiscoveryMessageRequest(
+            message="   \n\t",
+            request_id="discovery-message-2",
+        )
     with pytest.raises(ValidationError):
-        DiscoveryMessageRequest(message="x" * 4001)
+        DiscoveryMessageRequest(
+            message="x" * 4001,
+            request_id="discovery-message-3",
+        )
+    with pytest.raises(ValidationError):
+        DiscoveryMessageRequest(message="A valid answer")
 
 
 def test_signup_questions_match_the_required_multiselect_contract():
@@ -258,6 +490,11 @@ def test_signup_questions_match_the_required_multiselect_contract():
     assert 'aria-multiselectable="true"' in page
     assert "handleCityOptionKey(event,this)" in page
     assert "closeCityDropdown(true)" in page
+    assert "async function persistPhase1Answer(question)" in page
+    assert "await persistPhase1Answer(q);" in page
+    assert "answer_key: question.key" in page
+    assert "request_id: phase1RequestId(question.key, value)" in page
+    assert "caStep++;" in page[page.index("await persistPhase1Answer(q);"):]
 
 
 def test_signup_exposes_only_the_supported_google_authentication():

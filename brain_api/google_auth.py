@@ -349,9 +349,15 @@ async def auth_me(request: Request) -> dict[str, Any]:
         if principal is None:
             return {"authenticated": False}
         await _ensure_login_allowed(principal.subject)
+        public_user = {
+            "person_id": principal.subject,
+            "email": principal.email,
+            "name": principal.name,
+        }
         return {
             "authenticated": True,
             "person_id": principal.subject,
+            "user": public_user,
             "auth_enabled": AUTH_ENABLED,
             "auth_type": "oidc" if AUTH_ENABLED else "development",
             "roles": sorted(principal.roles),

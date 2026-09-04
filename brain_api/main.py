@@ -442,6 +442,11 @@ async def _runtime_dependency_readiness() -> dict[str, bool]:
                     pass
 
     async def redis_ready() -> bool:
+        production = os.environ.get(
+            "BRAIN_ENV", "development"
+        ).strip().lower() in {"staging", "production"}
+        if production and not os.environ.get("REDIS_URL", "").strip():
+            return False
         try:
             from .cache.redis_cache import _get_redis
 
@@ -3285,7 +3290,7 @@ async def billing_status(person_id: str, request: _BReq):
 async def billing_usage(person_id: str, request: _BReq):
     """Per-metric {used, limit} for the 'X of Y used' UI + upgrade prompts."""
     await _require_person_owner(request, person_id)
-    from .entitlements.usage import get_usage
+    from .entitlements.usage import UsageStoreUnavailable, get_usage
     from .billing.store import SubscriptionStoreUnavailable
     try:
         result = {"person_id": person_id, **(await get_usage(person_id))}
@@ -3298,6 +3303,15 @@ async def billing_usage(person_id: str, request: _BReq):
                 "retryable": True,
             },
         ) from exc
+    except UsageStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "usage_store_unavailable",
+                "message": "Your usage could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return result
 
@@ -3306,7 +3320,7 @@ async def billing_usage(person_id: str, request: _BReq):
 async def billing_voice_allowance(person_id: str, request: _BReq):
     """Whether the person may start a voice call + minutes remaining this month."""
     await _require_person_owner(request, person_id, allow_internal=True)
-    from .entitlements.usage import voice_allowance
+    from .entitlements.usage import UsageStoreUnavailable, voice_allowance
     from .billing.store import SubscriptionStoreUnavailable
     try:
         result = {"person_id": person_id, **(await voice_allowance(person_id))}
@@ -3315,6 +3329,15 @@ async def billing_voice_allowance(person_id: str, request: _BReq):
             status_code=503,
             detail={
                 "error": "subscription_store_unavailable",
+                "message": "Voice allowance could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    except UsageStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "usage_store_unavailable",
                 "message": "Voice allowance could not be loaded. Please retry.",
                 "retryable": True,
             },
@@ -3333,12 +3356,26 @@ class VoiceUsageRequest(_VBaseModel):
 async def billing_voice_usage(req: VoiceUsageRequest, request: _BReq):
     """Record server-accounted voice minutes at the end of a call."""
     await _require_person_owner(request, req.user_id, allow_internal=True)
-    from .entitlements.usage import consume_minutes_once, voice_allowance
-    recorded = await consume_minutes_once(
-        req.user_id,
-        req.session_id,
-        req.minutes,
+    from .entitlements.usage import (
+        UsageStoreUnavailable,
+        consume_minutes_once,
+        voice_allowance,
     )
+    try:
+        recorded = await consume_minutes_once(
+            req.user_id,
+            req.session_id,
+            req.minutes,
+        )
+    except UsageStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "usage_store_unavailable",
+                "message": "Voice usage could not be recorded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     from .billing.store import SubscriptionStoreUnavailable
     try:
         allowance = await voice_allowance(req.user_id)
@@ -3348,6 +3385,19 @@ async def billing_voice_usage(req: VoiceUsageRequest, request: _BReq):
             detail={
                 "error": "subscription_store_unavailable",
                 "message": "Voice usage was recorded, but allowance is temporarily unavailable. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    except UsageStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "usage_store_unavailable",
+                "message": (
+                    "Voice usage was recorded, but allowance is temporarily "
+                    "unavailable. Please retry."
+                ),
+                "usage_recorded": recorded,
                 "retryable": True,
             },
         ) from exc
@@ -3777,14 +3827,14 @@ from pydantic import BaseModel as _VBaseModel
 
 class ConverseRequest(_VBaseModel):
     user_id: str
-    message: str
+    message: str = _Field(min_length=1, max_length=4000)
     conversation_history: list = _Field(default_factory=list)
     # Accepted for wire compatibility only. Canonical Career DNA is loaded
     # server-side and this client-supplied field is never used for grounding.
     career_dna_summary: str = "No Career DNA available yet."
     session_id: str | None = None
     mode: str | None = None          # None/coach = coaching; "onboarding" = Career-DNA deep-dive
-    request_id: str | None = _Field(default=None, min_length=8, max_length=100)
+    request_id: str = _Field(min_length=8, max_length=100)
 
 
 class PlanGenerateRequest(ConverseRequest):
@@ -3803,24 +3853,151 @@ async def converse_stream(req: ConverseRequest, request: _BReq):
     Cross-channel memory: recalls the person's past conversation + active plan so the
     coach answers with full context regardless of channel, and records each turn.
     """
-    import asyncio as _asyncio
-
     from .voice_chat import stream_voice_reply
-    from .coaching.memory import recall_context, write_turn
+    from .coaching.memory import (
+        ErasedMemorySubject,
+        MemoryIdempotencyConflict,
+        MemoryPersistenceUnavailable,
+        get_turn_by_idempotency_key,
+        recall_context,
+        write_turn,
+    )
 
     await _require_person_owner(request, req.user_id, allow_internal=True)
-    recalled = await recall_context(req.user_id)
-    await _ensure_person_active(req.user_id)
-    grounding = recalled or "No Career DNA available yet."
+    # Do not open a provider stream until the exact spoken input is durable.
+    try:
+        await write_turn(
+            req.user_id,
+            role="user",
+            text=req.message,
+            surface="voice",
+            session_id=req.session_id,
+            idempotency_key=f"{req.request_id}:user",
+            raise_on_error=True,
+        )
+    except MemoryIdempotencyConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ErasedMemorySubject as exc:
+        raise HTTPException(status_code=410, detail="account has been erased") from exc
+    except MemoryPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "voice_input_persistence_unavailable",
+                "message": "Your voice input could not be saved. Please retry.",
+                "interaction_stored": False,
+                "retryable": True,
+            },
+        ) from exc
 
-    # Record the user's turn (best-effort, non-blocking).
-    _asyncio.create_task(
-        write_turn(req.user_id, role="user", text=req.message,
-                   surface="voice", session_id=req.session_id)
-    )
+    try:
+        existing_assistant = await get_turn_by_idempotency_key(
+            req.user_id,
+            f"{req.request_id}:assistant",
+        )
+    except MemoryPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "voice_replay_unavailable",
+                "message": (
+                    "Your voice input was saved, but an earlier response could "
+                    "not be checked. Please retry."
+                ),
+                "interaction_stored": True,
+                "retryable": True,
+            },
+        ) from exc
+    if existing_assistant is not None:
+        expected_surface = "voice"
+        if (
+            existing_assistant.get("role") != "assistant"
+            or existing_assistant.get("surface") != expected_surface
+            or existing_assistant.get("session_id") != req.session_id
+            or not isinstance(existing_assistant.get("text"), str)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="request_id is already bound to a different voice turn",
+            )
+        try:
+            await _ensure_person_active(req.user_id)
+        except HTTPException as exc:
+            if exc.status_code == 410:
+                raise
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "voice_post_write_verification_unavailable",
+                    "message": (
+                        "Your voice interaction was saved, but account-state "
+                        "verification is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "assistant_stored": True,
+                    "retryable": True,
+                },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "voice_post_write_verification_unavailable",
+                    "message": (
+                        "Your voice interaction was saved, but account-state "
+                        "verification is temporarily unavailable. Please retry."
+                    ),
+                    "interaction_stored": True,
+                    "assistant_stored": True,
+                    "retryable": True,
+                },
+            ) from exc
+
+        async def _replay_sse():
+            yield f"data: {_json.dumps({'delta': existing_assistant['text']})}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return _StreamingResponse(_replay_sse(), media_type="text/event-stream")
+
+    try:
+        recalled = await recall_context(
+            req.user_id,
+            exclude_idempotency_key=f"{req.request_id}:user",
+        )
+        await _ensure_person_active(req.user_id)
+    except HTTPException as exc:
+        if exc.status_code == 410:
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "voice_context_unavailable",
+                "message": (
+                    "Your voice input was saved, but its context could not be "
+                    "loaded. Please retry."
+                ),
+                "interaction_stored": True,
+                "retryable": True,
+            },
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "voice_context_unavailable",
+                "message": (
+                    "Your voice input was saved, but its context could not be "
+                    "loaded. Please retry."
+                ),
+                "interaction_stored": True,
+                "retryable": True,
+            },
+        ) from exc
+    grounding = recalled or "No Career DNA available yet."
 
     async def _sse():
         collected: list[str] = []
+        provider_completed = False
         try:
             async for delta in stream_voice_reply(
                 message=req.message,
@@ -3831,17 +4008,46 @@ async def converse_stream(req: ConverseRequest, request: _BReq):
             ):
                 collected.append(delta)
                 yield f"data: {_json.dumps({'delta': delta})}\n\n"
+            provider_completed = True
         except Exception as exc:  # noqa: BLE001 — never hang the voice loop
             yield f"data: {_json.dumps({'delta': ' Sorry, I lost my train of thought there.'})}\n\n"
             yield f"data: {_json.dumps({'error': str(exc)})}\n\n"
-        yield "data: [DONE]\n\n"
-        # Record the assistant's turn once complete.
+        # Record a complete assistant turn before publishing the terminal SSE
+        # marker. Consumers stop reading at [DONE], which can cancel cleanup
+        # scheduled after it and silently lose future conversation context.
         reply = "".join(collected).strip()
-        if reply:
-            _asyncio.create_task(
-                write_turn(req.user_id, role="assistant", text=reply,
-                           surface="voice", session_id=req.session_id)
-            )
+        assistant_stored = False
+        if provider_completed and reply:
+            try:
+                await write_turn(
+                    req.user_id,
+                    role="assistant",
+                    text=reply,
+                    surface="voice",
+                    session_id=req.session_id,
+                    idempotency_key=f"{req.request_id}:assistant",
+                    raise_on_error=True,
+                )
+                assistant_stored = True
+            except MemoryIdempotencyConflict:
+                yield f"data: {_json.dumps({'error': 'assistant_replay_conflict', 'interaction_stored': True, 'assistant_stored': True, 'retryable': False})}\n\n"
+            except ErasedMemorySubject:
+                yield f"data: {_json.dumps({'error': 'account_erased', 'interaction_stored': False, 'assistant_stored': False, 'retryable': False})}\n\n"
+            except MemoryPersistenceUnavailable:
+                yield f"data: {_json.dumps({'error': 'assistant_persistence_unavailable', 'interaction_stored': True, 'assistant_stored': False, 'retryable': True})}\n\n"
+        elif provider_completed:
+            yield f"data: {_json.dumps({'error': 'voice_empty_response', 'message': 'Your voice input was saved, but the coach returned no response. Please retry.', 'interaction_stored': True, 'assistant_stored': False, 'retryable': True})}\n\n"
+        if assistant_stored:
+            try:
+                await _ensure_person_active(req.user_id)
+            except HTTPException as exc:
+                if exc.status_code == 410:
+                    yield f"data: {_json.dumps({'error': 'account_erased', 'interaction_stored': False, 'assistant_stored': False, 'retryable': False})}\n\n"
+                else:
+                    yield f"data: {_json.dumps({'error': 'voice_post_write_verification_unavailable', 'message': 'Your voice interaction was saved, but account-state verification is temporarily unavailable. Please retry.', 'interaction_stored': True, 'assistant_stored': True, 'retryable': True})}\n\n"
+            except Exception:
+                yield f"data: {_json.dumps({'error': 'voice_post_write_verification_unavailable', 'message': 'Your voice interaction was saved, but account-state verification is temporarily unavailable. Please retry.', 'interaction_stored': True, 'assistant_stored': True, 'retryable': True})}\n\n"
+        yield "data: [DONE]\n\n"
 
     return _StreamingResponse(_sse(), media_type="text/event-stream")
 
@@ -3873,7 +4079,13 @@ async def brain_chat(req: ChatRequest, request: _BReq):
         run_once,
     )
     from .coaching.reply import coach_reply_text
-    from .coaching.memory import ErasedMemorySubject, write_turn
+    from .coaching.memory import (
+        ErasedMemorySubject,
+        MemoryIdempotencyConflict,
+        MemoryPersistenceUnavailable,
+        get_turn_by_idempotency_key,
+        write_turn,
+    )
     from .entitlements.usage import (
         QuotaExceeded,
         check_and_consume,
@@ -3901,26 +4113,14 @@ async def brain_chat(req: ChatRequest, request: _BReq):
             sort_keys=True,
         ).encode()
     ).hexdigest()
+    user_input_stored = False
 
     async def _produce_chat_response() -> dict:
-        await check_and_consume(
-            req.user_id,
-            "chat_daily",
-            idempotency_key=req.request_id,
-        )
-        model = await coaching_model_for(req.user_id)
-        reply = await coach_reply_text(
-            person_id=req.user_id,
-            message=req.message,
-            surface="onboarding" if req.mode == "onboarding" else "webapp",
-            mode=req.mode,
-            session_id=sid,
-            model=model,
-            persist=False,
-            raise_on_error=True,
-        )
-        await _ensure_person_active(req.user_id)
+        nonlocal user_input_stored
         try:
+            # Accept the user's authored input durably before any quota/model
+            # work. If a downstream provider fails, a retry reuses this stable
+            # key and write_turn leaves the original input in place.
             await write_turn(
                 req.user_id,
                 role="user",
@@ -3930,6 +4130,49 @@ async def brain_chat(req: ChatRequest, request: _BReq):
                 idempotency_key=f"{req.request_id}:user",
                 raise_on_error=True,
             )
+            user_input_stored = True
+            existing_assistant = await get_turn_by_idempotency_key(
+                req.user_id,
+                f"{req.request_id}:assistant",
+            )
+            if existing_assistant is not None:
+                expected_surface = (
+                    "onboarding" if req.mode == "onboarding" else "webapp"
+                )
+                if (
+                    existing_assistant.get("role") != "assistant"
+                    or existing_assistant.get("surface") != expected_surface
+                    or existing_assistant.get("session_id") != sid
+                    or not isinstance(existing_assistant.get("text"), str)
+                ):
+                    raise MemoryIdempotencyConflict(
+                        "request_id is already bound to a different assistant turn"
+                    )
+                reply = str(existing_assistant["text"])
+                return {
+                    "status_code": 200,
+                    "body": {"reply": reply, "session_id": sid},
+                }
+            await check_and_consume(
+                req.user_id,
+                "chat_daily",
+                idempotency_key=req.request_id,
+            )
+            model = await coaching_model_for(req.user_id)
+            reply = await coach_reply_text(
+                person_id=req.user_id,
+                message=req.message,
+                surface="onboarding" if req.mode == "onboarding" else "webapp",
+                mode=req.mode,
+                session_id=sid,
+                model=model,
+                persist=False,
+                raise_on_error=True,
+                input_idempotency_key=f"{req.request_id}:user",
+            )
+            if not isinstance(reply, str) or not reply.strip():
+                raise RuntimeError("coach returned an empty response")
+            await _ensure_person_active(req.user_id)
             if reply:
                 await write_turn(
                     req.user_id,
@@ -3976,11 +4219,20 @@ async def brain_chat(req: ChatRequest, request: _BReq):
         await _release_chat_reservation()
         if isinstance(exc.__cause__, QuotaExceeded):
             return _quota_response(exc.__cause__)
+        if isinstance(exc.__cause__, MemoryIdempotencyConflict):
+            raise HTTPException(status_code=409, detail=str(exc.__cause__)) from exc
+        interaction_stored = user_input_stored
         raise HTTPException(
             status_code=503,
             detail={
                 "error": "chat_unavailable",
-                "message": "Your message could not be processed. Please retry.",
+                "message": (
+                    "Your message was saved, but the coach could not reply. "
+                    "Please retry."
+                    if interaction_stored
+                    else "Your message could not be saved. Please retry."
+                ),
+                "interaction_stored": interaction_stored,
                 "retryable": True,
             },
         ) from exc
@@ -3998,11 +4250,18 @@ async def brain_chat(req: ChatRequest, request: _BReq):
         await _release_chat_reservation()
         raise HTTPException(status_code=410, detail="account has been erased") from exc
     except CoachingRequestStoreUnavailable as exc:
+        message = (
+            "Your message was saved, but its response receipt could not be saved. "
+            "Please retry."
+            if user_input_stored
+            else "Your message could not be saved. Please retry."
+        )
         raise HTTPException(
             status_code=503,
             detail={
                 "error": "chat_persistence_unavailable",
-                "message": "Your message could not be saved. Please retry.",
+                "message": message,
+                "interaction_stored": user_input_stored,
                 "retryable": True,
             },
         ) from exc
@@ -4011,26 +4270,117 @@ async def brain_chat(req: ChatRequest, request: _BReq):
     body = envelope.get("body") if isinstance(envelope.get("body"), dict) else {}
     if status_code != 200:
         return _BJSON(body, status_code=status_code)
-    await _ensure_person_active(req.user_id)
+    try:
+        await _ensure_person_active(req.user_id)
+    except HTTPException as exc:
+        if exc.status_code == 410:
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "chat_post_write_verification_unavailable",
+                "message": (
+                    "Your message and the coach response were saved, but "
+                    "account-state verification is temporarily unavailable. "
+                    "Please retry."
+                ),
+                "interaction_stored": True,
+                "assistant_stored": True,
+                "retryable": True,
+            },
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "chat_post_write_verification_unavailable",
+                "message": (
+                    "Your message and the coach response were saved, but "
+                    "account-state verification is temporarily unavailable. "
+                    "Please retry."
+                ),
+                "interaction_stored": True,
+                "assistant_stored": True,
+                "retryable": True,
+            },
+        ) from exc
     return body
 
 
 class RecordTurnRequest(_VBaseModel):
     user_id: str
-    role: str          # user | assistant
-    text: str
-    surface: str = "voice"
+    role: _Literal["user", "assistant"]
+    text: str = _Field(min_length=1, max_length=4000)
+    surface: str = _Field(default="voice", min_length=1, max_length=50)
     session_id: str | None = None
+    request_id: str = _Field(min_length=8, max_length=100)
 
 
 @app.post("/brain/record-turn")
 async def brain_record_turn(req: RecordTurnRequest, request: _BReq):
     """Record a spoken turn (from the voice widget) into the shared transcript/memory."""
     await _require_person_owner(request, req.user_id, allow_internal=True)
-    from .coaching.memory import write_turn
-    await write_turn(req.user_id, role=req.role, text=req.text, surface=req.surface, session_id=req.session_id)
-    await _ensure_person_active(req.user_id)
-    return {"ok": True}
+    from .coaching.memory import (
+        ErasedMemorySubject,
+        MemoryIdempotencyConflict,
+        MemoryPersistenceUnavailable,
+        write_turn,
+    )
+    try:
+        await write_turn(
+            req.user_id,
+            role=req.role,
+            text=req.text,
+            surface=req.surface,
+            session_id=req.session_id,
+            idempotency_key=req.request_id,
+            raise_on_error=True,
+        )
+    except MemoryIdempotencyConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ErasedMemorySubject as exc:
+        raise HTTPException(status_code=410, detail="account has been erased") from exc
+    except MemoryPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "voice_transcript_persistence_unavailable",
+                "message": "This voice turn could not be saved. Please retry.",
+                "interaction_stored": False,
+                "retryable": True,
+            },
+        ) from exc
+    try:
+        await _ensure_person_active(req.user_id)
+    except HTTPException as exc:
+        if exc.status_code == 410:
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "voice_post_write_verification_unavailable",
+                "message": (
+                    "This voice turn was saved, but account-state "
+                    "verification is temporarily unavailable. Please retry."
+                ),
+                "interaction_stored": True,
+                "retryable": True,
+            },
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "voice_post_write_verification_unavailable",
+                "message": (
+                    "This voice turn was saved, but account-state "
+                    "verification is temporarily unavailable. Please retry."
+                ),
+                "interaction_stored": True,
+                "retryable": True,
+            },
+        ) from exc
+    return {"ok": True, "interaction_stored": True}
 
 
 @app.get("/brain/history/{person_id}")
@@ -4062,7 +4412,7 @@ async def brain_history(
 
 @app.get("/brain/sessions/{person_id}")
 async def brain_sessions(person_id: str, request: _BReq):
-    """List chat sessions for a person, newest first. Returns session_id + first user message as title + timestamp."""
+    """List chats by recent activity, titled with each session's first user turn."""
     await _require_person_owner(request, person_id)
     from .coaching.memory import MemoryPersistenceUnavailable, list_sessions
     try:
@@ -4090,15 +4440,31 @@ async def brain_followup_outbox(person_id: str, request: _BReq):
     from .coaching.db import connect
     try:
         conn = await connect()
-    except Exception:
-        await _ensure_person_active(person_id)
-        return {"person_id": person_id, "outbox": []}
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "followup_store_unavailable",
+                "message": "Your recent check-ins could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     try:
-        rows = await conn.fetch(
-            "SELECT channel, body, status, created_at FROM followup_outbox "
-            "WHERE person_id=$1 ORDER BY created_at DESC LIMIT 20",
-            person_id,
-        )
+        try:
+            rows = await conn.fetch(
+                "SELECT channel, body, status, created_at FROM followup_outbox "
+                "WHERE person_id=$1 ORDER BY created_at DESC LIMIT 20",
+                person_id,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "followup_store_unavailable",
+                    "message": "Your recent check-ins could not be loaded. Please retry.",
+                    "retryable": True,
+                },
+            ) from exc
         result = {"person_id": person_id, "outbox": [
             {"channel": r["channel"], "body": r["body"], "status": r["status"],
              "at": r["created_at"].isoformat()} for r in rows
@@ -4435,45 +4801,125 @@ async def plan_archive(plan_id: str, request: _BReq):
     return {"plan_id": plan_id, "archived": True}
 
 
+from .coaching.followup import (
+    DEFAULT_CHANNEL as _DEFAULT_FOLLOWUP_CHANNEL,
+    DEFAULT_FREQUENCY as _DEFAULT_FOLLOWUP_FREQUENCY,
+    FollowupChannel as _FollowupChannel,
+    FollowupFrequency as _FollowupFrequency,
+    normalize_whatsapp_number as _normalize_whatsapp_number,
+)
+
+
 class FollowupConsentRequest(_VBaseModel):
     user_id: str
     consent: bool
-    channel: str = "webapp"        # webapp | whatsapp
-    frequency: str = "weekly"      # daily | every_2_days | weekly | biweekly
+    channel: _FollowupChannel = _DEFAULT_FOLLOWUP_CHANNEL
+    frequency: _FollowupFrequency = _DEFAULT_FOLLOWUP_FREQUENCY
     whatsapp_number: str | None = None
+
+    @_model_validator(mode="after")
+    def validate_whatsapp_destination(self):
+        if self.consent and self.channel == "whatsapp":
+            self.whatsapp_number = _normalize_whatsapp_number(
+                self.whatsapp_number
+            )
+        else:
+            self.whatsapp_number = None
+        return self
 
 
 @app.post("/brain/followup/consent")
 async def followup_consent(req: FollowupConsentRequest, request: _BReq):
     """Record the user's follow-up consent, channel and cadence. WhatsApp needs explicit consent."""
     await _require_person_owner(request, req.user_id)
-    from .coaching.followup import set_preference
-    from .entitlements.usage import feature_allowed
-    if req.channel == "whatsapp" and req.consent and not await feature_allowed(req.user_id, "whatsapp"):
-        return _BJSON({"error": "quota_exceeded", "metric": "whatsapp", "plan": "free",
-                       "upgrade": True, "detail": "WhatsApp follow-ups need Premium."}, status_code=402)
-    result = await set_preference(
-        person_id=req.user_id, consent=req.consent, channel=req.channel,
-        frequency=req.frequency, whatsapp_number=req.whatsapp_number,
-    )
+    from .billing.store import SubscriptionStoreUnavailable
+    from .coaching.followup import FollowupPersistenceUnavailable, set_preference
+    from .entitlements.limits import limit_for
+    from .entitlements.usage import current_plan
+
+    if req.channel == "whatsapp" and req.consent:
+        try:
+            plan = await current_plan(req.user_id)
+        except SubscriptionStoreUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "subscription_store_unavailable",
+                    "message": (
+                        "Your WhatsApp entitlement could not be checked. "
+                        "Please retry."
+                    ),
+                    "retryable": True,
+                },
+            ) from exc
+        if not limit_for(plan, "whatsapp"):
+            return _BJSON(
+                {
+                    "error": "quota_exceeded",
+                    "metric": "whatsapp",
+                    "plan": plan,
+                    "upgrade": True,
+                    "detail": "WhatsApp follow-ups need Premium.",
+                },
+                status_code=402,
+            )
+    try:
+        result = await set_preference(
+            person_id=req.user_id,
+            consent=req.consent,
+            channel=req.channel,
+            frequency=req.frequency,
+            whatsapp_number=req.whatsapp_number,
+        )
+    except FollowupPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "followup_store_unavailable",
+                "message": "Your follow-up settings could not be saved. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(req.user_id)
     return result
 
 
 @app.get("/brain/followup/options")
 async def followup_options():
-    from .coaching.followup import FREQUENCY_OPTIONS, VALID_CHANNELS
-    return {"channels": sorted(VALID_CHANNELS), "frequencies": list(FREQUENCY_OPTIONS.keys())}
+    from .coaching.followup import (
+        DEFAULT_CHANNEL,
+        DEFAULT_FREQUENCY,
+        FREQUENCY_OPTIONS,
+        VALID_CHANNELS,
+    )
+    return {
+        "channels": sorted(VALID_CHANNELS),
+        "frequencies": list(FREQUENCY_OPTIONS),
+        "defaults": {
+            "channel": DEFAULT_CHANNEL,
+            "frequency": DEFAULT_FREQUENCY,
+        },
+    }
 
 
 @app.get("/brain/followup/{person_id}")
 async def followup_get(person_id: str, request: _BReq):
     await _require_person_owner(request, person_id)
-    from .coaching.followup import get_preference
-    result = {
-        "person_id": person_id,
-        "preference": await get_preference(person_id),
-    }
+    from .coaching.followup import FollowupPersistenceUnavailable, get_preference
+    try:
+        result = {
+            "person_id": person_id,
+            "preference": await get_preference(person_id),
+        }
+    except FollowupPersistenceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "followup_store_unavailable",
+                "message": "Your follow-up settings could not be loaded. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return result
 
@@ -4482,12 +4928,22 @@ async def followup_get(person_id: str, request: _BReq):
 async def followup_preview(person_id: str, request: _BReq):
     """Generate an owner-scoped preview without running the global scheduler."""
     await _require_person_owner(request, person_id)
-    from .coaching.scheduler import _generate_checkin
+    from .coaching.scheduler import CheckinGenerationUnavailable, _generate_checkin
 
-    result = {
-        "person_id": person_id,
-        "body": await _generate_checkin(person_id),
-    }
+    try:
+        result = {
+            "person_id": person_id,
+            "body": await _generate_checkin(person_id),
+        }
+    except CheckinGenerationUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "checkin_generation_unavailable",
+                "message": "A grounded check-in could not be generated. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
     await _ensure_person_active(person_id)
     return result
 

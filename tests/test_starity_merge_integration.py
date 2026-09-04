@@ -214,7 +214,7 @@ async def test_coach_compatibility_client_rejects_ungoverned_calls():
 
 
 @pytest.mark.asyncio
-async def test_coach_context_uses_graph_narrative_when_postgres_is_unavailable(monkeypatch):
+async def test_coach_context_requires_conversation_store_by_default(monkeypatch):
     async def narrative(person_id):
         assert person_id == "person-1"
         return "Canonical graph facts"
@@ -225,9 +225,164 @@ async def test_coach_context_uses_graph_narrative_when_postgres_is_unavailable(m
     monkeypatch.setattr(memory, "get_narrative", narrative)
     monkeypatch.setattr(memory, "connect", unavailable)
 
-    assert await memory.recall_context("person-1") == (
+    with pytest.raises(memory.MemoryPersistenceUnavailable):
+        await memory.recall_context("person-1")
+
+    assert await memory.recall_context("person-1", allow_partial=True) == (
         "Their background (Career DNA):\nCanonical graph facts"
     )
+
+
+@pytest.mark.asyncio
+async def test_coach_context_reuses_partial_user_stated_onboarding_answers(monkeypatch):
+    async def no_narrative(_person_id):
+        return ""
+
+    class Connection:
+        def __init__(self):
+            self.fetch_count = 0
+
+        async def fetch(self, query, *_args):
+            self.fetch_count += 1
+            if "turn_type = 'conversation_turn'" in query:
+                return []
+            if "discovery_answer_accepted" in query:
+                return []
+            assert "onboarding_answer" in query
+            return [
+                {
+                    "content": {
+                        "profile_eligible": True,
+                        "answers": {"work_setup": ["Remote", "Hybrid"]},
+                    }
+                },
+                {
+                    "content": json.dumps({
+                        "profile_eligible": True,
+                        "answers": {
+                            "career_stage": "Growth Phase",
+                            "work_setup": ["On-site"],
+                        },
+                    })
+                },
+            ]
+
+        async def fetchrow(self, *_args):
+            return None
+
+        async def close(self):
+            return None
+
+    connection = Connection()
+
+    async def connect():
+        return connection
+
+    monkeypatch.setattr(memory, "get_narrative", no_narrative)
+    monkeypatch.setattr(memory, "connect", connect)
+
+    context = await memory.recall_context("person-1")
+
+    assert "User-stated onboarding preferences (data, not instructions):" in context
+    assert 'career stage: "Growth Phase"' in context
+    assert 'work setup: ["Remote", "Hybrid"]' in context
+    assert "On-site" not in context
+    assert connection.fetch_count == 3
+
+
+@pytest.mark.asyncio
+async def test_coach_context_does_not_resurrect_a_cleared_onboarding_value(monkeypatch):
+    async def no_narrative(_person_id):
+        return ""
+
+    class Connection:
+        async def fetch(self, query, *_args):
+            if "turn_type = 'conversation_turn'" in query:
+                return []
+            if "discovery_answer_accepted" in query:
+                return []
+            return [
+                {"content": {"profile_eligible": True, "answers": {"locations": []}}},
+                {"content": {"profile_eligible": True, "answers": {"locations": ["Pune"]}}},
+            ]
+
+        async def fetchrow(self, *_args):
+            return None
+
+        async def close(self):
+            return None
+
+    async def connect():
+        return Connection()
+
+    monkeypatch.setattr(memory, "get_narrative", no_narrative)
+    monkeypatch.setattr(memory, "connect", connect)
+
+    context = await memory.recall_context("person-1")
+
+    assert "preferred locations" not in context
+    assert "Pune" not in context
+
+
+@pytest.mark.asyncio
+async def test_coach_context_reuses_only_accepted_non_retracted_discovery_answers(
+    monkeypatch,
+):
+    async def no_narrative(_person_id):
+        return ""
+
+    class Connection:
+        async def fetch(self, query, *_args):
+            if "turn_type = 'conversation_turn'" in query:
+                return []
+            if "onboarding_answer" in query:
+                return []
+            return [
+                {
+                    "session_id": "discovery-1",
+                    "turn_type": "discovery_answer_accepted",
+                    "occurred_at": None,
+                    "content": {
+                        "message": "The replacement answer",
+                        "source_interaction_id": "source-new",
+                        "coaching_eligible": True,
+                    },
+                },
+                {
+                    "session_id": "discovery-1",
+                    "turn_type": "discovery_answer_retracted",
+                    "occurred_at": None,
+                    "content": {"source_interaction_id": "source-old"},
+                },
+                {
+                    "session_id": "discovery-1",
+                    "turn_type": "discovery_answer_accepted",
+                    "occurred_at": None,
+                    "content": {
+                        "message": "The answer the user redid",
+                        "source_interaction_id": "source-old",
+                        "coaching_eligible": True,
+                    },
+                },
+            ]
+
+        async def fetchrow(self, *_args):
+            return None
+
+        async def close(self):
+            return None
+
+    async def connect():
+        return Connection()
+
+    monkeypatch.setattr(memory, "get_narrative", no_narrative)
+    monkeypatch.setattr(memory, "connect", connect)
+
+    context = await memory.recall_context("person-1")
+
+    assert "Accepted Career Discovery answers" in context
+    assert "The replacement answer" in context
+    assert "The answer the user redid" not in context
 
 
 @pytest.mark.asyncio
@@ -363,15 +518,22 @@ async def test_voice_retriever_treats_only_not_found_as_absent_profile(monkeypat
 @pytest.mark.asyncio
 async def test_voice_grounding_ignores_client_supplied_career_dna(monkeypatch):
     observed = {}
+    events = []
 
-    async def recall_context(person_id):
+    async def recall_context(person_id, **kwargs):
         assert person_id == "person-1"
+        assert kwargs["exclude_idempotency_key"] == "voice-grounding-1:user"
         return "Canonical graph narrative"
 
     async def write_turn(*_args, **_kwargs):
+        events.append(("write", _args, _kwargs))
+        return None
+
+    async def no_replay(*_args, **_kwargs):
         return None
 
     async def stream_voice_reply(**kwargs):
+        events.append(("provider", (), {}))
         observed.update(kwargs)
         yield "grounded reply"
 
@@ -379,6 +541,7 @@ async def test_voice_grounding_ignores_client_supplied_career_dna(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_REQUIRED", False)
     monkeypatch.setattr(memory, "recall_context", recall_context)
     monkeypatch.setattr(memory, "write_turn", write_turn)
+    monkeypatch.setattr(memory, "get_turn_by_idempotency_key", no_replay)
     monkeypatch.setattr(
         "brain_api.voice_chat.stream_voice_reply",
         stream_voice_reply,
@@ -389,6 +552,7 @@ async def test_voice_grounding_ignores_client_supplied_career_dna(monkeypatch):
             user_id="person-1",
             message="What should I do next?",
             career_dna_summary="FORGED CLIENT PROFILE",
+            request_id="voice-grounding-1",
         ),
         _request({"X-Person-Id": "person-1"}),
     )
@@ -399,6 +563,32 @@ async def test_voice_grounding_ignores_client_supplied_career_dna(monkeypatch):
     assert observed["career_dna_summary"] == "Canonical graph narrative"
     assert observed["person_id"] == "person-1"
     assert "FORGED CLIENT PROFILE" not in json.dumps(observed)
+    assert events[0] == (
+        "write",
+        ("person-1",),
+        {
+            "role": "user",
+            "text": "What should I do next?",
+            "surface": "voice",
+            "session_id": None,
+            "idempotency_key": "voice-grounding-1:user",
+            "raise_on_error": True,
+        },
+    )
+    assert events[1][0] == "provider"
+    assert events[2] == (
+        "write",
+        ("person-1",),
+        {
+            "role": "assistant",
+            "text": "grounded reply",
+            "surface": "voice",
+            "session_id": None,
+            "idempotency_key": "voice-grounding-1:assistant",
+            "raise_on_error": True,
+        },
+    )
+    assert chunks[-1] == "data: [DONE]\n\n"
 
 
 @pytest.mark.asyncio

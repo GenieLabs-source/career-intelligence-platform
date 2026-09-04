@@ -622,10 +622,18 @@ async def test_episodic_write_event_reuses_keyed_event_on_retry(monkeypatch):
             if "episodic-idempotency:" in sql:
                 state["idempotency_locks"] += 1
 
+        async def fetchrow(self, sql, *_args):
+            assert "privacy_erasure_tombstones" in sql
+            if state["event_id"] is None:
+                return None
+            return {
+                "id": state["event_id"],
+                "session_id": None,
+                "surface": "web_app",
+                "content": {"skills_count": 3},
+            }
+
         async def fetchval(self, sql, *_args):
-            if "SELECT event.id::text" in sql:
-                assert "privacy_erasure_tombstones" in sql
-                return state["event_id"]
             assert "INSERT INTO episodic_memory" in sql
             state["insert_count"] += 1
             state["event_id"] = "stable-event-id"
@@ -651,10 +659,22 @@ async def test_episodic_write_event_reuses_keyed_event_on_retry(monkeypatch):
         for _ in range(2)
     ]
 
+    with pytest.raises(
+        episodic.IdempotencyConflictError,
+        match="already used for different input",
+    ):
+        await episodic.write_event(
+            person_id="resume-retry-person",
+            turn_type="resume_uploaded",
+            content={"skills_count": 4},
+            source="resume_pipeline",
+            idempotency_key="resume_uploaded:fingerprint-1",
+        )
+
     assert event_ids == ["stable-event-id", "stable-event-id"]
     assert state["insert_count"] == 1
-    assert state["idempotency_locks"] == 2
-    assert state["connections_closed"] == 2
+    assert state["idempotency_locks"] == 3
+    assert state["connections_closed"] == 3
 
 
 @pytest.mark.asyncio

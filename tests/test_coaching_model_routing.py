@@ -56,6 +56,9 @@ async def test_brain_chat_passes_the_subscribers_configured_model(monkeypatch):
     async def write_turn(*_args, **_kwargs):
         return None
 
+    async def no_replay(*_args, **_kwargs):
+        return None
+
     monkeypatch.setattr(main, "_require_person_owner", allow_owner)
     monkeypatch.setattr(main, "_ensure_person_active", active)
     monkeypatch.setattr(usage, "check_and_consume", consume)
@@ -63,6 +66,10 @@ async def test_brain_chat_passes_the_subscribers_configured_model(monkeypatch):
     monkeypatch.setattr(reply_module, "coach_reply_text", coach_reply)
     monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
     monkeypatch.setattr("brain_api.coaching.memory.write_turn", write_turn)
+    monkeypatch.setattr(
+        "brain_api.coaching.memory.get_turn_by_idempotency_key",
+        no_replay,
+    )
 
     response = await main.brain_chat(
         main.ChatRequest(

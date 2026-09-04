@@ -173,8 +173,8 @@
     <div class="sess-list" id="sessList"></div>
 
     <a class="logout" id="logout" href="#">&#8614; Logout</a>
-    <a class="pro-btn" href="pricing.html" style="text-decoration:none;display:block;background:#7D1739;color:#fff;text-align:center;padding:10px;border-radius:10px;font-weight:600;font-size:13px;margin:10px 0">Upgrade to Pro</a>
-    <div class="dna"><div class="l">Career DNA</div><div class="v"><span class="dot"></span>Sourced from Professional Profile</div></div>
+    <a class="pro-btn" id="upgradeLink" href="pricing.html" style="text-decoration:none;display:none;background:#7D1739;color:#fff;text-align:center;padding:10px;border-radius:10px;font-weight:600;font-size:13px;margin:10px 0">Upgrade to Pro</a>
+    <div class="dna"><div class="l">Career DNA</div><div class="v"><span class="dot" id="dnaDot"></span><span id="dnaStatus">Checking profile status…</span></div></div>
   </aside>
 
   <div class="main">
@@ -205,7 +205,7 @@
       <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px">
         <button class="voice-fab" id="mic" title="Talk to Starity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4"/></svg> <span>Talk to Starity</span></button>
       </div>
-      <div class="hint">Voice and text share one memory. Everything is transcribed and saved.</div>
+      <div class="hint">Voice and text share one memory. We’ll tell you if a turn cannot be saved.</div>
     </div>
   </div>
 </div>
@@ -222,9 +222,9 @@
     </div>
     <div>
       <div class="h">Accountability follow-up</div>
-      <div class="field"><label>Where should I check in?</label><select id="channel"><option value="webapp">In the app</option><option value="whatsapp">WhatsApp</option></select></div>
+      <div class="field"><label>Where should I check in?</label><select id="channel" disabled><option value="">Loading…</option></select></div>
       <div class="row2">
-        <div class="field"><label>How often <span id="sugg" class="mut"></span></label><select id="freq"><option value="daily">Daily</option><option value="every_2_days">Every 2 days</option><option value="weekly" selected>Weekly</option><option value="biweekly">Biweekly</option></select></div>
+        <div class="field"><label>How often <span id="sugg" class="mut"></span></label><select id="freq" disabled><option value="">Loading…</option></select></div>
         <div class="field" id="waWrap" style="display:none"><label>WhatsApp number</label><input id="wanum" placeholder="+9198…"/></div>
       </div>
       <label class="switch" style="margin:2px 0 12px"><input type="checkbox" id="consent"/> I consent to Starity following up with me</label>
@@ -272,12 +272,29 @@ async function _bootstrapIdentity() {
 
 function responseError(payload,label,status){
   const detail=payload&&payload.detail;
+  const structuredDetail=detail&&typeof detail==="object"?detail:{};
+  const code=String(structuredDetail.error||(payload&&payload.error)||"");
+  const plan=String(structuredDetail.plan||(payload&&payload.plan)||"");
+  const metric=String(structuredDetail.metric||(payload&&payload.metric)||"");
+  const quotaMessage=code==="quota_exceeded"
+    ? "The "+(metric||"requested feature")+" limit has been reached"+
+      (plan?" for your "+plan+" plan.":".")
+    : "";
   const message=typeof detail==="string"?detail:
     (detail&&typeof detail.message==="string"?detail.message:
     (detail&&typeof detail.reason==="string"?detail.reason:
-    (payload&&typeof payload.reason==="string"?payload.reason:"")));
-  const error=new Error(message||label+" failed ("+status+")");
+    (payload&&typeof payload.message==="string"?payload.message:
+    (payload&&typeof payload.reason==="string"?payload.reason:""))));
+  const error=new Error(message||quotaMessage||label+" failed ("+status+")");
   error.status=status;
+  error.code=code;
+  error.plan=plan;
+  error.metric=metric;
+  error.upgrade=Boolean(structuredDetail.upgrade||(payload&&payload.upgrade));
+  error.interactionStored=Boolean(
+    structuredDetail.interaction_stored===true||
+    (payload&&payload.interaction_stored===true)
+  );
   return error;
 }
 async function responseJson(response,label){
@@ -290,6 +307,9 @@ async function jpost(service,path,payload){
   return responseJson(await client(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload||{})}),"Request");
 }
 async function jget(path){return responseJson(await window.StarityAPI.brain(path),"Request");}
+async function careerDnaGet(path){
+  return responseJson(await window.StarityAPI.careerDna(path),"Career DNA request");
+}
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
 function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
 
@@ -337,7 +357,7 @@ function renderEmpty(){ hasMsg=false;
   if(isDiscoveryMode){
     $("#inner").innerHTML=`<div class="empty"><div class="sphere"></div>
       <h2>Career Discovery</h2>
-      <p>I'll ask you some targeted questions based on your resume to build your Career DNA — your hidden strengths, motivators, and aspirations. Click the mic or type to begin.</p>
+      <p>I'll ask targeted questions to build on the Career DNA you have saved and uncover strengths, motivators, and aspirations that documents cannot show. Click the mic or type to begin.</p>
       <div id="disc-progress" style="max-width:340px;margin:16px auto 0">
         <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-bottom:6px"><span>Progress</span><span id="disc-pct">0%</span></div>
         <div style="height:6px;border-radius:3px;background:var(--line2);overflow:hidden"><div id="disc-bar" style="height:100%;width:0%;background:var(--r);border-radius:3px;transition:width .4s"></div></div>
@@ -356,9 +376,12 @@ function startNewChat(){
   abandonPendingSend();
   currentSessionId = newSessionId();
   if(isDiscoveryMode){
+    clearDiscoveryStorage();
     discoverySessionId=null;
     discoveryStartPromise=null;
     discoveryStartRequestId=crypto.randomUUID();
+    writeDiscoveryStorage("start_request",discoveryStartRequestId);
+    discoveryRecoveryAttempted=true;
     discoveryCompleting=false;
     discoveryCompleted=false;
   }
@@ -371,20 +394,32 @@ function startNewChat(){
 async function loadSessions(){
   try {
     const r = await jget("/brain/sessions/"+encodeURIComponent(uid()));
-    renderSessionList(r.sessions || []);
-  } catch(e) { }
+    if(!Array.isArray(r.sessions)) throw new Error("Conversation list response was incomplete");
+    renderSessionList(r.sessions);
+  } catch(error) {
+    const state=document.createElement("div");
+    state.className="sess-item";
+    state.textContent="Conversations unavailable — retry later";
+    $("#sessList").replaceChildren(state);
+  }
 }
 
 function renderSessionList(sessions){
   const el = $("#sessList");
   el.innerHTML = "";
   sessions.forEach(s => {
+    if(!s||typeof s!=="object"||!s.session_id) return;
     const d = document.createElement("div");
     d.className = "sess-item" + (s.session_id === currentSessionId ? " active" : "");
     d.dataset.sid = s.session_id;
+    d.appendChild(document.createTextNode(String(s.title||"")));
     const date = new Date(s.started_at);
-    const dateStr = date.toLocaleDateString(undefined, {month:"short", day:"numeric"});
-    d.innerHTML = `${esc(s.title)}<span class="sess-date">${dateStr}</span>`;
+    if(!Number.isNaN(date.getTime())){
+      const dateLabel=document.createElement("span");
+      dateLabel.className="sess-date";
+      dateLabel.textContent=date.toLocaleDateString(undefined,{month:"short",day:"numeric"});
+      d.appendChild(dateLabel);
+    }
     d.onclick = () => loadSession(s.session_id);
     el.appendChild(d);
   });
@@ -421,9 +456,120 @@ async function loadSession(sessionId){
 /* ── discovery state (text mode) ── */
 let discoverySessionId = null;
 let discoveryStartPromise = null;
-let discoveryStartRequestId = crypto.randomUUID();
+let discoveryStartRequestId = null;
+let discoveryRecoveryAttempted = false;
 let discoveryCompleting = false;
 let discoveryCompleted = false;
+
+function discoveryStorageKey(kind){
+  return "starity_discovery_"+kind+":"+uid();
+}
+function readDiscoveryStorage(kind){
+  try{return sessionStorage.getItem(discoveryStorageKey(kind))||"";}catch(error){return "";}
+}
+function writeDiscoveryStorage(kind,value){
+  try{
+    if(value) sessionStorage.setItem(discoveryStorageKey(kind),String(value));
+    else sessionStorage.removeItem(discoveryStorageKey(kind));
+  }catch(error){}
+}
+function clearDiscoveryStorage(){
+  ["session","start_request","pending"].forEach(kind=>writeDiscoveryStorage(kind,""));
+}
+function getDiscoveryStartRequestId(){
+  if(discoveryStartRequestId) return discoveryStartRequestId;
+  discoveryStartRequestId=readDiscoveryStorage("start_request")||crypto.randomUUID();
+  writeDiscoveryStorage("start_request",discoveryStartRequestId);
+  return discoveryStartRequestId;
+}
+function storeDiscoveryPending(attempt,interactionStored=false){
+  if(!isDiscoveryMode||!attempt) return;
+  try{
+    sessionStorage.setItem(discoveryStorageKey("pending"),JSON.stringify({
+      session_id:discoverySessionId||"",
+      request_id:attempt.requestId,
+      text:attempt.text,
+      interaction_stored:Boolean(interactionStored||attempt.interactionStored)
+    }));
+  }catch(error){}
+}
+function readDiscoveryPending(){
+  try{
+    const value=JSON.parse(readDiscoveryStorage("pending")||"null");
+    if(!value||typeof value!=="object") return null;
+    const requestId=String(value.request_id||"").trim();
+    const text=String(value.text||"").trim();
+    if(requestId.length<8||!text) return null;
+    return {
+      sessionId:String(value.session_id||"").trim(),
+      requestId,
+      text,
+      interactionStored:value.interaction_stored===true
+    };
+  }catch(error){return null;}
+}
+
+function renderRecoveredDiscovery(session){
+  discoverySessionId=String(session.session_id||"").trim();
+  if(!discoverySessionId) throw new Error("Discovery recovery returned no session id");
+  writeDiscoveryStorage("session",discoverySessionId);
+  renderEmpty();
+  const messages=Array.isArray(session.messages)?session.messages:[];
+  const renderedUserTurns=[];
+  const lastAssistantIndex=messages.reduce(
+    (last,item,index)=>item&&item.role==="assistant"?index:last,
+    -1
+  );
+  messages.forEach((item,index)=>{
+    if(!item||!item.content) return;
+    if(item.role==="user") renderedUserTurns.push({
+      text:String(item.content),
+      turn:addTurn("user",String(item.content))
+    });
+    else if(item.role==="assistant") addTurn(
+      "assistant",String(item.content),null,index===lastAssistantIndex
+    );
+  });
+  updateDiscoveryProgress(session.turn||session.turn_count||1,session.max_turns||12);
+
+  const saved=readDiscoveryPending();
+  if(saved&&saved.sessionId===discoverySessionId){
+    const completedRequestIds=Array.isArray(session.completed_request_ids)
+      ?session.completed_request_ids:[];
+    if(completedRequestIds.includes(saved.requestId)){
+      writeDiscoveryStorage("pending","");
+    }else{
+      const matchingTurn=[...renderedUserTurns].reverse().find(
+        item=>item.text===saved.text
+      );
+      const attempt={
+        text:saved.text,
+        requestId:saved.requestId,
+        sessionId:currentSessionId,
+        userTurn:matchingTurn?matchingTurn.turn:addTurn("user",saved.text),
+        retryTurn:null,
+        interactionStored:saved.interactionStored
+      };
+      showSendRetry(attempt,true,{interactionStored:saved.interactionStored});
+    }
+  }
+}
+
+async function recoverDiscoverySession(){
+  const hint=readDiscoveryStorage("session");
+  const query=hint?"?session_id_hint="+encodeURIComponent(hint):"";
+  const response=await window.StarityAPI.careerDna(
+    "/career-dna/discovery/active/"+encodeURIComponent(uid())+query
+  );
+  const payload=await responseJson(response,"Discovery recovery");
+  if(payload.active!==true||!payload.session) return false;
+  renderRecoveredDiscovery(payload.session);
+  if(
+    payload.session.extraction_ready||
+    payload.session.status==="ready_to_complete"
+  ) await completeDiscovery();
+  return true;
+}
 
 function addDiscoveryCompletionRetry(error){
   const existing=document.getElementById("discoveryCompleteRetry");
@@ -453,6 +599,7 @@ async function completeDiscovery(){
     const result=await jpost("careerDna",path,{});
     if(result.status!=="completed") throw responseError(result,"Discovery completion",200);
     discoveryCompleted=true;
+    clearDiscoveryStorage();
     const retry=document.getElementById("discoveryCompleteRetry");
     if(retry){ retry.disabled=true; retry.closest(".turn").hidden=true; }
     document.querySelectorAll(".redo-btn:not(#discoveryCompleteRetry)").forEach(button=>button.remove());
@@ -472,24 +619,41 @@ async function ensureDiscoverySession(){
   if(discoverySessionId) return discoverySessionId;
   if(discoveryStartPromise) return discoveryStartPromise;
   discoveryStartPromise=(async()=>{
+    if(!discoveryRecoveryAttempted){
+      discoveryRecoveryAttempted=true;
+      if(await recoverDiscoverySession()) return discoverySessionId;
+      writeDiscoveryStorage("session","");
+      writeDiscoveryStorage("pending","");
+      writeDiscoveryStorage("start_request","");
+      discoveryStartRequestId=null;
+    }
     const d=await jpost("careerDna","/career-dna/discovery/start",{
       person_id:uid(),
-      request_id:discoveryStartRequestId
+      request_id:getDiscoveryStartRequestId()
     });
     if(!d.session_id) throw new Error("Discovery did not return a session id");
+    if(typeof d.message!=="string"||!d.message.trim()){
+      throw new Error("Discovery did not return an opening question");
+    }
     discoverySessionId = d.session_id;
-    addTurn("assistant", d.message || "Let's start your career discovery.");
+    writeDiscoveryStorage("session",discoverySessionId);
+    addTurn("assistant",d.message);
     updateDiscoveryProgress(d.turn||1, d.max_turns||15);
     return discoverySessionId;
   })();
   try{return await discoveryStartPromise;}finally{discoveryStartPromise=null;}
 }
 
-async function sendDiscoveryText(msg,requestId){
+async function sendDiscoveryText(msg,requestId,attempt){
   await ensureDiscoverySession();
+  storeDiscoveryPending(attempt||{text:msg,requestId});
   const path="/career-dna/discovery/"+encodeURIComponent(discoverySessionId)+"/message";
   const d=await jpost("careerDna",path,{message:msg,request_id:requestId});
-  addTurn("assistant", d.message || "Could you say that again?");
+  if(typeof d.message!=="string"||!d.message.trim()){
+    throw new Error("Discovery did not return its next question");
+  }
+  writeDiscoveryStorage("pending","");
+  addTurn("assistant",d.message);
   updateDiscoveryProgress(d.turn||1, d.max_turns||15);
   if(d.extraction_ready || d.status==="ready_to_complete"){
     await completeDiscovery();
@@ -542,6 +706,7 @@ function setSendBusy(busy){
 function abandonPendingSend(){
   if(pendingSend&&pendingSend.retryTurn) pendingSend.retryTurn.remove();
   pendingSend=null;
+  if(isDiscoveryMode) writeDiscoveryStorage("pending","");
   const input=$("#input");
   if(!input) return;
   input.value="";
@@ -552,13 +717,17 @@ function abandonPendingSend(){
   if(send) send.disabled=true;
 }
 
-function showSendRetry(attempt,isDiscovery){
+function showSendRetry(attempt,isDiscovery,error){
   if(attempt.retryTurn) attempt.retryTurn.remove();
   pendingSend=attempt;
   attempt.userTurn.classList.add("failed");
   const message=isDiscovery
-    ? "Your answer wasn't saved. Retry when you're ready."
-    : "Your message wasn't sent. Retry when you're ready.";
+    ? (error&&error.interactionStored
+      ? "Your answer is saved, but I couldn't continue. Retry when you're ready."
+      : "I couldn't continue. Retry to safely save and process your answer.")
+    : (error&&error.interactionStored
+      ? "Your message is saved, but I couldn't reply. Retry when you're ready."
+      : "Your message wasn't saved. Retry when you're ready.");
   const turn=addTurn("assistant",message,null,false);
   const actions=turn.querySelector("div:last-child");
   const retry=document.createElement("button");
@@ -588,7 +757,7 @@ async function performSend(attempt){
   showTyping();
   try{
     if(isDiscoveryMode){
-      await sendDiscoveryText(attempt.text,attempt.requestId);
+      await sendDiscoveryText(attempt.text,attempt.requestId,attempt);
     }else{
       const response=await jpost("brain","/brain/chat",{
         user_id:uid(),
@@ -603,7 +772,13 @@ async function performSend(attempt){
     }
     attempt.userTurn.classList.remove("failed");
   }catch(error){
-    showSendRetry(attempt,isDiscoveryMode);
+    if(isDiscoveryMode){
+      attempt.interactionStored=Boolean(
+        attempt.interactionStored||(error&&error.interactionStored)
+      );
+      storeDiscoveryPending(attempt,attempt.interactionStored);
+    }
+    showSendRetry(attempt,isDiscoveryMode,error);
   }finally{
     hideTyping();
     setSendBusy(false);
@@ -620,7 +795,8 @@ async function sendText(){
     requestId:crypto.randomUUID(),
     sessionId:currentSessionId,
     userTurn:addTurn("user",t),
-    retryTurn:null
+    retryTurn:null,
+    interactionStored:false
   };
   await performSend(attempt);
 }
@@ -630,13 +806,87 @@ $("#input").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.
 
 /* ── voice with centered reactive sphere ── */
 let convo=null, voiceOn=false, ampRAF=null, voiceSessionToken=null, voiceSessionPersonId=null;
+let voicePersistenceSessionId=null, voiceBackendConversationStarted=false;
+let voicePendingUserTurn=null, voicePendingAssistantTurn=null;
 let voiceHasFirstMsg=false, voiceGeneration=0, voiceTeardownStarted=false;
-async function recordTurn(generation,role,text){
+async function recordTurn(generation,role,text,requestIdOverride=null){
   if(generation!==voiceGeneration||voiceTeardownStarted) return;
-  if(!currentSessionId) currentSessionId = newSessionId();
-  try{ await jpost("brain","/brain/record-turn",{user_id:uid(),role,text,surface:"voice",session_id:currentSessionId}); }catch(e){}
+  const sessionId=voicePersistenceSessionId||currentSessionId||newSessionId();
+  if(!currentSessionId) currentSessionId=sessionId;
+  const requestId=requestIdOverride||crypto.randomUUID();
+  let saved=false;
+  for(let attempt=0;attempt<3&&!saved;attempt++){
+    try{
+      await jpost("brain","/brain/record-turn",{
+        user_id:uid(),role,text,surface:"voice",
+        session_id:sessionId,request_id:requestId
+      });
+      saved=true;
+    }catch(error){
+      if(error&&error.interactionStored){
+        saved=true;
+        break;
+      }
+      if((error.status&&error.status<500)||attempt===2){
+        console.error("Voice transcript persistence failed",error);
+        toast("A voice turn could not be saved. Please check your connection.");
+        return;
+      }
+      await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)));
+    }
+  }
   if(generation!==voiceGeneration||voiceTeardownStarted) return;
   if(!voiceHasFirstMsg){ voiceHasFirstMsg=true; loadSessions(); }
+}
+function voiceFailureState(error){
+  const candidates=[error,error&&error.error,error&&error.detail,error&&error.cause];
+  const message=error&&typeof error.message==="string"?error.message.trim():"";
+  if(message.startsWith("{")){
+    try{ candidates.push(JSON.parse(message)); }catch(parseError){}
+  }
+  for(const candidate of candidates){
+    if(!candidate||typeof candidate!=="object") continue;
+    const nested=candidate.error&&typeof candidate.error==="object"?candidate.error:candidate;
+    if(
+      typeof nested.interaction_stored==="boolean"||
+      typeof nested.assistant_stored==="boolean"||
+      typeof nested.request_id==="string"
+    ) return nested;
+  }
+  return null;
+}
+function voiceRecoveryRequestId(state,role){
+  const base=state&&typeof state.request_id==="string"?state.request_id.trim():"";
+  if(base.length<8||base.length>88) return null;
+  return base+":"+role;
+}
+async function recoverVoiceTranscript(generation,error){
+  const state=voiceFailureState(error);
+  if(!state||state.retryable!==true) return state;
+  if(state.interaction_stored!==true&&voicePendingUserTurn){
+    const requestId=voiceRecoveryRequestId(state,"user");
+    if(requestId){
+      await recordTurn(generation,"user",voicePendingUserTurn,requestId);
+    }
+  }else if(
+    state.interaction_stored===true&&
+    state.assistant_stored===false&&
+    voicePendingAssistantTurn
+  ){
+    const requestId=voiceRecoveryRequestId(state,"assistant");
+    if(requestId){
+      await recordTurn(generation,"assistant",voicePendingAssistantTurn,requestId);
+    }
+  }
+  return state;
+}
+async function handleVoiceError(generation,error){
+  if(generation!==voiceGeneration||voiceTeardownStarted) return;
+  console.error("Voice error:",error);
+  const state=await recoverVoiceTranscript(generation,error);
+  if(generation!==voiceGeneration||voiceTeardownStarted) return;
+  toast((state&&state.message)||"Voice connection ended. You can reconnect when ready.");
+  await teardownVoice(generation,true);
 }
 async function finalizeVoiceSession(token,personId){
   for(let attempt=0;attempt<3;attempt++){
@@ -661,6 +911,9 @@ function resetVoiceUI(generation){
   if(generation!==voiceGeneration) return;
   voiceOn=false;
   voiceHasFirstMsg=false;
+  voiceBackendConversationStarted=false;
+  voicePendingUserTurn=null;
+  voicePendingAssistantTurn=null;
   $("#stage").classList.remove("show");
   if($("#mic")){ $("#mic").classList.remove("live"); $("#mic").disabled=false; }
   $("#connText").textContent="Ready";
@@ -677,6 +930,7 @@ async function teardownVoice(generation,endProvider){
   const personId=voiceSessionPersonId;
   voiceSessionToken=null;
   voiceSessionPersonId=null;
+  voicePersistenceSessionId=null;
   resetVoiceUI(generation);
   const tasks=[];
   if(endProvider&&providerConversation&&typeof providerConversation.endSession==="function"){
@@ -693,20 +947,27 @@ $("#mic").onclick=async()=>{
   voiceTeardownStarted=false;
   voiceSessionToken=null;
   voiceSessionPersonId=null;
+  voicePersistenceSessionId=null;
+  voiceBackendConversationStarted=false;
+  voicePendingUserTurn=null;
+  voicePendingAssistantTurn=null;
   convo=null;
   $("#stage").classList.add("show"); $("#vstate").textContent="Connecting"; $("#vlive").textContent=""; $("#mic").disabled=true;
   try{
+    const priorSessionId=currentSessionId;
     const s=await jpost("brain","/voice/session/start",{user_id:uid()});
     if(generation!==voiceGeneration) return;
     if(!s.connection_url){ $("#vlive").textContent=(s.voice_allowed===false)?(s.provider_note||"Voice is available on Premium & Pro."):("Voice not available: "+(s.provider_note||"—")); $("#mic").disabled=false; setTimeout(()=>void teardownVoice(generation,false),3000); return; }
     if(!s.session_token) throw new Error("Voice session did not return a token");
     voiceSessionToken=s.session_token;
     voiceSessionPersonId=uid();
+    voicePersistenceSessionId=s.session_id||currentSessionId;
+    if(s.session_id) currentSessionId=s.session_id;
     // Build conversation context: combine server-side history with current on-screen turns
     let voiceContext = s.conversation_context || "";
-    if(!voiceContext && currentSessionId){
+    if(!voiceContext && priorSessionId){
       try{
-        const h=await jget("/brain/history/"+encodeURIComponent(uid())+"?session_id="+encodeURIComponent(currentSessionId));
+        const h=await jget("/brain/history/"+encodeURIComponent(uid())+"?session_id="+encodeURIComponent(priorSessionId));
         if(h.turns&&h.turns.length){
           const recent=h.turns.slice(-10);
           voiceContext=recent.map(t=>(t.role==="user"?"User":"Coach")+": "+t.text).join("\n");
@@ -719,8 +980,29 @@ $("#mic").onclick=async()=>{
       dynamicVariables:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:isDiscoveryMode?"discovery":"coaching"},
       customLlmExtraBody:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:isDiscoveryMode?"discovery":"coaching"},
       onModeChange:({mode})=>{ if(generation!==voiceGeneration||voiceTeardownStarted) return; const sp=mode==="speaking"; $("#vstate").textContent=sp?"Speaking":"Listening"; },
-      onMessage:({message,source})=>{ if(generation!==voiceGeneration||voiceTeardownStarted||!message) return; const role=source==="user"?"user":"assistant"; addTurn(role,message,"voice"); recordTurn(generation,role,message); },
-      onError:error=>{ if(generation!==voiceGeneration||voiceTeardownStarted) return; console.error("Voice error:",error); toast("Voice connection ended. You can reconnect when ready."); void teardownVoice(generation,true); },
+      onMessage:({message,source})=>{
+        if(generation!==voiceGeneration||voiceTeardownStarted||!message) return;
+        const role=source==="user"?"user":"assistant";
+        addTurn(role,message,"voice");
+        if(role==="user"){
+          // Custom-LLM user turns and their replies are persisted by Brain's
+          // streaming endpoint (or by the bridge on its non-fast path).
+          voiceBackendConversationStarted=true;
+          voicePendingUserTurn=message;
+          voicePendingAssistantTurn=null;
+        }else if(!voiceBackendConversationStarted){
+          // Provider greetings happen entirely in the browser/provider and do
+          // not cross the Brain bridge, so they still need the explicit writer.
+          void recordTurn(generation,role,message);
+        }else{
+          voicePendingAssistantTurn=message;
+          if(!voiceHasFirstMsg){
+            voiceHasFirstMsg=true;
+            loadSessions();
+          }
+        }
+      },
+      onError:error=>void handleVoiceError(generation,error),
       onDisconnect:()=>void teardownVoice(generation,false),
     });
     if(generation!==voiceGeneration||voiceTeardownStarted){
@@ -743,30 +1025,308 @@ function closeAll(){ ["roadAccDrawer"].forEach(id=>$("#"+id)&&$("#"+id).classLis
 function open(id){ closeAll(); $("#"+id).classList.add("show"); $("#scrim").classList.add("show"); }
 $("#scrim").onclick=closeAll;
 document.querySelectorAll(".closeD").forEach(b=>b.onclick=closeAll);
-if($("#navRoadAcc")) $("#navRoadAcc").onclick=(e)=>{ e.preventDefault(); open("roadAccDrawer"); loadPlan(); };
+if($("#navRoadAcc")) $("#navRoadAcc").onclick=(e)=>{
+  e.preventDefault();
+  open("roadAccDrawer");
+  void loadRoadmapAccountability();
+};
 $("#newBtn").onclick = startNewChat;
 $("#newBtnTop").onclick = startNewChat;
-(()=>{ const p=new URLSearchParams(location.search).get("panel");
-  if(p==="roadmap"){ open("roadAccDrawer"); loadPlan(); } else if(p==="settings"){ location.href="settings.html"; } })();
+const requestedPanel=new URLSearchParams(location.search).get("panel");
+if(requestedPanel==="settings") location.href="settings.html";
 
-async function loadPlan(){ try{ const r=await jget("/brain/plan/"+encodeURIComponent(uid())); if(r.plan) renderPlan(r.plan,null); }catch(e){} }
+async function loadCareerDnaStatus(){
+  const label=$("#dnaStatus");
+  const dot=$("#dnaDot");
+  try{
+    await careerDnaGet("/career-dna/profile/"+encodeURIComponent(uid()));
+    label.textContent="Career DNA profile available";
+    dot.style.background="var(--green)";
+  }catch(error){
+    if(error&&error.status===404){
+      label.textContent="Career DNA not built yet";
+      dot.style.background="var(--amber)";
+    }else{
+      label.textContent="Career DNA status unavailable";
+      dot.style.background="var(--faint)";
+    }
+  }
+}
+async function loadBillingStatus(){
+  const upgrade=$("#upgradeLink");
+  upgrade.style.display="none";
+  try{
+    const response=await jget("/billing/status/"+encodeURIComponent(uid()));
+    if(typeof response.plan!=="string"||!response.plan){
+      throw new Error("Subscription response was incomplete");
+    }
+    upgrade.dataset.plan=response.plan;
+    if(response.plan!=="pro"&&response.plan!=="pro_annual"){
+      upgrade.style.display="block";
+    }
+  }catch(error){
+    upgrade.dataset.plan="unavailable";
+  }
+}
+
+function renderPlanUnavailable(message){
+  const state=document.createElement("div");
+  state.className="mut";
+  state.textContent=message;
+  $("#planOut").replaceChildren(state);
+}
+async function loadPlan(){
+  try{
+    const response=await jget("/brain/plan/"+encodeURIComponent(uid()));
+    if(!Object.prototype.hasOwnProperty.call(response,"plan")){
+      throw new Error("Roadmap response was incomplete");
+    }
+    if(response.plan) renderPlan(response.plan,null);
+    else renderPlanUnavailable("Your dated action plan will appear here once we build it together.");
+  }catch(error){
+    renderPlanUnavailable("Your roadmap is temporarily unavailable. Reopen this panel to retry.");
+  }
+}
 function renderPlan(p,sugg){
-  let h=`<div class="plan-head">${esc(p.title||"Your plan")}</div><div class="plan-sub">${esc(p.horizon||"")} · ${esc(p.summary||"")}</div>`;
-  (p.action_points||[]).forEach((a,i)=>{ h+=`<div class="step"><div class="n">${i+1}</div><div><div class="t">${esc(a.title)}</div><div class="w">${esc(a.why||"")}</div><span class="due">due ${esc(a.due_date||"?")}</span></div></div>`; });
+  if(!p||typeof p!=="object") throw new Error("Roadmap response was incomplete");
+  let h="";
+  if(p.title) h+=`<div class="plan-head">${esc(p.title)}</div>`;
+  const summary=[p.horizon,p.summary].filter(value=>value).map(esc).join(" · ");
+  if(summary) h+=`<div class="plan-sub">${summary}</div>`;
+  (Array.isArray(p.action_points)?p.action_points:[]).forEach((a,i)=>{
+    if(!a||typeof a!=="object") return;
+    h+=`<div class="step"><div class="n">${i+1}</div><div>`;
+    if(a.title) h+=`<div class="t">${esc(a.title)}</div>`;
+    if(a.why) h+=`<div class="w">${esc(a.why)}</div>`;
+    if(a.due_date) h+=`<span class="due">due ${esc(a.due_date)}</span>`;
+    h+="</div></div>";
+  });
+  if(!h) throw new Error("Roadmap response was incomplete");
   $("#planOut").innerHTML=h;
-  if(sugg){ $("#sugg").textContent="· suggested: "+sugg; $("#freq").value=sugg; }
+  if(sugg&&[...$("#freq").options].some(option=>option.value===sugg)){
+    $("#sugg").textContent="· suggested: "+sugg;
+    $("#freq").value=sugg;
+  }
+}
+function setFollowupControlsAvailable(available){
+  ["channel","freq","wanum","consent","saveFollow"].forEach(id=>{
+    const control=$("#"+id);
+    if(control) control.disabled=!available;
+  });
+}
+const followupLabels={
+  webapp:"In the app",
+  whatsapp:"WhatsApp",
+  daily:"Daily",
+  every_2_days:"Every 2 days",
+  weekly:"Weekly",
+  biweekly:"Biweekly"
+};
+function populateFollowupOptions(select,values){
+  const unique=[...new Set(
+    values.map(value=>String(value||"").trim()).filter(Boolean)
+  )];
+  if(!unique.length) throw new Error("Follow-up options were empty");
+  select.replaceChildren(...unique.map(value=>{
+    const option=document.createElement("option");
+    option.value=value;
+    option.textContent=followupLabels[value]||value.split("_").join(" ");
+    return option;
+  }));
+}
+async function loadFollowupOptions(){
+  const response=await jget("/brain/followup/options");
+  if(
+    !Array.isArray(response.channels)||
+    !Array.isArray(response.frequencies)||
+    !response.defaults||typeof response.defaults!=="object"
+  ) throw new Error("Follow-up options response was incomplete");
+  populateFollowupOptions($("#channel"),response.channels);
+  populateFollowupOptions($("#freq"),response.frequencies);
+  const defaultChannel=String(response.defaults.channel||"");
+  const defaultFrequency=String(response.defaults.frequency||"");
+  if(
+    ![...$("#channel").options].some(option=>option.value===defaultChannel)||
+    ![...$("#freq").options].some(option=>option.value===defaultFrequency)
+  ) throw new Error("Follow-up defaults were invalid");
+  $("#channel").value=defaultChannel;
+  $("#freq").value=defaultFrequency;
+}
+function applyFollowupPreference(preference){
+  if(!preference||typeof preference!=="object"){
+    $("#sugg").textContent="";
+    return;
+  }
+  const channel=String(preference.channel||"");
+  const frequency=String(preference.frequency||"");
+  if(![...$("#channel").options].some(option=>option.value===channel)){
+    throw new Error("Saved follow-up channel was invalid");
+  }
+  if(![...$("#freq").options].some(option=>option.value===frequency)){
+    throw new Error("Saved follow-up frequency was invalid");
+  }
+  if(typeof preference.consent!=="boolean"){
+    throw new Error("Saved follow-up consent was invalid");
+  }
+  $("#channel").value=channel;
+  $("#freq").value=frequency;
+  $("#consent").checked=preference.consent===true;
+  $("#wanum").value=String(preference.whatsapp_number||"");
+  $("#waWrap").style.display=$("#channel").value==="whatsapp"?"block":"none";
+}
+async function loadFollowupPreference(){
+  const response=await jget("/brain/followup/"+encodeURIComponent(uid()));
+  if(!Object.prototype.hasOwnProperty.call(response,"preference")){
+    throw new Error("Follow-up response was incomplete");
+  }
+  applyFollowupPreference(response.preference);
+}
+async function loadFollowupConfiguration(){
+  setFollowupControlsAvailable(false);
+  try{
+    await loadFollowupOptions();
+    await loadFollowupPreference();
+    setFollowupControlsAvailable(true);
+  }catch(error){
+    $("#sugg").textContent="· unavailable — reopen to retry";
+  }
+}
+function renderRecentCheckins(outbox,message=""){
+  const root=$("#checkOut");
+  root.innerHTML="";
+  const checkins=Array.isArray(outbox)?outbox:[];
+  if(!checkins.length){
+    const empty=document.createElement("div");
+    empty.className="mut";
+    empty.textContent=message||"Your accountability nudges appear here.";
+    root.appendChild(empty);
+    return;
+  }
+  checkins.forEach(item=>{
+    if(!item||typeof item!=="object"||typeof item.body!=="string"||!item.body.trim()){
+      throw new Error("Recent check-ins response was incomplete");
+    }
+    const checkin=document.createElement("div");
+    checkin.className="check";
+    checkin.appendChild(document.createTextNode(item.body));
+    const metadata=[];
+    if(item.channel) metadata.push(String(item.channel));
+    if(item.status) metadata.push(String(item.status));
+    const occurredAt=new Date(item.at);
+    if(!Number.isNaN(occurredAt.getTime())) metadata.push(occurredAt.toLocaleString());
+    if(metadata.length){
+      const meta=document.createElement("div");
+      meta.className="m";
+      meta.textContent=metadata.join(" · ");
+      checkin.appendChild(meta);
+    }
+    root.appendChild(checkin);
+  });
+}
+async function loadRecentCheckins(){
+  try{
+    const response=await jget("/brain/followup/outbox/"+encodeURIComponent(uid()));
+    if(!Array.isArray(response.outbox)){
+      throw new Error("Recent check-ins response was incomplete");
+    }
+    renderRecentCheckins(response.outbox);
+  }catch(error){
+    renderRecentCheckins([],"Recent check-ins are temporarily unavailable. Reopen this panel to retry.");
+  }
+}
+async function loadRoadmapAccountability(){
+  await Promise.allSettled([
+    loadPlan(),
+    loadFollowupConfiguration(),
+    loadRecentCheckins()
+  ]);
 }
 let planGenerationRequestId=null;
+let planGenerationContext=null;
+function planRequestKey(){return `starity_plan_request:${uid()}`;}
+function planContextKey(){return `starity_plan_context:${uid()}`;}
+function readStoredPlanContext(){
+  try{
+    const value=JSON.parse(sessionStorage.getItem(planContextKey())||"null");
+    if(
+      !value||typeof value!=="object"||
+      typeof value.request_id!=="string"||value.request_id.length<8||
+      value.session_id!==currentSessionId||!Array.isArray(value.conversation_history)
+    ) return null;
+    return value;
+  }catch(error){return null;}
+}
+function clearPlanGenerationContext(){
+  planGenerationRequestId=null;
+  planGenerationContext=null;
+  try{
+    sessionStorage.removeItem(planRequestKey());
+    sessionStorage.removeItem(planContextKey());
+  }catch(error){}
+}
+async function preparePlanGenerationContext(){
+  if(!currentSessionId) throw new Error("Start a coaching conversation before building a roadmap");
+  if(
+    planGenerationContext&&
+    planGenerationContext.request_id===planGenerationRequestId&&
+    planGenerationContext.session_id===currentSessionId
+  ) return planGenerationContext;
+  const stored=readStoredPlanContext();
+  if(stored){
+    planGenerationRequestId=stored.request_id;
+    planGenerationContext=stored;
+    return stored;
+  }
+  const historyResponse=await jget(
+    "/brain/history/"+encodeURIComponent(uid())+
+    "?session_id="+encodeURIComponent(currentSessionId)
+  );
+  if(!Array.isArray(historyResponse.turns)){
+    throw new Error("Conversation history response was incomplete");
+  }
+  const history=historyResponse.turns.filter(turn=>(
+    turn&&
+    (turn.role==="user"||turn.role==="assistant")&&
+    typeof turn.text==="string"&&turn.text.trim()
+  )).map(turn=>({role:turn.role,content:turn.text}));
+  planGenerationRequestId=crypto.randomUUID();
+  planGenerationContext={
+    request_id:planGenerationRequestId,
+    session_id:currentSessionId,
+    conversation_history:history
+  };
+  try{
+    sessionStorage.setItem(planRequestKey(),planGenerationRequestId);
+    sessionStorage.setItem(planContextKey(),JSON.stringify(planGenerationContext));
+  }catch(error){}
+  return planGenerationContext;
+}
 $("#buildPlan").onclick=async()=>{ $("#planOut").innerHTML=`<div class="mut">Building your roadmap…</div>`;
   try{
-    const planRequestKey=`starity_plan_request:${uid()}`;
-    if(!planGenerationRequestId){ planGenerationRequestId=sessionStorage.getItem(planRequestKey)||crypto.randomUUID(); sessionStorage.setItem(planRequestKey,planGenerationRequestId); }
-    const r=await jpost("brain","/brain/plan/generate",{user_id:uid(),message:"Build my roadmap from our conversation.",conversation_history:[],career_dna_summary:$("#dna")?.value||"",request_id:planGenerationRequestId});
+    const context=await preparePlanGenerationContext();
+    const r=await jpost("brain","/brain/plan/generate",{
+      user_id:uid(),
+      message:"Build my roadmap from our conversation.",
+      conversation_history:context.conversation_history,
+      session_id:context.session_id,
+      request_id:context.request_id
+    });
     if(!r.plan) throw new Error("Roadmap response was incomplete");
-    planGenerationRequestId=null;
-    sessionStorage.removeItem(planRequestKey);
-    renderPlan(r.plan,r.suggested_followup_frequency); toast("Roadmap saved");
-  }catch(error){ $("#planOut").innerHTML=`<div class="mut">Could not build your roadmap. Please try again.</div>`; toast("Roadmap was not saved"); }
+    renderPlan(r.plan,r.suggested_followup_frequency);
+    clearPlanGenerationContext();
+    toast("Roadmap saved");
+  }catch(error){
+    renderPlanUnavailable(
+      error&&error.message
+        ? error.message
+        : "Could not build your roadmap. Please try again."
+    );
+    toast(
+      error&&error.upgrade
+        ? "Upgrade your plan to build another roadmap."
+        : "Roadmap was not saved"
+    );
+  }
 };
 $("#channel").onchange=e=>{ $("#waWrap").style.display=e.target.value==="whatsapp"?"block":"none"; };
 $("#saveFollow").onclick=async()=>{
@@ -779,7 +1339,8 @@ $("#saveFollow").onclick=async()=>{
 $("#runCheck").onclick=async()=>{ $("#checkOut").innerHTML=`<div class="mut">Generating…</div>`;
   try{
     const preview=await jpost("brain","/brain/followup/preview/"+encodeURIComponent(uid()),{});
-    $("#checkOut").innerHTML=`<div class="check">${esc(preview.body||"No preview available.")}<div class="m">preview</div></div>`;
+    if(typeof preview.body!=="string"||!preview.body.trim()) throw new Error("Check-in preview response was incomplete");
+    $("#checkOut").innerHTML=`<div class="check">${esc(preview.body)}<div class="m">preview</div></div>`;
   }catch(error){ $("#checkOut").innerHTML=`<div class="mut">${esc(error.message||"Could not generate a preview.")}</div>`; }
 };
 
@@ -808,6 +1369,11 @@ $("#logout").onclick=async event=>{
 /* ── init: load most recent session or show empty ── */
 (async function init(){
   if (!(await _bootstrapIdentity())) return;
+  void Promise.allSettled([loadCareerDnaStatus(),loadBillingStatus()]);
+  if(requestedPanel==="roadmap"){
+    open("roadAccDrawer");
+    void loadRoadmapAccountability();
+  }
   if(isDiscoveryMode){
     currentSessionId=newSessionId();
     renderEmpty();
@@ -816,7 +1382,8 @@ $("#logout").onclick=async event=>{
   }
   try {
     const r = await jget("/brain/sessions/"+encodeURIComponent(uid()));
-    const sessions = r.sessions || [];
+    if(!Array.isArray(r.sessions)) throw new Error("Conversation list response was incomplete");
+    const sessions = r.sessions;
     renderSessionList(sessions);
     if(sessions.length > 0){
       await loadSession(sessions[0].session_id);

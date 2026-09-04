@@ -122,7 +122,7 @@
           <div class="field"><label>Last name</label><input id="lname" placeholder="Your last name"/></div>
         </div>
         <div class="field"><label>Email address</label><input id="email" type="email" placeholder="you@example.com"/>
-          <div class="hint">Managed by your authentication provider. Contact support to change.</div></div>
+          <div class="hint" id="accountEmailHint">Managed by your authentication provider. Contact support to change.</div></div>
         <div class="field"><label>User ID</label><input id="uid" disabled/>
           <div class="hint">Your unique identifier — set automatically on sign-up.</div></div>
         <button class="btn btn-primary" id="saveAccount">Save changes</button>
@@ -209,7 +209,8 @@
   <div class="modal">
     <h3>Delete your account?</h3>
     <p>This will permanently erase all your data including your Career DNA, conversation history, career plans, uploaded files, and billing records. This cannot be undone.</p>
-    <div class="field"><label>Type your email to confirm</label><input id="confirmEmail" placeholder="you@example.com"/></div>
+    <div class="field"><label id="deleteConfirmationLabel">Type your email to confirm</label><input id="confirmEmail" autocomplete="off" placeholder="you@example.com"/>
+      <div class="hint" id="deleteConfirmationHint"></div></div>
     <div class="actions">
       <button class="btn btn-ghost" id="cancelDelete">Cancel</button>
       <button class="btn btn-danger" id="confirmDelete" disabled>Delete permanently</button>
@@ -249,7 +250,12 @@ async function _bootstrapIdentity() {
 async function responseJson(response, label) {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    const detail = payload && typeof payload.detail === "string" ? payload.detail : "";
+    const rawDetail = payload && payload.detail;
+    const detail = typeof rawDetail === "string"
+      ? rawDetail
+      : rawDetail && typeof rawDetail.message === "string"
+        ? rawDetail.message
+        : "";
     throw new Error(detail || label + " failed (" + response.status + ")");
   }
   return payload || {};
@@ -310,7 +316,12 @@ function hydrateAccount() {
   const names = fullName ? fullName.split(" ") : [];
   $("#fname").value = names.shift() || "";
   $("#lname").value = names.join(" ");
-  $("#email").value = _sessionUser.email || "";
+  const accountEmail = String(_sessionUser.email || "").trim();
+  $("#email").value = accountEmail;
+  if (!accountEmail) {
+    $("#email").placeholder = "Not provided by your sign-in provider";
+    $("#accountEmailHint").textContent = "Your current sign-in session did not provide an email address.";
+  }
   ["fname", "lname", "email"].forEach(id => $("#" + id).disabled = true);
   $("#saveAccount").hidden = true;
   $("#localAuthSection").hidden = true;
@@ -388,25 +399,71 @@ $("#exportData").onclick = async () => {
 };
 
 /* ── Delete account ── */
-$("#deleteBtn").onclick = () => $("#deleteModal").classList.add("show");
-$("#cancelDelete").onclick = () => $("#deleteModal").classList.remove("show");
+function deleteConfirmationRule() {
+  const email = window.StarityAPI.isLocalDemo()
+    ? $("#email").value.trim()
+    : String(_sessionUser.email || "").trim();
+  if (email) {
+    return {
+      expected: email.toLowerCase(),
+      label: "Type your email to confirm",
+      hint: email,
+      placeholder: email,
+      caseInsensitive: true,
+    };
+  }
+  return {
+    expected: "DELETE MY ACCOUNT",
+    label: 'Type "DELETE MY ACCOUNT" to confirm',
+    hint: "Your sign-in provider did not supply an email, so use the confirmation phrase.",
+    placeholder: "DELETE MY ACCOUNT",
+    caseInsensitive: false,
+  };
+}
+function deleteConfirmationMatches() {
+  const rule = deleteConfirmationRule();
+  const supplied = $("#confirmEmail").value.trim();
+  return rule.caseInsensitive
+    ? supplied.toLowerCase() === rule.expected
+    : supplied === rule.expected;
+}
+function configureDeleteModal() {
+  const rule = deleteConfirmationRule();
+  $("#deleteConfirmationLabel").textContent = rule.label;
+  $("#deleteConfirmationHint").textContent = rule.hint;
+  $("#confirmEmail").placeholder = rule.placeholder;
+  $("#confirmEmail").value = "";
+  $("#confirmDelete").disabled = true;
+}
+$("#deleteBtn").onclick = () => {
+  configureDeleteModal();
+  $("#deleteModal").classList.add("show");
+  $("#confirmEmail").focus();
+};
+$("#cancelDelete").onclick = () => {
+  $("#deleteModal").classList.remove("show");
+  configureDeleteModal();
+};
 $("#confirmEmail").oninput = () => {
-  const match = $("#confirmEmail").value.trim() === ($("#email").value.trim() || uid());
-  $("#confirmDelete").disabled = !match;
+  $("#confirmDelete").disabled = !deleteConfirmationMatches();
 };
 $("#confirmDelete").onclick = async () => {
+  if (!deleteConfirmationMatches()) {
+    $("#confirmDelete").disabled = true;
+    return;
+  }
   $("#confirmDelete").disabled = true;
   try{
     await brainDelete("/user/"+encodeURIComponent(uid()));
     window.StarityAPI.clearIdentity();
     window.StarityAPI.clearSession();
+    $("#deleteModal").classList.remove("show");
     toast("Account deleted");
     setTimeout(()=>location.href="/", 1500);
   }catch(e){
-    toast("Deletion failed. Please try again.");
-    $("#confirmDelete").disabled = false;
+    toast(e.message || "Deletion failed. Please try again.");
+    $("#confirmDelete").disabled = !deleteConfirmationMatches();
   }
-  $("#deleteModal").classList.remove("show");
 };
 </script>
 </body>

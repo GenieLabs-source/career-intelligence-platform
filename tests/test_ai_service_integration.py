@@ -76,6 +76,40 @@ async def test_resume_discovery_jobs_and_embeddings_use_real_provider_http(monke
     async def noop(*args, **kwargs):
         return None
 
+    async def fake_discovery_events(_person_id, _session_id, limit=100):
+        assert limit == 100
+        source_id = "fake-provider-accepted-answer"
+        content = {
+            "question": "What matters in your next role?",
+            "message": (
+                "Staff Engineer; 12; Fintech; Remote; impact; technical depth; "
+                "unclear ownership; yes; balanced; small_team; mixed; steady; "
+                "ic; remote; medium; no; 30; Systems thinking; Led a difficult "
+                "platform migration."
+            ),
+            "turn_index": 1,
+            "profile_eligible": False,
+            "resume_eligible": False,
+        }
+        return [
+            {
+                "id": source_id,
+                "turn_type": "discovery_answer",
+                "content": content,
+                "source": "user",
+            },
+            {
+                "id": "fake-provider-acceptance-marker",
+                "turn_type": "discovery_answer_accepted",
+                "content": {
+                    **content,
+                    "source_interaction_id": source_id,
+                    "coaching_eligible": True,
+                },
+                "source": "user",
+            },
+        ]
+
     @asynccontextmanager
     async def allow_active_test_person(_person_id):
         yield
@@ -90,6 +124,7 @@ async def test_resume_discovery_jobs_and_embeddings_use_real_provider_http(monke
         monkeypatch.setattr(semantic, "person_ingestion_guard", allow_active_test_person)
         monkeypatch.setattr(behavioral, "grant_consent", noop)
         monkeypatch.setattr(episodic, "write_event", noop)
+        monkeypatch.setattr(episodic, "get_session_events", fake_discovery_events)
 
         resume_result = await resume_pipeline.ingest_resume(
             "service-integration-person",
