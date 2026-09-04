@@ -55,10 +55,12 @@ def test_resume_page_uses_current_server_sources_and_real_actions():
     assert 'id="resume-file"' in source
     assert 'accept=".pdf,.docx,.txt' in source
     assert "/candidate/resume/optimize" in source
+    # Peer benchmarking has no data feed. It used to ship as a permanently
+    # disabled card; the card is now absent entirely, which serves the same
+    # intent - no benchmarking claim without a market-data source behind it.
     assert "/candidate/peer-benchmark" not in source
-    benchmark = source[source.index('id="btn-benchmark"'):]
-    assert "disabled" in benchmark.split(">", 1)[0]
-    assert "verified, current market-data source" in source
+    assert 'id="btn-benchmark"' not in source
+    assert "Peer Benchmarking" not in source
     assert "/career-dna/proof/manual" in source
     assert "/files/upload-url" in source
     assert "/files/confirm" in source

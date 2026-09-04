@@ -278,6 +278,13 @@
             <span>AI ATS estimate</span><b id="s-ats">Not run</b>
           </div>
           <div class="bar" id="s-ats-bar-wrap" hidden><i id="s-ats-bar"></i></div>
+          <div id="s-provenance-row" hidden>
+            <div style="display:flex;justify-content:space-between;margin-top:10px;font-size:12px">
+              <span>Source-backed claims</span><b id="s-provenance">--</b>
+            </div>
+            <div class="bar"><i id="s-provenance-bar"></i></div>
+            <div class="tiny faint" id="s-provenance-note" style="margin-top:6px"></div>
+          </div>
         </section>
 
         <section class="card">
@@ -285,13 +292,6 @@
           <div id="gaps-list"><div class="tiny faint">Loading server profile...</div></div>
         </section>
 
-        <section class="card">
-          <div class="row" style="display:flex;justify-content:space-between;align-items:center">
-            <div class="lbl">Peer Benchmarking</div>
-            <button class="text-action" id="btn-benchmark" type="button" disabled aria-describedby="benchmark-output">Unavailable</button>
-          </div>
-          <div class="tiny faint" id="benchmark-output" style="margin-top:8px">Disabled until a verified, current market-data source is connected.</div>
-        </section>
 
         <section class="card">
           <div class="row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
@@ -989,10 +989,6 @@
       String(model.education.length + model.certifications.length);
 
     var gaps = [];
-    gaps.push({
-      title:'Professional summary not displayed',
-      description:'The current extraction contract has no source-backed resume summary field.'
-    });
     if (!model.skills.length) {
       gaps.push({
         title:'No mapped skills',
@@ -1018,6 +1014,8 @@
         description:'Add education or relevant certifications.'
       });
     }
+    renderProvenance();
+
     var gapsList = document.getElementById('gaps-list');
     if (!gaps.length) {
       gapsList.innerHTML =
@@ -1068,6 +1066,39 @@
     ['award', 'Awards'],
     ['certification', 'Certifications']
   ];
+
+  function renderProvenance() {
+    var row = document.getElementById('s-provenance-row');
+    if (!row) return;
+    var graph = state.graphProfile || {};
+    var provenance = graph.source_provenance;
+    if (!provenance || typeof provenance !== 'object') {
+      row.hidden = true;
+      return;
+    }
+    var pct = finiteNumber(provenance.supported_pct, 0, 100, null);
+    if (pct === null) {
+      row.hidden = true;
+      return;
+    }
+    row.hidden = false;
+    document.getElementById('s-provenance').textContent = Math.round(pct) + '%';
+    document.getElementById('s-provenance-bar').style.width =
+      Math.round(pct) + '%';
+    var supported = provenance.claims_supported;
+    var total = provenance.claims_total;
+    var note = (typeof supported === 'number' && typeof total === 'number')
+      ? supported + ' of ' + total +
+        ' extracted claims verified against your resume'
+      : 'Verified against your resume at upload';
+    var dropped = provenance.quarantined_records;
+    if (typeof dropped === 'number' && dropped > 0) {
+      note += '; ' + dropped +
+        (dropped === 1 ? ' record was' : ' records were') +
+        ' left out as unsupported';
+    }
+    document.getElementById('s-provenance-note').textContent = note + '.';
+  }
 
   function renderEvidenceTypes(proof) {
     var row = document.getElementById('evidence-types');

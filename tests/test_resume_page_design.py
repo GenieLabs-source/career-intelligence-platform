@@ -103,10 +103,10 @@ def test_no_hardcoded_scores_shipped(fabricated_metric):
     assert fabricated_metric not in SHIPPED, fabricated_metric
 
 
-def test_the_panels_without_a_data_source_stay_honest():
-    """ATS and peer benchmarking have no server feed; they must say so."""
+def test_a_measure_that_has_not_been_taken_says_so():
+    """ATS has a real feed but only after a run, so it must not imply a score
+    before one exists."""
     assert ">Not run<" in SOURCE
-    assert "Disabled until a verified, current market-data source is connected." in SOURCE
 
 
 def test_every_sidebar_number_is_bound_to_an_element_the_script_fills():
@@ -187,3 +187,33 @@ def test_a_claim_status_reads_either_field_the_endpoint_uses():
     """Reading only `status` made one panel say UNVERIFIED while another said
     Supported for the same claim."""
     assert "item.verdict || item.status" in SOURCE
+
+
+# -- Panels follow the data ---------------------------------------------------
+
+
+def test_a_panel_with_no_possible_data_source_is_not_shown():
+    """Peer benchmarking had no feed and no prospect of one, so it rendered
+    "Unavailable" forever. A card that can never populate is noise."""
+    assert "Peer Benchmarking" not in SHIPPED
+    assert "btn-benchmark" not in SOURCE
+
+
+def test_the_summary_gap_no_longer_reports_a_platform_limitation():
+    """It was pushed unconditionally and headed every profile's Critical Gaps,
+    describing something the reader cannot act on. The rest are actionable."""
+    assert "Professional summary not displayed" not in SHIPPED
+    for actionable in ("No mapped skills", "Work experience missing"):
+        assert actionable in SOURCE, actionable
+
+
+def test_source_backed_share_is_rendered_from_measured_provenance():
+    assert 'id="s-provenance"' in SOURCE
+    assert "source_provenance" in SOURCE
+    assert "claims_supported" in SOURCE
+
+
+def test_an_unmeasured_profile_shows_no_trust_figure():
+    """No resume ingested means no measurement; zero percent would be a lie."""
+    assert 'id="s-provenance-row" hidden' in SOURCE
+    assert "row.hidden = true" in SOURCE

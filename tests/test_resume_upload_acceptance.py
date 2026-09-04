@@ -321,3 +321,20 @@ def test_a_summarised_extraction_still_fails_completeness():
     _, provenance = _run(extraction)
 
     assert not provenance["completeness"]["passed"]
+
+
+def test_provenance_is_reported_from_a_stored_validation_record():
+    """The ingest gate measures how much of a profile is source-backed. Nothing
+    read it back, so the page could not say how well grounded a profile was."""
+    from career_dna_service.graph.queries import profile as profile_queries
+
+    assert hasattr(profile_queries, "_source_provenance")
+
+
+@pytest.mark.asyncio
+async def test_provenance_is_absent_until_a_resume_has_been_ingested(monkeypatch):
+    """An unmeasured profile must return nothing rather than a zero score."""
+    from career_dna_service.graph.queries import profile as profile_queries
+
+    assert await profile_queries._source_provenance("p1", None) is None
+    assert await profile_queries._source_provenance("p1", "") is None

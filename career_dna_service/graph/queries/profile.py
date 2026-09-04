@@ -32,6 +32,55 @@ async def _active_person_snapshot(person_id: str) -> dict:
     return snapshot
 
 
+async def _source_provenance(
+    person_id: str,
+    resume_fingerprint: str | None,
+) -> dict | None:
+    """How much of this profile is backed by verified resume evidence.
+
+    The ingest gate already measures this and stores it on the ResumeSource, but
+    nothing read it back, so the page had no way to say how well grounded a
+    profile is. Returns None when no resume has been ingested - an absent
+    measure must not render as a zero score.
+    """
+    if not resume_fingerprint:
+        return None
+    rows = await run_query(
+        """
+        MATCH (p:Person {id: $pid})-[:HAS_RESUME_SOURCE]->(s:ResumeSource)
+        WHERE s.content_sha256 = $fingerprint
+        RETURN s.validation_json AS validation_json
+        """,
+        {"pid": person_id, "fingerprint": resume_fingerprint},
+    )
+    if not rows:
+        return None
+    try:
+        validation = json.loads(str(rows[0].get("validation_json") or ""))
+    except (TypeError, ValueError):
+        return None
+    correlation = validation.get("correlation")
+    if not isinstance(correlation, dict):
+        return None
+
+    total = correlation.get("claims_total")
+    supported = correlation.get("claims_supported")
+    if not isinstance(total, int) or not isinstance(supported, int) or total <= 0:
+        return None
+    completeness = correlation.get("completeness")
+    completeness = completeness if isinstance(completeness, dict) else {}
+    return {
+        "claims_total": total,
+        "claims_supported": supported,
+        # Rounded to a whole percent: the underlying counts are small, and a
+        # decimal would imply precision the measure does not have.
+        "supported_pct": round(supported * 100 / total),
+        "quarantined_records": len(correlation.get("quarantined_records") or []),
+        "source_token_coverage": completeness.get("source_token_coverage"),
+        "source_unit_coverage": completeness.get("source_unit_coverage"),
+    }
+
+
 async def get_full_profile(person_id: str) -> dict:
     """Read every Career DNA node for a person and return structured profile."""
 
@@ -461,6 +510,9 @@ async def get_full_profile(person_id: str) -> dict:
         "person_id": person_id,
         "current_resume_fingerprint": current_resume_fingerprint,
         "completeness_pct": completeness,
+        "source_provenance": await _source_provenance(
+            person_id, current_resume_fingerprint
+        ),
         "career_stage": career_stage,
         "salary_expectation": salary_expectation,
         "roles": roles,
