@@ -113,6 +113,17 @@ decision_engine      = DecisionEngine()
 agent_coordinator    = AgentCoordinator()
 confidence_controller = ConfidenceController()
 synthesis_engine     = SynthesisEngine()
+# Uvicorn configures its own loggers but leaves the root logger at WARNING, so
+# every application-level logger.info() was discarded before reaching
+# CloudWatch. That silently disabled all spend accounting. basicConfig is a
+# no-op once a handler exists, so the level is set explicitly as well.
+_LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+logging.basicConfig(
+    level=_LOG_LEVEL,
+    format="%(levelname)s %(name)s %(message)s",
+)
+logging.getLogger().setLevel(_LOG_LEVEL)
+
 logger               = logging.getLogger("brain_api.invoke")
 
 

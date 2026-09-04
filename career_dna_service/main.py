@@ -164,6 +164,17 @@ async def _lifespan(_app: FastAPI):
         await _shutdown()
 
 
+# Uvicorn configures its own loggers but leaves the root logger at WARNING, so
+# every application-level logger.info() was discarded before reaching
+# CloudWatch. That silently disabled all spend accounting. basicConfig is a
+# no-op once a handler exists, so the level is set explicitly as well.
+_LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+logging.basicConfig(
+    level=_LOG_LEVEL,
+    format="%(levelname)s %(name)s %(message)s",
+)
+logging.getLogger().setLevel(_LOG_LEVEL)
+
 app = FastAPI(title="Career DNA Service", version="1.0.0", lifespan=_lifespan)
 auth_session_config = SessionConfig.from_settings(app_settings)
 _cors_origins = [
@@ -1118,12 +1129,21 @@ def _log_resume_ingest_spend(result: dict[str, Any], *, source: str) -> None:
     total = usage.get("total") or {}
     canonicalization = usage.get("canonicalization") or {}
     cost = total.get("estimated_cost_usd")
-    logging.getLogger(__name__).info(
-        "resume_ingest_spend source=%s status=%s cost_usd=%s cost_complete=%s "
-        "input_tokens=%s output_tokens=%s canonicalization_calls=%s "
-        "extracted_chars=%s",
+    # A failed ingest is a defect report, not routine accounting: log it at
+    # WARNING so it survives even if INFO is disabled somewhere downstream.
+    failed = result.get("status") == "error"
+    emit = (
+        logging.getLogger(__name__).warning
+        if failed
+        else logging.getLogger(__name__).info
+    )
+    emit(
+        "resume_ingest_spend source=%s status=%s reason=%s cost_usd=%s "
+        "cost_complete=%s input_tokens=%s output_tokens=%s "
+        "canonicalization_calls=%s extracted_chars=%s",
         source,
         result.get("status", "unknown"),
+        result.get("reason", "-"),
         "unknown" if cost is None else f"{float(cost):.6f}",
         total.get("cost_complete", False),
         total.get("input_tokens"),

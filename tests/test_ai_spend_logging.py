@@ -124,6 +124,7 @@ def test_resume_ingest_spend_reports_cost_and_canonicalization_calls(caplog):
     assert "cost_complete=True" in line
     assert "canonicalization_calls=8" in line
     assert "extracted_chars=4210" in line
+    assert "reason=-" in line
     assert "person_id" not in line
 
 
@@ -227,3 +228,51 @@ def test_a_failed_coaching_operation_records_why(caplog, monkeypatch):
     # The traceback is the whole point — a bare message would not have helped.
     assert record.exc_info is not None
     assert "upstream refused the coaching call" in str(record.exc_info[1])
+
+
+def test_a_failed_ingest_names_the_reason_it_failed(caplog):
+    """status=error alone cannot be acted on; the reason is the whole point."""
+    with caplog.at_level(logging.INFO, logger="career_dna_service.main"):
+        career_main._log_resume_ingest_spend(
+            {"status": "error", "reason": "extraction_truncated"}, source="failed"
+        )
+
+    line = _spend_lines(caplog, "resume_ingest_spend")[0]
+    assert "reason=extraction_truncated" in line
+
+
+def test_application_logging_is_actually_enabled_at_info(caplog):
+    """The spend lines were emitted, and dropped, for an entire deploy.
+
+    Uvicorn leaves the root logger at WARNING and nothing configured it, so
+    every logger.info() in both services was discarded before it reached
+    CloudWatch. Every other test here forces the level via caplog, so none of
+    them could catch it. This one asserts the real runtime configuration.
+    """
+    import logging as _logging
+
+    for name in (
+        "career_dna_service.main",
+        "brain_api.invoke",
+        "ai_gateway.providers",
+    ):
+        assert _logging.getLogger(name).isEnabledFor(_logging.INFO), name
+
+
+def test_a_failed_ingest_logs_at_warning_so_it_cannot_be_filtered_out(caplog):
+    """Routine spend is INFO; a failure is a defect report and must outrank it."""
+    with caplog.at_level(logging.WARNING, logger="career_dna_service.main"):
+        career_main._log_resume_ingest_spend(
+            {"status": "error", "reason": "extraction_truncated"}, source="failed"
+        )
+        career_main._log_resume_ingest_spend({"status": "ok"}, source="upload")
+
+    # Only the failure survives a WARNING threshold.
+    levels = {
+        r.levelno for r in caplog.records
+        if r.getMessage().startswith("resume_ingest_spend")
+    }
+    assert levels == {logging.WARNING}
+    assert "reason=extraction_truncated" in _spend_lines(
+        caplog, "resume_ingest_spend"
+    )[0]
