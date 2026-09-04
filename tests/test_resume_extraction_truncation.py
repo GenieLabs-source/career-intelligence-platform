@@ -1,0 +1,192 @@
+"""A truncated extraction must be reported as truncation, not as bad JSON.
+
+Production incident: a real two-page résumé produced exactly 4096 output tokens
+— the `max_tokens` ceiling — so the JSON was severed mid-object
+(`"employer_confid`). The caller was told `extraction_parse_failed`, which reads
+as "the model wrote nonsense" when the truth was "the model was cut off". The
+run still cost $0.023, and logged nothing, because spend was only recorded on
+the success path.
+"""
+
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+
+import pytest
+
+import career_dna_service.ingestion.resume_pipeline as resume_pipeline
+import career_dna_service.main as career_main
+from ai_gateway import AIResponse
+
+
+RESUME_TEXT = (
+    "Platform Engineer with extensive experience building reliable APIs, "
+    "distributed systems, observability, and data platforms for global teams."
+)
+
+# The real production output: a fenced object cut off mid-string.
+TRUNCATED_JSON = (
+    '```json\n{\n  "contract_version": "resume_extraction.v2",\n'
+    '  "work_history": [\n    {\n      "title_raw": "Scrum Master AI Agent",\n'
+    '      "employer_confid'
+)
+
+
+@pytest.fixture
+def _isolated_graph(monkeypatch):
+    async def no_snapshot(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(resume_pipeline, "run_query", no_snapshot)
+    if os.environ.get("RUN_NEO4J_INTEGRATION_TESTS") != "1":
+        @asynccontextmanager
+        async def allow_ingestion(_person_id):
+            yield
+
+        monkeypatch.setattr(
+            resume_pipeline.semantic_memory,
+            "person_ingestion_guard",
+            allow_ingestion,
+        )
+
+
+def _gateway_returning(text: str, metadata: dict):
+    class StubGateway:
+        config = resume_pipeline.gateway.config
+        seen: dict = {}
+
+        def is_configured(self):
+            return True
+
+        async def generate(self, **kwargs):
+            StubGateway.seen.update(kwargs)
+            return AIResponse(
+                text=text,
+                provider="openrouter",
+                model="anthropic/claude-haiku-4.5",
+                input_tokens=2200,
+                output_tokens=4096,
+                metadata={"estimated_cost_usd": 0.02268, **metadata},
+            )
+
+    return StubGateway()
+
+
+@pytest.mark.asyncio
+async def test_a_length_capped_response_is_reported_as_truncation(
+    monkeypatch, _isolated_graph
+):
+    monkeypatch.setattr(
+        resume_pipeline,
+        "gateway",
+        _gateway_returning(TRUNCATED_JSON, {"finish_reason": "length"}),
+    )
+
+    result = await resume_pipeline.ingest_resume("trunc-person", RESUME_TEXT)
+
+    assert result["reason"] == "extraction_truncated"
+    assert "cut off" in result["message"]
+    # Retrying an identical résumé against the same ceiling repeats the failure
+    # and the charge, so this is not a retryable condition.
+    assert result["retryable"] is False
+
+
+@pytest.mark.asyncio
+async def test_anthropic_native_max_tokens_is_recognised_too(
+    monkeypatch, _isolated_graph
+):
+    monkeypatch.setattr(
+        resume_pipeline,
+        "gateway",
+        _gateway_returning(TRUNCATED_JSON, {"stop_reason": "max_tokens"}),
+    )
+
+    result = await resume_pipeline.ingest_resume("trunc-person", RESUME_TEXT)
+
+    assert result["reason"] == "extraction_truncated"
+
+
+@pytest.mark.asyncio
+async def test_genuinely_malformed_json_is_still_a_parse_failure(
+    monkeypatch, _isolated_graph
+):
+    """The distinction has to survive: a complete-but-wrong answer is different."""
+    monkeypatch.setattr(
+        resume_pipeline,
+        "gateway",
+        _gateway_returning("not json at all", {"finish_reason": "stop"}),
+    )
+
+    result = await resume_pipeline.ingest_resume("garbage-person", RESUME_TEXT)
+
+    assert result["reason"] == "extraction_parse_failed"
+    assert result["retryable"] is True
+
+
+@pytest.mark.asyncio
+async def test_extraction_asks_for_more_than_the_ceiling_that_broke_production(
+    monkeypatch, _isolated_graph
+):
+    stub = _gateway_returning("not json", {"finish_reason": "stop"})
+    monkeypatch.setattr(resume_pipeline, "gateway", stub)
+
+    await resume_pipeline.ingest_resume("budget-person", RESUME_TEXT)
+
+    assert type(stub).seen["max_tokens"] > 4096
+
+
+def test_the_output_ceiling_is_configurable_and_bounded(monkeypatch):
+    monkeypatch.delenv("RESUME_EXTRACTION_MAX_TOKENS", raising=False)
+    assert resume_pipeline._resume_extraction_max_tokens() == 16000
+
+    monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "24000")
+    assert resume_pipeline._resume_extraction_max_tokens() == 24000
+
+    # Never below the ceiling that is already known to truncate real résumés,
+    # and never so high that one runaway response can bill without limit.
+    monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "10")
+    assert resume_pipeline._resume_extraction_max_tokens() == 4096
+    monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "999999")
+    assert resume_pipeline._resume_extraction_max_tokens() == 64000
+    monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "not-a-number")
+    assert resume_pipeline._resume_extraction_max_tokens() == 16000
+
+
+def test_truncation_is_a_content_failure_not_a_provider_outage():
+    """It must map to 422, not the 503 reserved for provider unavailability."""
+    assert "extraction_truncated" not in resume_pipeline.AI_PROVIDER_ERROR_REASONS
+
+
+def test_a_failed_ingest_records_what_it_spent(caplog):
+    import logging
+
+    from fastapi import HTTPException
+
+    result = {
+        "status": "error",
+        "reason": "extraction_truncated",
+        "message": "cut off",
+        "ai_usage": {
+            "total": {
+                "input_tokens": 2200,
+                "output_tokens": 4096,
+                "estimated_cost_usd": 0.02268,
+                "cost_complete": True,
+            },
+            "canonicalization": {"calls": 0},
+        },
+    }
+
+    with caplog.at_level(logging.INFO, logger="career_dna_service.main"):
+        with pytest.raises(HTTPException) as failure:
+            career_main._raise_for_resume_ingest_error(result)
+
+    assert failure.value.status_code == 422
+    line = next(
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("resume_ingest_spend")
+    )
+    assert "source=failed" in line
+    assert "cost_usd=0.022680" in line

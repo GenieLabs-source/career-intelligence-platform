@@ -854,6 +854,10 @@ def _raise_for_resume_ingest_error(result: dict[str, Any]) -> None:
     """
     if result.get("status") != "error":
         return
+    # A failed ingest has usually already paid for the extraction call — this
+    # one cost $0.023 and recorded nothing, because spend was only logged on
+    # the success path. Failures are the runs you most want to see.
+    _log_resume_ingest_spend(result, source="failed")
     reason = result.get("reason")
     if reason == "person_erased":
         status_code = 410

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ..privacy_erasure import person_write_allowed
 from .db import connect
+
+logger = logging.getLogger("brain_api.coaching.idempotency")
 
 
 class CoachingRequestConflict(ValueError):
@@ -187,6 +190,14 @@ async def run_once(
         )
         if isinstance(exc, ErasedCoachingSubject):
             raise
+        # The caller turns this into a generic 503 whose body cannot name a
+        # cause, so without this line the only record of why coaching failed is
+        # destroyed here. No person_id: request_type is what needs attributing.
+        logger.exception(
+            "coaching_operation_failed request_type=%s request_id=%s",
+            request_type,
+            request_id,
+        )
         raise CoachingOperationUnavailable(
             "coaching operation did not complete"
         ) from exc

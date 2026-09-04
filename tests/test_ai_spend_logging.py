@@ -157,3 +157,73 @@ def test_resume_ingest_spend_survives_a_result_with_no_usage_block(caplog):
     line = _spend_lines(caplog, "resume_ingest_spend")[0]
     assert "status=superseded" in line
     assert "cost_usd=unknown" in line
+
+
+def test_a_failed_coaching_operation_records_why(caplog, monkeypatch):
+    """The 503 body cannot name a cause, so the log has to.
+
+    `run_once` wraps any operation failure as CoachingOperationUnavailable and
+    `/brain/chat` turns that into a generic "chat_unavailable" 503. Production
+    returned exactly that with no traceback anywhere, leaving the real reason
+    unknowable. This drives the real wrapper — a hand-rolled imitation of it
+    could not catch the logging being removed.
+    """
+    import asyncio
+
+    import brain_api.coaching.idempotency as idempotency
+
+    class _Transaction:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    class _Connection:
+        def transaction(self):
+            return _Transaction()
+
+        async def fetchrow(self, *_args):
+            # A fresh claim: run_once proceeds to call the operation.
+            return {"request_hash": "h", "status": "pending", "response": None}
+
+        async def close(self):
+            return None
+
+    async def fake_connect():
+        return _Connection()
+
+    async def allow_write(*_args, **_kwargs):
+        return True
+
+    async def noop_abandon(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(idempotency, "connect", fake_connect)
+    monkeypatch.setattr(idempotency, "person_write_allowed", allow_write)
+    monkeypatch.setattr(idempotency, "_abandon_claim", noop_abandon)
+
+    async def failing_operation():
+        raise RuntimeError("upstream refused the coaching call")
+
+    with caplog.at_level(logging.ERROR, logger="brain_api.coaching.idempotency"):
+        with pytest.raises(idempotency.CoachingOperationUnavailable):
+            asyncio.run(
+                idempotency.run_once(
+                    person_id="p1",
+                    request_type="chat",
+                    request_id="req-1",
+                    request_hash="h",
+                    operation=failing_operation,
+                )
+            )
+
+    record = next(
+        r for r in caplog.records
+        if r.getMessage().startswith("coaching_operation_failed")
+    )
+    assert "request_type=chat" in record.getMessage()
+    assert "p1" not in record.getMessage()
+    # The traceback is the whole point — a bare message would not have helped.
+    assert record.exc_info is not None
+    assert "upstream refused the coaching call" in str(record.exc_info[1])

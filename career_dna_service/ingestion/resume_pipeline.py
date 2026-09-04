@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 from datetime import date
 from typing import Any
 
@@ -117,6 +118,39 @@ Rules:
 - never attach an unrelated excerpt
 - when a field is not present in the résumé, omit it rather than inventing a value
 - in_role_sequence: 1 = most recent role"""
+
+
+# The v2 contract requires a verbatim `source_evidence` excerpt behind every
+# extracted record, so the JSON is several times the size of the résumé itself.
+# 4096 output tokens truncated real two-page résumés mid-object, and the caller
+# only saw "extraction_parse_failed" — the JSON was unparseable because it was
+# cut off, not because the model wrote it wrong. Output is billed per token
+# generated, not per token allowed, so a higher ceiling costs nothing for a
+# short résumé; it only stops long ones being severed.
+_DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 16000
+
+
+def _resume_extraction_max_tokens() -> int:
+    try:
+        configured = int(os.getenv("RESUME_EXTRACTION_MAX_TOKENS", "").strip())
+    except (AttributeError, TypeError, ValueError):
+        return _DEFAULT_RESUME_EXTRACTION_MAX_TOKENS
+    return min(64000, max(4096, configured))
+
+
+def _extraction_was_truncated(response: Any) -> bool:
+    """True when the provider stopped because it ran out of output budget.
+
+    OpenAI-compatible providers report `finish_reason='length'`; the native
+    Anthropic adapter reports `stop_reason='max_tokens'`. Either means the JSON
+    is incomplete, which is a different failure from a malformed response and
+    needs a different message.
+    """
+    metadata = getattr(response, "metadata", None) or {}
+    return (
+        str(metadata.get("finish_reason") or "").lower() == "length"
+        or str(metadata.get("stop_reason") or "").lower() == "max_tokens"
+    )
 
 
 # Reasons that mean "the AI vendor could not serve this request", as opposed to
@@ -255,7 +289,7 @@ async def ingest_resume(
     try:
         response = await gateway.generate(
             task="extraction",
-            max_tokens=4096,
+            max_tokens=_resume_extraction_max_tokens(),
             system=EXTRACTION_SYSTEM,
             user=f"Résumé text:\n\n{resume_text}",
         )
@@ -270,9 +304,22 @@ async def ingest_resume(
         if not isinstance(extraction, dict):
             raise ProviderResponseError("Resume extraction must be a JSON object")
     except ProviderResponseError:
+        truncated = _extraction_was_truncated(response)
         return {
             "status": "error",
-            "reason": "extraction_parse_failed",
+            "reason": (
+                "extraction_truncated" if truncated else "extraction_parse_failed"
+            ),
+            "message": (
+                "This résumé is longer than one extraction pass allows, so the "
+                "analysis was cut off before it finished. Your saved résumé data "
+                "was not changed. Shorten the résumé, or raise "
+                "RESUME_EXTRACTION_MAX_TOKENS, and retry."
+                if truncated
+                else "Résumé analysis returned a response that could not be read. "
+                "Your saved résumé data was not changed. Please retry."
+            ),
+            "retryable": not truncated,
             "raw": raw[:300],
             "tokens_used": tokens_used,
             "estimated_cost_usd": extraction_usage["estimated_cost_usd"],
