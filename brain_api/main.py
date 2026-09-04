@@ -3134,6 +3134,9 @@ async def billing_plans():
 class OrderRequest(_VBaseModel):
     user_id: str
     plan: str
+    # Optional at checkout. An unrecognised code is rejected rather than
+    # ignored, so nobody is charged full price believing a discount applied.
+    coupon: _Optional[str] = None
 
 
 @app.post("/billing/order")
@@ -3148,10 +3151,26 @@ async def billing_order(req: OrderRequest, request: _BReq):
     if not rzp.configured():
         return _BJSON({"error": "billing_not_configured",
                        "detail": "Razorpay keys not set yet (RAZORPAY_KEY_ID/SECRET)."}, status_code=503)
+
+    from .billing import coupons as coupon_catalogue
+    try:
+        coupon = coupon_catalogue.resolve(req.coupon, plan=req.plan)
+        amount_paise = coupon_catalogue.apply(plan["amount_paise"], coupon)
+    except coupon_catalogue.CouponError as exc:
+        # 400, not 503: the request is answerable and the customer can fix it by
+        # correcting or clearing the code.
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "coupon_not_applicable", "message": str(exc)},
+        ) from exc
+
+    notes = {"person_id": req.user_id, "plan": req.plan}
+    if coupon is not None:
+        notes["coupon"] = coupon.code
     try:
         order = await rzp.create_order(
-            amount_paise=plan["amount_paise"], currency=plan["currency"],
-            receipt=f"{req.user_id[:28]}:{req.plan}"[:40], notes={"person_id": req.user_id, "plan": req.plan},
+            amount_paise=amount_paise, currency=plan["currency"],
+            receipt=f"{req.user_id[:28]}:{req.plan}"[:40], notes=notes,
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"razorpay order failed: {exc}")
@@ -3161,6 +3180,9 @@ async def billing_order(req: OrderRequest, request: _BReq):
         "currency": order["currency"],
         "key_id": rzp.RAZORPAY_KEY_ID,
         "plan": req.plan,
+        "list_amount": plan["amount_paise"],
+        "coupon": coupon.code if coupon is not None else None,
+        "discount_paise": plan["amount_paise"] - amount_paise,
     }
     await _ensure_person_active(req.user_id)
     return result

@@ -453,8 +453,13 @@ def test_product_pricing_retries_verification_for_the_checkout_owner():
         )
 
         page.locator('.buy[data-plan="starter"]').click()
+        # Selecting a plan now opens a review step carrying the optional coupon
+        # field; checkout starts when that is confirmed, not on the plan click.
+        page.locator("#reviewDialog[open]").wait_for()
+        page.locator("#reviewGo").click()
         page.wait_for_function("window.__checkoutDone === true")
 
+        # An empty coupon field must not appear in the order at all.
         assert order_bodies == [{"user_id": "owner /1", "plan": "starter"}]
         assert len(verification_bodies) == 2
         assert all(body["user_id"] == "owner /1" for body in verification_bodies)
