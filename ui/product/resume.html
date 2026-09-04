@@ -277,6 +277,7 @@
           <div style="display:flex;justify-content:space-between;margin-top:10px;font-size:12px">
             <span>AI ATS estimate</span><b id="s-ats">Not run</b>
           </div>
+          <div class="bar" id="s-ats-bar-wrap" hidden><i id="s-ats-bar"></i></div>
         </section>
 
         <section class="card">
@@ -506,6 +507,8 @@
     proofUnavailable: false,
     documentsUnavailable: false,
     model: null,
+    verifications: null,
+    bulletSuggestions: null,
     resumeUploadInFlight: false
   };
 
@@ -663,6 +666,22 @@
     button.textContent = '\u2191 ' + label;
   }
 
+  function suggestionsForWork(work) {
+    var suggestions = state.bulletSuggestions;
+    if (!Array.isArray(suggestions) || !suggestions.length) return [];
+    var haystack = [work.description]
+      .concat(work.responsibilities || [], work.achievements || [])
+      .filter(Boolean).join(' ').toLowerCase();
+    if (!haystack) return [];
+    return suggestions.filter(function (item) {
+      var original = String((item && item.original) || '').trim().toLowerCase();
+      // Only attach a suggestion to the role its own text came from; an
+      // unmatched one stays in the review panel rather than being guessed onto
+      // the nearest job.
+      return original.length > 12 && haystack.indexOf(original) !== -1;
+    });
+  }
+
   function renderResume() {
     var model = deriveModel();
     state.model = model;
@@ -749,8 +768,16 @@
         '<div class="l">Externally verified</div></div>' +
         '<div class="st"><div class="v" id="e-stored">0</div>' +
         '<div class="l">Private files</div></div></div>' +
+        '<div class="stat4b" id="evidence-types"></div>' +
+        '<div class="esplit" id="evidence-split"><div>' +
+        '<div class="lbl" style="margin-bottom:6px">Latest evidence</div>' +
         '<div class="evidence-list" id="evidence-list">' +
-        '<div class="tiny faint">Loading evidence...</div></div>' +
+        '<div class="tiny faint">Loading evidence...</div></div></div>' +
+        '<div><div class="lbl" style="margin-bottom:6px">' +
+        'Achievement verification</div>' +
+        '<div id="verification-panel"><div class="tiny faint">' +
+        'Run AI Finalize against a job description to check which achievements ' +
+        'your stored evidence supports.</div></div></div></div>' +
         '<div class="tiny faint" id="sync-note" style="margin-top:8px">' +
         'Stored files remain private and do not change the displayed resume ' +
         'until their facts are added to Career DNA. Google Drive sync is not ' +
@@ -820,6 +847,19 @@
             }
             html += '</div>';
           }
+          var roleSuggestions = suggestionsForWork(work);
+          roleSuggestions.slice(0, 2).forEach(function (item) {
+            html += '<div class="improve"><b>Improve Bullet Point</b>';
+            if (item.original) {
+              html += '<div class="cur">Current: "' +
+                esc(String(item.original)) + '"</div>';
+            }
+            html += '<div class="new">' +
+              esc(String(item.improved || item.fix || '')) + '</div>';
+            html += '<div class="tiny" style="color:#b8b2ad;margin-top:5px">' +
+              'AI suggestion from your last AI Finalize run. Nothing is ' +
+              'inserted automatically.</div></div>';
+          });
           html += '</article>';
         });
         html += '</section>';
@@ -1018,6 +1058,59 @@
     });
   }
 
+  // The evidence types the proof dialog offers, which is what the stored
+  // records can actually contain. A type with no items still shows its tile at
+  // zero so the row does not reflow as evidence is added.
+  var EVIDENCE_TYPES = [
+    ['project', 'Projects'],
+    ['case_study', 'Case studies'],
+    ['publication', 'Publications'],
+    ['award', 'Awards'],
+    ['certification', 'Certifications']
+  ];
+
+  function renderEvidenceTypes(proof) {
+    var row = document.getElementById('evidence-types');
+    if (!row) return;
+    var counts = {};
+    proof.forEach(function (item) {
+      var key = String((item && item.proof_type) || 'other')
+        .trim().toLowerCase();
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    row.innerHTML = EVIDENCE_TYPES.map(function (pair) {
+      return '<div class="st2"><div class="v">' + (counts[pair[0]] || 0) +
+        '</div><div class="l">' + esc(pair[1]) + '</div></div>';
+    }).join('');
+  }
+
+  function renderVerifications() {
+    var panel = document.getElementById('verification-panel');
+    if (!panel) return;
+    var rows = state.verifications;
+    if (!Array.isArray(rows) || !rows.length) return;
+    panel.innerHTML = rows.slice(0, 4).map(function (row) {
+      var claim = compactResultText(row.claim || row.achievement || row);
+      var status = String(row.verdict || row.status || '').toLowerCase();
+      var supported = status.indexOf('support') === 0 ||
+        status === 'verified' || row.verified === true;
+      var partial = status.indexOf('partial') === 0;
+      var tag = supported ? 'g' : (partial ? 'a' : 'r');
+      var label = supported
+        ? 'Supported'
+        : (partial ? 'Partial' : 'Unsupported');
+      var detail = row.evidence || row.reason || row.missing_evidence || '';
+      return '<div class="ecard"><div class="t">' +
+        esc(claim.slice(0, 90)) + '</div>' +
+        (detail
+          ? '<div class="m">' + esc(String(detail).slice(0, 120)) + '</div>'
+          : '') +
+        '<span class="tag ' + tag + '">' + label + '</span></div>';
+    }).join('') +
+      '<div class="tiny faint">AI assessment of your stored evidence, not a ' +
+      'source fact.</div>';
+  }
+
   function renderEvidence() {
     var list = document.getElementById('evidence-list');
     var proof = combinedProofItems();
@@ -1034,6 +1127,8 @@
       String(proof.length + stored.length);
     document.getElementById('e-verified').textContent = String(verified);
     document.getElementById('e-stored').textContent = String(stored.length);
+    renderEvidenceTypes(proof);
+    renderVerifications();
     var html = '';
     proof.slice(0, 5).forEach(function (item) {
       var url = safeURL(item.url);
@@ -1228,6 +1323,36 @@
     return lines.join('\n').slice(0, 30000);
   }
 
+  // Called from two places and never defined, so AI Finalize threw
+  // "compactResultText is not defined" the moment the model returned a
+  // structured missing-keyword instead of a plain string. The catch wrote the
+  // error into the dialog it had just closed, so the run looked like it simply
+  // produced nothing.
+  function compactResultText(value) {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'string') return value;
+    if (typeof value !== 'object') return String(value);
+    if (Array.isArray(value)) {
+      return value.map(compactResultText).filter(Boolean).join(', ');
+    }
+    var preferred = [
+      'text', 'keyword', 'term', 'claim', 'achievement', 'title',
+      'name', 'label', 'issue', 'description', 'summary'
+    ];
+    for (var index = 0; index < preferred.length; index += 1) {
+      var candidate = value[preferred[index]];
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+    var first = Object.keys(value).map(function (key) {
+      return value[key];
+    }).find(function (item) {
+      return typeof item === 'string' && item.trim();
+    });
+    return first ? first.trim() : '';
+  }
+
   function listFrom(value, keys) {
     if (!value || typeof value !== 'object') return [];
     for (var index = 0; index < keys.length; index += 1) {
@@ -1252,6 +1377,14 @@
     var scoreLabel = score === null
       ? 'Unavailable' : Math.round(score) + '/100';
     document.getElementById('s-ats').textContent = scoreLabel;
+    var atsWrap = document.getElementById('s-ats-bar-wrap');
+    if (atsWrap) {
+      atsWrap.hidden = score === null;
+      if (score !== null) {
+        document.getElementById('s-ats-bar').style.width =
+          Math.round(score) + '%';
+      }
+    }
     var fixes = listFrom(ats, ['critical_fixes']);
     var missing = listFrom(ats, ['missing_keywords']);
     var bulletResult = result && result.bullet_improvements &&
@@ -1271,6 +1404,10 @@
       typeof result.achievement_verification === 'object'
       ? result.achievement_verification : {};
     var verifications = listFrom(verificationResult, ['verifications']);
+    state.verifications = verifications;
+    state.bulletSuggestions = suggestions;
+    renderVerifications();
+    renderResume();
     var html = '<div class="review-head"><div><h2>' +
       'AI resume review for ' +
       esc(result.job_title || 'your target role') +
@@ -1340,9 +1477,16 @@
         '<div class="tiny faint">These are model assessments, not ' +
         'external verification.</div><ul class="review-list">' +
         verifications.slice(0, 8).map(function (item) {
-          var claim = item && item.claim || 'Claim';
-          var status = item && item.status || 'UNVERIFIED';
-          var evidence = item && item.evidence || '';
+          var claim = compactResultText(
+            item && (item.claim || item.achievement) || 'Claim'
+          );
+          // The endpoint uses `verdict` in some shapes and `status` in others.
+          // Reading only one made this list say UNVERIFIED for a claim the
+          // evidence panel had just marked Supported.
+          var status = String(
+            (item && (item.verdict || item.status)) || 'unverified'
+          ).toUpperCase();
+          var evidence = item && (item.evidence || item.reason) || '';
           var action = item && item.action || '';
           var detail = [evidence, action].filter(Boolean).join(' \u00b7 ');
           return '<li><b>' + esc(status) + ':</b> ' + esc(claim) +

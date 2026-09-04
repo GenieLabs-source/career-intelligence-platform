@@ -133,3 +133,57 @@ def test_typographic_separators_survive_as_escapes():
 def test_the_page_still_routes_every_call_through_the_shared_client():
     assert "fetch(" not in SOURCE
     assert "await window.StarityAPI.session()" in SOURCE
+
+
+# -- The four panels added from the comp, and the crash found doing it --------
+
+
+def test_the_ats_match_bar_exists_and_stays_hidden_until_scored():
+    """An empty bar next to "Not run" would read as a zero score."""
+    assert 'id="s-ats-bar-wrap" hidden' in SOURCE
+    assert "atsWrap.hidden = score === null" in SOURCE
+
+
+def test_the_evidence_breakdown_uses_real_proof_types():
+    """The comp invents its categories; ours are the types the data can hold."""
+    assert 'id="evidence-types"' in SOURCE
+    for proof_type in ("project", "case_study", "publication",
+                       "award", "certification"):
+        assert f"'{proof_type}'" in SOURCE, proof_type
+    # ...and not the comp's invented ones.
+    assert "Presentations" not in SHIPPED
+    assert "Reports" not in SHIPPED
+
+
+def test_achievement_verification_waits_for_a_real_run():
+    assert 'id="verification-panel"' in SOURCE
+    assert "Run AI Finalize" in SOURCE
+    # It must be labelled as a model assessment, not external verification.
+    assert "AI assessment of your stored evidence" in SOURCE
+
+
+def test_a_bullet_suggestion_only_attaches_to_the_role_it_came_from():
+    """Guessing which job a suggestion belongs to would misattribute advice."""
+    assert "function suggestionsForWork" in SOURCE
+    assert "haystack.indexOf(original) !== -1" in SOURCE
+    assert "original.length > 12" in SOURCE
+
+
+def test_compact_result_text_is_defined():
+    """It was called twice and never defined.
+
+    AI Finalize threw "compactResultText is not defined" as soon as the model
+    returned a structured missing-keyword rather than a plain string, and the
+    catch wrote the error into the dialog it had just closed - so the run looked
+    like it had simply produced nothing.
+    """
+    assert "function compactResultText(" in SOURCE
+    # Both call sites must still resolve to it.
+    assert "compactResultText(row" in SOURCE
+    assert "compactResultText(item)" in SOURCE
+
+
+def test_a_claim_status_reads_either_field_the_endpoint_uses():
+    """Reading only `status` made one panel say UNVERIFIED while another said
+    Supported for the same claim."""
+    assert "item.verdict || item.status" in SOURCE
