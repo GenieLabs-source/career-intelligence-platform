@@ -1116,6 +1116,29 @@ def _include_embedding_usage(
     return enriched
 
 
+_GATE_ERROR_LOG_LIMIT = 6
+
+
+def _validation_failure_summary(result: dict[str, Any]) -> str:
+    """Compact `path:code` list from whichever quality gate rejected the résumé."""
+    validation = result.get("validation")
+    if not isinstance(validation, dict):
+        return "-"
+    errors = validation.get("errors")
+    if not isinstance(errors, list) or not errors:
+        return "-"
+    parts = []
+    for error in errors[:_GATE_ERROR_LOG_LIMIT]:
+        if not isinstance(error, dict):
+            continue
+        parts.append(
+            f"{error.get('path', '?')}:{error.get('code', '?')}"
+        )
+    if len(errors) > _GATE_ERROR_LOG_LIMIT:
+        parts.append(f"(+{len(errors) - _GATE_ERROR_LOG_LIMIT} more)")
+    return ",".join(parts) or "-"
+
+
 def _log_resume_ingest_spend(result: dict[str, Any], *, source: str) -> None:
     """Emit one greppable line per résumé ingest.
 
@@ -1126,6 +1149,10 @@ def _log_resume_ingest_spend(result: dict[str, Any], *, source: str) -> None:
     misses are re-paid for by every user until they are stored.
     """
     usage = result.get("ai_usage") or {}
+    # A quality gate rejects with structured path/code errors. Without them the
+    # log says only which gate failed, and the actual defect has to be recovered
+    # from a response body pasted by hand.
+    gate_detail = _validation_failure_summary(result)
     total = usage.get("total") or {}
     canonicalization = usage.get("canonicalization") or {}
     cost = total.get("estimated_cost_usd")
@@ -1140,7 +1167,7 @@ def _log_resume_ingest_spend(result: dict[str, Any], *, source: str) -> None:
     emit(
         "resume_ingest_spend source=%s status=%s reason=%s cost_usd=%s "
         "cost_complete=%s input_tokens=%s output_tokens=%s "
-        "canonicalization_calls=%s extracted_chars=%s",
+        "canonicalization_calls=%s extracted_chars=%s gate_errors=%s",
         source,
         result.get("status", "unknown"),
         result.get("reason", "-"),
@@ -1150,6 +1177,7 @@ def _log_resume_ingest_spend(result: dict[str, Any], *, source: str) -> None:
         total.get("output_tokens"),
         canonicalization.get("calls", 0),
         result.get("extracted_chars", "-"),
+        gate_detail,
     )
 
 

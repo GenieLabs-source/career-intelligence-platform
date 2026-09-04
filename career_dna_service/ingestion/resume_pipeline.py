@@ -93,7 +93,7 @@ Extract all information and return valid JSON conforming to this schema:
   ],
   "additional_evidence": [
     {
-      "category": "project|publication|award|volunteering|language|interest|other",
+      "category": "project|publication|award|volunteering|language|interest|portfolio|contact|summary|methodology|other",
       "text": "verbatim source detail",
       "details": {"any_relevant_source_fields": "preserved values"},
       "source_evidence": ["exact excerpt copied from the resume"]
@@ -326,6 +326,7 @@ async def ingest_resume(
             "ai_usage": _resume_ai_usage(extraction_usage),
         }
 
+    extraction = _normalize_extraction(extraction)
     contract_validation = validate_extraction_contract(
         extraction,
         allow_legacy_import=False,
@@ -2090,7 +2091,8 @@ _CONTRACT_SECTION_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
             "kind": "enum",
             "values": {
                 "project", "publication", "award", "volunteering", "language",
-                "interest", "other",
+                "interest", "portfolio", "contact", "summary", "methodology",
+                "other",
             },
         },
         "text": {"kind": "string"},
@@ -2107,6 +2109,60 @@ _REQUIRED_V2_FIELDS = {
     "certifications": {"name", "source_evidence"},
     "additional_evidence": {"category", "text", "details", "source_evidence"},
 }
+
+
+def _normalize_extraction(extraction: Any) -> Any:
+    """Make a well-meant extraction contract-clean without discarding substance.
+
+    Two classes of rejection said nothing about the résumé and everything about
+    a mismatch between the prompt and the schema:
+
+    * `additional_evidence` is the designated catch-all, and the prompt tells
+      the model to preserve things the enum never listed — portfolio links are
+      named explicitly in it. Rejecting a whole résumé because the catch-all
+      bucket used an unanticipated label defeats the bucket's purpose. The
+      field is provenance-exempt (`_DERIVED_FIELDS`), so an unrecognised label
+      becomes `other`; text, details and source_evidence are untouched.
+    * An optional field set to an explicit `null` failed a type check, while
+      omitting the very same field passed. `"issuer": null` and no issuer key
+      mean the same thing, so null on an optional field is dropped.
+
+    Required fields and source_evidence are never touched: a résumé missing
+    real provenance must still be rejected.
+    """
+    if not isinstance(extraction, dict):
+        return extraction
+
+    normalized = dict(extraction)
+    category_values = _CONTRACT_SECTION_FIELDS["additional_evidence"]["category"]["values"]
+
+    for section, field_schema in _CONTRACT_SECTION_FIELDS.items():
+        items = normalized.get(section)
+        if not isinstance(items, list):
+            continue
+        required = _REQUIRED_V2_FIELDS.get(section, set())
+        rebuilt = []
+        for item in items:
+            if not isinstance(item, dict):
+                rebuilt.append(item)
+                continue
+            clean = dict(item)
+            if (
+                section == "additional_evidence"
+                and isinstance(clean.get("category"), str)
+                and clean["category"] not in category_values
+            ):
+                clean["category"] = "other"
+            for key, value in list(clean.items()):
+                if value is not None or key in required:
+                    continue
+                spec = field_schema.get(key)
+                if spec is not None and not spec.get("nullable", False):
+                    del clean[key]
+            rebuilt.append(clean)
+        normalized[section] = rebuilt
+
+    return normalized
 
 
 def validate_extraction_contract(
