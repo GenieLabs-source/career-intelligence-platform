@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timezone
 
 from ..billing.store import get_status
-from .limits import PLAN_LIMITS, METERED, limit_for
+from .limits import PLAN_LIMITS, METERED, limit_for, model_for_plan
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 
