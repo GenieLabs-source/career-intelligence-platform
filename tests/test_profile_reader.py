@@ -633,8 +633,12 @@ async def test_full_profile_reads_discovery_aggregate_schema(discovery_schema_gr
     ) >= 6
     assert joined_queries.count("['source_interaction_ids']") >= 12
     assert joined_queries.count("['evidence_json']") >= 12
+    # Cypher has no `NOT IN`; it spells this `NOT <expr> IN [...]`. The earlier
+    # form pinned here parsed as SQL and made Neo4j reject the whole profile
+    # read with a SyntaxError in production. The exclusion itself is the point:
+    # private discovery answers must not reach the profile response.
     assert (
-        "coalesce(ap['source'], '') NOT IN "
+        "NOT coalesce(ap['source'], '') IN "
         "['discovery_chat', 'discovery_onboarding']"
     ) in joined_queries
     assert "LIMIT 20" not in joined_queries

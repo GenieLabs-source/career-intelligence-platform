@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping
 from typing import Any, Callable, Protocol, Sequence
@@ -38,6 +39,56 @@ def _transient_exception(exc: Exception) -> bool:
     return isinstance(exc, (TimeoutError, httpx.TimeoutException, httpx.TransportError)) or any(
         marker in name for marker in ("timeout", "connection", "ratelimit", "overloaded")
     )
+
+
+_ERROR_DETAIL_LIMIT = 300
+_logger = logging.getLogger("ai_gateway.providers")
+
+
+def _log_provider_error(provider: str, status_code: int, response: Any) -> None:
+    """Record why a provider rejected a call, without leaking it to callers.
+
+    `ProviderResponseError` messages surface in API responses, so the body
+    cannot go there. Ops still needs it: an exhausted balance and a per-key
+    spend limit are both HTTP 402 and need opposite fixes.
+    """
+    detail = _provider_error_detail(response)
+    _logger.warning(
+        "provider_error provider=%s status=%d detail=%s",
+        provider,
+        status_code,
+        detail.lstrip(": ") or "<no body>",
+    )
+
+
+def _provider_error_detail(response: Any) -> str:
+    """Bounded, quoted excerpt of a provider's error body.
+
+    Two different 402s need opposite fixes — an exhausted account balance versus
+    a per-key spend limit — and only the body distinguishes them. Bounded
+    because an error body is untrusted input that lands in logs, and a provider
+    is free to echo arbitrary text back at us.
+    """
+    detail = ""
+    try:
+        payload = response.json()
+    except Exception:
+        payload = None
+    if isinstance(payload, Mapping):
+        error = payload.get("error")
+        if isinstance(error, Mapping):
+            detail = str(error.get("message") or error.get("type") or "")
+        elif error:
+            detail = str(error)
+        if not detail:
+            detail = str(payload.get("message") or "")
+    if not detail:
+        try:
+            detail = str(response.text or "")
+        except Exception:
+            detail = ""
+    detail = " ".join(detail.split())[:_ERROR_DETAIL_LIMIT].strip()
+    return f": {detail}" if detail else ""
 
 
 def _invalid_usage_error() -> ProviderResponseError:
@@ -367,6 +418,12 @@ class OpenAICompatibleProvider:
             payload = response.json()
         except httpx.HTTPStatusError as exc:
             status_code = exc.response.status_code
+            # The provider explains itself in the body — "insufficient credits"
+            # and "key spend limit reached" are both HTTP 402 and need opposite
+            # fixes. Log it server-side so the cause is knowable, but keep it
+            # out of the exception: that message reaches API responses, and
+            # provider bodies may echo prompt content or upstream internals.
+            _log_provider_error(self.name, status_code, exc.response)
             raise ProviderResponseError(
                 f"AI provider request failed with HTTP {status_code}",
                 status_code=status_code,

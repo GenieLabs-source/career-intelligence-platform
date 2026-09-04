@@ -410,7 +410,7 @@ async def get_full_profile(person_id: str) -> dict:
         MATCH (p:Person {id: $pid})-[:HAS_ADDITIONAL_EVIDENCE]->(ae:AdditionalEvidence)
         WITH ae, properties(ae) AS ap
         WHERE coalesce(ap['profile_eligible'], true) = true
-          AND coalesce(ap['source'], '') NOT IN ['discovery_chat', 'discovery_onboarding']
+          AND NOT coalesce(ap['source'], '') IN ['discovery_chat', 'discovery_onboarding']
         RETURN coalesce(ap['id'], elementId(ae)) AS id,
                ap['category'] AS category,
                ap['reason'] AS reason,

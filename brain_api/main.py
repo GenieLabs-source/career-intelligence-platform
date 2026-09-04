@@ -545,6 +545,41 @@ def _usage_values(value) -> tuple[int, int]:
     return int(getattr(value, "input", 0) or 0), int(getattr(value, "output", 0) or 0)
 
 
+def _log_ai_spend(
+    *,
+    request_type: str,
+    outcome: str,
+    cost_usd: float,
+    tokens: TokenUsage,
+    latency_ms: int,
+    trace_id: str,
+    surface: str = "",
+    agents: list[str] | None = None,
+) -> None:
+    """Emit one greppable line per orchestrator invocation.
+
+    Every AI call already reported its own cost, but nothing recorded it, so the
+    real spend per request type could only ever be estimated by hand. Aborted
+    runs are logged too: a request that trips the cost ceiling has already paid
+    for the calls it made. No person_id — trace_id is the correlation key, and
+    the question this answers is "what does this request type cost", not "who".
+    """
+    logger.info(
+        "ai_spend request_type=%s outcome=%s cost_usd=%.6f "
+        "input_tokens=%d output_tokens=%d agents=%s latency_ms=%d "
+        "surface=%s trace_id=%s",
+        request_type,
+        outcome,
+        max(float(cost_usd or 0.0), 0.0),
+        max(int(tokens.input or 0), 0),
+        max(int(tokens.output or 0), 0),
+        ",".join(agents or []) or "-",
+        max(int(latency_ms or 0), 0),
+        surface or "-",
+        trace_id,
+    )
+
+
 def _limit_exception(
     *,
     kind: str,
@@ -683,6 +718,18 @@ async def invoke(request: OrchestratorRequest) -> OrchestratorResponse:
         used_tokens.output += max(token_output, 0)
 
     def stop(kind: str, stage: str) -> HTTPException:
+        # Built exactly once per abort, and the run has already spent whatever
+        # it spent before hitting the ceiling. Record that, or the cheapest
+        # requests look expensive and the aborted ones look free.
+        _log_ai_spend(
+            request_type=request.request_type,
+            outcome=f"aborted_{kind}_at_{stage}",
+            cost_usd=used_cost,
+            tokens=used_tokens,
+            latency_ms=int((time.monotonic() - start) * 1000),
+            trace_id=trace_id,
+            surface=request.surface,
+        )
         return _limit_exception(
             kind=kind,
             stage=stage,
@@ -886,6 +933,17 @@ async def invoke(request: OrchestratorRequest) -> OrchestratorResponse:
             "agents": agent_output.get("agents_invoked", []),
         },
         trace_id=trace_id,
+    )
+
+    _log_ai_spend(
+        request_type=request.request_type,
+        outcome="ok",
+        cost_usd=used_cost,
+        tokens=used_tokens,
+        latency_ms=latency_ms,
+        trace_id=trace_id,
+        surface=request.surface,
+        agents=agent_output.get("agents_invoked", []),
     )
 
     return OrchestratorResponse(

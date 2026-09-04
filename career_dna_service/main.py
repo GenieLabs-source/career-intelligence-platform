@@ -916,7 +916,9 @@ async def ingest_resume_endpoint(
         expected_resume_fingerprint=result.get("resume_fingerprint"),
         expected_upload_order=result.get("upload_order"),
     )
-    return _include_embedding_usage(result, embedding_usage)
+    enriched = _include_embedding_usage(result, embedding_usage)
+    _log_resume_ingest_spend(enriched, source="text")
+    return enriched
 
 
 @app.post("/career-dna/ingest/resume/upload")
@@ -997,12 +999,14 @@ async def upload_resume_file(
         expected_upload_order=result.get("upload_order"),
     )
 
-    return {
+    enriched = {
         **_include_embedding_usage(result, embedding_usage),
         "filename": file.filename,
         "format": fmt,
         "extracted_chars": len(resume_text),
     }
+    _log_resume_ingest_spend(enriched, source="upload")
+    return enriched
 
 
 async def _generate_embeddings(
@@ -1095,6 +1099,34 @@ def _include_embedding_usage(
     enriched["tokens_used"] = total_tokens
     enriched["estimated_cost_usd"] = estimated_cost
     return enriched
+
+
+def _log_resume_ingest_spend(result: dict[str, Any], *, source: str) -> None:
+    """Emit one greppable line per résumé ingest.
+
+    The pipeline already returns its own usage in the response body, but nothing
+    recorded it, so per-résumé cost could only be estimated by hand.
+    `canonicalization_calls` is the interesting one: each is a separate LLM call
+    for a skill that missed the exact and fuzzy taxonomy layers, and the same
+    misses are re-paid for by every user until they are stored.
+    """
+    usage = result.get("ai_usage") or {}
+    total = usage.get("total") or {}
+    canonicalization = usage.get("canonicalization") or {}
+    cost = total.get("estimated_cost_usd")
+    logging.getLogger(__name__).info(
+        "resume_ingest_spend source=%s status=%s cost_usd=%s cost_complete=%s "
+        "input_tokens=%s output_tokens=%s canonicalization_calls=%s "
+        "extracted_chars=%s",
+        source,
+        result.get("status", "unknown"),
+        "unknown" if cost is None else f"{float(cost):.6f}",
+        total.get("cost_complete", False),
+        total.get("input_tokens"),
+        total.get("output_tokens"),
+        canonicalization.get("calls", 0),
+        result.get("extracted_chars", "-"),
+    )
 
 
 # ── Event Log Write ──────────────────────────────────────────────────────────
