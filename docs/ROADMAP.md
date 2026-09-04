@@ -29,7 +29,7 @@
 ---
 
 ## Phase 2 — Resume Pipeline ✅
-**Goal:** Upload a real résumé → Career DNA graph populated → profile readable via API.
+**Goal:** Upload a real resume → Career DNA graph populated → profile readable via API.
 
 | Task | Status |
 |---|---|

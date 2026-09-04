@@ -91,7 +91,7 @@ _GROUNDING_STOP_WORDS = {
 }
 
 DISCOVERY_SYSTEM = """You are the Job Genie Career Discovery Coach — warm, perceptive, and direct.
-Your job is to have a natural conversation that surfaces what a résumé cannot show:
+Your job is to have a natural conversation that surfaces what a resume cannot show:
 career goals, risk tolerance, motivation drivers, work-life preferences, hidden strengths,
 real reasons for past role changes, and what the person truly wants next.
 
@@ -135,7 +135,7 @@ Topic areas to cover (not necessarily in this order):
 4. Risk tolerance — stability vs opportunity trade-off
 5. Work style — solo vs team, structured vs ambiguous, pace preference
 6. Constraints — location, family, salary floor, industry preferences
-7. Hidden strengths — what they're known for that doesn't show on their résumé
+7. Hidden strengths — what they're known for that doesn't show on their resume
 8. Defining moment — one experience that shaped how they work"""
 
 EXTRACTION_SYSTEM = """Extract structured career intelligence from this discovery conversation.
@@ -189,7 +189,7 @@ Schema:
     "notice_period_days": integer or null,
     "industry_exclusions": ["string"]
   },
-  "hidden_strengths": ["string — things not on résumé"],
+  "hidden_strengths": ["string — things not on resume"],
   "defining_story": "string — one key experience that shaped how they work",
   "evidence": {
     "goals.target_role": {

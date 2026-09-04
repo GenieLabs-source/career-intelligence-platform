@@ -239,9 +239,9 @@
         <input id="evidence-file" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg" multiple hidden/>
         <div class="notice" id="page-message" role="status" aria-live="polite" hidden></div>
         <div class="card ai-review" id="ai-review" aria-live="polite" hidden></div>
-        <div class="notice info" id="search-empty" hidden>No résumé sections match your search.</div>
+        <div class="notice info" id="search-empty" hidden>No resume sections match your search.</div>
         <article class="card paper" id="resume-paper" aria-busy="true">
-          <div class="loading" id="resume-loading"><div class="loading-mark"></div>Loading your server-backed résumé...</div>
+          <div class="loading" id="resume-loading"><div class="loading-mark"></div>Loading your server-backed resume...</div>
         </article>
       </section>
 
@@ -282,7 +282,7 @@
           </div>
         </section>
 
-        <section class="tip" id="ai-tip"><b>SOURCE NOTE</b><div style="margin-top:6px">Upload your résumé to build a source-backed Career DNA snapshot.</div></section>
+        <section class="tip" id="ai-tip"><b>SOURCE NOTE</b><div style="margin-top:6px">Upload your resume to build a source-backed Career DNA snapshot.</div></section>
       </aside>
     </div>
   </main>
@@ -291,7 +291,7 @@
 <dialog id="optimize-dialog" aria-labelledby="optimize-title">
   <form class="dialog-body" id="optimize-form">
     <div class="dialog-head">
-      <div><h2 id="optimize-title">Review for a target job</h2><p>Starity compares the current server-backed résumé preview with the job description. Results are AI estimates, not source facts, and are never inserted automatically.</p></div>
+      <div><h2 id="optimize-title">Review for a target job</h2><p>Starity compares the current server-backed resume preview with the job description. Results are AI estimates, not source facts, and are never inserted automatically.</p></div>
       <button class="icon-button" type="button" data-close-dialog="optimize-dialog" aria-label="Close">&times;</button>
     </div>
     <div class="field"><label for="optimize-role">Target job title</label><input id="optimize-role" name="job_title" maxlength="160" required/></div>
@@ -321,10 +321,10 @@
 <dialog id="edit-dialog" aria-labelledby="edit-title">
   <div class="dialog-body">
     <div class="dialog-head">
-      <div><h2 id="edit-title">Update your Career DNA</h2><p>Résumé sections are generated from your Career DNA. Use Career Discovery to update the underlying facts.</p></div>
+      <div><h2 id="edit-title">Update your Career DNA</h2><p>Resume sections are generated from your Career DNA. Use Career Discovery to update the underlying facts.</p></div>
       <button class="icon-button" type="button" data-close-dialog="edit-dialog" aria-label="Close">&times;</button>
     </div>
-    <div class="notice info">This keeps your résumé, coaching plan, and analytics consistent. AI suggestions are guidance only; update the source data before they appear here.</div>
+    <div class="notice info">This keeps your resume, coaching plan, and analytics consistent. AI suggestions are guidance only; update the source data before they appear here.</div>
     <div class="dialog-actions"><button class="btn" type="button" data-close-dialog="edit-dialog">Stay Here</button><a class="btn primary" href="coach.html?mode=discovery">Open Career Discovery</a></div>
   </div>
 </dialog>
@@ -409,7 +409,7 @@
 
   function sourceLabel(value, defaultLabel) {
     var source = String(value || '').trim().toLowerCase();
-    if (source.includes('resume') || source === 'cv') return 'Current résumé';
+    if (source.includes('resume') || source === 'cv') return 'Current resume';
     if (source) return 'Career DNA · ' + source.split('_').join(' ');
     return defaultLabel || 'Career DNA';
   }
@@ -670,18 +670,18 @@
     }
     html += '<div class="source-note">Source: ' +
       (model.fingerprint
-        ? 'current résumé snapshot and other explicitly saved Career DNA ' +
+        ? 'current resume snapshot and other explicitly saved Career DNA ' +
           'facts. Name and contact details come from the authenticated profile.'
         : 'owner-scoped Career DNA and authenticated profile; no current ' +
-          'résumé snapshot was returned.') +
+          'resume snapshot was returned.') +
       '</div>';
     html += '</header>';
 
     if (!model.hasResumeData) {
       html += '<div class="empty-state" data-searchable>' +
         '<div class="empty-icon" aria-hidden="true">&#8679;</div>' +
-        '<h2>No résumé uploaded yet</h2>' +
-        '<p>Upload a PDF, DOCX, or TXT résumé. Starity will extract its facts ' +
+        '<h2>No resume uploaded yet</h2>' +
+        '<p>Upload a PDF, DOCX, or TXT resume. Starity will extract its facts ' +
         'into your Career DNA and build this page from the server profile.</p>' +
         '<div class="empty-actions">' +
         '<button class="btn primary" type="button" data-upload-resume>' +
@@ -726,7 +726,7 @@
         '<div class="evidence-list" id="evidence-list">' +
         '<div class="evidence-detail">Loading evidence...</div></div>' +
         '<div class="evidence-note" id="sync-note">Stored files remain private ' +
-        'and do not change the displayed résumé until their facts are added ' +
+        'and do not change the displayed resume until their facts are added ' +
         'to Career DNA. Google Drive sync is not connected yet.</div></section>';
 
       if (model.workItems.length) {
@@ -867,8 +867,8 @@
       }).join('').toUpperCase();
     document.getElementById('avatar').textContent = initials || 'S';
     document.getElementById('save-status').textContent = model.fingerprint
-      ? 'Live Career DNA · current résumé'
-      : 'Live server profile · no résumé fingerprint';
+      ? 'Live Career DNA · current resume'
+      : 'Live server profile · no resume fingerprint';
     updateMetrics();
     renderEvidence();
     applySearch();
@@ -910,7 +910,7 @@
     var gaps = [];
     gaps.push({
       title:'Professional summary not displayed',
-      description:'The current extraction contract has no source-backed résumé summary field.'
+      description:'The current extraction contract has no source-backed resume summary field.'
     });
     if (!model.skills.length) {
       gaps.push({
@@ -956,7 +956,7 @@
     var tip = completeness === null
       ? 'Career DNA did not return a completeness value. No replacement score was calculated in the browser.'
       : 'Career DNA reports ' + completeness +
-        '% profile completeness. This is source coverage, not an ATS or résumé-quality score.';
+        '% profile completeness. This is source coverage, not an ATS or resume-quality score.';
     document.getElementById('ai-tip').innerHTML =
       '<b>SOURCE NOTE</b><div style="margin-top:6px">' +
       esc(tip) + '</div>';
@@ -1235,9 +1235,9 @@
       ? result.achievement_verification : {};
     var verifications = listFrom(verificationResult, ['verifications']);
     var html = '<div class="review-head"><div><h2>' +
-      'AI résumé review for ' +
+      'AI resume review for ' +
       esc(result.job_title || 'your target role') +
-      '</h2><div class="evidence-detail">AI-generated from this résumé ' +
+      '</h2><div class="evidence-detail">AI-generated from this resume ' +
       'preview and the supplied job description. Treat every suggestion as ' +
       'unverified guidance; nothing is inserted or saved automatically.</div></div>' +
       '<button class="icon-button" type="button" data-close-review ' +
@@ -1351,7 +1351,7 @@
 
   async function uploadResume(file) {
     if (state.resumeUploadInFlight) {
-      setMessage('A résumé upload is already in progress.', 'info');
+      setMessage('A resume upload is already in progress.', 'info');
       return;
     }
     var button = document.getElementById('btn-upload-resume');
@@ -1360,12 +1360,12 @@
       return lowerName.endsWith(suffix);
     });
     if (!supported) {
-      setMessage('Choose a PDF, DOCX, or TXT résumé.', 'error');
+      setMessage('Choose a PDF, DOCX, or TXT resume.', 'error');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
       setMessage(
-        'That résumé is larger than 10 MB. Choose a smaller file.',
+        'That resume is larger than 10 MB. Choose a smaller file.',
         'error'
       );
       return;
@@ -1395,7 +1395,7 @@
       var uploadOrder = Number(reservation.upload_order);
       if (!Number.isInteger(uploadOrder) || uploadOrder < 0) {
         throw new Error(
-          'The server did not reserve this résumé upload. Please retry.'
+          'The server did not reserve this resume upload. Please retry.'
         );
       }
       var form = new FormData();
@@ -1413,40 +1413,40 @@
       var result = await responseJson(uploadResponse, 'Resume upload');
       if (!['ok', 'partial', 'superseded'].includes(result.status)) {
         throw new Error(
-          'The server returned an unknown résumé status. Reload before retrying.'
+          'The server returned an unknown resume status. Reload before retrying.'
         );
       }
       var refreshStatus = await loadCoreData();
       if (refreshStatus) await loadSupplementalData();
       if (!refreshStatus) {
         setMessage(
-          'The résumé upload completed, but the current server profile could not be reloaded. Reload the page before relying on this preview.',
+          'The resume upload completed, but the current server profile could not be reloaded. Reload the page before relying on this preview.',
           'error'
         );
       } else if (result.status === 'partial') {
         setMessage(
-          'The résumé facts were committed to Career DNA, but semantic-memory synchronization did not finish. Re-upload the same résumé to retry the server sync.',
+          'The resume facts were committed to Career DNA, but semantic-memory synchronization did not finish. Re-upload the same resume to retry the server sync.',
           'error'
         );
       } else if (result.status === 'superseded') {
         setMessage(
-          'A newer résumé upload finished first. Showing the latest server version.',
+          'A newer resume upload finished first. Showing the latest server version.',
           'info'
         );
       } else if (refreshStatus === 'partial') {
         setMessage(
-          'The résumé was processed, but some server profile details could not be reloaded. Reload before relying on this preview.',
+          'The resume was processed, but some server profile details could not be reloaded. Reload before relying on this preview.',
           'error'
         );
       } else {
         setMessage(
-          'Résumé processed successfully. The preview now reflects the latest server profile.',
+          'Resume processed successfully. The preview now reflects the latest server profile.',
           'success'
         );
       }
     } catch (error) {
       var message = error && error.name === 'AbortError'
-        ? 'The résumé analysis took too long. It may still be processing; ' +
+        ? 'The resume analysis took too long. It may still be processing; ' +
           'wait a moment and retry the page.'
         : (error.message || 'Resume upload failed. Please try again.');
       setMessage(message, 'error');
@@ -1611,7 +1611,7 @@
       var model = state.model || {};
       if (!model.hasResumeData) {
         setMessage(
-          'Upload a résumé before running AI Optimize.',
+          'Upload a resume before running AI Optimize.',
           'error'
         );
         return;
@@ -1696,7 +1696,7 @@
         renderOptimization(result);
         setMessage(
           'AI analysis complete. Suggestions are unverified guidance and ' +
-          'were not inserted into the résumé.',
+          'were not inserted into the resume.',
           'success'
         );
       } catch (error) {

@@ -6,25 +6,30 @@ import hashlib
 from ..coaching.db import connect
 from ..privacy_erasure import person_write_allowed
 
-# Plan catalogue. Amounts in paise (₹1 = 100 paise). Annual options are handled via
-# separate order amounts (annual ≈ 33% off — Premium ₹3,999/yr, Pro ₹7,999/yr).
-# NOTE: the annual amounts below are 20% off twelve monthly payments, taken from
-# Updated-Starity-Merged. They do not match the "~33% off — Premium Rs3,999/yr,
-# Pro Rs7,999/yr" figures in the comment above, which were never implemented.
-# The implemented numbers are used here; reconcile the two deliberately before
-# advertising a discount.
+# Plan catalogue. Amounts in paise (Rs 1 = 100 paise). This is the authority for
+# what a customer is charged: ui/pricing.html and ui/product/pricing.html render
+# these values and only fall back to their own hardcoded figures if the request
+# fails, so a change here must be mirrored there or the page will advertise one
+# price and charge another.
+#
+# Monthly: Starter Rs 599, Premium Rs 1,499, Pro Rs 2,999.
+# Annual is twelve monthly payments less 20%, which is the discount both pricing
+# pages state. Keep that relationship when changing a monthly price.
+#
+# An earlier comment here advertised a ~33% annual discount that was never
+# implemented; the 20% figure is what the code has always charged.
 PLANS = {
-    "starter":        {"name": "Starter",        "amount_paise":  29900, "currency": "INR", "period_days":  30,
+    "starter":        {"name": "Starter",        "amount_paise":  59900, "currency": "INR", "period_days":  30,
                        "period": "monthly", "tagline": "Get serious about your career"},
-    "starter_annual": {"name": "Starter Annual", "amount_paise": 287000, "currency": "INR", "period_days": 365,
+    "starter_annual": {"name": "Starter Annual", "amount_paise": 575000, "currency": "INR", "period_days": 365,
                        "period": "annual", "base_plan": "starter", "tagline": "Get serious about your career"},
-    "premium":        {"name": "Premium",        "amount_paise":  99900, "currency": "INR", "period_days":  30,
+    "premium":        {"name": "Premium",        "amount_paise": 149900, "currency": "INR", "period_days":  30,
                        "period": "monthly", "tagline": "For active job seekers"},
-    "premium_annual": {"name": "Premium Annual", "amount_paise": 959000, "currency": "INR", "period_days": 365,
+    "premium_annual": {"name": "Premium Annual", "amount_paise":1439000, "currency": "INR", "period_days": 365,
                        "period": "annual", "base_plan": "premium", "tagline": "For active job seekers"},
-    "pro":            {"name": "Pro",            "amount_paise": 199900, "currency": "INR", "period_days":  30,
+    "pro":            {"name": "Pro",            "amount_paise": 299900, "currency": "INR", "period_days":  30,
                        "period": "monthly", "tagline": "Full career intelligence"},
-    "pro_annual":     {"name": "Pro Annual",     "amount_paise":1919000, "currency": "INR", "period_days": 365,
+    "pro_annual":     {"name": "Pro Annual",     "amount_paise":2879000, "currency": "INR", "period_days": 365,
                        "period": "annual", "base_plan": "pro", "tagline": "Full career intelligence"},
 }
 

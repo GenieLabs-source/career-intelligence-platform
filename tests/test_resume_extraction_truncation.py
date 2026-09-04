@@ -1,6 +1,6 @@
 """A truncated extraction must be reported as truncation, not as bad JSON.
 
-Production incident: a real two-page résumé produced exactly 4096 output tokens
+Production incident: a real two-page resume produced exactly 4096 output tokens
 — the `max_tokens` ceiling — so the JSON was severed mid-object
 (`"employer_confid`). The caller was told `extraction_parse_failed`, which reads
 as "the model wrote nonsense" when the truth was "the model was cut off". The
@@ -87,7 +87,7 @@ async def test_a_length_capped_response_is_reported_as_truncation(
 
     assert result["reason"] == "extraction_truncated"
     assert "cut off" in result["message"]
-    # Retrying an identical résumé against the same ceiling repeats the failure
+    # Retrying an identical resume against the same ceiling repeats the failure
     # and the charge, so this is not a retryable condition.
     assert result["retryable"] is False
 
@@ -143,7 +143,7 @@ def test_the_output_ceiling_is_configurable_and_bounded(monkeypatch):
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "24000")
     assert resume_pipeline._resume_extraction_max_tokens() == 24000
 
-    # Never below the ceiling that is already known to truncate real résumés,
+    # Never below the ceiling that is already known to truncate real resumes,
     # and never so high that one runaway response can bill without limit.
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "10")
     assert resume_pipeline._resume_extraction_max_tokens() == 4096

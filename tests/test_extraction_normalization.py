@@ -1,9 +1,9 @@
-"""A valid résumé must not be rejected over a catch-all label or an explicit null.
+"""A valid resume must not be rejected over a catch-all label or an explicit null.
 
 Production incident, reproduced here from the real rejection: a QA engineer's
-résumé extracted cleanly — 3 roles, 40 skills, 9 achievements, all with source
+resume extracted cleanly — 3 roles, 40 skills, 9 achievements, all with source
 evidence — and was rejected with 6 contract errors, none of which said anything
-about the résumé:
+about the resume:
 
     $.certifications[2].issuer          invalid_type   expected string, got null
     $.additional_evidence[0..4].category invalid_value  contact / portfolio /
@@ -63,7 +63,7 @@ def _production_extraction() -> dict:
                 "source_evidence": _evidence("ISTQB Certified Tester"),
             },
             {
-                # No issuer in the résumé, so the model emitted an explicit null.
+                # No issuer in the resume, so the model emitted an explicit null.
                 "name": "Certified Agile Tester Fundamentals",
                 "issuer": None,
                 "year": None,
@@ -120,7 +120,7 @@ def test_a_category_the_enum_never_listed_falls_back_to_other():
     # `portfolio` and `contact` are now first-class; the prompt names them.
     assert categories[0] == "contact"
     assert categories[1] == "portfolio"
-    # Anything still unrecognised degrades instead of rejecting the résumé.
+    # Anything still unrecognised degrades instead of rejecting the resume.
     assert categories[2] == "other"
 
 
@@ -135,15 +135,15 @@ def test_the_substance_of_a_coerced_item_is_never_altered():
 
 
 def test_an_invented_category_of_any_shape_is_absorbed():
-    """"Handle any résumé" means an unseen label can never reject one."""
+    """"Handle any resume" means an unseen label can never reject one."""
     extraction = _production_extraction()
     for invented in ("patents", "security_clearance", "military_service", "hobbies"):
         extraction["additional_evidence"] = [
             {
                 "category": invented,
-                "text": "something真 unusual",
+                "text": "something unusual",
                 "details": {},
-                "source_evidence": _evidence("something真 unusual"),
+                "source_evidence": _evidence("something unusual"),
             }
         ]
         result = validate_extraction_contract(_normalize_extraction(extraction))

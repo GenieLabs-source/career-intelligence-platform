@@ -3696,7 +3696,7 @@ async def delete_user(
     }
 
 
-# ── Files (résumés, evidence, audio) — object storage (R2) ────────────────────
+# ── Files (resumes, evidence, audio) — object storage (R2) ────────────────────
 from fastapi.responses import RedirectResponse as _Redirect
 
 

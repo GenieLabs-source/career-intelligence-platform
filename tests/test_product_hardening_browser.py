@@ -612,7 +612,7 @@ def test_resume_empty_state_reuploads_and_refreshes_current_server_profile():
             wait_until="domcontentloaded",
         )
         page.get_by_role(
-            "heading", name="No résumé uploaded yet"
+            "heading", name="No resume uploaded yet"
         ).wait_for()
         toolbar_upload = page.locator("#btn-upload-resume")
         assert toolbar_upload.is_visible()
@@ -647,7 +647,7 @@ def test_resume_empty_state_reuploads_and_refreshes_current_server_profile():
         assert PERSON_ID.encode() in multipart
         assert b"replacement.txt" in multipart
         assert b"12" in multipart
-        assert "current résumé" in page.locator("#save-status").inner_text()
+        assert "current resume" in page.locator("#save-status").inner_text()
         assert "processed successfully" in page.locator(
             "#page-message"
         ).inner_text()

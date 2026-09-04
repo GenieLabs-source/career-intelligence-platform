@@ -135,7 +135,7 @@ def test_fake_resume_extraction_uses_exact_source_provenance():
         "Python and FastAPI. Reduced API latency by 38%. Platform performance."
     )
 
-    extracted = _resume_extraction(f"Résumé text:\n\n{source}")
+    extracted = _resume_extraction(f"Resume text:\n\n{source}")
     correlation = correlate_extraction_to_cv(source, extracted)
 
     assert extracted["contract_version"] == "resume_extraction.v2"
@@ -153,7 +153,7 @@ def test_fake_resume_extraction_passes_runtime_gate_for_browser_resumes():
     ):
         path = root / "test-resumes" / filename
         source = extract_text_from_bytes(path.read_bytes(), "docx")
-        extracted = _resume_extraction(f"Résumé text:\n\n{source}")
+        extracted = _resume_extraction(f"Resume text:\n\n{source}")
         correlation = correlate_extraction_to_cv(
             source,
             extracted,

@@ -1,0 +1,74 @@
+Vrushali Dhurpate
+Senior Software Test Engineer | Manual & Automation Testing
+Pune, Maharashtra, India  |  +91 98765 43210  |  vrushali.dhurpate@email.com  |  linkedin.com/in/vrushalidhurpate  | 
+github.com/vrushali-d
+PROFESSIONAL SUMMARY
+Detail-oriented Software Test Engineer with 6+ years of experience across manual, functional, regression, API, and
+automation testing for web and mobile applications in the BFSI and e-commerce domains. Skilled in building
+automation frameworks using Selenium WebDriver, Java, and TestNG, integrating tests into CI/CD pipelines, and
+driving quality throughout the Agile SDLC. Strong background in test planning, defect management, API testing with
+Postman/RestAssured, and cross-functional collaboration with developers, product owners, and business
+stakeholders to deliver high-quality, on-time releases.
+CORE SKILLS
+Testing Types:
+Functional, Regression, Smoke, Sanity, Integration, System, UAT, API, Cross-browser,
+Mobile, Performance (basic), Database Testing
+Automation Tools:
+Selenium WebDriver, TestNG, JUnit, Cucumber (BDD), Appium, Postman, RestAssured
+Languages:
+Java, Python (basic), SQL
+CI/CD & Tools:
+Jenkins, Git/GitHub, Maven, Docker (basic)
+Test/Defect Mgmt:
+JIRA, Zephyr, TestRail, HP ALM/Quality Center, Azure DevOps
+Methodologies:
+Agile/Scrum, Waterfall, STLC, SDLC, Test-Driven Development (TDD)
+Databases:
+MySQL, Oracle SQL Developer, MS SQL Server
+PROFESSIONAL EXPERIENCE
+Infotech Solutions Pvt. Ltd.
+Jun 2022 - Present
+Senior QA Engineer  |  Pune, India
+  Lead functional and regression testing for a core banking web application serving 200,000+ active users,
+ensuring release quality across 3 parallel sprint teams.
+  Designed and maintained a Selenium WebDriver + TestNG automation framework covering 400+ test cases,
+cutting regression cycle time from 5 days to under 1 day.
+  Integrated automated test suites into Jenkins CI/CD pipelines, enabling test execution on every build and
+reducing production defect leakage by roughly 30%.
+  Performed API testing using Postman and RestAssured to validate REST services, request/response schemas,
+and error handling prior to UI test execution.
+  Authored and reviewed test plans, test cases, and traceability matrices; mentored 2 junior testers on automation
+best practices and defect triage.
+  Collaborated with developers and business analysts in daily stand-ups and sprint planning to clarify
+requirements and reduce ambiguous acceptance criteria.
+NextGen Software Systems
+Aug 2020 - May 2022
+QA Engineer  |  Pune, India
+  Executed manual functional, smoke, and regression testing for an e-commerce order management platform
+across web and mobile (Android/iOS) channels.
+
+  Built and expanded an Appium-based mobile automation suite for critical checkout and payment flows,
+improving release confidence for bi-weekly deployments.
+  Logged, tracked, and verified defects in JIRA; partnered with developers to reproduce and root-cause issues,
+maintaining a defect resolution SLA above 90%.
+  Created SQL queries to validate backend data integrity for order, inventory, and payment modules during
+system and integration testing.
+  Participated in UAT coordination with business stakeholders, documenting sign-off criteria and go-live checklists
+for each release.
+BrightWave Technologies
+Jul 2018 - Jul 2020
+Associate QA Engineer / Software Tester  |  Pune, India
+  Performed manual testing (functional, UI, cross-browser, and sanity) for internal HR and payroll web
+applications used by 5,000+ employees.
+  Wrote detailed test cases and test scenarios from business requirement documents and collaborated with the
+BA team to close requirement gaps.
+  Assisted in early-stage adoption of Selenium for smoke test automation, reducing manual smoke-test effort by
+roughly 40%.
+  Reported bugs with clear repro steps, severity, and priority in HP ALM, maintaining an average defect rejection
+rate below 5%.
+EDUCATION
+Bachelor of Engineering in Computer Science  |  Savitribai Phule Pune University  |  2014 - 2018
+CERTIFICATIONS
+  ISTQB Certified Tester - Foundation Level (CTFL)
+  Selenium WebDriver with Java - Automation Framework Design (Udemy)
+  Certified Agile Tester Fundamentals

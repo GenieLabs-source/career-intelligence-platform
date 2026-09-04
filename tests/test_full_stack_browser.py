@@ -582,7 +582,7 @@ def test_real_ui_resume_upload_and_career_dna_match_through_configured_provider(
                 assert repeat_upload_result["upload_order"] >= 2
                 assert graph_counts_after_repeat_upload == graph_counts_before_repeat_upload
                 assert not any(
-                    "structured résumé extraction agent"
+                    "structured resume extraction agent"
                     in request.get("prompt", "").lower()
                     for request in repeat_upload_provider_requests
                 )
@@ -1065,7 +1065,7 @@ def test_real_ui_resume_upload_and_career_dna_match_through_configured_provider(
                     same_control_provider_count_before:
                 ]
                 assert not any(
-                    "structured résumé extraction agent"
+                    "structured resume extraction agent"
                     in request.get("prompt", "").lower()
                     for request in same_control_provider_requests
                 )

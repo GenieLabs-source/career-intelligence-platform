@@ -34,7 +34,7 @@ Produce a compelling, specific cover letter. Structure:
 1. Opening hook — why THIS company + role matters to the candidate personally
 2. Proof paragraph — 2-3 specific achievements from their career that directly map to the role
 3. Why-us paragraph — what excites them about the company's mission/product (not generic praise)
-4. Closing — confident, no clichés
+4. Closing — confident, no cliches
 
 Rules:
 - Max 4 paragraphs, ~250-350 words total

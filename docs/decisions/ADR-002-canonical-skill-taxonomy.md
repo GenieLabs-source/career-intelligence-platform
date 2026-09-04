@@ -23,7 +23,7 @@ The extraction pipeline attaches a `canonical_confidence` float (0.0–1.0) to e
 - `canonical_confidence >= 0.8` → write to graph
 - `canonical_confidence < 0.8` → flag for human review, do not write
 
-This means some skills extracted from a résumé are silently dropped rather than written incorrectly. We accept lower recall in exchange for high precision — a missing skill is recoverable (re-ingest when the taxonomy improves); a wrong canonical mapping corrupts aggregate queries permanently.
+This means some skills extracted from a resume are silently dropped rather than written incorrectly. We accept lower recall in exchange for high precision — a missing skill is recoverable (re-ingest when the taxonomy improves); a wrong canonical mapping corrupts aggregate queries permanently.
 
 ---
 

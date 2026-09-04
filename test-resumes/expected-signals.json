@@ -48,5 +48,16 @@
       "Clay"
     ],
     "quality_scenario": "unusual_portfolio_and_miscellaneous_evidence"
+  },
+  "06-qa-engineer-production-rejection": {
+    "expected_signals": [
+      "Senior QA Engineer",
+      "Infotech Solutions Pvt. Ltd.",
+      "Selenium WebDriver",
+      "+91 98765 43210",
+      "Certified Agile Tester Fundamentals",
+      "linkedin.com/in/vrushalidhurpate"
+    ],
+    "quality_scenario": "employer_named_outside_role_evidence_with_null_issuer"
   }
 }

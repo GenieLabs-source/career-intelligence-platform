@@ -44,7 +44,7 @@ This file is a concise implementation summary — what's done, what's actually i
 
 ## Phase 2 — Resume Pipeline ⬜ (Week 3–4)
 
-**Goal:** Upload a real résumé → Career DNA fully populated → profile readable via API.
+**Goal:** Upload a real resume → Career DNA fully populated → profile readable via API.
 
 - [ ] O*NET seed taxonomy load (CSV → ~1000 Skill nodes in Neo4j)
 - [ ] Skill canonicalization: string → canonical_id with confidence scoring against taxonomy
@@ -52,7 +52,7 @@ This file is a concise implementation summary — what's done, what's actually i
 - [ ] Achievement node writes with metric extraction (metric_type, metric_value)
 - [ ] Full `ResumeExtractionResult` validation contract
 - [ ] Confidence propagation on all extracted properties
-- [ ] End-to-end test: résumé text → graph populated → `GET /career-dna/{id}` returns full profile
+- [ ] End-to-end test: resume text → graph populated → `GET /career-dna/{id}` returns full profile
 
 ---
 

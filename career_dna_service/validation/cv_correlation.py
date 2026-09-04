@@ -20,6 +20,11 @@ _MATERIAL_SECTIONS = (
 
 _DERIVED_FIELDS = {
     "work_history": {
+        # A bounded enum the model classifies rather than quotes: no resume
+        # writes "full_time" literally, so requiring source provenance for it
+        # rejected every resume. The contract already restricts the value set,
+        # so nothing arbitrary can enter through it.
+        "employment_type",
         "title_canonical",
         "title_confidence",
         "employer_canonical",
@@ -31,7 +36,10 @@ _DERIVED_FIELDS = {
         "proficiency_inferred",
         "proficiency_confidence",
     },
-    "achievements": {"in_role_sequence"},
+    "achievements": {
+        "context",
+        "metric_unit",
+        "metric_type","in_role_sequence"},
     "certifications": set(),
     "additional_evidence": {"category"},
 }
@@ -81,6 +89,38 @@ _CANONICAL_IDENTITY_FIELDS = {
         ("institution_raw", "institution_canonical", "institution"),
     ),
 }
+
+# Activity words that name what a skill does rather than which skill it is.
+# They are dropped when grounding a skill label, because a resume describes the
+# activity in prose ("Wrote detailed test cases") while the skill is labelled
+# with a noun ("Test Case Writing"). Nothing here can identify a skill on its
+# own, so dropping them cannot let a fabricated skill through.
+_PARENTHETICAL_RE = re.compile(r"\([^)]*\)")
+
+# Function words carry no claim. A paraphrase joins verified clauses with
+# connectives the resume never needed ("... by 30% through integration of ..."),
+# and a preposition must not be what rejects a resume.
+_FUNCTION_WORDS = frozenset({
+    "a", "an", "the", "and", "or", "but", "if", "then", "than", "as", "at",
+    "by", "for", "from", "in", "into", "of", "off", "on", "onto", "out",
+    "over", "per", "to", "up", "via", "with", "within", "without", "through",
+    "throughout", "across", "about", "above", "after", "before", "during",
+    "under", "between", "among", "while", "when", "where", "which", "that",
+    "this", "these", "those", "it", "its", "their", "his", "her", "our",
+    "your", "is", "are", "was", "were", "be", "been", "being", "has", "have",
+    "had", "do", "does", "did", "will", "would", "can", "could", "should",
+    "may", "might", "must", "not", "no", "all", "any", "each", "every",
+    "some", "more", "most", "other", "such", "own", "same", "so", "very",
+    "also", "using", "used", "use", "including", "include", "roughly",
+    "approximately", "around", "nearly", "about",
+})
+
+_GENERIC_SKILL_TOKENS = frozenset({
+    "testing", "test", "writing", "management", "managing", "design",
+    "designing", "development", "developing", "integration", "integrating",
+    "planning", "engineering", "analysis", "automation", "framework",
+    "frameworks", "tools", "tooling", "practices", "skills", "based",
+})
 
 _IDENTITY_TOKEN_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
     "title": {
@@ -264,6 +304,16 @@ def correlate_extraction_to_cv(
                 "end": end,
             })
 
+        # Dates and current-status are association-sensitive, so they are not
+        # grounded against the whole document. They are grounded against the
+        # neighbourhood of this record's own verified quotes: a resume writes
+        # "Jun 2022 - Present" on the line above the title, and whether the
+        # model chose to quote that line varies run to run. Locality keeps the
+        # association - one role cannot borrow another role's dates - without
+        # depending on the model's choice of excerpt.
+        neighbourhood = _evidence_neighbourhood(resume_text, evidence_records)
+        local_quotes = matched_quotes + ([neighbourhood] if neighbourhood else [])
+
         claim_values = (
             _material_claim_values(section, item)
             if enforced or not legacy_import
@@ -273,8 +323,23 @@ def correlate_extraction_to_cv(
             if _material_value_supported(
                 value,
                 kind=kind,
-                quotes=matched_quotes,
+                quotes=(
+                    local_quotes
+                    if kind in _LOCALITY_GROUNDED_KINDS
+                    else matched_quotes
+                ),
                 item=item,
+                source_text=resume_text,
+                # These three carry model-worded prose or labels assembled
+                # from resume vocabulary rather than quotations. They are
+                # grounded on their distinctive parts; everything else still
+                # requires a verbatim match.
+                # A skill label is assembled from resume vocabulary rather
+                # than quoted ("Testing Types: Functional, ..." -> "Functional
+                # Testing"), so it is grounded on its distinctive parts. Every
+                # other field still requires a verbatim match; a record that
+                # cannot meet that is quarantined, not accommodated.
+                allow_token_subset=(section == "skills" and field == "skill_raw"),
             ):
                 continue
             missing_records.append({
@@ -533,6 +598,37 @@ def _material_claim_values(
     return values
 
 
+# Kinds grounded against the neighbourhood of a record's evidence rather than
+# the quotes alone. Everything else stays bound to the quotes themselves.
+_LOCALITY_GROUNDED_KINDS = frozenset({"date", "current_status"})
+_EVIDENCE_NEIGHBOURHOOD_CHARS = 240
+
+
+def _evidence_neighbourhood(
+    resume_text: str,
+    evidence_records: list[dict[str, Any]],
+) -> str:
+    """The slices of resume around each verified quote for this record."""
+    spans: list[tuple[int, int]] = []
+    for record in evidence_records:
+        start, end = record.get("start"), record.get("end")
+        if not isinstance(start, int) or not isinstance(end, int):
+            continue
+        spans.append((
+            max(0, start - _EVIDENCE_NEIGHBOURHOOD_CHARS),
+            min(len(resume_text), end + _EVIDENCE_NEIGHBOURHOOD_CHARS),
+        ))
+    if not spans:
+        return ""
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return "\n".join(resume_text[start:end] for start, end in merged)
+
+
 def _canonical_identity_provenance(
     section: str,
     path: str,
@@ -630,6 +726,18 @@ def _canonical_identity_relation(
 
     if Counter(raw_tokens) == Counter(canonical_tokens):
         return "token_order_normalization"
+
+    # "Associate QA Engineer / Software Tester" states two titles for one role.
+    # A canonical that resolves to either of them is still that role's identity,
+    # so compare against each alternate rather than the concatenation.
+    if "/" in raw:
+        for alternate in raw.split("/"):
+            alternate = alternate.strip()
+            if not alternate:
+                continue
+            alternate_tokens = _normalized_identity_tokens(alternate, identity_kind)
+            if alternate_tokens and alternate_tokens == canonical_tokens:
+                return "alternate_title_selection"
     return None
 
 
@@ -768,6 +876,73 @@ def _source_fact_values(
     return values
 
 
+def quote_found_in_source(source_text: str, quote: str) -> bool:
+    """Is this evidence quote present verbatim in the submitted resume?
+
+    The same excerpt matcher the provenance gate uses, so normalisation and
+    verification can never disagree about whether a quote is real.
+    """
+    if not isinstance(quote, str) or not quote.strip() or not source_text:
+        return False
+    return _find_source_excerpt(source_text, quote) is not None
+
+
+def value_grounded_in_source(value: Any, source_text: str) -> bool:
+    """Public grounding check for a single scalar against the submitted resume.
+
+    Verbatim first, then the same distinctive-token rule used for skill labels,
+    so a normalised phrase assembled from words the resume does contain counts,
+    while a phrase it never mentions does not.
+    """
+    text = str(value).strip()
+    if not text or not source_text:
+        return False
+    if _find_source_excerpt(source_text, text) is not None:
+        return True
+    return _skill_tokens_grounded(text, source_text)
+
+
+def _fold_inflection(token: str) -> str:
+    """Fold a word to a crude stem so "maintained" matches "maintaining".
+
+    Deliberately blunt and suffix-only: it can merge two related words, never
+    two unrelated ones, so a term absent from the resume still cannot match.
+    """
+    for suffix in ("ing", "ed", "es", "s"):
+        if len(token) > len(suffix) + 3 and token.endswith(suffix):
+            return token[: -len(suffix)]
+    return token
+
+
+def _singularize(token: str) -> str:
+    """Crudest possible plural fold: a resume writes "test cases", a skill says
+    "Test Case". Only a trailing "s" on a word long enough to survive it."""
+    return token[:-1] if len(token) > 3 and token.endswith("s") else token
+
+
+def _skill_tokens_grounded(value: str, source_text: str) -> bool:
+    """Is every distinctive part of this skill label present in the resume?
+
+    A parenthetical gloss is dropped first: "UAT (User Acceptance Testing)" is
+    anchored by the acronym the resume actually contains, not by the expansion
+    the model helpfully supplied.
+    """
+    source = {_fold_inflection(_singularize(t)) for t in _coverage_tokens(source_text)}
+    candidates = [value]
+    outside_parens = _PARENTHETICAL_RE.sub(" ", value).strip()
+    if outside_parens and outside_parens != value:
+        candidates.append(outside_parens)
+    for candidate in candidates:
+        tokens = {
+            _fold_inflection(_singularize(t))
+            for t in _coverage_tokens(candidate)
+            if t not in _GENERIC_SKILL_TOKENS and t not in _FUNCTION_WORDS
+        }
+        if tokens and tokens <= source:
+            return True
+    return False
+
+
 def _coverage_value_text(value: Any) -> str:
     if value is None:
         return ""
@@ -860,7 +1035,23 @@ def _material_value_supported(
     kind: str,
     quotes: list[str],
     item: dict[str, Any],
+    source_text: str = "",
+    allow_token_subset: bool = False,
 ) -> bool:
+    """Is this claimed value grounded in the submitted resume?
+
+    `quotes` are the record's own source_evidence, already verified to occur in
+    the resume. A literal string may also be grounded against the resume text
+    itself: requiring the model to have quoted an employer name inside that
+    exact record's evidence array rejected real resumes whose employer sits on
+    its own line above the role. The anti-fabrication guarantee is unchanged —
+    the phrase must still occur verbatim in what the candidate submitted.
+
+    The fallback is deliberately confined to literal strings. For dates,
+    numbers, metrics and current-status it is the *association* with this record
+    that matters, not mere presence somewhere in the document, so those stay
+    bound to the record's own evidence.
+    """
     if not quotes:
         return False
     if kind == "date":
@@ -889,10 +1080,25 @@ def _material_value_supported(
             for quote in quotes
             for term in terms
         )
-    return any(
+    if any(
         _find_source_excerpt(quote, str(value)) is not None
         for quote in quotes
-    )
+    ):
+        return True
+    if not source_text:
+        return False
+    if _find_source_excerpt(source_text, str(value)) is not None:
+        return True
+    if not allow_token_subset:
+        return False
+    # A skill's proper name is seldom contiguous in a resume: they are listed as
+    # "Testing Types: Functional, Regression, Smoke" and the skill is "Functional
+    # Testing". Ground it on its parts instead. Generic activity words carry no
+    # identity - "Test Case Writing" is anchored by "test" and "case", not by
+    # "writing", which the resume spells "Wrote". Every distinctive token must
+    # still occur in the submitted resume, so a skill the document never
+    # mentions cannot pass.
+    return _skill_tokens_grounded(str(value), source_text)
 
 
 def _date_value_supported(value: str, quotes: list[str]) -> bool:
@@ -1037,8 +1243,15 @@ def _metric_type_supported(
     return False
 
 
+_PERCENT_UNITS = frozenset({"%", "percent", "percentage", "pct"})
+
+
+def _percent_unit(value: str) -> bool:
+    return value.strip().casefold() in _PERCENT_UNITS
+
+
 def _metric_unit_supported(value: str, quotes: list[str]) -> bool:
-    if value.strip() == "%":
+    if _percent_unit(value):
         return any(
             "%" in quote
             or _find_source_excerpt(quote, "percent") is not None
@@ -1067,7 +1280,7 @@ def _metric_pair_supported(
                 continue
             before = quote[:match.start()].rstrip()
             after = quote[match.end():].lstrip()
-            if unit == "%":
+            if _percent_unit(unit):
                 if after.startswith("%") or re.match(
                     r"percent(?:age)?\b",
                     after,
@@ -1077,7 +1290,28 @@ def _metric_pair_supported(
                 continue
             if _literal_starts_text(after, unit) or _literal_ends_text(before, unit):
                 return True
+            # Resumes put adjectives between the number and its unit -
+            # "200,000+ active users", "2 junior testers". Requiring the unit to
+            # touch the number rejected the measurement that is plainly there.
+            # The window stays short so a number cannot borrow a unit from a
+            # different clause.
+            if _unit_within_window(after, unit) or _unit_within_window(
+                before, unit, from_end=True
+            ):
+                return True
     return False
+
+
+_UNIT_WINDOW_WORDS = 3
+
+
+def _unit_within_window(text: str, unit: str, *, from_end: bool = False) -> bool:
+    """Does the unit appear within a few words of the number, on this side?"""
+    words = text.split()
+    if not words:
+        return False
+    window = words[-_UNIT_WINDOW_WORDS:] if from_end else words[:_UNIT_WINDOW_WORDS]
+    return _find_source_excerpt(" ".join(window), unit) is not None
 
 
 def _literal_starts_text(text: str, value: str) -> bool:

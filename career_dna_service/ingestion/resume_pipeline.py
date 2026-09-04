@@ -21,13 +21,15 @@ from ..graph.neo4j_client import run_query, run_write, run_write_batch
 from ..validation.cv_correlation import (
     RUNTIME_EXTRACTION_CONTRACT,
     correlate_extraction_to_cv,
+    quote_found_in_source,
+    value_grounded_in_source,
 )
 from .canonicalizer import canonicalize_batch
 
 
 logger = logging.getLogger("resume_pipeline")
 
-EXTRACTION_SYSTEM = """You are a structured résumé extraction agent.
+EXTRACTION_SYSTEM = """You are a structured resume extraction agent.
 Extract all information and return valid JSON conforming to this schema:
 {
   "contract_version": "resume_extraction.v2",
@@ -106,7 +108,7 @@ Rules:
   not source quotations; they must preserve the exact identity in the corresponding raw field
 - never replace a raw employer, institution, or title with a different canonical identity
 - all confidence values: 0.0-1.0 floats
-- extract every substantive fact present in the résumé
+- extract every substantive fact present in the resume
 - if a fact does not fit work history, education, skills, achievements, or certifications, preserve it in additional_evidence
 - do not discard projects, publications, awards, volunteering, languages, interests, portfolio links, or unusual domain experience
 - if a canonical value is unknown, omit that value without omitting the source fact
@@ -116,17 +118,17 @@ Rules:
 - copy free-text descriptions, contexts, and additional evidence text from the resume rather than paraphrasing them
 - arbitrary source facts may use additional_evidence.details, but every preserved value must occur in source_evidence
 - never attach an unrelated excerpt
-- when a field is not present in the résumé, omit it rather than inventing a value
+- when a field is not present in the resume, omit it rather than inventing a value
 - in_role_sequence: 1 = most recent role"""
 
 
 # The v2 contract requires a verbatim `source_evidence` excerpt behind every
-# extracted record, so the JSON is several times the size of the résumé itself.
-# 4096 output tokens truncated real two-page résumés mid-object, and the caller
+# extracted record, so the JSON is several times the size of the resume itself.
+# 4096 output tokens truncated real two-page resumes mid-object, and the caller
 # only saw "extraction_parse_failed" — the JSON was unparseable because it was
 # cut off, not because the model wrote it wrong. Output is billed per token
 # generated, not per token allowed, so a higher ceiling costs nothing for a
-# short résumé; it only stops long ones being severed.
+# short resume; it only stops long ones being severed.
 _DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 16000
 
 
@@ -154,7 +156,7 @@ def _extraction_was_truncated(response: Any) -> bool:
 
 
 # Reasons that mean "the AI vendor could not serve this request", as opposed to
-# "this résumé is unusable". Callers map these onto a 503 so a provider outage or
+# "this resume is unusable". Callers map these onto a 503 so a provider outage or
 # an exhausted account balance is never reported as a bad upload.
 AI_PROVIDER_ERROR_REASONS = frozenset(
     {
@@ -170,7 +172,7 @@ def _provider_failure_response(error: ProviderError) -> dict[str, Any]:
     """Normalize an AI provider failure into a structured ingestion error.
 
     Nothing has been written to the graph at this point, so every branch tells
-    the caller their résumé is unchanged rather than leaving them guessing.
+    the caller their resume is unchanged rather than leaving them guessing.
     """
     status_code = getattr(error, "status_code", None)
     if isinstance(error, ProviderConfigurationError):
@@ -178,8 +180,8 @@ def _provider_failure_response(error: ProviderError) -> dict[str, Any]:
             "status": "error",
             "reason": "llm_provider_not_configured",
             "message": (
-                "Résumé analysis is unavailable because the AI provider is not "
-                "configured. Your saved résumé data was not changed."
+                "Resume analysis is unavailable because the AI provider is not "
+                "configured. Your saved resume data was not changed."
             ),
             "retryable": False,
             "provider_status_code": status_code,
@@ -189,9 +191,9 @@ def _provider_failure_response(error: ProviderError) -> dict[str, Any]:
             "status": "error",
             "reason": "ai_provider_credentials_rejected",
             "message": (
-                "Résumé analysis is unavailable because the AI provider "
+                "Resume analysis is unavailable because the AI provider "
                 "rejected this account's credential or balance. Your saved "
-                "résumé data was not changed."
+                "resume data was not changed."
             ),
             "retryable": False,
             "provider_status_code": status_code,
@@ -200,13 +202,162 @@ def _provider_failure_response(error: ProviderError) -> dict[str, Any]:
         "status": "error",
         "reason": "ai_provider_unavailable",
         "message": (
-            "Résumé analysis is temporarily unavailable because the AI "
-            "provider did not respond. Your saved résumé data was not "
+            "Resume analysis is temporarily unavailable because the AI "
+            "provider did not respond. Your saved resume data was not "
             "changed. Please retry in a few minutes."
         ),
         "retryable": True,
         "provider_status_code": status_code,
     }
+
+
+def _record_location(path: str) -> tuple[str, int] | None:
+    """Split "$.work_history[2]" into ("work_history", 2) without a regex."""
+    if not path.startswith("$.") or not path.endswith("]"):
+        return None
+    body = path[2:-1]
+    section, sep, index = body.partition("[")
+    if not sep or not index.isdigit() or section not in _CONTRACT_SECTION_FIELDS:
+        return None
+    return section, int(index)
+
+
+_QUARANTINE_PASSES = 3
+
+# Some claims are synthesised from several stored keys rather than being a key
+# themselves: the achievements "metric" claim is the value/unit pair. Removing
+# the claim means removing the keys it was built from, or the same failure
+# repeats on every pass and the resume is rejected for a field that was never
+# there to drop.
+_SYNTHETIC_CLAIM_FIELDS = {"metric": ("metric_value", "metric_unit")}
+
+
+def _claim_field_keys(field: str) -> tuple[str, ...]:
+    root = field.split(".")[0].split("[")[0]
+    return _SYNTHETIC_CLAIM_FIELDS.get(root, (root,))
+
+
+def _quarantine_unsupported_records(
+    resume_text: str,
+    extraction: dict[str, Any],
+    correlation: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Remove what failed provenance, then re-run the gate until it settles.
+
+    Dropping a field can expose a second-order failure - a metric that was only
+    reachable through the text just removed - so this iterates to a fixed point
+    rather than assuming one pass is enough. Bounded, because a gate that will
+    not settle should reject rather than loop.
+    """
+    survivor, current, dropped = extraction, correlation, []
+    for _ in range(_QUARANTINE_PASSES):
+        survivor, current, paths = _quarantine_once(resume_text, survivor, current)
+        if not paths:
+            break
+        dropped.extend(paths)
+        if current.get("passed"):
+            break
+    if dropped:
+        current = dict(current)
+        current["quarantined_records"] = sorted(dropped)
+    return survivor, current, dropped
+
+
+def _quarantine_once(
+    resume_text: str,
+    extraction: dict[str, Any],
+    correlation: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """One quarantine pass: drop what failed, re-verify what remains."""
+    unsupported = correlation.get("unsupported_claims") or []
+    if correlation.get("passed") or not unsupported:
+        return extraction, correlation, []
+
+    drops: dict[str, set[int]] = {}
+    field_drops: dict[tuple[str, int], set[str]] = {}
+    paths: list[str] = []
+    for claim in unsupported:
+        location = _record_location(str(claim.get("path", "")))
+        if location is None:
+            # A failure that does not name a droppable record must still reject.
+            return extraction, correlation, []
+        section, index = location
+        failures = claim.get("evidence_failures") or []
+        fields = {
+            str(failure.get("field"))
+            for failure in failures
+            if isinstance(failure, dict) and failure.get("field")
+        }
+        required = _REQUIRED_V2_FIELDS.get(section, set())
+        # Losing a whole role because its description paraphrases would discard
+        # the title, employer and dates that were verified perfectly well. When
+        # every failing field is optional, drop just those fields; a record only
+        # goes when something it cannot exist without is unsupported.
+        droppable_fields = {
+            field
+            for field in fields
+            if not (set(_claim_field_keys(field)) & required)
+        }
+        if fields and droppable_fields == fields:
+            field_drops.setdefault((section, index), set()).update(fields)
+            paths.append(f"{claim.get('path')} ({', '.join(sorted(fields))})")
+            continue
+        drops.setdefault(section, set()).add(index)
+        paths.append(str(claim.get("path")))
+
+    survivor = dict(extraction)
+    for (section, index), fields in field_drops.items():
+        items = survivor.get(section)
+        if not isinstance(items, list) or index >= len(items):
+            continue
+        record = dict(items[index])
+        for field in fields:
+            for key in _claim_field_keys(field):
+                record.pop(key, None)
+        items = list(items)
+        items[index] = record
+        survivor[section] = items
+    for section, indexes in drops.items():
+        items = survivor.get(section)
+        if not isinstance(items, list):
+            continue
+        survivor[section] = [
+            item for position, item in enumerate(items) if position not in indexes
+        ]
+
+    rechecked = correlate_extraction_to_cv(
+        resume_text,
+        survivor,
+        allow_legacy_import=False,
+    )
+    # The two gates answer different questions. Provenance asks "is everything
+    # we are about to store grounded?" - that is about the survivors. But
+    # completeness asks "did the model read the whole resume?" - that is about
+    # what it produced, and quarantining a record does not un-read the document.
+    # Scoring completeness on the survivors would fail a resume for the very act
+    # of protecting it.
+    completeness = correlation.get("completeness") or rechecked.get("completeness")
+    # Report what the gate actually found - the unsupported claims and the
+    # coverage it measured on the extraction the model returned. The recheck
+    # decides only whether what survives may be stored; erasing the findings
+    # would hide the reason a record was dropped from every diagnostic.
+    merged = dict(correlation)
+    merged["completeness"] = completeness
+    merged["recheck"] = {
+        "claims_total": rechecked.get("claims_total"),
+        "claims_supported": rechecked.get("claims_supported"),
+        "claims_unsupported": rechecked.get("claims_unsupported"),
+    }
+    merged["passed"] = (
+        not rechecked.get("unsupported_claims")
+        and bool((completeness or {}).get("passed"))
+    )
+    merged["status"] = "passed" if merged["passed"] else correlation.get("status")
+    merged["disposition"] = (
+        "accept" if merged["passed"] else correlation.get("disposition")
+    )
+    merged["quarantined_records"] = sorted(paths)
+    return survivor, merged, sorted(paths)
 
 
 async def ingest_resume(
@@ -285,13 +436,13 @@ async def ingest_resume(
     # ── Step 1: LLM extraction ──────────────────────────────────────────────
     # A provider outage, an exhausted account balance, or a revoked key must not
     # escape as an unhandled 500. The caller needs a reason it can map onto a
-    # retryable status and a message the résumé page can show verbatim.
+    # retryable status and a message the resume page can show verbatim.
     try:
         response = await gateway.generate(
             task="extraction",
             max_tokens=_resume_extraction_max_tokens(),
             system=EXTRACTION_SYSTEM,
-            user=f"Résumé text:\n\n{resume_text}",
+            user=f"Resume text:\n\n{resume_text}",
         )
     except ProviderError as exc:
         return _provider_failure_response(exc)
@@ -311,13 +462,13 @@ async def ingest_resume(
                 "extraction_truncated" if truncated else "extraction_parse_failed"
             ),
             "message": (
-                "This résumé is longer than one extraction pass allows, so the "
-                "analysis was cut off before it finished. Your saved résumé data "
-                "was not changed. Shorten the résumé, or raise "
+                "This resume is longer than one extraction pass allows, so the "
+                "analysis was cut off before it finished. Your saved resume data "
+                "was not changed. Shorten the resume, or raise "
                 "RESUME_EXTRACTION_MAX_TOKENS, and retry."
                 if truncated
-                else "Résumé analysis returned a response that could not be read. "
-                "Your saved résumé data was not changed. Please retry."
+                else "Resume analysis returned a response that could not be read. "
+                "Your saved resume data was not changed. Please retry."
             ),
             "retryable": not truncated,
             "raw": raw[:300],
@@ -326,7 +477,7 @@ async def ingest_resume(
             "ai_usage": _resume_ai_usage(extraction_usage),
         }
 
-    extraction = _normalize_extraction(extraction)
+    extraction = _normalize_extraction(extraction, resume_text)
     contract_validation = validate_extraction_contract(
         extraction,
         allow_legacy_import=False,
@@ -358,24 +509,44 @@ async def ingest_resume(
         extraction,
         allow_legacy_import=False,
     )
+    # One record the model could not ground must not cost the candidate their
+    # whole resume. Drop the offending records and re-verify what remains: the
+    # graph still receives only grounded claims, and the completeness gate below
+    # is the interlock - if dropping loses a material part of the document, the
+    # upload is still refused.
+    # Diagnostics must keep showing what the model returned, not what survived:
+    # the dropped record is precisely what someone debugging needs to see.
+    model_extraction = extraction
+    extraction, correlation, quarantined = _quarantine_unsupported_records(
+        resume_text,
+        extraction,
+        correlation,
+    )
     validation = _runtime_validation(contract_validation, correlation)
     if not correlation["passed"]:
+        # A quarantined record is the cause even when the symptom is thin
+        # coverage: dropping an ungrounded claim is what removed the content.
+        # Reporting "you omitted part of your resume" there would blame the
+        # candidate for the model's unsupported claim.
+        blame_claims = bool(correlation.get("claims_unsupported", 0)) or bool(
+            quarantined
+        )
         return _quality_failure_response(
             reason=(
                 "unsupported_resume_claims"
-                if correlation.get("claims_unsupported", 0)
+                if blame_claims
                 else "incomplete_resume_extraction"
             ),
             message=(
                 "Resume extraction contains material claims without verified CV provenance."
-                if correlation.get("claims_unsupported", 0)
+                if blame_claims
                 else "Resume extraction omitted a material portion of the submitted resume."
             ),
             person_id=person_id,
             resume_text=resume_text,
             resume_fingerprint=resume_fingerprint,
             raw_extraction=raw,
-            extraction=extraction,
+            extraction=model_extraction,
             extraction_usage=extraction_usage,
             validation=validation,
         )
@@ -2111,15 +2282,81 @@ _REQUIRED_V2_FIELDS = {
 }
 
 
-def _normalize_extraction(extraction: Any) -> Any:
+# A distinct sentinel: None is a value worth preserving in its own right, so it
+# cannot double as "remove this".
+_DROP = object()
+
+
+def _strip_ungrounded_details(details: Any, resume_text: str) -> Any:
+    """Remove gloss values from additional_evidence.details.
+
+    The model annotates preserved facts with explanations the resume never
+    contains - "STLC" gains {"full_name": "Software Testing Life Cycle"}, a
+    phone number gains {"type": "phone"}. Rejecting the whole resume over an
+    unsolicited annotation is wrong, and so is storing an ungrounded value.
+    Dropping it satisfies both: the fact, its text and its verified evidence all
+    survive, and nothing enters the graph that the resume does not support.
+    """
+    if isinstance(details, dict):
+        kept = {}
+        for key, value in details.items():
+            cleaned = _strip_ungrounded_details(value, resume_text)
+            if cleaned is not _DROP:
+                kept[key] = cleaned
+        return kept
+    if isinstance(details, list):
+        return [
+            item
+            for item in (
+                _strip_ungrounded_details(entry, resume_text) for entry in details
+            )
+            if item is not _DROP
+        ]
+    # An absent or explicitly empty value asserts nothing, so there is nothing
+    # to ground and nothing to fabricate. The pipeline deliberately preserves
+    # these rather than silently dropping them, so only a non-empty value is
+    # ever a candidate for removal.
+    if details is None or isinstance(details, bool) or str(details).strip() == "":
+        return details
+    return details if value_grounded_in_source(details, resume_text) else _DROP
+
+
+def _drop_unverifiable_evidence(item: dict[str, Any], resume_text: str) -> bool:
+    """Remove source_evidence quotes the resume does not actually contain.
+
+    The model occasionally alters a quote while copying it - the resume says
+    "maintaining a defect resolution SLA above 90%", the quote says
+    "maintained". Nothing in that record can then be verified, and the whole
+    resume was rejected over one mis-transcribed line. Dropping the bad quote,
+    and the record only if no quote survives, is strictly conservative: nothing
+    unverified is stored, and the completeness gate still rejects the upload if
+    too much of the resume goes missing this way.
+
+    Returns True when the record still has verifiable evidence.
+    """
+    quotes = item.get("source_evidence")
+    if not isinstance(quotes, list):
+        return True
+    verified = [
+        quote
+        for quote in quotes
+        if isinstance(quote, str) and quote_found_in_source(resume_text, quote)
+    ]
+    if not verified:
+        return False
+    item["source_evidence"] = verified
+    return True
+
+
+def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
     """Make a well-meant extraction contract-clean without discarding substance.
 
-    Two classes of rejection said nothing about the résumé and everything about
+    Two classes of rejection said nothing about the resume and everything about
     a mismatch between the prompt and the schema:
 
     * `additional_evidence` is the designated catch-all, and the prompt tells
       the model to preserve things the enum never listed — portfolio links are
-      named explicitly in it. Rejecting a whole résumé because the catch-all
+      named explicitly in it. Rejecting a whole resume because the catch-all
       bucket used an unanticipated label defeats the bucket's purpose. The
       field is provenance-exempt (`_DERIVED_FIELDS`), so an unrecognised label
       becomes `other`; text, details and source_evidence are untouched.
@@ -2127,7 +2364,7 @@ def _normalize_extraction(extraction: Any) -> Any:
       omitting the very same field passed. `"issuer": null` and no issuer key
       mean the same thing, so null on an optional field is dropped.
 
-    Required fields and source_evidence are never touched: a résumé missing
+    Required fields and source_evidence are never touched: a resume missing
     real provenance must still be rejected.
     """
     if not isinstance(extraction, dict):
@@ -2147,18 +2384,25 @@ def _normalize_extraction(extraction: Any) -> Any:
                 rebuilt.append(item)
                 continue
             clean = dict(item)
-            if (
-                section == "additional_evidence"
-                and isinstance(clean.get("category"), str)
-                and clean["category"] not in category_values
-            ):
-                clean["category"] = "other"
+            if section == "additional_evidence":
+                if (
+                    isinstance(clean.get("category"), str)
+                    and clean["category"] not in category_values
+                ):
+                    clean["category"] = "other"
+                if resume_text and isinstance(clean.get("details"), dict):
+                    stripped = _strip_ungrounded_details(
+                        clean["details"], resume_text
+                    )
+                    clean["details"] = {} if stripped is _DROP else stripped
             for key, value in list(clean.items()):
                 if value is not None or key in required:
                     continue
                 spec = field_schema.get(key)
                 if spec is not None and not spec.get("nullable", False):
                     del clean[key]
+            if resume_text and not _drop_unverifiable_evidence(clean, resume_text):
+                continue
             rebuilt.append(clean)
         normalized[section] = rebuilt
 

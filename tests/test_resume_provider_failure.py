@@ -1,9 +1,9 @@
-"""Résumé ingestion must survive an AI provider failure.
+"""Resume ingestion must survive an AI provider failure.
 
 Production regression: OpenRouter answered the extraction call with HTTP 402
 (exhausted balance). The normalized ``ProviderResponseError`` escaped
-``ingest_resume`` and the résumé upload returned a bare 500 with a stack trace,
-so the résumé page could only say "Resume upload failed (500)". A provider
+``ingest_resume`` and the resume upload returned a bare 500 with a stack trace,
+so the resume page could only say "Resume upload failed (500)". A provider
 outage is a dependency failure, not a bad upload, and it has to reach the page
 as a 503 carrying a message the user can act on.
 """
@@ -131,7 +131,7 @@ def _error_result(reason: str) -> dict:
     return {
         "status": "error",
         "reason": reason,
-        "message": "Résumé analysis is unavailable right now.",
+        "message": "Resume analysis is unavailable right now.",
         "retryable": reason == "ai_provider_unavailable",
     }
 
@@ -220,3 +220,25 @@ async def test_text_ingest_maps_ingestion_failures_to_the_right_status(
 
     assert failure.value.status_code == expected_status
     assert failure.value.detail["reason"] == reason
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume():
+    """`detect_format` recognises .doc but no extractor handles it.
+
+    It used to pass the 415 check, reach extraction, and surface as a 422 that
+    read like the resume itself was unreadable. It is an unsupported container.
+    """
+    upload = UploadFile(
+        file=BytesIO(b"\xd0\xcf\x11\xe0" + RESUME_TEXT.encode()),
+        filename="cv.doc",
+        headers=Headers({"content-type": "application/msword"}),
+    )
+
+    with pytest.raises(HTTPException) as failure:
+        await career_main.upload_resume_file(
+            person_id="api-person", file=upload, upload_order=1
+        )
+
+    assert failure.value.status_code == 415
+    assert ".docx" in failure.value.detail

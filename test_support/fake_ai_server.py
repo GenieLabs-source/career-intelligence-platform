@@ -44,7 +44,7 @@ def _messages_text(payload: dict[str, Any]) -> str:
 
 
 def _resume_source(prompt: str) -> str:
-    marker = "Résumé text:"
+    marker = "Resume text:"
     marker_index = prompt.rfind(marker)
     if marker_index < 0:
         return prompt
@@ -572,7 +572,7 @@ def completion_for(payload: dict[str, Any]) -> str:
     prompt = _messages_text(payload)
     lowered = prompt.lower()
 
-    if "structured résumé extraction agent" in lowered or "structured resume extraction agent" in lowered:
+    if "structured resume extraction agent" in lowered or "structured resume extraction agent" in lowered:
         return json.dumps(_resume_extraction(prompt))
     if "unsupported_claims" in prompt:
         return json.dumps({"unsupported_claims": [], "risk_score": 0.05})

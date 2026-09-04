@@ -90,11 +90,11 @@ are required for the workflow.
 python3 scripts/demo.py
 ```
 
-This ingests a sample résumé, fetches the Career DNA graph, then fires three brain invocations: `career_map`, `skill_gap`, and `offer_evaluation`. Prints formatted output including confidence scores, agent list, audit verdict, and synthesised answer.
+This ingests a sample resume, fetches the Career DNA graph, then fires three brain invocations: `career_map`, `skill_gap`, and `offer_evaluation`. Prints formatted output including confidence scores, agent list, audit verdict, and synthesised answer.
 
 Estimated cost: ~$0.10 USD.
 
-## 5. Ingest a résumé manually
+## 5. Ingest a resume manually
 
 The unauthenticated curl below is for the default local demo
 (`AUTH_REQUIRED=false`). With Google authentication enabled, upload through the

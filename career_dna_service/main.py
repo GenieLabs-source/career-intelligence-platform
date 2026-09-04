@@ -861,7 +861,7 @@ def _raise_for_resume_ingest_error(result: dict[str, Any]) -> None:
 
     An AI provider outage or an exhausted provider balance is a dependency
     failure, not a bad upload: report it as 503 so callers, monitors, and the
-    résumé page can tell "retry later" apart from "this file is unusable".
+    resume page can tell "retry later" apart from "this file is unusable".
     """
     if result.get("status") != "error":
         return
@@ -976,6 +976,18 @@ async def upload_resume_file(
             status_code=415,
             detail=f"Unsupported file type '{content_type}'. Accepted: PDF, DOCX, TXT. "
                    f"Supported MIME types: {list(SUPPORTED_MIME.keys())}",
+        )
+
+    # `detect_format` recognises legacy .doc, but no extractor handles it, so it
+    # used to reach extraction and surface as a 422 that read like the resume was
+    # unreadable. It is an unsupported container: say so, with the way out.
+    if fmt == "doc":
+        raise HTTPException(
+            status_code=415,
+            detail=(
+                "Legacy .doc files are not supported. Open the file and save it "
+                "as .docx or PDF, then upload again."
+            ),
         )
 
     # Extract text
@@ -1120,7 +1132,7 @@ _GATE_ERROR_LOG_LIMIT = 6
 
 
 def _validation_failure_summary(result: dict[str, Any]) -> str:
-    """Compact `path:code` list from whichever quality gate rejected the résumé."""
+    """Compact `path:code` list from whichever quality gate rejected the resume."""
     validation = result.get("validation")
     if not isinstance(validation, dict):
         return "-"
@@ -1140,10 +1152,10 @@ def _validation_failure_summary(result: dict[str, Any]) -> str:
 
 
 def _log_resume_ingest_spend(result: dict[str, Any], *, source: str) -> None:
-    """Emit one greppable line per résumé ingest.
+    """Emit one greppable line per resume ingest.
 
     The pipeline already returns its own usage in the response body, but nothing
-    recorded it, so per-résumé cost could only be estimated by hand.
+    recorded it, so per-resume cost could only be estimated by hand.
     `canonicalization_calls` is the interesting one: each is a separate LLM call
     for a skill that missed the exact and fuzzy taxonomy layers, and the same
     misses are re-paid for by every user until they are stored.
