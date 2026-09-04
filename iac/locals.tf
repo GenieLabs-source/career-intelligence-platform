@@ -70,6 +70,14 @@ locals {
       "SERPAPI_KEY",
       "ELEVENLABS_API_KEY",
       "ELEVENLABS_AGENT_ID",
+      # brain_api/billing/razorpay_client.py reads these from the environment and
+      # reports billing as unconfigured without them, so checkout could not work
+      # while they were absent from the task definition. Every key listed here
+      # must already exist in the application secret: ECS kills a task whose
+      # valueFrom cannot be resolved.
+      "RAZORPAY_KEY_ID",
+      "RAZORPAY_KEY_SECRET",
+      "RAZORPAY_WEBHOOK_SECRET",
     ]
     career-dna = [
       "LLM_API_KEY",
