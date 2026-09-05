@@ -117,3 +117,56 @@ def test_a_rejected_coupon_keeps_the_customer_on_the_field():
 
     assert "couponRejected" in source
     assert "$('#couponInput').focus()" in source
+
+
+# -- Where a paid customer lands ---------------------------------------------
+
+
+def test_a_verified_payment_redirects_to_the_profile():
+    source = (ROOT / "ui/product/pricing.html").read_text(encoding="utf-8")
+
+    assert "location.replace('profile.html?upgraded='" in source
+    # replace(), not href: the back button must not return to a half-finished
+    # checkout.
+    assert "location.href='profile.html" not in source
+
+
+def test_the_public_pricing_page_lands_in_the_same_place():
+    source = (ROOT / "ui/pricing.html").read_text(encoding="utf-8")
+
+    assert "location.replace('product/profile.html?upgraded='" in source
+
+
+def test_an_unconfirmed_activation_does_not_reach_the_success_screen():
+    """Someone who has paid but whose plan did not activate must keep seeing
+    that, not be redirected to a page congratulating them."""
+    source = (ROOT / "ui/product/pricing.html").read_text(encoding="utf-8")
+
+    handler = source[source.index("handler:async"):]
+    handler = handler[:handler.index("modal:{ondismiss")]
+    redirect = handler.index("location.replace(")
+    failure = handler.index("activation could not be confirmed")
+    assert redirect < handler.index("}catch"), "redirect must be in the try"
+    assert failure > handler.index("}catch"), "the message must be in the catch"
+
+
+def test_dismissing_checkout_does_not_redirect():
+    source = (ROOT / "ui/product/pricing.html").read_text(encoding="utf-8")
+
+    dismiss = source[source.index("modal:{ondismiss"):]
+    dismiss = dismiss[:dismiss.index("}")]
+    assert "location" not in dismiss
+
+
+def test_the_banner_trusts_the_server_not_the_query_parameter():
+    """?upgraded= is typeable by anyone. The plan shown must be read back from
+    billing status, and nothing is shown for a free plan."""
+    source = (ROOT / "ui/product/profile.html").read_text(encoding="utf-8")
+
+    banner = source[source.index("function showUpgradeBanner"):]
+    banner = banner[:banner.index("var topAvatar")]
+    assert "'/billing/status/'" in banner
+    assert "billing.plan" in banner
+    assert "=== 'free'" in banner.replace('"', "'")
+    # The parameter only decides whether to look it up.
+    assert "params.has('upgraded')" in banner

@@ -450,8 +450,13 @@ async function buy(plan,coupon){
         try{
           const verification=await verifyPayment(checkoutPersonId,plan,resp);
           if(verification.verified!==true) throw new Error('Payment was not verified');
-          alert('Payment verified — '+plan.toUpperCase()+' activated!');
-          await refresh();
+          // Only a verified activation lands on the profile. The catch below
+          // keeps an unconfirmed payment on this page with its message visible:
+          // someone who has paid and whose plan did not activate must not be
+          // shown a success screen. replace(), not href, so the back button
+          // cannot return to a half-finished checkout.
+          location.replace('profile.html?upgraded='+encodeURIComponent(plan));
+          return;
         }catch(error){
           alert('Payment was received but activation could not be confirmed. Please retry shortly or contact support.');
         }finally{ setCheckoutBusy(false); }

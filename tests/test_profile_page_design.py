@@ -204,3 +204,30 @@ def test_the_page_still_routes_every_call_through_the_shared_client():
 def test_the_search_box_is_still_a_real_input():
     assert 'id="profile-search"' in SOURCE
     assert 'type="search"' in SOURCE
+
+
+# -- The post-checkout banner --------------------------------------------------
+
+
+def test_the_banner_reads_the_real_window_location():
+    """This script declares "var location" for the candidate's city, which
+    hoists and shadows window.location across the whole function. Bare
+    location.search resolves to String.prototype.search - a function, not the
+    query string - so the banner silently never appeared."""
+    assert "var location = arrJoin(" in SOURCE, "the shadowing declaration"
+    banner = SOURCE[SOURCE.index("function showUpgradeBanner"):]
+    banner = banner[:banner.index("var topAvatar")]
+    assert "new URLSearchParams(window.location.search)" in banner
+    assert "window.history.replaceState" in banner
+    # No bare `location.` may survive in the code - a comment may name it in
+    # order to explain why it is avoided.
+    code = "\n".join(
+        line for line in banner.split("\n") if not line.strip().startswith("//")
+    ).replace("window.location.", "")
+    assert re.search(r"(?<![.\w])location\.", code) is None
+
+
+def test_the_banner_is_not_treated_as_a_searchable_section():
+    """Every .main child is filtered on load with an empty query, which sets
+    hidden = false. Left in that list the banner showed to everyone, empty."""
+    assert "node.id !== 'upgrade-banner'" in SOURCE

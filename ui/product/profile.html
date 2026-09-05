@@ -48,6 +48,10 @@
   .top .ic{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;color:var(--sub)}
   .av{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#7D1739,#C8849A);display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700;letter-spacing:.02em}
   .search-empty{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;font-size:13px;color:var(--sub)}
+  .upgraded{background:var(--green-soft);border:1px solid #BFE0CA;border-radius:var(--radius);padding:13px 16px;display:flex;align-items:flex-start;justify-content:space-between;gap:14px;color:var(--green)}
+  .upgraded b{font-size:13.5px}
+  .upgrade-detail{font-size:11px;color:var(--green);opacity:.85;margin-top:2px}
+  .text-dismiss{background:none;border:0;color:var(--green);font-size:18px;line-height:1;cursor:pointer;font-family:inherit;padding:0 2px}
   /* main */
   .main{padding:26px 30px 60px;max-width:1180px}
   .ph{display:flex;align-items:flex-start;gap:14px;margin-bottom:20px}
@@ -183,6 +187,12 @@
       <div class="ph">
         <div><h1>Professional Profile</h1><p>Your Career Intelligence Repository powered by <b style="color:var(--blue-d)">Career DNA</b></p></div>
         <div class="acts"><a class="btn" href="coach.html?mode=discovery">✎ Edit Profile</a><button class="btn primary" onclick="location.reload()">⟳ Refresh Insights</button></div>
+      </div>
+
+      <div class="upgraded" id="upgrade-banner" role="status" hidden>
+        <div><b id="upgrade-title">Plan activated</b>
+          <div class="upgrade-detail" id="upgrade-detail"></div></div>
+        <button class="text-dismiss" type="button" id="upgrade-dismiss" aria-label="Dismiss">&times;</button>
       </div>
 
       <div class="search-empty" id="profile-search-empty" hidden>No profile sections match your search.</div>
@@ -478,6 +488,48 @@
 
   document.getElementById('p-name').textContent = name;
   document.getElementById('p-photo').dataset.initials = initials;
+  // ── Post-checkout banner ──
+  // Checkout redirects here after a verified payment. The plan name is read
+  // back from the server, never from ?upgraded= - anyone can type that
+  // parameter, and a page that congratulates them on a purchase they did not
+  // make is worse than no banner at all. The parameter only decides whether
+  // to look.
+  (async function showUpgradeBanner() {
+    // window.location, not location: this function declares "var location"
+    // for the candidate's city, which hoists and shadows window.location for
+    // the whole enclosing scope. Bare location.search then resolves to
+    // String.prototype.search - a function, not the query string - and every
+    // read fails silently.
+    var params = new URLSearchParams(window.location.search);
+    if (!params.has('upgraded') || !pid) return;
+    var banner = document.getElementById('upgrade-banner');
+    if (!banner) return;
+    var plan = '';
+    var status = '';
+    try {
+      var billingResponse = await window.StarityAPI.brain(
+        '/billing/status/' + encodeURIComponent(pid)
+      );
+      var billing = await responseJson(billingResponse, 'Billing status');
+      plan = String((billing && billing.plan) || '').trim();
+      status = String((billing && billing.status) || '').trim();
+    } catch (error) {
+      return;
+    }
+    if (!plan || plan.toLowerCase() === 'free') return;
+    document.getElementById('upgrade-title').textContent =
+      plan.toUpperCase() + ' plan is active';
+    document.getElementById('upgrade-detail').textContent =
+      'Your payment was verified' + (status ? ' \u00b7 ' + status : '') +
+      '. The features it unlocks are available now.';
+    banner.hidden = false;
+    document.getElementById('upgrade-dismiss').addEventListener('click', function () {
+      banner.hidden = true;
+      // Drop the parameter so a refresh does not resurrect the banner.
+      window.history.replaceState({}, '', window.location.pathname);
+    });
+  }());
+
   var topAvatar = document.getElementById('top-avatar');
   if (topAvatar) {
     topAvatar.textContent = initials;
@@ -814,9 +866,13 @@
     var main = document.querySelector('.main');
     if (!input || !empty || !main) return;
     var sections = Array.prototype.filter.call(main.children, function (node) {
+      // The banner is not a report section: it is chrome that manages its own
+      // visibility. Left in this list, the empty-query pass would clear its
+      // hidden attribute on load and show an empty banner to everyone.
       return node.nodeType === 1
         && !node.classList.contains('ph')
-        && node.id !== 'profile-search-empty';
+        && node.id !== 'profile-search-empty'
+        && node.id !== 'upgrade-banner';
     });
     function applyFilter() {
       var query = input.value.trim().toLowerCase();

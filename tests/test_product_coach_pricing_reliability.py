@@ -457,13 +457,18 @@ def test_product_pricing_retries_verification_for_the_checkout_owner():
         # field; checkout starts when that is confirmed, not on the plan click.
         page.locator("#reviewDialog[open]").wait_for()
         page.locator("#reviewGo").click()
-        page.wait_for_function("window.__checkoutDone === true")
+        # A verified payment navigates to the Professional Profile, which tears
+        # down this page before its own completion flag can be set. The
+        # navigation is the completion signal.
+        page.wait_for_url("**/profile.html?upgraded=starter")
 
         # An empty coupon field must not appear in the order at all.
         assert order_bodies == [{"user_id": "owner /1", "plan": "starter"}]
         assert len(verification_bodies) == 2
         assert all(body["user_id"] == "owner /1" for body in verification_bodies)
         assert all(body["plan"] == "starter" for body in verification_bodies)
-        assert any("Payment verified" in message for message in dialogs)
-        assert not page.locator('.buy[data-plan="starter"]').is_disabled()
+        assert not any("could not be confirmed" in message for message in dialogs)
+        # The plan grid is gone by now - a verified payment navigates away - so
+        # the button's busy state is no longer observable here. The failure
+        # path, which stays on this page, is covered separately.
         browser.close()

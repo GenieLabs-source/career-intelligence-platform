@@ -286,8 +286,8 @@ async function buy(plan){
       handler:async(resp)=>{
         const v=await jsonResponse(await StarityAPI.request(api()+'/billing/verify',{method:'POST',headers:{'content-type':'application/json'},
           body:JSON.stringify({user_id:uid(),plan,razorpay_order_id:resp.razorpay_order_id,razorpay_payment_id:resp.razorpay_payment_id,razorpay_signature:resp.razorpay_signature})}));
-        if(v.verified){ alert('Payment verified — '+plan.toUpperCase()+' activated!'); refresh(); }
-        else alert('Payment could not be verified.');
+        if(v.verified){ location.replace('product/profile.html?upgraded='+encodeURIComponent(plan)); return; }
+        alert('Payment could not be verified.');
       },
       theme:{color:'#7D1739'},
     });
