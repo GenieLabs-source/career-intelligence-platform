@@ -353,7 +353,9 @@ def test_analytics_search_filters_the_report_cards():
         )
         assert page.locator("#analytics-main .card:not([hidden])").count() == 0
 
-        page.fill("#analytics-search", "Skills Intelligence")
+        # The approved design names this section "Behavioral Intelligence";
+        # "Skills Intelligence" was the heading it replaced.
+        page.fill("#analytics-search", "Behavioral Intelligence")
         page.wait_for_function(
             "document.getElementById('analytics-search-empty').hidden === true"
         )

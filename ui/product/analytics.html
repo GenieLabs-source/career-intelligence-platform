@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Career Analytics · Career Intelligence</title>
+<title>Career Analytics &middot; Career Intelligence</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -87,6 +87,18 @@
   .exec .badge{width:34px;height:34px;border-radius:8px;background:var(--r);color:#fff;display:grid;place-items:center}
   .exec h3{margin:0;font-size:15px;font-weight:700} .exec .sub{font-size:11px;color:var(--faint)}
   .exec .p{margin:0 0 12px;font-size:12.5px;line-height:1.65} .exec .p b{color:var(--r-d)}
+  .exec .fin{border-top:.5px solid var(--line);margin-top:6px;padding-top:14px;display:flex;justify-content:space-between;align-items:center;gap:16px}
+  .exec .fin .rec{font-weight:700;color:var(--r-d);font-size:13px}
+  .btnpdf{background:#200A13;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;flex:none}
+
+  .impact{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .impact .dark{background:linear-gradient(160deg,#2A0C18,#200A13);color:#f3e9ec;border-radius:10px;padding:20px;display:flex;flex-direction:column;justify-content:center}
+  .impact .dark .lbl{color:#c8849a}
+  .impact .big{display:flex;align-items:center;gap:16px;margin:12px 0}
+  .impact .big .v{font-size:34px;font-weight:800;color:#fff} .impact .big .v.up{color:#d9a}
+  .impact .arrow{color:#c8849a;font-size:22px}
+  .impact .pic{border-radius:10px;background:linear-gradient(135deg,#1A3550,#0D1F30);min-height:210px;display:grid;place-items:center;color:#7AA0C4;font-size:12px;text-align:center;padding:20px;line-height:1.6}
+  @media(max-width:960px){ .impact{grid-template-columns:1fr} }
 
   .empty-state{text-align:center;padding:60px 30px;color:var(--sub)}
   .empty-state h2{font-size:18px;color:var(--ink);margin:0 0 8px}
@@ -243,8 +255,8 @@
   var currentTitle = identity.current_title || dna.title || '';
   var targetTitle = identity.target_title || dna.next_move || '';
   // Market and salary intelligence are only as good as the location they are
-  // asked about. Use the locations this account actually recorded — never a
-  // hardcoded country — and omit the field entirely when none are known.
+  // asked about. Use the locations this account actually recorded - never a
+  // hardcoded country - and omit the field entirely when none are known.
   var constraints = (gp && gp.constraints) || [];
   var constraintLocations = [];
   constraints.forEach(function(c){
@@ -320,6 +332,18 @@
   var altPaths = (intel && intel.alternate_paths && !intel.alternate_paths.error) ? intel.alternate_paths : null;
   var archetypeLabel = (archetype && archetype.archetype) || careerStage || '';
   var archetypeDesc = (archetype && archetype.description) || '';
+  // The comp shows a confidence pill and a pull quote on Journey Intelligence.
+  // Both come from the archetype call when it supplies them, and are simply
+  // absent otherwise rather than defaulted to a number.
+  var archetypeConfidence = Math.round(finiteNumber(
+    archetype && (archetype.confidence <= 1
+      ? archetype.confidence * 100 : archetype.confidence),
+    0, 100, 0
+  ));
+  var archetypeNarrative = (archetype && (archetype.narrative ||
+    archetype.summary || archetype.evidence)) || '';
+  if (Array.isArray(archetypeNarrative)) archetypeNarrative = archetypeNarrative[0] || '';
+  archetypeNarrative = String(archetypeNarrative || '').trim();
 
   var expYears = identity.experience_years || dna.experience_years || '';
   if (!expYears && roles.length) {
@@ -356,207 +380,298 @@
 
   var html = '';
 
-  // Header
+  // Every section of the approved design is rendered, in its order. A section
+  // whose data does not exist yet keeps its heading and states that plainly -
+  // the comp's figures (88% Growth Health, 92% GTM Strategy, 94% culture fit)
+  // are illustrative, and shipping them as if measured is the one thing this
+  // page must not do.
+  function pending(reason) {
+    return '<div class="tiny faint" style="line-height:1.55">' + reason + '</div>';
+  }
+
+  // -- Header ----------------------------------------------------------------
   html += '<div class="hd"><div>';
   html += '<h1>Career Intelligence Report</h1>';
-  html += '<p>' + esc(name || 'You') + (archetypeLabel ? ' — <b style="color:var(--r-d)">' + esc(archetypeLabel) + '</b> profile. ' : '. ');
-  if (currentTitle) html += 'Currently ' + esc(currentTitle) + '. ';
-  if (targetTitle) html += 'Targeting ' + esc(targetTitle) + '. ';
-  if (expYears) html += expYears + ' years of experience.';
+  html += '<p>' + esc(name || 'You');
+  if (archetypeLabel) {
+    html += ' shows a <b style="color:var(--r-d)">' + esc(archetypeLabel) + '</b> DNA profile.';
+  } else {
+    html += '\u2019s report is built from the Career DNA on file.';
+  }
+  if (currentTitle) html += ' Currently ' + esc(currentTitle) + '.';
+  if (expYears) html += ' ' + expYears + ' years of experience.';
+  if (targetTitle) html += ' Targeting ' + esc(targetTitle) + '.';
   html += '</p></div>';
   html += '<div class="scorebox">';
-  html += '<div class="s"><div class="row"><span>Profile Completeness</span><span>' + completeness + '%</span></div><div class="bar"><i style="width:' + completeness + '%"></i></div></div>';
-  html += '<div class="s"><div class="row"><span>Skills Mapped</span><span>' + allSkillNames.length + '</span></div><div class="bar b"><i style="width:' + Math.min(100, allSkillNames.length * 10) + '%"></i></div></div>';
-  html += '<div class="s"><div class="row"><span>Roles Tracked</span><span>' + (roles.length || careerHistory.length) + '</span></div><div class="bar g"><i style="width:' + Math.min(100, (roles.length || careerHistory.length) * 25) + '%"></i></div></div>';
+  // Profile Completeness is the one gauge that is actually measured, and it is
+  // clamped before it is drawn - a server sending 10000 must not paint a bar
+  // off the end of the box.
+  html += '<div class="s"><div class="row"><span>Profile Completeness</span>' +
+    '<span>' + completeness + '%</span></div>' +
+    '<div class="bar"><i style="width:' + completeness + '%"></i></div></div>';
+  // Growth Health / Market Value / Leadership are the comp's own three gauges.
+  // Nothing scores them, so the rows hold their place without a bar.
+  ['Growth Health', 'Market Value', 'Leadership'].forEach(function (label) {
+    html += '<div class="s"><div class="row"><span>' + label +
+      '</span><span class="faint">Not scored</span></div>' +
+      '<div class="bar"><i style="width:0%"></i></div></div>';
+  });
   html += '</div></div>';
 
-  // Row 1: Career DNA / Skills / Work Style
+  // -- Row 1 -----------------------------------------------------------------
   html += '<div class="g3">';
 
-  // Career DNA card
   html += '<div class="card">';
-  html += '<div class="row" style="margin-bottom:10px"><h3 class="h2">Career DNA</h3>';
-  if (archetypeLabel) html += '<span class="conf">' + esc(archetypeLabel) + '</span>';
+  html += '<div class="row" style="margin-bottom:10px"><h3 class="h2">Journey Intelligence</h3>';
+  if (archetypeConfidence) html += '<span class="conf">' + archetypeConfidence + '% Conf.</span>';
   html += '</div>';
-  if (archetypeDesc) html += '<p class="muted tiny" style="line-height:1.55;margin:0 0 12px">' + esc(archetypeDesc) + '</p>';
-  if (goals.length) {
-    html += '<div class="lbl" style="margin:8px 0 6px">Goals</div>';
-    goals.slice(0,3).forEach(function(g){
-      var desc = g.next_move || g.target_role || g.description || '';
-      if (desc) html += '<div class="tiny muted" style="margin-bottom:4px">&bull; ' + esc(desc) + '</div>';
-    });
+  if (archetypeLabel) {
+    html += '<div class="tag r" style="margin-bottom:8px">Pattern: ' + esc(archetypeLabel) + '</div>';
   }
-  if (motivators.length) {
-    html += '<div class="lbl" style="margin:10px 0 6px">Motivators</div>';
-    var motParts = [];
-    motivators.forEach(function(m){
-      var drivers = m.primary_drivers || [];
-      if (Array.isArray(drivers)) motParts = motParts.concat(drivers);
-      else if (m.type) motParts.push(m.type);
-    });
-    if (motParts.length) html += '<div class="tiny muted">' + motParts.filter(Boolean).map(esc).join(', ') + '</div>';
+  if (archetypeDesc) {
+    html += '<p class="muted tiny" style="line-height:1.55;margin:0 0 12px">' + esc(archetypeDesc) + '</p>';
+  }
+  if (archetypeNarrative) {
+    html += '<p class="tiny" style="font-style:italic;color:var(--sub);line-height:1.55;margin:0">\u201c' +
+      esc(archetypeNarrative) + '\u201d</p>';
+  }
+  if (!archetypeLabel && !archetypeDesc && !archetypeNarrative) {
+    html += pending('No career pattern has been derived yet. Complete Career Discovery or upload a resume to generate one.');
   }
   html += '</div>';
 
-  // Skills intelligence card
   html += '<div class="card">';
-  html += '<h3 class="h2" style="margin-bottom:12px">Skills Intelligence</h3>';
+  html += '<h3 class="h2" style="margin-bottom:12px">Behavioral Intelligence</h3>';
   if (skillConfidences.length) {
-    skillConfidences.slice(0,5).forEach(function(s){
-      html += '<div class="row tiny"><span>' + esc(s.name) + '</span><b>' + s.pct + '%</b></div><div class="bar"><i style="width:' + s.pct + '%"></i></div>';
-      html += '<div style="height:6px"></div>';
+    skillConfidences.slice(0, 4).forEach(function (skill, index) {
+      html += '<div class="row tiny"' + (index ? ' style="margin-top:11px"' : '') + '><span>' +
+        esc(skill.name) + '</span><b>' + skill.pct + '%</b></div>' +
+        '<div class="bar"><i style="width:' + skill.pct + '%"></i></div>';
     });
   } else if (allSkillNames.length) {
-    allSkillNames.slice(0,6).forEach(function(s){
-      html += '<div class="row tiny"><span>' + esc(s) + '</span></div><div style="height:4px"></div>';
-    });
+    html += '<div class="tiny muted" style="margin-bottom:8px">' +
+      allSkillNames.slice(0, 6).map(esc).join(', ') + '</div>';
+    html += pending('These skills are on file but carry no measured proficiency yet.');
   } else {
-    html += '<div class="tiny faint">No skills data yet.</div>';
+    html += pending('No skills have been mapped yet.');
   }
   html += '</div>';
 
-  // Work style card
   html += '<div class="card">';
-  html += '<h3 class="h2" style="margin-bottom:12px">Work Style</h3>';
-  if (workStyle.length || dna.work_setup) {
-    var workPreferences = firstWorkStyleValue(workStyle, 'work_setups', 'phase1_mcq') || dna.work_setup || firstWorkStyleValue(workStyle, 'remote_preference', 'phase1_mcq');
-    var wsFields = [
-      ['Work Preferences', workSetupText(workPreferences)],
-      ['Risk Tolerance', firstWorkStyleValue(workStyle, 'risk_tolerance', 'phase1_mcq')],
-      ['Collaboration', firstWorkStyleValue(workStyle, 'collaboration')],
-      ['Structure', firstWorkStyleValue(workStyle, 'structure')],
-      ['Pace', firstWorkStyleValue(workStyle, 'pace')],
-      ['Leadership Appetite', firstWorkStyleValue(workStyle, 'leadership_appetite')]
-    ];
-    wsFields.forEach(function(f){
-      if (f[1]) html += '<div class="kv"><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>';
-    });
-  } else {
-    html += '<div class="tiny faint">Complete the Career Discovery to reveal your work style profile.</div>';
-  }
+  html += '<h3 class="h2" style="margin-bottom:12px">Communication</h3>';
+  html += pending('Executive and storytelling signals are not measured yet.');
+  html += '<h3 class="h2" style="margin:16px 0 10px">Leadership</h3>';
+  html += pending('Ownership focus is not scored yet.');
   html += '</div>';
 
   html += '</div>';
 
-  // Row 2: Gap Analysis
+  // -- Row 2 -----------------------------------------------------------------
   html += '<div class="g2">';
 
   html += '<div class="card">';
-  html += '<h3 class="h2" style="margin-bottom:14px">Strengths &amp; Development</h3>';
-  html += '<div class="split">';
-  html += '<div class="col"><div class="lbl" style="color:var(--green)">Strengths</div>';
-  if (strengthList.length) {
-    strengthList.forEach(function(s){
-      html += '<div class="li s"><i></i><b>' + esc(s.name) + (s.pct ? ' (' + s.pct + '%)' : '') + '</b></div>';
-    });
+  html += '<h3 class="h2" style="margin-bottom:12px">Business Intelligence</h3>';
+  html += pending('Pipeline ownership, revenue attribution and sales-enablement signals are not measured yet.');
+  html += '<div class="lbl" style="margin:14px 0 5px">Critical gap analysis</div>';
+  if (devList.length) {
+    html += '<p class="tiny muted" style="margin:0;line-height:1.55">Lowest measured areas: ' +
+      devList.slice(0, 3).map(function (item) { return esc(item.name); }).join(', ') + '.</p>';
   } else {
-    html += '<div class="tiny faint">Not enough data yet.</div>';
+    html += pending('No measured gaps yet.');
   }
   html += '</div>';
-  html += '<div class="col"><div class="lbl" style="color:var(--r)">Development Areas</div>';
-  if (devList.length) {
-    devList.forEach(function(s){
-      html += '<div class="li d"><i></i><b>' + esc(s.name) + ' (' + s.pct + '%)</b></div>';
+
+  html += '<div class="card">';
+  html += '<h3 class="h2" style="margin-bottom:14px">Gap Analysis &amp; Growth Vectors</h3>';
+  html += '<div class="split">';
+  html += '<div class="col"><div class="lbl" style="color:var(--r-d)">Strengths</div>';
+  if (strengthList.length) {
+    strengthList.slice(0, 3).forEach(function (item) {
+      html += '<div class="li s"><i></i><b>' + esc(item.name) +
+        (item.pct ? ' (' + item.pct + '%)' : '') + '</b></div>';
     });
   } else {
-    html += '<div class="tiny faint">No gaps identified yet.</div>';
+    html += pending('None identified yet.');
+  }
+  html += '</div>';
+  html += '<div class="col"><div class="lbl" style="color:var(--r-d)">Development Areas</div>';
+  if (devList.length) {
+    devList.slice(0, 3).forEach(function (item) {
+      html += '<div class="li d"><i></i><b>' + esc(item.name) +
+        (item.pct ? ' (' + item.pct + '%)' : '') + '</b></div>';
+    });
+  } else {
+    html += pending('None identified yet.');
   }
   html += '</div></div></div>';
 
-  // Achievements
+  html += '</div>';
+
+  // -- Row 3 -----------------------------------------------------------------
+  html += '<div class="g2">';
+
   html += '<div class="card">';
-  html += '<h3 class="h2" style="margin-bottom:12px">Key Achievements</h3>';
-  if (achievements.length) {
-    achievements.slice(0,5).forEach(function(a){
-      var desc = a.description || a.metric || '';
-      var role = a.role_title || '';
-      html += '<div style="padding:6px 0;border-bottom:.5px solid var(--line2);font-size:12.5px"><b>' + esc(desc) + '</b>';
-      if (role) html += '<span class="tiny faint" style="margin-left:8px">' + esc(role) + '</span>';
-      html += '</div>';
+  html += '<h3 class="h2" style="margin-bottom:12px">Culture Mapping</h3>';
+  var workPreferences = firstWorkStyleValue(workStyle, 'work_setups', 'phase1_mcq') ||
+    dna.work_setup || firstWorkStyleValue(workStyle, 'remote_preference', 'phase1_mcq');
+  var cultureFields = [
+    ['Work Preferences', workSetupText(workPreferences)],
+    ['Risk Tolerance', firstWorkStyleValue(workStyle, 'risk_tolerance', 'phase1_mcq')],
+    ['Collaboration', firstWorkStyleValue(workStyle, 'collaboration')],
+    ['Structure', firstWorkStyleValue(workStyle, 'structure')],
+    ['Pace', firstWorkStyleValue(workStyle, 'pace')],
+    ['Leadership Appetite', firstWorkStyleValue(workStyle, 'leadership_appetite')]
+  ].filter(function (field) { return field[1]; });
+  if (cultureFields.length) {
+    cultureFields.forEach(function (field) {
+      html += '<div class="kv"><span>' + esc(field[0]) + '</span><b>' +
+        esc(field[1]) + '</b></div>';
     });
+    html += '<div class="tiny faint" style="margin-top:10px;line-height:1.55">' +
+      'Recorded preferences. Company-stage compatibility is not scored yet.</div>';
   } else {
-    html += '<div class="tiny faint">No achievements recorded yet. Complete your Career Discovery to extract achievements from your experience.</div>';
+    html += pending('Company-stage compatibility is not scored yet. It needs a cohort of comparable profiles.');
   }
   html += '</div>';
 
+  html += '<div class="card">';
+  html += '<h3 class="h2" style="margin-bottom:12px">Team Fit Analysis</h3>';
+  html += pending('Team-leader and individual-contributor fit are not scored yet, and no optimal team size has been derived.');
   html += '</div>';
 
-  // Row 3: Career trajectory + alternate paths (from AI if available)
+  html += '</div>';
+
+  // -- Row 4 -----------------------------------------------------------------
   html += '<div class="g2">';
 
   html += '<div class="card path">';
-  html += '<div class="lbl" style="color:var(--r-d);margin-bottom:6px">Career Trajectory</div>';
-  if (careerMap && careerMap.trajectory) {
-    var traj = Array.isArray(careerMap.trajectory) ? careerMap.trajectory : [];
-    traj.forEach(function(step, i){
-      var dim = i > 1 ? ' dim' : '';
+  html += '<div class="lbl" style="color:var(--r-d);margin-bottom:6px">Primary Strategic Path</div>';
+  var trajectory = (careerMap && Array.isArray(careerMap.trajectory)) ? careerMap.trajectory : [];
+  if (trajectory.length) {
+    trajectory.forEach(function (step, index) {
       var readiness = Math.round(finiteNumber(step.readiness, 0, 100, 0));
-      html += '<div class="step' + dim + '"><div class="n">' + (i === 0 ? '&#9679;' : (i+1)) + '</div><div>';
-      html += '<div class="role">' + esc(step.role || step.title || '') + '</div>';
-      html += '<div class="meta">' + esc(step.timeline || step.timeframe || '') + (readiness ? ' &middot; ' + readiness + '% Readiness' : '') + '</div>';
-      html += '</div></div>';
+      var meta = [step.timeline || step.timeframe || ''];
+      if (readiness) meta.push(readiness + '% Readiness');
+      html += '<div class="step' + (index > 1 ? ' dim' : '') + '"><div class="n">' +
+        (index === 0 ? '&#9679;' : (index + 1)) + '</div><div>' +
+        '<div class="role">' + esc(step.role || step.title || '') + '</div>' +
+        '<div class="meta">' + esc(meta.filter(Boolean).join(' \u00b7 ')) + '</div></div></div>';
     });
   } else if (currentTitle) {
-    html += '<div class="step"><div class="n">&#9679;</div><div><div class="role">' + esc(currentTitle) + '</div><div class="meta">Current Role</div></div></div>';
-    if (targetTitle) html += '<div class="step"><div class="n">2</div><div><div class="role">' + esc(targetTitle) + '</div><div class="meta">Target Role</div></div></div>';
-    html += '<div class="tiny faint" style="margin-top:8px">Complete your Career DNA for AI-powered trajectory analysis.</div>';
+    html += '<div class="step"><div class="n">&#9679;</div><div><div class="role">' +
+      esc(currentTitle) + '</div><div class="meta">Current Level</div></div></div>';
+    if (targetTitle) {
+      html += '<div class="step"><div class="n">2</div><div><div class="role">' +
+        esc(targetTitle) + '</div><div class="meta">Target</div></div></div>';
+    }
+    html += pending('Projected timing and readiness need a career-map run.');
   } else {
-    html += '<div class="tiny faint">Add your current role to see career trajectory.</div>';
+    html += pending('Add your current role to see a strategic path.');
   }
   html += '</div>';
 
   html += '<div class="card">';
-  html += '<div class="lbl" style="margin-bottom:12px">Alternative Paths</div>';
-  if (altPaths && altPaths.paths) {
-    var paths = Array.isArray(altPaths.paths) ? altPaths.paths : [];
-    paths.slice(0,4).forEach(function(p, i){
-      var last = i === paths.length - 1;
-      var match = Math.round(finiteNumber(p.match, 0, 100, 0));
-      html += '<div class="alt"' + (last ? ' style="margin:0"' : '') + '><b>' + esc(p.role || p.title || '') + '</b>';
-      if (match) html += '<span class="tag g">' + match + '% Match</span>';
+  html += '<div class="lbl" style="margin-bottom:12px">Alternative Trajectories</div>';
+  var altList = (altPaths && Array.isArray(altPaths.paths)) ? altPaths.paths : [];
+  if (altList.length) {
+    altList.slice(0, 3).forEach(function (path, index, list) {
+      var match = Math.round(finiteNumber(path.match, 0, 100, 0));
+      html += '<div class="alt"' + (index === list.length - 1 ? ' style="margin:0"' : '') +
+        '><b>' + esc(path.role || path.title || '') + '</b>';
+      if (match) {
+        html += '<span class="tag ' + (match >= 80 ? 'g' : 'a') + '">' + match + '% Match</span>';
+      }
       html += '</div>';
     });
   } else {
-    html += '<div class="tiny faint">Career intelligence analysis will suggest alternative career paths based on your skills and experience.</div>';
+    html += pending('No alternative trajectories have been generated yet.');
   }
   html += '</div>';
 
   html += '</div>';
 
-  // Market intelligence
-  if (salaryIntel) {
-    html += '<div class="card">';
-    html += '<h3 class="h2" style="margin-bottom:12px">Market Intelligence</h3>';
-    html += '<table><tr><th>Role</th><th>Market Demand</th><th>Compensation Range</th></tr>';
-    if (salaryIntel.roles) {
-      salaryIntel.roles.forEach(function(r){
-        html += '<tr><td><b>' + esc(r.title || '') + '</b></td>';
-        html += '<td style="color:var(--green);font-weight:600">' + esc(r.demand || '') + '</td>';
-        html += '<td>' + esc(r.range || r.salary_range || '') + '</td></tr>';
-      });
-    } else {
-      html += '<tr><td><b>' + esc(currentTitle) + '</b></td><td>--</td><td>--</td></tr>';
-    }
-    html += '</table></div>';
+  // -- Market Intelligence ---------------------------------------------------
+  html += '<div class="card">';
+  html += '<h3 class="h2" style="margin-bottom:12px">Market Intelligence</h3>';
+  var marketRows = (salaryIntel && Array.isArray(salaryIntel.roles)) ? salaryIntel.roles : [];
+  if (marketRows.length) {
+    html += '<table><tr><th>Role Designation</th><th>Market Demand</th>' +
+      '<th>Avg. Compensation</th><th>Competition Level</th></tr>';
+    marketRows.forEach(function (row) {
+      var competition = String(row.competition || '').trim();
+      html += '<tr><td><b>' + esc(row.title || '') + '</b></td>';
+      html += '<td style="color:var(--green);font-weight:600">' + esc(row.demand || '\u2014') + '</td>';
+      html += '<td>' + esc(row.range || row.salary_range || '\u2014') + '</td>';
+      html += '<td>' + (competition
+        ? '<span class="tag ' + (/high/i.test(competition) ? 'r' : 'a') + '">' +
+          esc(competition) + '</span>'
+        : '<span class="faint">\u2014</span>') + '</td></tr>';
+    });
+    html += '</table>';
+  } else {
+    html += pending('Market demand and compensation for your roles have not been retrieved yet.');
   }
+  html += '</div>';
 
-  // Executive summary
+  // -- Impact Validation -----------------------------------------------------
+  html += '<div class="impact">';
+  html += '<div class="dark"><div class="lbl">Impact Validation</div>';
+  html += '<p class="tiny" style="color:#e0b9c5;margin:12px 0 0;line-height:1.6">' +
+    'Evidence-verified confidence needs a scored profile to compare against. ' +
+    'Nothing has been scored yet, so there is no movement to report.</p></div>';
+  html += '<div class="pic">Evidence dashboard<br>' +
+    '<span style="opacity:.7">Renders once evidence scoring exists.</span></div>';
+  html += '</div>';
+
+  // -- Executive summary -----------------------------------------------------
   html += '<div class="card exec">';
-  html += '<div class="top-sec"><div class="badge">&#x2726;</div><div><h3>Career Intelligence Summary</h3><div class="sub">Generated: ' + new Date().toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) + '</div></div></div>';
-  html += '<p class="p"><b>Profile:</b> ' + esc(name || 'You') + ' ';
-  if (currentTitle) html += 'as ' + esc(currentTitle) + ' ';
-  if (expYears) html += 'with ' + expYears + ' years of experience ';
-  html += 'has ' + allSkillNames.length + ' skills mapped, ' + (roles.length || careerHistory.length) + ' roles tracked, and ' + achievements.length + ' verified achievements.';
+  html += '<div class="top-sec"><div class="badge">&#x2726;</div><div>' +
+    '<h3>AI Strategist Intelligence Executive Summary</h3>' +
+    '<div class="sub">Generated: ' +
+    new Date().toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'}) +
+    '</div></div></div>';
+  html += '<p class="p"><b>Executive Summary:</b> ' + esc(name || 'This profile');
+  if (currentTitle) html += ' is recorded as ' + esc(currentTitle);
+  if (expYears) html += ' with ' + expYears + ' years of experience';
+  function count(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  html += ', carrying ' + count(allSkillNames.length, 'mapped skill', 'mapped skills') +
+    ', ' + count(roles.length || careerHistory.length, 'role', 'roles') +
+    ' and ' + count(achievements.length, 'recorded achievement', 'recorded achievements') +
+    '.</p>';
+  if (targetTitle || strengthList.length) {
+    html += '<p class="p"><b>Key Opportunities:</b> ';
+    if (targetTitle) html += 'Target role on file is ' + esc(targetTitle) + '. ';
+    if (strengthList.length) {
+      html += 'Strongest measured areas are ' +
+        strengthList.slice(0, 3).map(function (item) { return esc(item.name); }).join(', ') + '.';
+    }
+    html += '</p>';
+  }
+  html += '<p class="p"><b>Strategic Risk:</b> ';
+  if (devList.length) {
+    html += 'Lowest measured areas are ' +
+      devList.slice(0, 3).map(function (item) { return esc(item.name); }).join(', ') + '.';
+  } else {
+    html += 'No risk analysis is available until more of this profile is scored.';
+  }
   html += '</p>';
-  if (targetTitle) html += '<p class="p"><b>Target:</b> ' + esc(targetTitle) + '. ';
-  if (strengthList.length) html += 'Key strengths include ' + strengthList.slice(0,3).map(function(s){ return esc(s.name); }).join(', ') + '.';
-  html += '</p>';
-  if (completeness < 80) html += '<p class="p" style="color:var(--amber)"><b>Recommendation:</b> Your profile is ' + completeness + '% complete. Complete the Career Discovery to unlock full intelligence analysis.</p>';
+  html += '<div class="fin"><div><div class="lbl">Final Recommendation</div>' +
+    '<div class="rec">' + esc(completeness < 80
+      ? 'Complete your Career DNA - the profile is ' + completeness + '% complete.'
+      : (targetTitle ? 'Continue building toward ' + targetTitle + '.'
+                     : 'Add a target role to sharpen this report.')) +
+    '</div></div>' +
+    '<button class="btnpdf" type="button" id="btn-report-pdf">&#x2913; Full Report PDF</button></div>';
   html += '</div>';
 
   mainEl.innerHTML = html;
 
-  // ── Search ──
+  // The comp's PDF button. Printing is the honest implementation: it produces
+  // exactly what is on screen, with no claim of a report the server can render.
+  var pdfButton = document.getElementById('btn-report-pdf');
+  if (pdfButton) pdfButton.addEventListener('click', function () { window.print(); });
+
+  // -- Search --
   // Filters the rendered report cards. A grid row collapses once every card in
   // it is filtered out, so the layout never leaves an empty column behind.
   (function wireAnalyticsSearch() {
