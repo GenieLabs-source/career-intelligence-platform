@@ -198,9 +198,9 @@ def test_a_panel_with_no_data_keeps_its_place_and_says_why():
     that plainly - it never shows a number nobody measured."""
     for panel, honest in (
         ("signal-panel", "not measured yet"),
-        ("trajectory-panel", "more than one stored resume version"),
+        ("trajectory-panel", "Growth over time needs more than one"),
         ("benchmark-panel", "not available yet"),
-    ):
+    ):  # noqa: E501 - each keeps the comp's own position
         assert f'id="{panel}"' in SOURCE, panel
         assert honest in SOURCE, panel
     # The old benchmark button had a handler that could never succeed.
@@ -271,11 +271,11 @@ def test_a_degree_enum_is_not_printed_in_lower_case():
     "Professional Summary",
     "Core Competencies",
     "Experience Evidence",
-    "Achievement verification",
-    "AI signal extraction",
-    "Missing from resume",
-    "Career trajectory",
-    "Peer benchmarking",
+    "Latest Evidence &amp; Verification",
+    "AI Signal Extraction",
+    "Missing from Resume",
+    "Career Trajectory",
+    "Peer Benchmarking",
     "Work Experience",
     "Education & Certifications",
 ])
@@ -306,3 +306,31 @@ def test_the_version_indicator_uses_a_real_upload_count():
 def test_missing_keywords_come_from_a_real_run():
     assert "function renderMissingKeywords(" in SOURCE
     assert "missing_keywords" in SOURCE
+
+
+def test_the_panels_sit_where_the_comp_puts_them():
+    """The comp is specific about placement: achievement verification belongs
+    in the left evidence column, the signal stack in the right one with the
+    career trajectory bar inside it, and peer benchmarking is a sidebar card -
+    not a strip under the evidence panel."""
+    split = SOURCE[SOURCE.index('id="evidence-split"'):]
+    split = split[:split.index("sync-note")]
+    assert "Latest Evidence &amp; Verification" in split
+    assert 'id="verification-panel"' in split
+    assert "AI Signal Extraction" in split
+    assert 'id="signal-panel"' in split
+    assert 'id="missing-panel"' in split
+    # The trajectory is the comp's dark .improve bar, inside the right column.
+    assert 'class="improve" id="trajectory-panel"' in split
+    # ...and benchmarking is not in the evidence panel at all.
+    assert "benchmark-panel" not in split
+
+    sidebar = SOURCE[SOURCE.index('class="rs"'):]
+    sidebar = sidebar[:sidebar.index("optimize-dialog")]
+    order = [
+        sidebar.index("Analytics Hub"),
+        sidebar.index("Critical Gaps"),
+        sidebar.index("Peer Benchmarking"),
+        sidebar.index("Work Repository"),
+    ]
+    assert order == sorted(order), "sidebar cards are out of the comp's order"

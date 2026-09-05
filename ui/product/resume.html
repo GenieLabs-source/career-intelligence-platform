@@ -295,6 +295,15 @@
         </section>
 
 
+        <section class="card" id="benchmark-panel">
+          <div class="row" style="display:flex;justify-content:space-between;align-items:center">
+            <div class="lbl">Peer Benchmarking</div>
+          </div>
+          <div class="tiny faint" style="margin-top:8px">Comparison against similar
+            profiles is not available yet. It needs a peer cohort this account does
+            not have.</div>
+        </section>
+
         <section class="card">
           <div class="row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
             <div class="lbl">Work Repository</div>
@@ -854,39 +863,35 @@
         '<div class="l">Private files</div></div></div>' +
         '<div class="stat4b" id="evidence-types"></div>' +
         '<div class="esplit" id="evidence-split"><div>' +
-        '<div class="lbl" style="margin-bottom:6px">Latest evidence</div>' +
+        '<div class="lbl" style="margin-bottom:6px">' +
+        'Latest Evidence &amp; Verification</div>' +
         '<div class="evidence-list" id="evidence-list">' +
-        '<div class="tiny faint">Loading evidence...</div></div></div>' +
-        '<div><div class="lbl" style="margin-bottom:6px">' +
-        'Achievement verification</div>' +
+        '<div class="tiny faint">Loading evidence...</div></div>' +
         '<div id="verification-panel"><div class="tiny faint">' +
         'Run AI Finalize against a job description to check which achievements ' +
-        'your stored evidence supports.</div></div>' +
-        // The comp put AI Signal Extraction here with per-trait percentages
-        // (Strategic Thinking 92%, Leadership 88%). Nothing in the system
-        // scores traits, so the panel keeps its place and says so rather than
-        // showing a number nobody measured.
-        '<div class="lbl" style="margin:14px 0 6px">AI signal extraction</div>' +
+        'your stored evidence supports.</div></div></div>' +
+        '<div><div class="lbl" style="margin-bottom:6px">' +
+        'AI Signal Extraction</div>' +
+        // The comp scores traits here (Strategic Thinking 92%, Leadership
+        // 88%). Nothing in the system measures traits, so the panel keeps its
+        // place and says so rather than showing a number nobody took.
         '<div id="signal-panel"><div class="tiny faint">' +
         'Trait signals are not measured yet. When they are, they will be ' +
         'scored from your stored evidence rather than estimated.</div></div>' +
-        '<div class="lbl" style="margin:14px 0 6px">Missing from resume</div>' +
+        '<div class="exline" style="margin-top:8px;color:var(--r-d)">' +
+        '<span>Missing from Resume</span></div>' +
         '<div id="missing-panel"><div class="tiny faint">' +
         'Run AI Finalize against a job description to see which of its ' +
         'keywords your resume does not cover.</div></div>' +
+        // Career Trajectory sits inside this column in the comp, as the dark
+        // bar. It reads "Ownership 84% -> 91%", which needs a profile history
+        // to diff; only the current snapshot is stored.
+        '<div class="improve" id="trajectory-panel" style="margin-top:8px">' +
+        '<b style="color:#fff">Career Trajectory</b> ' +
+        '<span id="trajectory-text">Growth over time needs more than one ' +
+        'stored resume version. Upload an updated resume later and this will ' +
+        'compare them.</span></div>' +
         '</div></div>' +
-        // Career Trajectory in the comp read "Ownership 84% -> 91% +7%
-        // Growth". That needs a profile history to compare against; only the
-        // current snapshot is stored, so there is nothing to diff yet.
-        '<div class="tip" id="trajectory-panel" style="margin-top:12px">' +
-        '<b>Career trajectory</b> <span id="trajectory-text">' +
-        'Growth over time needs more than one stored resume version. ' +
-        'Upload an updated resume later and this will compare them.</span>' +
-        '</div>' +
-        '<div class="tip" id="benchmark-panel" style="margin-top:8px">' +
-        '<b>Peer benchmarking</b> <span>' +
-        'Comparison against similar profiles is not available yet. It needs a ' +
-        'peer cohort this account does not have.</span></div>' +
         '<div class="tiny faint" id="sync-note" style="margin-top:8px">' +
         'Stored files remain private and do not change the displayed resume ' +
         'until their facts are added to Career DNA. Google Drive sync is not ' +

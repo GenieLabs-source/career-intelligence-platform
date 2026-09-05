@@ -55,12 +55,16 @@ def test_resume_page_uses_current_server_sources_and_real_actions():
     assert 'id="resume-file"' in source
     assert 'accept=".pdf,.docx,.txt' in source
     assert "/candidate/resume/optimize" in source
-    # Peer benchmarking has no data feed. It used to ship as a permanently
-    # disabled card; the card is now absent entirely, which serves the same
-    # intent - no benchmarking claim without a market-data source behind it.
+    # Peer benchmarking has no data feed. The card keeps its place in the
+    # approved design, but the intent is unchanged: no benchmarking claim and
+    # no call to an endpoint that cannot answer. It states that it has no data
+    # rather than showing a comparison nobody computed.
     assert "/candidate/peer-benchmark" not in source
     assert 'id="btn-benchmark"' not in source
-    assert "Peer Benchmarking" not in source
+    benchmark = source[source.index("Peer Benchmarking"):]
+    benchmark = benchmark[:benchmark.index("</section>")]
+    assert "not available yet" in benchmark
+    assert "%" not in benchmark, "a benchmark card must not show a figure"
     assert "/career-dna/proof/manual" in source
     assert "/files/upload-url" in source
     assert "/files/confirm" in source
