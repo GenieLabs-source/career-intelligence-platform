@@ -1,0 +1,206 @@
+"""Professional Profile carries the supplied design, without its demo figures.
+
+The comp's own comment reads "Data below is DEMO data; the CTO binds the real
+Career DNA graph". Every number in it is invented - Sarah Mitchell, 88% Growth
+Health, a 3,421 open-role count, 92% skill scores, "Priority 91" development
+areas, an 89% system reliability score.
+
+The brief was: align to the design, and where the information does not exist
+keep the section without data. So these tests pin both halves - every section
+of the comp is present in the comp's order, and none of its fabricated figures
+shipped with it.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+
+import pytest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PAGE = ROOT / "ui" / "product" / "profile.html"
+SOURCE = PAGE.read_text(encoding="utf-8")
+
+
+def _without_comments(text: str) -> str:
+    stripped = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    return "\n".join(
+        line for line in stripped.split("\n") if not line.strip().startswith("//")
+    )
+
+
+SHIPPED = _without_comments(SOURCE)
+
+# The career map positions its nodes with percentages ("x2=\"80%\"",
+# "left:20%"). Those are geometry, not scores, and must not be mistaken for
+# one when checking that no figure from the comp shipped.
+WITHOUT_GEOMETRY = re.sub(
+    r"<svg class=\"links\">.*?</svg>", "", SHIPPED, flags=re.DOTALL
+)
+WITHOUT_GEOMETRY = re.sub(r'style="[^"]*"', "", WITHOUT_GEOMETRY)
+
+
+# -- Every section of the comp, in the comp's order ---------------------------
+
+
+COMP_SECTIONS = [
+    "Professional Profile",
+    "Why You Stand Out",
+    "Executive Intelligence Summary",
+    "Career Narrative",
+    "Career History Timeline",
+    "How Recruiters See You",
+    "Skills Intelligence",
+    "Advanced Development Areas",
+    "Career Evidence Vault",
+    "Career Map",
+    "Work Style &amp; Personality Intelligence",
+    "Future Career Intelligence",
+]
+
+
+@pytest.mark.parametrize("section", COMP_SECTIONS)
+def test_the_comp_section_is_present(section):
+    assert section in SOURCE, section
+
+
+def test_the_sections_appear_in_the_comps_order():
+    positions = [SHIPPED.index(section) for section in COMP_SECTIONS]
+    assert positions == sorted(positions), "sections are out of the comp's order"
+
+
+@pytest.mark.parametrize("kept", [
+    "Education &amp; Certifications",
+    "Connected Platforms",
+])
+def test_real_sections_the_comp_lacks_are_not_dropped(kept):
+    """The comp has neither, but both render records this account really holds.
+    Deleting data to match a mockup would be a regression, not an alignment."""
+    assert kept in SOURCE, kept
+
+
+@pytest.mark.parametrize("block", [
+    "Hire Confidence", "Growth Timeline", "Market Position",
+    "Best matching roles", "Top reasons to contact", "Potential concerns",
+    "Target career path", "Goals &amp; constraints", "Consistency signals",
+])
+def test_the_comps_sub_blocks_are_present(block):
+    assert block in SOURCE, block
+
+
+# -- The comp's building blocks and its type scale ----------------------------
+
+
+@pytest.mark.parametrize("selector", [
+    ".ph", ".hero", ".idcard", ".photo", ".facts", ".metrics", ".forecast",
+    ".fbadge", ".stand", ".exec", ".cols3", ".timeline", ".recruit", ".skill",
+    ".dev", ".mapwrap", ".node", ".ws", ".rel", ".quote", ".future",
+])
+def test_the_design_building_blocks_are_styled(selector):
+    style = SOURCE[SOURCE.index("<style>"):SOURCE.index("</style>")]
+    assert re.search(re.escape(selector) + r"[\s,{.:]", style), selector
+
+
+@pytest.mark.parametrize(("rule", "size"), [
+    (".ph h1", "24px"),
+    (".ph p", "13.5px"),
+    (".h2", "15px"),
+    (".tiny", "11px"),
+    (".idtop h2", "19px"),
+    (".idtop .role", "13.5px"),
+    (".facts", "12px"),
+    (".sec-h", "11px"),
+    (".timeline .role", "13.5px"),
+    (".timeline .co", "12.5px"),
+    (".timeline .lpa", "12.5px"),
+    (".recruit .rn", "13px"),
+    (".li", "12.5px"),
+    (".kv", "12.5px"),
+    (".quote", "12.5px"),
+    (".chip", "11px"),
+])
+def test_the_type_scale_matches_the_comp(rule, size):
+    """Font sizes are part of the approved design, not an implementation detail."""
+    style = SOURCE[SOURCE.index("<style>"):SOURCE.index("</style>")]
+    match = re.search(re.escape(rule) + r"\{[^}]*\}", style)
+    assert match, rule
+    assert f"font-size:{size}" in match.group(0), f"{rule} should be {size}"
+
+
+# -- None of the comp's demo data ---------------------------------------------
+
+
+@pytest.mark.parametrize("invented", [
+    "Sarah Mitchell",
+    "CloudEdge Technologies",
+    "GrowthStack",
+    "Scaletronix",
+    "3,421",
+    "Top 15%",
+    "Priority 91",
+    "Premium-Focused Storytelling",
+    "Collaborative Leader",
+    "Fractional VP Marketing",
+    "Enterprise Sales Enablement",
+    "System reliability score",
+])
+def test_no_mockup_demo_content_shipped(invented):
+    assert invented not in SHIPPED, invented
+
+
+@pytest.mark.parametrize("figure", [
+    "88%", "84%", "81%", "42%", "93%", "76%", "87%", "92%", "90%", "94%",
+    "89%", "91%", "78%", "85%", "80%", "45%", "40%", "38%",
+])
+def test_no_hardcoded_score_shipped(figure):
+    """Every number on this page must come from the server, not the comp."""
+    assert figure not in WITHOUT_GEOMETRY, figure
+
+
+# -- Empty rather than invented ------------------------------------------------
+
+
+def test_the_executive_tiles_hold_their_place_without_a_score():
+    """The comp's four tiles - Hire Confidence, Growth Timeline, Market
+    Position, Leadership - have no source on this page."""
+    for element in ("x-confidence", "x-timeline", "x-position", "x-leadership"):
+        assert f'id="{element}"' in SOURCE, element
+    assert SHIPPED.count("Not scored") >= 4
+
+
+def test_a_development_area_shows_only_what_was_measured():
+    """Current proficiency is real; a target and an effort estimate are not."""
+    assert 'id="dev-areas"' in SOURCE
+    assert "not set" in SOURCE
+    assert "not planned" in SOURCE
+
+
+def test_recruiter_view_is_empty_rather_than_generated():
+    for element in ("recruit-roles", "recruit-reasons", "recruit-concerns"):
+        assert f'id="{element}"' in SOURCE, element
+    assert "Not generated yet." in SOURCE
+
+
+def test_the_target_path_defers_to_the_page_that_computes_it():
+    assert 'id="future-path"' in SOURCE
+    assert "produced by Career Analytics" in SOURCE
+
+
+def test_goals_and_constraints_render_only_the_rows_on_file():
+    assert "futureRows" in SOURCE
+    assert "if (futureRows.length)" in SOURCE
+
+
+# -- Conventions this repo has already paid for -------------------------------
+
+
+def test_the_page_still_routes_every_call_through_the_shared_client():
+    assert "fetch(" not in SOURCE
+    assert "window.StarityAPI.session()" in SOURCE
+
+
+def test_the_search_box_is_still_a_real_input():
+    assert 'id="profile-search"' in SOURCE
+    assert 'type="search"' in SOURCE

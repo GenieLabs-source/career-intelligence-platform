@@ -223,61 +223,87 @@
         </div>
       </div>
 
-      <!-- achievements -->
+      <!-- why you stand out (the comp's standout grid; ours are real achievements) -->
       <div class="card">
-        <div class="row" style="margin-bottom:14px"><h3 class="h2">Key Achievements</h3><span class="tag green" id="ach-count">—</span><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add achievements">＋</button></div>
+        <div class="row" style="margin-bottom:14px"><h3 class="h2">Why You Stand Out</h3><span class="tag green" id="ach-count">&mdash;</span><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add achievements">&#65291;</button></div>
         <div class="stand" id="ach-grid">
-          <div class="s"><div class="ic">—</div><div><div class="t">—</div><div class="d">Complete your Career DNA to see achievements.</div></div></div>
+          <div class="s"><div class="ic">&mdash;</div><div><div class="t">&mdash;</div><div class="d">Complete your Career DNA to see what makes you stand out.</div></div></div>
         </div>
       </div>
 
-      <!-- goals & motivators -->
+      <!-- executive intelligence summary -->
       <div class="card">
-        <div class="row" style="margin-bottom:14px"><h3 class="h2">Goals &amp; Motivators <span class="faint tiny" style="font-weight:500" id="goals-subtitle"></span></h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Update goals">＋</button></div>
-        <div class="cols3" id="goals-cols">
-          <div><div class="k">Goals</div><p id="goals-text">—</p></div>
-          <div><div class="k">Motivators</div><p id="motivators-text">—</p></div>
-          <div><div class="k">Constraints</div><p id="constraints-text">—</p></div>
+        <h3 class="h2" style="margin-bottom:14px">Executive Intelligence Summary <span class="faint tiny" style="font-weight:500" id="exec-subtitle"></span></h3>
+        <div class="exec" id="exec-tiles">
+          <div class="e"><div class="v faint" id="x-confidence">Not scored</div><div class="l">Hire Confidence</div></div>
+          <div class="e"><div class="v faint" id="x-timeline">Not scored</div><div class="l">Growth Timeline</div></div>
+          <div class="e"><div class="v faint" id="x-position">Not scored</div><div class="l">Market Position</div></div>
+          <div class="e"><div class="v faint" id="x-leadership">Not scored</div><div class="l">Leadership</div></div>
+        </div>
+        <div class="cols3" id="exec-cols">
+          <div><div class="k">Executive Summary</div><p id="x-summary">&mdash;</p></div>
+          <div><div class="k">Recruiter Pitch</div><p id="x-pitch">&mdash;</p></div>
+          <div><div class="k">Leadership Summary</div><p id="x-leadsummary">&mdash;</p></div>
         </div>
       </div>
 
-      <!-- hidden strengths & stories -->
+      <!-- career narrative -->
       <div class="card">
-        <div class="row" style="margin-bottom:10px"><h3 class="h2">Hidden Strengths &amp; Defining Stories</h3><span class="tag" id="hs-tag">From Discovery</span><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Discover strengths">＋</button></div>
-        <div id="hs-content"><p class="muted" style="margin:0;font-size:13px;line-height:1.6;font-style:italic">Complete your Career DNA discovery to reveal hidden strengths.</p></div>
+        <div class="row" style="margin-bottom:10px"><h3 class="h2">Career Narrative</h3><span class="tag" id="hs-tag">From Discovery</span><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Discover strengths">&#65291;</button></div>
+        <div id="hs-content"><p class="muted" style="margin:0;font-size:13px;line-height:1.6;font-style:italic">Complete your Career DNA discovery to reveal your career narrative.</p></div>
+        <div class="sec-h" style="margin:14px 0 8px">Consistency signals</div>
+        <div class="chips" id="signal-chips"><span class="chip faint">No recurring signals identified yet.</span></div>
       </div>
 
       <!-- career history timeline -->
       <div class="card timeline" id="timeline-card">
-        <div class="row" style="margin-bottom:6px"><h3 class="h2">Career History Timeline</h3><button class="sec-add" onclick="location.href='resume.html'" title="Upload resume">＋</button></div>
+        <div class="row" style="margin-bottom:6px"><h3 class="h2">Career History Timeline</h3><button class="sec-add" onclick="location.href='resume.html'" title="Upload resume">&#65291;</button></div>
         <div id="timeline-content"><p class="muted" style="margin:8px 0;font-size:13px">No roles found yet. Upload your resume to populate.</p></div>
       </div>
 
-      <!-- education & certifications -->
+      <!-- education & certifications (not in the comp, but real records the
+           page already held; dropping them to match a mockup would lose data) -->
       <div class="card">
         <h3 class="h2" style="margin-bottom:8px">Education &amp; Certifications</h3>
-        <div class="grid c2" style="margin-top:10px">
-          <div id="edu-content"><div class="sec-h" style="margin-bottom:6px">Education</div><p class="muted" style="font-size:13px">—</p></div>
-          <div id="cert-content"><div class="sec-h" style="margin-bottom:6px">Certifications</div><p class="muted" style="font-size:13px">—</p></div>
+        <div class="grid c2">
+          <div id="edu-content"><div class="sec-h" style="margin-bottom:6px">Education</div><p class="muted" style="font-size:13px">&mdash;</p></div>
+          <div id="cert-content"><div class="sec-h" style="margin-bottom:6px">Certifications</div><p class="muted" style="font-size:13px">&mdash;</p></div>
         </div>
       </div>
 
-      <!-- skills -->
+      <!-- how recruiters see you -->
+      <div class="card recruit">
+        <h3 class="h2" style="margin-bottom:8px">How Recruiters See You <span class="faint tiny" style="font-weight:500">&mdash; external market view</span></h3>
+        <div class="grid c2" style="margin-top:10px">
+          <div>
+            <div class="sec-h" style="margin-bottom:6px">Best matching roles</div>
+            <div id="recruit-roles"><p class="muted tiny" style="margin:6px 0;line-height:1.55">Role matching is not available on this page yet. Career Analytics runs it against your target role.</p></div>
+          </div>
+          <div>
+            <div class="sec-h" style="margin-bottom:6px">Top reasons to contact</div>
+            <div id="recruit-reasons"><p class="muted tiny" style="margin:6px 0;line-height:1.55">Not generated yet.</p></div>
+            <div class="sec-h" style="margin:10px 0 6px">Potential concerns</div>
+            <div id="recruit-concerns"><p class="muted tiny" style="margin:6px 0;line-height:1.55">Not generated yet.</p></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- skills + development areas -->
       <div class="grid c2">
         <div class="card">
-          <div class="row" style="margin-bottom:6px"><h3 class="h2">Skills Intelligence</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add skills">＋</button></div>
-          <div class="faint tiny" style="margin-bottom:6px">Validated &amp; inferred capabilities from your Career DNA</div>
+          <div class="row" style="margin-bottom:6px"><h3 class="h2">Skills Intelligence</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add skills">&#65291;</button></div>
+          <div class="faint tiny" style="margin-bottom:6px">Comprehensive mapping of validated &amp; inferred capabilities</div>
           <div id="skills-list"><p class="muted" style="font-size:13px">No skills data yet.</p></div>
         </div>
         <div class="card">
-          <div class="row" style="margin-bottom:10px"><h3 class="h2">Work Style &amp; Behavioral Profile</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Update work style">＋</button></div>
-          <div id="workstyle-content"><p class="muted" style="font-size:13px">No work style data yet.</p></div>
+          <h3 class="h2" style="margin-bottom:10px">Advanced Development Areas</h3>
+          <div id="dev-areas"><p class="muted" style="font-size:13px">No development areas identified yet.</p></div>
         </div>
       </div>
 
-      <!-- proof of work -->
+      <!-- career evidence vault -->
       <div class="card">
-        <div class="row" style="margin-bottom:12px"><h3 class="h2">Proof of Work</h3><span class="tag green" id="proof-count">—</span></div>
+        <div class="row" style="margin-bottom:12px"><h3 class="h2">Career Evidence Vault</h3><span class="tag green" id="proof-count">&mdash;</span></div>
         <div id="proof-content"><p class="muted" style="font-size:13px">No external proof linked yet.</p></div>
       </div>
 
@@ -287,24 +313,45 @@
         <div class="faint tiny" style="margin-bottom:12px">Visual node-based intelligence mapping</div>
         <div class="mapwrap">
           <svg class="links"><line x1="50%" y1="50%" x2="20%" y2="22%"/><line x1="50%" y1="50%" x2="50%" y2="16%"/><line x1="50%" y1="50%" x2="80%" y2="22%"/><line x1="50%" y1="50%" x2="16%" y2="52%"/><line x1="50%" y1="50%" x2="84%" y2="52%"/><line x1="50%" y1="50%" x2="24%" y2="82%"/><line x1="50%" y1="50%" x2="52%" y2="86%"/><line x1="50%" y1="50%" x2="80%" y2="82%"/></svg>
-          <div class="node center" id="p-map-name">—</div>
-          <div class="node blue" style="left:20%;top:22%">—</div>
-          <div class="node blue" style="left:50%;top:16%">—</div>
-          <div class="node green" style="left:80%;top:22%">—</div>
-          <div class="node blue" style="left:16%;top:52%">—</div>
-          <div class="node green" style="left:84%;top:52%">—</div>
-          <div class="node blue" style="left:24%;top:82%">—</div>
-          <div class="node green" style="left:52%;top:86%">—</div>
-          <div class="node green" style="left:80%;top:82%">—</div>
+          <div class="node center" id="p-map-name">&mdash;</div>
+          <div class="node blue" style="left:20%;top:22%">&mdash;</div>
+          <div class="node blue" style="left:50%;top:16%">&mdash;</div>
+          <div class="node green" style="left:80%;top:22%">&mdash;</div>
+          <div class="node blue" style="left:16%;top:52%">&mdash;</div>
+          <div class="node green" style="left:84%;top:52%">&mdash;</div>
+          <div class="node blue" style="left:24%;top:82%">&mdash;</div>
+          <div class="node green" style="left:52%;top:86%">&mdash;</div>
+          <div class="node green" style="left:80%;top:82%">&mdash;</div>
         </div>
       </div>
 
-      <!-- platforms -->
+      <!-- work style & personality intelligence -->
+      <div class="card">
+        <div class="row" style="margin-bottom:14px"><h3 class="h2">Work Style &amp; Personality Intelligence</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Update work style">&#65291;</button></div>
+        <div id="workstyle-content"><p class="muted" style="font-size:13px">No work style data yet.</p></div>
+      </div>
+
+      <!-- future career intelligence -->
+      <div class="card future">
+        <div class="row" style="margin-bottom:6px"><h3 class="h2">Future Career Intelligence</h3><span class="tag">Strategic roadmap</span></div>
+        <div class="faint tiny" style="margin-bottom:8px">Strategic roadmap and market alignment path</div>
+        <div class="grid c2">
+          <div>
+            <div class="sec-h" style="margin-bottom:6px">Target career path</div>
+            <div id="future-path"><p class="muted tiny" style="margin:6px 0;line-height:1.55">Readiness and timing for your next roles are produced by Career Analytics, not stored on the profile.</p></div>
+          </div>
+          <div>
+            <div class="sec-h" style="margin-bottom:6px">Goals &amp; constraints</div>
+            <div id="future-goals"><p class="muted tiny" style="margin:6px 0;line-height:1.55">&mdash;</p></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- platforms (not in the comp; real connections the page already held) -->
       <div class="card">
         <div class="row" style="margin-bottom:14px"><h3 class="h2">Connected Platforms</h3></div>
         <div id="platforms-content"><p class="muted" style="font-size:13px">No platforms connected yet.</p></div>
       </div>
-
 
     </div>
   </div>
@@ -541,6 +588,44 @@
     }).join('');
   }
 
+  // ── Advanced Development Areas ──
+  // The comp shows Current / Target / Est. per area. Only Current is measured;
+  // nothing sets a target or estimates an effort, so those are named as absent
+  // rather than filled with a plausible-looking number.
+  var devEl = document.getElementById('dev-areas');
+  var devAreas = graphSkills.map(function(s) {
+    var rawConfidence = s.confidence ? Number(s.confidence) * 100 : s.proficiency;
+    return {
+      name: s.name || s.display_name || '',
+      pct: Math.round(finiteNumber(rawConfidence, 0, 100, 0))
+    };
+  }).filter(function(s) { return s.name && s.pct > 0 && s.pct < 70; })
+    .sort(function(a, b) { return a.pct - b.pct; })
+    .slice(0, 3);
+  if (devAreas.length) {
+    devEl.innerHTML = devAreas.map(function(area) {
+      return '<div class="dev"><div class="row"><b>' + esc(area.name) +
+        '</b><span class="tag amber">Current ' + area.pct + '%</span></div>' +
+        '<div class="meta"><span>Current <b>' + area.pct + '%</b></span>' +
+        '<span>Target <b class="faint">not set</b></span>' +
+        '<span>Est. <b class="faint">not planned</b></span></div></div>';
+    }).join('');
+  }
+
+  // ── Career Narrative: consistency signals ──
+  // The comp lists recurring themes as chips. Ours are the skills that recur
+  // across the most roles - a real signal, not a generated phrase.
+  var signalEl = document.getElementById('signal-chips');
+  var topSignals = graphSkills.filter(function(s) {
+    var rawConfidence = s.confidence ? Number(s.confidence) * 100 : s.proficiency;
+    return Math.round(finiteNumber(rawConfidence, 0, 100, 0)) >= 70;
+  }).map(function(s) { return s.name || s.display_name || ''; }).filter(Boolean);
+  if (topSignals.length) {
+    signalEl.innerHTML = topSignals.slice(0, 6).map(function(signal) {
+      return '<span class="chip">' + esc(signal) + '</span>';
+    }).join('');
+  }
+
   // ── Work Style ──
   var wsEl = document.getElementById('workstyle-content');
   if (workStyleArr.length) {
@@ -582,15 +667,21 @@
   var motivators = (gp && gp.motivators) || [];
   var constraints = (gp && gp.constraints) || [];
 
+  // The comp puts these under Future Career Intelligence as "Goals &
+  // constraints", which is what they are. Each row is omitted when the record
+  // does not carry it, rather than printing an em dash for every field.
+  var futureRows = [];
   if (goals.length) {
     var goalParts = goals.map(function(g) {
-      return esc(g.next_move || g.target_role || g.description || '');
+      return g.next_move || g.target_role || g.description || '';
     }).filter(Boolean);
-    document.getElementById('goals-text').textContent = goalParts.join('; ') || '—';
+    if (goalParts.length) futureRows.push(['Career goal', goalParts.join('; ')]);
     if (goals[0].next_move || goals[0].target_role) {
-      document.getElementById('goals-subtitle').textContent = '— target: ' + (goals[0].next_move || goals[0].target_role);
+      document.getElementById('exec-subtitle').textContent =
+        '— most likely next role: ' + (goals[0].next_move || goals[0].target_role);
     }
   }
+  if (salary) futureRows.push(['Compensation goal', salary]);
   if (motivators.length) {
     var motParts = [];
     motivators.forEach(function(m) {
@@ -599,16 +690,25 @@
       else if (m.type) motParts.push(m.type);
       else if (m.description) motParts.push(m.description);
     });
-    document.getElementById('motivators-text').textContent = motParts.filter(Boolean).join(', ') || '—';
+    motParts = motParts.filter(Boolean);
+    if (motParts.length) futureRows.push(['Motivators', motParts.join(', ')]);
   }
   if (constraints.length) {
-    var conParts = [];
     constraints.forEach(function(c) {
-      if (c.locations) conParts.push('Locations: ' + arrJoin(c.locations));
-      if (c.description) conParts.push(c.description);
-      if (c.notice_period_days) conParts.push('Notice: ' + c.notice_period_days + ' days');
+      if (c.locations) futureRows.push(['Preferred locations', arrJoin(c.locations)]);
+      if (c.notice_period_days) {
+        futureRows.push(['Notice period', c.notice_period_days + ' days']);
+      }
+      if (c.description) futureRows.push(['Constraint', c.description]);
     });
-    document.getElementById('constraints-text').textContent = conParts.filter(Boolean).join('; ') || '—';
+  }
+  var futureWorkModel = workSetupText(graphWorkSetups || graphRemotePreference);
+  if (futureWorkModel) futureRows.push(['Work model', futureWorkModel]);
+  if (futureRows.length) {
+    document.getElementById('future-goals').innerHTML = futureRows.map(function(row) {
+      return '<div class="kv"><span>' + esc(row[0]) + '</span><b>' +
+        esc(String(row[1])) + '</b></div>';
+    }).join('');
   }
 
   // ── Hidden Strengths & Defining Stories ──
