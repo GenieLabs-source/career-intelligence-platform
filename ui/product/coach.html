@@ -68,6 +68,13 @@
   .bubble{font-size:15px;line-height:1.62;max-width:100%}
   .turn.you .bubble{background:var(--r);color:#fff;padding:11px 15px;border-radius:14px;border-top-right-radius:4px}
   .turn.coach .bubble{padding-top:3px}
+  .bubble strong{font-weight:700;color:inherit}
+  .bubble em{font-style:italic}
+  .bubble code{background:rgba(26,22,20,.06);border-radius:4px;padding:1px 5px;font-size:13.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .turn.you .bubble code{background:rgba(255,255,255,.18)}
+  .bubble ul,.bubble ol{margin:6px 0;padding-left:22px}
+  .bubble li{margin:3px 0}
+  .bubble .mdh{font-weight:700;margin:10px 0 4px}
   .via{font-size:10px;color:var(--faint);margin-top:5px}
   .empty{max-width:540px;margin:9vh auto 0;text-align:center;padding:0 24px}
   .empty h2{font-size:25px;font-weight:700;letter-spacing:-.02em;margin:22px 0 10px;color:var(--ink)}
@@ -313,6 +320,48 @@ async function careerDnaGet(path){
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
 function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
 
+/* The coach replies in markdown. Rendering it verbatim printed "**Growth
+   Phase**" to the customer. This converts a deliberately small subset.
+
+   esc() runs FIRST, so every "<" in model output is already &lt; by the time
+   any markup is added: the only HTML that can reach the DOM is what these two
+   functions emit. Links are not linkified - an href is an attribute, and the
+   model chooses its contents. */
+function mdInline(s){
+  return s
+    .replace(/`([^`]+)`/g,'<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+    // Emphasis content may not begin or end with a space, so "2 * 3 ... * "
+    // in ordinary prose is left alone instead of italicising everything
+    // between the two asterisks.
+    .replace(/(^|[^*\w])\*([^\s*](?:[^*\n]*[^\s*])?)\*/g,'$1<em>$2</em>')
+    .replace(/(^|[\s(])_([^\s_](?:[^_\n]*[^\s_])?)_/g,'$1<em>$2</em>');
+}
+function mdFormat(raw){
+  const lines = esc(raw).split("\n");
+  const out = []; let list = null;
+  const closeList = () => { if(list){ out.push("</"+list+">"); list = null; } };
+  lines.forEach(line => {
+    const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+    const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if(bullet){
+      if(list !== "ul"){ closeList(); out.push("<ul>"); list = "ul"; }
+      out.push("<li>"+mdInline(bullet[1])+"</li>"); return;
+    }
+    if(numbered){
+      if(list !== "ol"){ closeList(); out.push("<ol>"); list = "ol"; }
+      out.push("<li>"+mdInline(numbered[1])+"</li>"); return;
+    }
+    closeList();
+    const heading = line.match(/^\s*#{1,6}\s+(.*)$/);
+    if(heading){ out.push("<div class=\"mdh\">"+mdInline(heading[1])+"</div>"); return; }
+    if(!line.trim()){ out.push("<br>"); return; }
+    out.push(mdInline(line)+"<br>");
+  });
+  closeList();
+  return out.join("").replace(/(<br>)+$/,"");
+}
+
 /* ── session state ── */
 let currentSessionId = null;
 let hasMsg = false;
@@ -345,7 +394,7 @@ function addTurn(role,text,via,allowRedo=true){ ensureThread();
     document.querySelectorAll(".redo-btn:not(#discoveryCompleteRetry)").forEach(button=>button.remove());
   }
   const redoBtn = (allowRedo && isDiscoveryMode && role==="assistant" && discoverySessionId) ? `<button class="redo-btn" onclick="redoLastQuestion(this)" title="Re-answer this question">↺ Redo</button>` : "";
-  t.innerHTML=`<div class="av"></div><div><div class="bubble">${esc(text).replace(/\n/g,"<br>")}</div>${redoBtn}${via?`<div class="via">${via}</div>`:""}</div>`;
+  t.innerHTML=`<div class="av"></div><div><div class="bubble">${mdFormat(text)}</div>${redoBtn}${via?`<div class="via">${via}</div>`:""}</div>`;
   $("#inner").appendChild(t); scrollToBottom(); return t; }
 
 function showTyping(){ ensureThread(); const t=document.createElement("div"); t.className="turn coach"; t.id="typing";
