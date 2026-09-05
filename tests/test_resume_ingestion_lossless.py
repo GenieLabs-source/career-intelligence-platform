@@ -227,7 +227,10 @@ async def test_resume_ingestion_preserves_unmapped_and_low_confidence_evidence(m
     assert result["status"] == "ok"
     assert result["skipped"] == 1
     assert result["review_queue_size"] == 2
-    assert result["additional_evidence"] == 5
+    # COBOL++ is no longer among these. A skill the taxonomy cannot map is now
+    # stored as a skill, which is a stronger preservation guarantee than an
+    # evidence row: it reaches Core Competencies instead of a leftovers list.
+    assert result["additional_evidence"] == 4
     assert result["tokens_used"] == 30
     assert result["estimated_cost_usd"] == 0.0012
     assert result["ai_usage"]["extraction"]["model"] == "test-extraction-model"
@@ -244,10 +247,21 @@ async def test_resume_ingestion_preserves_unmapped_and_low_confidence_evidence(m
         "field_not_in_canonical_model:portfolio_projects",
         "achievement_without_written_role",
         "low_title_confidence",
-        "low_canonical_confidence",
         "model_identified_miscellaneous_evidence",
     }
-    assert any(item.get("skill_raw") == "COBOL++" for item in data)
+
+    # The unmappable skill is written as a Skill node, keyed on what the
+    # candidate wrote, with the taxonomy link left absent rather than the whole
+    # skill discarded.
+    skill_params = [
+        params for query, params in writes if "MERGE (s:Skill" in query
+    ]
+    cobol = next(
+        params for params in skill_params if params["skill_name"] == "COBOL++"
+    )
+    assert cobol["skill_id"] == resume_pipeline._skill_node_id("COBOL++")
+    assert cobol["canonical_id"] is None
+    assert not any(item.get("skill_raw") == "COBOL++" for item in data)
     assert any(item.get("title_raw") == "Ambiguous Builder" for item in data)
     assert any("portfolio_projects" in item for item in data)
     assert any(item.get("url") == "https://example.test/latency-lab" for item in data)

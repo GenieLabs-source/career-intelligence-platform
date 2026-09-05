@@ -364,10 +364,19 @@ async def ingest_resume(
     person_id: str,
     resume_text: str,
     upload_order: int | None = None,
+    rebuild_graph: bool = False,
 ) -> dict[str, Any]:
     """
     Full resume ingestion pipeline.
     Phase 2: writes work history, education, achievements, skills (with real canonicalization).
+
+    ``rebuild_graph`` re-runs the graph write for a resume already on file,
+    using the stored extraction rather than the model. Uploading the same file
+    again cannot do this: it takes the snapshot-reuse path, which reports
+    ``nodes_created: 0`` because the graph is assumed to match the snapshot.
+    That assumption breaks whenever the write itself changes - as it did when
+    skills stopped being keyed on the taxonomy - leaving existing profiles
+    stranded on the old shape with no way forward short of editing the resume.
     """
     if not gateway.is_configured():
         anthropic_default = gateway.config.ai_provider == "anthropic"
@@ -417,7 +426,7 @@ async def ingest_resume(
                 person_id,
                 resume_fingerprint,
             )
-            if existing_snapshot is not None:
+            if existing_snapshot is not None and not rebuild_graph:
                 reused = await _reuse_resume_snapshot(
                     person_id=person_id,
                     resume_text=resume_text,
@@ -437,45 +446,63 @@ async def ingest_resume(
     # A provider outage, an exhausted account balance, or a revoked key must not
     # escape as an unhandled 500. The caller needs a reason it can map onto a
     # retryable status and a message the resume page can show verbatim.
-    try:
-        response = await gateway.generate(
-            task="extraction",
-            max_tokens=_resume_extraction_max_tokens(),
-            system=EXTRACTION_SYSTEM,
-            user=f"Resume text:\n\n{resume_text}",
-        )
-    except ProviderError as exc:
-        return _provider_failure_response(exc)
-    raw = response.text.strip()
-    tokens_used = response.total_tokens
-    extraction_usage = _response_usage(response)
+    # A rebuild re-runs the write, not the reading. The stored extraction
+    # already cleared every gate when it was accepted; asking the model again
+    # would spend a full extraction to reproduce it, and might not reproduce it
+    # - the same resume does not always extract identically. Everything after
+    # this point is the ordinary path, so a rebuilt profile is validated and
+    # written exactly like a fresh upload.
+    stored_extraction = (
+        _snapshot_extraction(existing_snapshot) if rebuild_graph else None
+    )
+    if stored_extraction is not None:
+        extraction = stored_extraction
+        raw = ""
+        tokens_used = 0
+        extraction_usage = _reused_snapshot_ai_usage()["extraction"]
+    else:
+        try:
+            response = await gateway.generate(
+                task="extraction",
+                max_tokens=_resume_extraction_max_tokens(),
+                system=EXTRACTION_SYSTEM,
+                user=f"Resume text:\n\n{resume_text}",
+            )
+        except ProviderError as exc:
+            return _provider_failure_response(exc)
+        raw = response.text.strip()
+        tokens_used = response.total_tokens
+        extraction_usage = _response_usage(response)
 
-    try:
-        extraction = extract_json(raw)
-        if not isinstance(extraction, dict):
-            raise ProviderResponseError("Resume extraction must be a JSON object")
-    except ProviderResponseError:
-        truncated = _extraction_was_truncated(response)
-        return {
-            "status": "error",
-            "reason": (
-                "extraction_truncated" if truncated else "extraction_parse_failed"
-            ),
-            "message": (
-                "This resume is longer than one extraction pass allows, so the "
-                "analysis was cut off before it finished. Your saved resume data "
-                "was not changed. Shorten the resume, or raise "
-                "RESUME_EXTRACTION_MAX_TOKENS, and retry."
-                if truncated
-                else "Resume analysis returned a response that could not be read. "
-                "Your saved resume data was not changed. Please retry."
-            ),
-            "retryable": not truncated,
-            "raw": raw[:300],
-            "tokens_used": tokens_used,
-            "estimated_cost_usd": extraction_usage["estimated_cost_usd"],
-            "ai_usage": _resume_ai_usage(extraction_usage),
-        }
+        try:
+            extraction = extract_json(raw)
+            if not isinstance(extraction, dict):
+                raise ProviderResponseError(
+                    "Resume extraction must be a JSON object"
+                )
+        except ProviderResponseError:
+            truncated = _extraction_was_truncated(response)
+            return {
+                "status": "error",
+                "reason": (
+                    "extraction_truncated" if truncated
+                    else "extraction_parse_failed"
+                ),
+                "message": (
+                    "This resume is longer than one extraction pass allows, so "
+                    "the analysis was cut off before it finished. Your saved "
+                    "resume data was not changed. Shorten the resume, or raise "
+                    "RESUME_EXTRACTION_MAX_TOKENS, and retry."
+                    if truncated
+                    else "Resume analysis returned a response that could not be "
+                    "read. Your saved resume data was not changed. Please retry."
+                ),
+                "retryable": not truncated,
+                "raw": raw[:300],
+                "tokens_used": tokens_used,
+                "estimated_cost_usd": extraction_usage["estimated_cost_usd"],
+                "ai_usage": _resume_ai_usage(extraction_usage),
+            }
 
     extraction = _normalize_extraction(extraction, resume_text)
     contract_validation = validate_extraction_contract(
@@ -799,7 +826,17 @@ async def ingest_resume(
         stats["nodes_created"] += 1 + int(inst_id is not None)
         stats["edges_created"] += 1 + int(inst_id is not None)
 
-    # ── Step 4: Skills with real canonicalization ────────────────────────────
+    # ── Step 4: Skills, identified by what the candidate wrote ───────────────
+    # A skill's identity is its own wording, not a slot in SKILL_TAXONOMY. The
+    # taxonomy holds 101 hand-written entries and cannot describe most careers:
+    # a QA engineer's Selenium, TestNG, Appium, RestAssured and STLC have no
+    # entry at all. Keying skills on it dropped 32 of 39 real skills from one
+    # resume into the review queue, which the profile then rendered back to the
+    # candidate as "Additional Resume Details".
+    #
+    # So canonical_id is an attribute now, not the key. It is attached when the
+    # taxonomy recognises the skill and left absent otherwise; absent means "not
+    # resolved yet", never "not a skill". Matching is the vector index's job.
     raw_skills = extraction.get("skills", [])
     raw_skill_names = [s.get("skill_raw", "") for s in raw_skills]
 
@@ -814,38 +851,54 @@ async def ingest_resume(
             else:
                 canonical_id, canon_conf = None, 0.0
             if canonical_id is None or canon_conf < 0.80:
-                review_item = {
+                # Still worth reviewing - the taxonomy may want this term - but
+                # review is no longer a condition of being stored.
+                stats["review_queue"].append({
                     "type": "skill",
                     "reason": "low_canonical_confidence",
                     "raw": skill_data.get("skill_raw"),
                     "confidence": canon_conf,
-                }
-                stats["review_queue"].append(review_item)
-                _add_additional_evidence(
-                    additional_evidence,
-                    category="skill",
-                    reason="low_canonical_confidence",
-                    data={**skill_data, "canonical_confidence": canon_conf},
-                    text=skill_data.get("skill_raw") or "",
-                )
-                continue
+                })
+                canonical_id, canon_conf = None, 0.0
 
-            if canonical_id in seen_skill_ids:
+            skill_name = _meaningful_text(skill_data.get("skill_raw"))
+            if skill_name is None:
                 _add_additional_evidence(
                     additional_evidence,
                     category="skill",
-                    reason="duplicate_canonical_skill_entry",
+                    reason="skill_without_identity",
                     data={"index": skill_index, **skill_data},
                     text=skill_data.get("skill_raw") or "",
                 )
                 continue
-            seen_skill_ids.add(canonical_id)
+
+            # Identity is the candidate's wording. Two people writing "Selenium
+            # WebDriver" share a node; "SQL", "MySQL" and "MS SQL Server" no
+            # longer collapse into each other because one taxonomy id was free
+            # and the others were not.
+            skill_id = _skill_node_id(skill_name)
+            if skill_id in seen_skill_ids:
+                _add_additional_evidence(
+                    additional_evidence,
+                    category="skill",
+                    reason="duplicate_skill_entry",
+                    data={"index": skill_index, **skill_data},
+                    text=skill_data.get("skill_raw") or "",
+                )
+                continue
+            seen_skill_ids.add(skill_id)
 
             graph_statements.append((
                 """
                 MERGE (p:Person {id: $person_id})
-                MERGE (s:Skill {canonical_id: $skill_id})
-                  ON CREATE SET s.name = $skill_name, s.schema_version = 1
+                MERGE (s:Skill {id: $skill_id})
+                  ON CREATE SET s.name = $skill_name, s.schema_version = 2
+                // Not s.canonical_id: that property carries a UNIQUE
+                // constraint, so two skills sharing one taxonomy concept -
+                // which is what a taxonomy is for - would abort the batch.
+                // The link is an attribute here, and many may share it.
+                SET s.taxonomy_id = $canonical_id,
+                    s.taxonomy_mapped = $canonical_id IS NOT NULL
                 MERGE (p)-[hs:HAS_SKILL {source: 'resume'}]->(s)
                 SET hs.skill_raw = $skill_name,
                     hs.proficiency = $proficiency,
@@ -860,8 +913,9 @@ async def ingest_resume(
                 """,
                 {
                     "person_id": person_id,
-                    "skill_id": canonical_id,
-                    "skill_name": skill_data.get("skill_raw", ""),
+                    "skill_id": skill_id,
+                    "canonical_id": canonical_id,
+                    "skill_name": skill_name,
                     "proficiency": skill_data.get("proficiency_inferred"),
                     "years": skill_data.get("years_mentioned"),
                     "confidence": skill_data.get("proficiency_confidence"),
@@ -1019,8 +1073,10 @@ async def ingest_resume(
                 ingestion_summary, default=str, sort_keys=True
             ),
             "validation_json": json.dumps(validation, sort_keys=True),
-            "extraction_provider": response.provider,
-            "extraction_model": response.model,
+            # Not response.provider: a rebuild has no response, because it
+            # reuses the stored extraction instead of calling the model.
+            "extraction_provider": extraction_usage.get("provider"),
+            "extraction_model": extraction_usage.get("model"),
             "upload_order": upload_order,
         },
     ))
@@ -1062,6 +1118,7 @@ async def ingest_resume(
             resume_text=resume_text,
             resume_fingerprint=resume_fingerprint,
             upload_order=upload_order,
+            rebuild_graph=rebuild_graph,
         )
     except ResumeUploadSuperseded as exc:
         return _superseded_resume_response(
@@ -1487,6 +1544,61 @@ async def reserve_resume_upload_order(person_id: str) -> int:
         return rows[0]["upload_order"]
 
 
+def _snapshot_extraction(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The extraction stored alongside a resume, or None if unusable.
+
+    A rebuild is a convenience, not a correctness boundary: if the stored JSON
+    is missing or malformed there is nothing to rebuild from, and the caller is
+    told to re-upload rather than being handed a half-written profile.
+    """
+    if not snapshot:
+        return None
+    try:
+        extraction = json.loads(str(snapshot.get("extraction_json") or ""))
+    except (TypeError, ValueError):
+        return None
+    return extraction if isinstance(extraction, dict) else None
+
+
+async def rebuild_profile_from_snapshot(person_id: str) -> dict[str, Any]:
+    """Re-run the graph write for the resume already on file.
+
+    Uploading the same resume again cannot achieve this - that path reuses the
+    snapshot and reports ``nodes_created: 0`` - so a change to how the graph is
+    written would otherwise only ever reach people who happen to upload a
+    different file.
+    """
+    state = await _current_resume_upload_state(person_id)
+    resume_fingerprint = state.get("current_resume_fingerprint")
+    if not resume_fingerprint:
+        return {
+            "status": "error",
+            "reason": "no_resume_on_file",
+            "message": "There is no stored resume to rebuild from.",
+            "retryable": False,
+        }
+
+    snapshot = await _load_resume_snapshot(person_id, str(resume_fingerprint))
+    resume_text = (snapshot or {}).get("resume_text")
+    if not isinstance(resume_text, str) or not resume_text:
+        return {
+            "status": "error",
+            "reason": "resume_snapshot_unavailable",
+            "message": (
+                "The stored resume could not be read, so the profile cannot be "
+                "rebuilt. Please upload the resume again."
+            ),
+            "retryable": False,
+        }
+
+    return await ingest_resume(
+        person_id,
+        resume_text,
+        upload_order=state.get("current_resume_upload_order"),
+        rebuild_graph=True,
+    )
+
+
 async def _reuse_resume_snapshot(
     *,
     person_id: str,
@@ -1793,6 +1905,7 @@ async def _commit_resume_snapshot(
     resume_text: str | None = None,
     resume_fingerprint: str | None = None,
     upload_order: int | None = None,
+    rebuild_graph: bool = False,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     """Commit graph and memory work while deletion is serialized for this person."""
 
@@ -1819,7 +1932,11 @@ async def _commit_resume_snapshot(
                 ),
             )
 
-        if resume_text is not None and resume_fingerprint is not None:
+        if (
+            resume_text is not None
+            and resume_fingerprint is not None
+            and not rebuild_graph
+        ):
             existing_snapshot = await _load_resume_snapshot(
                 person_id,
                 resume_fingerprint,
@@ -2177,6 +2294,28 @@ def _canonical_id(prefix: str, name: str) -> str:
 def _stable_id(prefix: str, *parts: Any) -> str:
     payload = json.dumps(parts, default=str, ensure_ascii=False, separators=(",", ":"))
     return f"{prefix}:{hashlib.sha256(payload.encode('utf-8')).hexdigest()}"
+
+
+def _normalize_skill_name(skill_name: str) -> str:
+    """Fold a written skill to the form that decides node identity.
+
+    Deliberately conservative: case and whitespace only. Stripping qualifiers
+    such as "(basic)" or "(BDD)" would merge terms the candidate chose to
+    distinguish, and the cost of two near-identical nodes is far lower than the
+    cost of silently collapsing two different skills - the mistake that put
+    MySQL and MS SQL Server inside SQL and lost both.
+    """
+    return " ".join(str(skill_name or "").split()).casefold()
+
+
+def _skill_node_id(skill_name: str) -> str:
+    """The graph identity of a skill: what it is called, not where it maps.
+
+    Two people who write "Selenium WebDriver" share one node, so the corpus can
+    later show which terms are common enough to promote into the taxonomy. A
+    skill the taxonomy has never heard of still gets an identity here.
+    """
+    return _stable_id("skill", _normalize_skill_name(skill_name))
 
 
 def _meaningful_text(value: Any) -> str | None:

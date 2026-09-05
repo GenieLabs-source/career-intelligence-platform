@@ -53,14 +53,19 @@ async def embed_role(role_id: str, title: str) -> bool:
     return True
 
 
-async def embed_skill(canonical_id: str, name: str) -> bool:
-    """Generate and store embedding for a Skill node."""
+async def embed_skill(skill_id: str, name: str) -> bool:
+    """Generate and store embedding for a Skill node.
+
+    Accepts the node id; rows written before skills stopped being keyed on
+    the taxonomy still carry only canonical_id, so both resolve.
+    """
     vec = await embed_text(name)
     if vec is None:
         return False
     await run_write(
-        "MATCH (s:Skill {canonical_id: $id}) SET s.embedding = $vec",
-        {"id": canonical_id, "vec": vec},
+        "MATCH (s:Skill) WHERE coalesce(s.id, s.canonical_id) = $id "
+        "SET s.embedding = $vec",
+        {"id": skill_id, "vec": vec},
     )
     return True
 
@@ -97,9 +102,9 @@ _PROFILE_EMBEDDING_QUERIES = {
         "RETURN r.id AS id"
     ),
     "skill": (
-        "MATCH (s:Skill {canonical_id: $id}) "
+        "MATCH (s:Skill) WHERE coalesce(s.id, s.canonical_id) = $id "
         "SET s.embedding = $vec "
-        "RETURN s.canonical_id AS id"
+        "RETURN coalesce(s.id, s.canonical_id) AS id"
     ),
 }
 
@@ -119,12 +124,12 @@ _ORDERED_PROFILE_EMBEDDING_QUERIES = {
         "RETURN r.id AS id"
     ),
     "skill": (
-        "MATCH (p:Person {id: $person_id})-[:HAS_SKILL]->"
-        "(s:Skill {canonical_id: $id}) "
-        "WHERE p.current_resume_fingerprint = $resume_fingerprint "
+        "MATCH (p:Person {id: $person_id})-[:HAS_SKILL]->(s:Skill) "
+        "WHERE coalesce(s.id, s.canonical_id) = $id "
+        "AND p.current_resume_fingerprint = $resume_fingerprint "
         "AND p.current_resume_upload_order = $upload_order "
         "SET s.embedding = $vec "
-        "RETURN s.canonical_id AS id"
+        "RETURN coalesce(s.id, s.canonical_id) AS id"
     ),
 }
 
@@ -181,6 +186,12 @@ async def embed_profile_batch(
     )
 
     if not valid_items:
+        logger.warning(
+            "Profile embedding skipped person_id=%s reason=no_valid_items "
+            "item_count=%d",
+            person_id,
+            len(items),
+        )
         return _profile_embedding_summary(
             provider=provider,
             model=model,
@@ -196,6 +207,13 @@ async def embed_profile_batch(
         resume_fingerprint=str(expected_resume_fingerprint),
         upload_order=int(expected_upload_order),
     ):
+        logger.warning(
+            "Profile embedding skipped person_id=%s reason=snapshot_superseded "
+            "resume_fingerprint=%s upload_order=%s",
+            person_id,
+            expected_resume_fingerprint,
+            expected_upload_order,
+        )
         failure = {"stage": "snapshot", "code": "snapshot_superseded"}
         for index, item in enumerate(items):
             if item.validation_failure is None:
@@ -215,6 +233,13 @@ async def embed_profile_batch(
         )
 
     if not _embedding_gateway.is_configured():
+        logger.warning(
+            "Profile embedding skipped person_id=%s reason=provider_unavailable "
+            "provider=%s model=%s",
+            person_id,
+            provider,
+            model,
+        )
         failure = {
             "stage": "provider",
             "code": "provider_unavailable",
@@ -431,8 +456,8 @@ def _prepare_profile_embedding_items(
         items.append(_prepare_profile_embedding_item(
             item_type="skill",
             item_id=_first_nonempty_string(
-                skill.get("canonical_id"),
                 skill.get("id"),
+                skill.get("canonical_id"),
             ),
             text=_first_nonempty_string(
                 skill.get("name"),

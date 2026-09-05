@@ -217,3 +217,40 @@ def test_an_unmeasured_profile_shows_no_trust_figure():
     """No resume ingested means no measurement; zero percent would be a lie."""
     assert 'id="s-provenance-row" hidden' in SOURCE
     assert "row.hidden = true" in SOURCE
+
+
+# -- Defects visible on the deployed page -------------------------------------
+
+
+def test_a_bullet_does_not_repeat_the_heading_it_sits_under():
+    """Achievements rendered as "... by roughly 30% . Metric: 30.0 percent .
+    Context: Senior QA Engineer at Infotech Solutions Pvt. Ltd." The context is
+    the role heading the bullet is already printed beneath."""
+    assert "'Context: '" not in SOURCE
+    assert "item.context" not in SHIPPED
+
+
+def test_a_metric_already_stated_in_words_is_not_repeated():
+    """The guard compared "30.0 percent" against a sentence saying "30%"."""
+    assert "function metricStatedIn(" in SOURCE
+    assert "' percent'" in SOURCE or "'percent'" in SOURCE
+    assert "parseFloat" in SOURCE
+
+
+def test_a_role_without_responsibilities_uses_the_full_width():
+    """Role nodes carry no responsibilities array, so the two-column grid left
+    every role with a blank left half and its bullets shoved right."""
+    assert "onecol" in SOURCE
+    assert ".onecol{display:grid;grid-template-columns:1fr" in SOURCE
+    assert "bothColumns ? 'cols' : 'onecol'" in SOURCE
+
+
+def test_the_impact_highlight_is_not_a_bullet_already_shown():
+    assert "shown.indexOf(item) === -1" in SOURCE
+
+
+def test_a_degree_enum_is_not_printed_in_lower_case():
+    """Degree nodes persist only degree_type, so the page rendered
+    "bachelor in Computer Science"."""
+    assert "function titleCaseDegree(" in SOURCE
+    assert "titleCaseDegree(" in SOURCE.replace("function titleCaseDegree(", "", 1)

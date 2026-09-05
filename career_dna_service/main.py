@@ -23,6 +23,7 @@ from .graph.queries.skill_gap import skill_gap_query
 from .ingestion.resume_pipeline import (
     AI_PROVIDER_ERROR_REASONS,
     ingest_resume,
+    rebuild_profile_from_snapshot,
     reserve_resume_upload_order,
 )
 from .ingestion.discovery_pipeline import (
@@ -897,6 +898,35 @@ async def reserve_resume_upload(
     return {"person_id": req.person_id, "upload_order": upload_order}
 
 
+@app.post("/career-dna/profile/{person_id}/rebuild")
+async def rebuild_profile_endpoint(
+    person_id: str,
+    request: Request = None,
+) -> dict[str, Any]:
+    """Re-run the graph write for the resume already on file.
+
+    A change to how the graph is written reaches a fresh upload immediately and
+    an existing profile never: uploading the same resume again takes the
+    snapshot-reuse path and reports nodes_created: 0. This is the way an
+    existing profile picks up a corrected write.
+    """
+    from . import cache
+
+    await authorize_person(request, person_id)
+    result = await rebuild_profile_from_snapshot(person_id)
+    _raise_for_resume_ingest_error(result)
+
+    await cache.invalidate_person(person_id)
+    embedding_usage = await _generate_embeddings(
+        person_id,
+        expected_resume_fingerprint=result.get("resume_fingerprint"),
+        expected_upload_order=result.get("upload_order"),
+    )
+    enriched = _include_embedding_usage(result, embedding_usage)
+    _log_resume_ingest_spend(enriched, source="rebuild")
+    return enriched
+
+
 @app.post("/career-dna/ingest/resume")
 async def ingest_resume_endpoint(
     req: ResumeIngestRequest,
@@ -1058,6 +1088,12 @@ async def _generate_embeddings(
             expected_upload_order=expected_upload_order,
         )
     except Exception as exc:
+        logger.warning(
+            "Profile embedding skipped person_id=%s reason=profile_unavailable "
+            "error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
         return {
             "status": "failed",
             "provider": app_settings.embedding_provider,

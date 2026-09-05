@@ -115,9 +115,11 @@
   .job .when{font-size:11px;color:var(--faint);margin-top:2px}
   .job-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
   .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:10px}
-  .cols .k{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;
-    color:var(--faint);margin-bottom:6px}
-  .cols li{font-size:12px;color:var(--sub);margin-bottom:5px;line-height:1.45}
+  .onecol{display:grid;grid-template-columns:1fr;gap:18px;margin-top:10px}
+  .cols .k,.onecol .k{font-size:10px;font-weight:700;text-transform:uppercase;
+    letter-spacing:.06em;color:var(--faint);margin-bottom:6px}
+  .cols li,.onecol li{font-size:12px;color:var(--sub);margin-bottom:5px;
+    line-height:1.45}
   ul{margin:0;padding-left:16px}
   .impact{background:var(--b50);border-radius:8px;padding:9px 12px;margin-top:10px;
     display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px}
@@ -422,14 +424,46 @@
       item.description || item.achievement || item.text || ''
     ).trim();
     var metric = String(item.metric || '').trim();
-    var context = String(item.context || '').trim();
     var impact = String(item.impact || '').trim();
     var parts = [];
     if (description) parts.push(description);
-    if (metric && !description.includes(metric)) parts.push('Metric: ' + metric);
-    if (context && !description.includes(context)) parts.push('Context: ' + context);
+    // item.context is "<title> at <employer>" - the heading this bullet is
+    // already printed under, so it can never add anything.
+    if (metric && !metricStatedIn(description, metric)) {
+      parts.push('Metric: ' + metric);
+    }
     if (impact && !description.includes(impact)) parts.push('Impact: ' + impact);
     return parts.join(' \u00b7 ');
+  }
+
+  // "30.0 percent" and "roughly 30%" are the same claim. Comparing the stored
+  // form literally repeated every measured achievement back to the reader.
+  function metricStatedIn(description, metric) {
+    if (description.includes(metric)) return true;
+    var number = metric.match(/-?\d+(?:\.\d+)?/);
+    if (!number) return false;
+    var trimmed = String(parseFloat(number[0]));
+    var unit = metric.slice(number[0].length).trim().toLowerCase();
+    var haystack = description.toLowerCase();
+    if (unit === 'percent' || unit === '%') {
+      return haystack.indexOf(trimmed + '%') !== -1 ||
+        haystack.indexOf(trimmed + ' percent') !== -1;
+    }
+    return unit ? haystack.indexOf(trimmed) !== -1 &&
+      haystack.indexOf(unit) !== -1 : haystack.indexOf(trimmed) !== -1;
+  }
+
+  // Degree nodes persist only degree_type, a lower-case enum, so the resume's
+  // own "Bachelor of Engineering" is not available to render. Presenting the
+  // enum verbatim put "bachelor in Computer Science" on the page.
+  function titleCaseDegree(value) {
+    var text = String(value || '').trim();
+    if (!text) return '';
+    if (text !== text.toLowerCase()) return text;
+    return text.split(' ').map(function (word) {
+      if (!word) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    }).join(' ');
   }
 
   function sourceLabel(value, defaultLabel) {
@@ -575,6 +609,11 @@
     var text = String(item.text || '').trim();
     var source = String(item.source || '').trim().toLowerCase();
     if (!text || item.resume_eligible === false) return false;
+    // Skills belong in Core Competencies. They only reached this list because
+    // the canonicaliser could not map them to its taxonomy, which says nothing
+    // about the candidate - so listing them here presented a QA engineer's
+    // Selenium and Appium as leftovers rather than as their skills.
+    if (String(item.category || '').trim().toLowerCase() === 'skill') return false;
     return item.resume_eligible === true || resumeEvidenceSources.has(source);
   }
 
@@ -736,7 +775,7 @@
         html += '<section class="sec" data-searchable>' +
           sectionHeader('Core Competencies', 'Edit Skills') +
           '<div class="chips">' +
-          model.skills.slice(0, 18).map(function (skill) {
+          model.skills.slice(0, 60).map(function (skill) {
             return '<span class="chip">' + esc(skill) + '</span>';
           }).join('') +
           '<button class="chip text-action" type="button" ' +
@@ -813,7 +852,13 @@
               esc(work.description) + '</p>';
           }
           if (work.responsibilities.length || work.achievements.length) {
-            html += '<div class="cols"><div>';
+            // One column when only one side has content: Role nodes carry no
+            // responsibilities array, so the grid was leaving every role with
+            // an empty left half and its bullets pushed to the right.
+            var bothColumns = work.responsibilities.length &&
+              work.achievements.length;
+            html += '<div class="' + (bothColumns ? 'cols' : 'onecol') +
+              '"><div>';
             if (work.responsibilities.length) {
               html += '<div class="k">Key Responsibilities</div>' +
                 '<ul class="resume-list">';
@@ -835,8 +880,11 @@
           }
           // The design's impact bar, carrying a real measured achievement from
           // this role. No role without one gets an invented highlight.
+          // ...and not one already printed above it. The comp's highlight is
+          // a summary, so echoing bullet one added nothing but height.
+          var shown = work.achievements.slice(0, 5);
           var highlight = work.achievements.find(function (item) {
-            return /\d/.test(String(item));
+            return /\d/.test(String(item)) && shown.indexOf(item) === -1;
           });
           if (highlight) {
             html += '<div class="impact"><span><b>Business Impact Highlight</b> ' +
@@ -884,8 +932,9 @@
         html += '<section class="sec" data-searchable>' +
           sectionHeader('Education & Certifications', 'Edit Section');
         model.education.forEach(function (item) {
-          var degree = item.degree || item.qualification ||
-            item.degree_type || '';
+          var degree = titleCaseDegree(
+            item.degree || item.qualification || item.degree_type || ''
+          );
           var field = item.field ? (degree ? ' in ' : '') + item.field : '';
           var institution = item.institution_raw || item.institution || '';
           var startYear = item.start_year || '';

@@ -5,6 +5,13 @@ CREATE CONSTRAINT person_id IF NOT EXISTS
 CREATE CONSTRAINT skill_canonical_id IF NOT EXISTS
   FOR (s:Skill) REQUIRE s.canonical_id IS UNIQUE;
 
+// A skill is identified by what the candidate called it, so that a term the
+// taxonomy has never heard of still has an identity. s.taxonomy_id carries the
+// optional link into SKILL_TAXONOMY and is deliberately NOT unique: many
+// skills legitimately share one taxonomy concept.
+CREATE CONSTRAINT skill_id IF NOT EXISTS
+  FOR (s:Skill) REQUIRE s.id IS UNIQUE;
+
 CREATE CONSTRAINT employer_canonical_id IF NOT EXISTS
   FOR (e:Employer) REQUIRE e.canonical_id IS UNIQUE;
 

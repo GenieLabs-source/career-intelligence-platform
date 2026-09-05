@@ -129,7 +129,10 @@ async def get_full_profile(person_id: str) -> dict:
     skills = await run_query("""
         MATCH (p:Person {id: $pid})-[hs:HAS_SKILL]->(s:Skill)
         WITH s, properties(s) AS sp, properties(hs) AS hp
-        RETURN coalesce(sp['canonical_id'], sp['id'], elementId(s)) AS id,
+        RETURN coalesce(sp['id'], sp['canonical_id'], elementId(s)) AS id,
+               coalesce(sp['taxonomy_id'], sp['canonical_id']) AS canonical_id,
+               coalesce(sp['taxonomy_mapped'], sp['canonical_id'] IS NOT NULL)
+                 AS taxonomy_mapped,
                coalesce(sp['name'], sp['display_name']) AS name,
                coalesce(sp['display_name'], sp['name']) AS display_name,
                sp['category'] AS category,
