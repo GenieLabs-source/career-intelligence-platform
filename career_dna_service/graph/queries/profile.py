@@ -17,7 +17,11 @@ class PersonNotFoundError(LookupError):
 async def _active_person_snapshot(person_id: str) -> dict:
     rows = await run_query("""
         OPTIONAL MATCH (p:Person {id: $pid})
+        OPTIONAL MATCH (p)-[:HAS_RESUME_SOURCE]->(s:ResumeSource)
+        WHERE s.content_sha256 = p.current_resume_fingerprint
         RETURN p.current_resume_fingerprint AS current_resume_fingerprint,
+               p.current_resume_upload_order AS resume_version,
+               toString(s.updated_at) AS resume_updated_at,
                CASE
                  WHEN p IS NULL OR p.deleted_at IS NOT NULL THEN false
                  ELSE true
@@ -512,6 +516,10 @@ async def get_full_profile(person_id: str) -> dict:
     profile = {
         "person_id": person_id,
         "current_resume_fingerprint": current_resume_fingerprint,
+        # Real version identity: how many resumes this person has committed.
+        # The design comp showed "Version 2.4", which nothing produces.
+        "resume_version": snapshot.get("resume_version"),
+        "resume_updated_at": snapshot.get("resume_updated_at"),
         "completeness_pct": completeness,
         "source_provenance": await _source_provenance(
             person_id, current_resume_fingerprint

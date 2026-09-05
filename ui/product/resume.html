@@ -466,6 +466,23 @@
     }).join(' ');
   }
 
+  // "2m ago" from a stored timestamp. Returns '' rather than guessing when the
+  // server sent nothing or something unparseable.
+  function relativeTime(value) {
+    var text = String(value || '').trim();
+    if (!text) return '';
+    var when = Date.parse(text);
+    if (isNaN(when)) return '';
+    var seconds = Math.round((Date.now() - when) / 1000);
+    if (seconds < 0) return '';
+    if (seconds < 60) return 'just now';
+    var minutes = Math.round(seconds / 60);
+    if (minutes < 60) return minutes + 'm ago';
+    var hours = Math.round(minutes / 60);
+    if (hours < 24) return hours + 'h ago';
+    return Math.round(hours / 24) + 'd ago';
+  }
+
   function sourceLabel(value, defaultLabel) {
     var source = String(value || '').trim().toLowerCase();
     if (source.includes('resume') || source === 'cv') return 'Current resume';
@@ -656,6 +673,15 @@
     var skills = stringList(skillSource).filter(function (value, index, list) {
       return list.indexOf(value) === index;
     });
+    // The extraction contract carries a "summary" category, so the resume's
+    // own professional summary is already stored - it was only ever missing a
+    // place to appear.
+    var summaryEvidence = additionalEvidence.find(function (item) {
+      return String(item.category || '').trim().toLowerCase() === 'summary';
+    });
+    var summaryText = summaryEvidence
+      ? String(summaryEvidence.text || '').trim() : '';
+
     var workData = buildWorkData(roles, careerHistory, achievements);
     var hasResumeData = Boolean(
       gp.current_resume_fingerprint || roles.length || skills.length ||
@@ -670,14 +696,20 @@
       linkedin: linkedin,
       currentTitle: currentTitle,
       targetTitle: targetTitle,
-      summary: '',
+      summary: summaryText,
       skills: skills,
       workItems: workData.workItems,
       unassignedAchievements: workData.unassignedAchievements,
       achievements: achievements,
       education: education,
       certifications: certifications,
-      additionalEvidence: additionalEvidence,
+      additionalEvidence: additionalEvidence.filter(function (item) {
+        // The summary has its own section now; listing it again as a leftover
+        // detail would print the whole paragraph twice.
+        return String(item.category || '').trim().toLowerCase() !== 'summary';
+      }),
+      resumeVersion: gp.resume_version,
+      resumeUpdatedAt: gp.resume_updated_at || '',
       hasResumeData: hasResumeData,
       fingerprint: gp.current_resume_fingerprint || '',
       completeness: gp.completeness_pct
@@ -771,6 +803,19 @@
         '<a class="btn" href="coach.html?mode=discovery">' +
         'Start Career Discovery</a></div></div>';
     } else {
+      // The comp's own summary was invented; this one is the paragraph the
+      // model copied off the resume, stored as "summary" evidence.
+      html += '<section class="sec" data-searchable>' +
+        sectionHeader('Professional Summary', 'Improve Section');
+      if (model.summary) {
+        html += '<p class="body resume-bullet">' + esc(model.summary) +
+          '</p><div class="tiny faint">Source: Current resume</div>';
+      } else {
+        html += '<p class="body faint">No professional summary was found in ' +
+          'your resume. Add one and re-upload, and it will appear here.</p>';
+      }
+      html += '</section>';
+
       if (model.skills.length) {
         html += '<section class="sec" data-searchable>' +
           sectionHeader('Core Competencies', 'Edit Skills') +
@@ -816,7 +861,32 @@
         'Achievement verification</div>' +
         '<div id="verification-panel"><div class="tiny faint">' +
         'Run AI Finalize against a job description to check which achievements ' +
-        'your stored evidence supports.</div></div></div></div>' +
+        'your stored evidence supports.</div></div>' +
+        // The comp put AI Signal Extraction here with per-trait percentages
+        // (Strategic Thinking 92%, Leadership 88%). Nothing in the system
+        // scores traits, so the panel keeps its place and says so rather than
+        // showing a number nobody measured.
+        '<div class="lbl" style="margin:14px 0 6px">AI signal extraction</div>' +
+        '<div id="signal-panel"><div class="tiny faint">' +
+        'Trait signals are not measured yet. When they are, they will be ' +
+        'scored from your stored evidence rather than estimated.</div></div>' +
+        '<div class="lbl" style="margin:14px 0 6px">Missing from resume</div>' +
+        '<div id="missing-panel"><div class="tiny faint">' +
+        'Run AI Finalize against a job description to see which of its ' +
+        'keywords your resume does not cover.</div></div>' +
+        '</div></div>' +
+        // Career Trajectory in the comp read "Ownership 84% -> 91% +7%
+        // Growth". That needs a profile history to compare against; only the
+        // current snapshot is stored, so there is nothing to diff yet.
+        '<div class="tip" id="trajectory-panel" style="margin-top:12px">' +
+        '<b>Career trajectory</b> <span id="trajectory-text">' +
+        'Growth over time needs more than one stored resume version. ' +
+        'Upload an updated resume later and this will compare them.</span>' +
+        '</div>' +
+        '<div class="tip" id="benchmark-panel" style="margin-top:8px">' +
+        '<b>Peer benchmarking</b> <span>' +
+        'Comparison against similar profiles is not available yet. It needs a ' +
+        'peer cohort this account does not have.</span></div>' +
         '<div class="tiny faint" id="sync-note" style="margin-top:8px">' +
         'Stored files remain private and do not change the displayed resume ' +
         'until their facts are added to Career DNA. Google Drive sync is not ' +
@@ -996,9 +1066,21 @@
         return part.charAt(0);
       }).join('').toUpperCase();
     document.getElementById('avatar').textContent = initials || 'S';
-    document.getElementById('save-status').textContent = model.fingerprint
+    // The comp read "Editing Version 2.4 . Last saved 2m ago". The version is
+    // real - it is how many resumes this person has committed - and the
+    // timestamp is the stored resume's own. Neither is invented, and both are
+    // omitted when the server does not report them.
+    var statusParts = [];
+    if (typeof model.resumeVersion === 'number' && model.resumeVersion >= 1) {
+      statusParts.push('Version ' + model.resumeVersion);
+    }
+    statusParts.push(model.fingerprint
       ? 'Live Career DNA \u00b7 current resume'
-      : 'Live server profile \u00b7 no resume fingerprint';
+      : 'Live server profile \u00b7 no resume fingerprint');
+    var updatedAt = relativeTime(model.resumeUpdatedAt);
+    if (updatedAt) statusParts.push('Updated ' + updatedAt);
+    document.getElementById('save-status').textContent =
+      statusParts.join(' \u00b7 ');
     updateMetrics();
     renderEvidence();
     applySearch();
@@ -1115,6 +1197,24 @@
     ['award', 'Awards'],
     ['certification', 'Certifications']
   ];
+
+  // The comp showed "Missing from Resume: Executive Communication + Add" as a
+  // standing panel. It has a real feed - the ATS run's missing keywords - but
+  // only after a run, so it holds an empty state until then.
+  function renderMissingKeywords(missing) {
+    var panel = document.getElementById('missing-panel');
+    if (!panel) return;
+    var items = (missing || []).map(compactResultText).filter(Boolean);
+    if (!items.length) {
+      panel.innerHTML = '<div class="tiny faint">The last AI Finalize run ' +
+        'found no missing keywords for that job description.</div>';
+      return;
+    }
+    panel.innerHTML = '<div class="chips">' + items.slice(0, 12)
+      .map(function (item) {
+        return '<span class="chip">' + esc(String(item)) + '</span>';
+      }).join('') + '</div>';
+  }
 
   function renderProvenance() {
     var row = document.getElementById('s-provenance-row');
@@ -1467,6 +1567,7 @@
     }
     var fixes = listFrom(ats, ['critical_fixes']);
     var missing = listFrom(ats, ['missing_keywords']);
+    renderMissingKeywords(missing);
     var bulletResult = result && result.bullet_improvements &&
       typeof result.bullet_improvements === 'object'
       ? result.bullet_improvements : {};

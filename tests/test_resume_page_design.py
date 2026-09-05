@@ -85,8 +85,8 @@ def test_the_impact_highlight_comes_from_a_measured_achievement():
     "Sarah Mitchell",
     "CloudEdge Technologies",
     "GrowthStack",
-    "Trust Score",
-    "AI Signal Extraction",
+    # Section names are kept - see the "every section survives" tests below.
+    # What must never ship is a figure the comp made up.
     "Strategic Thinking",
     "Top 14%",
     "Version 2.4",
@@ -192,10 +192,18 @@ def test_a_claim_status_reads_either_field_the_endpoint_uses():
 # -- Panels follow the data ---------------------------------------------------
 
 
-def test_a_panel_with_no_possible_data_source_is_not_shown():
-    """Peer benchmarking had no feed and no prospect of one, so it rendered
-    "Unavailable" forever. A card that can never populate is noise."""
-    assert "Peer Benchmarking" not in SHIPPED
+def test_a_panel_with_no_data_keeps_its_place_and_says_why():
+    """Every section from the comp is kept so the shape of the page is settled
+    and the data can be sourced later. A panel with nothing behind it states
+    that plainly - it never shows a number nobody measured."""
+    for panel, honest in (
+        ("signal-panel", "not measured yet"),
+        ("trajectory-panel", "more than one stored resume version"),
+        ("benchmark-panel", "not available yet"),
+    ):
+        assert f'id="{panel}"' in SOURCE, panel
+        assert honest in SOURCE, panel
+    # The old benchmark button had a handler that could never succeed.
     assert "btn-benchmark" not in SOURCE
 
 
@@ -254,3 +262,47 @@ def test_a_degree_enum_is_not_printed_in_lower_case():
     "bachelor in Computer Science"."""
     assert "function titleCaseDegree(" in SOURCE
     assert "titleCaseDegree(" in SOURCE.replace("function titleCaseDegree(", "", 1)
+
+
+# -- Every comp section is present, with real data or an honest empty state ---
+
+
+@pytest.mark.parametrize("section", [
+    "Professional Summary",
+    "Core Competencies",
+    "Experience Evidence",
+    "Achievement verification",
+    "AI signal extraction",
+    "Missing from resume",
+    "Career trajectory",
+    "Peer benchmarking",
+    "Work Experience",
+    "Education & Certifications",
+])
+def test_the_comp_sections_all_survive(section):
+    assert section in SOURCE, section
+
+
+def test_the_professional_summary_is_the_resumes_own_text():
+    """The contract already carries a "summary" category, so this paragraph was
+    extracted all along and merely had nowhere to appear."""
+    assert "'summary'" in SOURCE
+    assert "summaryEvidence" in SOURCE
+    assert "summary: summaryText" in SOURCE
+
+
+def test_the_summary_is_not_also_listed_as_a_leftover_detail():
+    assert "!== 'summary'" in SOURCE
+
+
+def test_the_version_indicator_uses_a_real_upload_count():
+    """The comp's "Version 2.4" has no source. The number of resumes committed
+    does, and the server now reports it."""
+    assert "resume_version" in SOURCE
+    assert "'Version ' + model.resumeVersion" in SOURCE
+    assert "function relativeTime(" in SOURCE
+
+
+def test_missing_keywords_come_from_a_real_run():
+    assert "function renderMissingKeywords(" in SOURCE
+    assert "missing_keywords" in SOURCE
