@@ -3364,6 +3364,18 @@ async def billing_status(person_id: str, request: _BReq):
     from .billing.store import SubscriptionStoreUnavailable, get_status
     try:
         result = {"person_id": person_id, **(await get_status(person_id))}
+        # The page needs to know what to unlock and, for anything locked, the
+        # cheapest plan that unlocks it. Both are derived from PLAN_LIMITS so
+        # the browser never holds a second copy of the table to drift from.
+        from .entitlements.limits import features_for, unlocks_at
+        plan = str(result.get("plan") or "free")
+        features = features_for(plan)
+        result["features"] = features
+        result["upgrade"] = {
+            name: unlocks_at(name)
+            for name, allowed in features.items()
+            if not allowed and unlocks_at(name)
+        }
     except SubscriptionStoreUnavailable as exc:
         raise HTTPException(
             status_code=503,
@@ -3375,6 +3387,34 @@ async def billing_status(person_id: str, request: _BReq):
         ) from exc
     await _ensure_person_active(person_id)
     return result
+
+
+@app.get("/internal/entitlements/{person_id}")
+async def internal_entitlements(person_id: str, request: _BReq):
+    """Resolved capability flags for one person, for other services.
+
+    career_dna_service serves the profile payload but has no billing store, so
+    it cannot decide on its own what a person has paid for. This is how it
+    asks. Guarded by the same shared secret the Brain uses in the other
+    direction - never reachable from a browser.
+    """
+    from .auth import _valid_internal_request
+    if not _valid_internal_request(request):
+        raise HTTPException(status_code=404, detail="Not found")
+    from .entitlements.limits import features_for, unlocks_at
+    from .entitlements.usage import current_plan
+    plan = await current_plan(person_id)
+    features = features_for(plan)
+    return {
+        "person_id": person_id,
+        "plan": plan,
+        "features": features,
+        "upgrade": {
+            name: unlocks_at(name)
+            for name, allowed in features.items()
+            if not allowed and unlocks_at(name)
+        },
+    }
 
 
 @app.get("/billing/usage/{person_id}")

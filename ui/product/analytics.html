@@ -105,6 +105,14 @@
   .empty-state p{font-size:13px;max-width:440px;margin:0 auto 16px}
   .empty-state .btn{display:inline-block;margin-top:8px;padding:10px 20px;background:var(--r);color:#fff;border:none;border-radius:8px;font-weight:600;font-size:13px;text-decoration:none}
   .loading{text-align:center;padding:40px;color:var(--faint);font-size:13px}
+  /* Plan gating: heading stays legible, content blurs behind a lock. */
+  [data-feature]{position:relative}
+  .plan-locked-body{filter:blur(6px);opacity:.55;pointer-events:none;user-select:none;min-height:56px}
+  .plan-lock{position:absolute;left:0;right:0;bottom:0;top:auto;display:flex;align-items:center;justify-content:center;gap:10px;padding:14px;z-index:2}
+  [data-feature].is-locked{overflow:hidden}
+  .plan-lock-badge{font-size:18px;line-height:1}
+  .plan-lock-copy{font-size:12.5px;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 14px;box-shadow:0 6px 18px -10px rgba(26,22,20,.4);display:flex;align-items:center;gap:8px}
+  .plan-lock-cta{color:var(--r-d,#93274C);font-weight:700;text-decoration:none;border:0;background:none;cursor:pointer;font-family:inherit;font-size:12.5px;padding:0}
 </style>
   <script src="/starity-api.js"></script>
 </head>
@@ -389,6 +397,12 @@
     return '<div class="tiny faint" style="line-height:1.55">' + reason + '</div>';
   }
 
+  // Wraps a card's content so the plan gate can blur the body while the
+  // heading stays readable.
+  function gated(inner) {
+    return '<div data-feature-body>' + inner + '</div>';
+  }
+
   // -- Header ----------------------------------------------------------------
   html += '<div class="hd"><div>';
   html += '<h1>Career Intelligence Report</h1>';
@@ -421,7 +435,7 @@
   // -- Row 1 -----------------------------------------------------------------
   html += '<div class="g3">';
 
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<div class="row" style="margin-bottom:10px"><h3 class="h2">Journey Intelligence</h3>';
   if (archetypeConfidence) html += '<span class="conf">' + archetypeConfidence + '% Conf.</span>';
   html += '</div>';
@@ -440,7 +454,7 @@
   }
   html += '</div>';
 
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<h3 class="h2" style="margin-bottom:12px">Behavioral Intelligence</h3>';
   if (skillConfidences.length) {
     skillConfidences.slice(0, 4).forEach(function (skill, index) {
@@ -457,7 +471,7 @@
   }
   html += '</div>';
 
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<h3 class="h2" style="margin-bottom:12px">Communication</h3>';
   html += pending('Executive and storytelling signals are not measured yet.');
   html += '<h3 class="h2" style="margin:16px 0 10px">Leadership</h3>';
@@ -469,7 +483,7 @@
   // -- Row 2 -----------------------------------------------------------------
   html += '<div class="g2">';
 
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<h3 class="h2" style="margin-bottom:12px">Business Intelligence</h3>';
   html += pending('Pipeline ownership, revenue attribution and sales-enablement signals are not measured yet.');
   html += '<div class="lbl" style="margin:14px 0 5px">Critical gap analysis</div>';
@@ -481,7 +495,7 @@
   }
   html += '</div>';
 
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<h3 class="h2" style="margin-bottom:14px">Gap Analysis &amp; Growth Vectors</h3>';
   html += '<div class="split">';
   html += '<div class="col"><div class="lbl" style="color:var(--r-d)">Strengths</div>';
@@ -510,7 +524,7 @@
   // -- Row 3 -----------------------------------------------------------------
   html += '<div class="g2">';
 
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<h3 class="h2" style="margin-bottom:12px">Culture Mapping</h3>';
   var workPreferences = firstWorkStyleValue(workStyle, 'work_setups', 'phase1_mcq') ||
     dna.work_setup || firstWorkStyleValue(workStyle, 'remote_preference', 'phase1_mcq');
@@ -534,7 +548,7 @@
   }
   html += '</div>';
 
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<h3 class="h2" style="margin-bottom:12px">Team Fit Analysis</h3>';
   html += pending('Team-leader and individual-contributor fit are not scored yet, and no optimal team size has been derived.');
   html += '</div>';
@@ -544,7 +558,7 @@
   // -- Row 4 -----------------------------------------------------------------
   html += '<div class="g2">';
 
-  html += '<div class="card path">';
+  html += '<div class="card path" data-feature="career_analytics">';
   html += '<div class="lbl" style="color:var(--r-d);margin-bottom:6px">Primary Strategic Path</div>';
   var trajectory = (careerMap && Array.isArray(careerMap.trajectory)) ? careerMap.trajectory : [];
   if (trajectory.length) {
@@ -570,7 +584,7 @@
   }
   html += '</div>';
 
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<div class="lbl" style="margin-bottom:12px">Alternative Trajectories</div>';
   var altList = (altPaths && Array.isArray(altPaths.paths)) ? altPaths.paths : [];
   if (altList.length) {
@@ -591,7 +605,7 @@
   html += '</div>';
 
   // -- Market Intelligence ---------------------------------------------------
-  html += '<div class="card">';
+  html += '<div class="card" data-feature="career_analytics">';
   html += '<h3 class="h2" style="margin-bottom:12px">Market Intelligence</h3>';
   var marketRows = (salaryIntel && Array.isArray(salaryIntel.roles)) ? salaryIntel.roles : [];
   if (marketRows.length) {
@@ -624,7 +638,7 @@
   html += '</div>';
 
   // -- Executive summary -----------------------------------------------------
-  html += '<div class="card exec">';
+  html += '<div class="card exec" data-feature="career_analytics">';
   html += '<div class="top-sec"><div class="badge">&#x2726;</div><div>' +
     '<h3>AI Strategist Intelligence Executive Summary</h3>' +
     '<div class="sub">Generated: ' +
@@ -665,6 +679,26 @@
   html += '</div>';
 
   mainEl.innerHTML = html;
+
+  // Plan gating. career_analytics is the whole report in the pricing matrix,
+  // so every card keeps its heading and blurs its body until it is unlocked.
+  Array.prototype.forEach.call(
+    mainEl.querySelectorAll('[data-feature]'),
+    function (card) {
+      if (card.querySelector('[data-feature-body]')) return;
+      var body = document.createElement('div');
+      body.setAttribute('data-feature-body', '');
+      while (card.childNodes.length > 1) body.appendChild(card.childNodes[1]);
+      card.appendChild(body);
+    }
+  );
+  window.StarityAPI.planStatus(pid).then(function (status) {
+    if (gp && gp.entitlements_unavailable) {
+      window.StarityAPI.applyPlanGate({unavailable: true});
+      return;
+    }
+    if (status) window.StarityAPI.applyPlanGate(status);
+  });
 
   // The comp's PDF button. Printing is the honest implementation: it produces
   // exactly what is on screen, with no claim of a report the server can render.

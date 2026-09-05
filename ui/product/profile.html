@@ -151,6 +151,14 @@
   .future .fp .num{font-weight:700;color:var(--blue-d)}
   .sec-add{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line);background:var(--card);color:var(--sub);font-size:16px;cursor:pointer;display:grid;place-items:center;margin-left:auto;transition:.15s;flex:none;line-height:1}
   .sec-add:hover{border-color:var(--blue-d);color:var(--blue-d);background:var(--blue-soft)}
+  /* Plan gating: heading stays legible, content blurs behind a lock. */
+  [data-feature]{position:relative}
+  .plan-locked-body{filter:blur(6px);opacity:.55;pointer-events:none;user-select:none;min-height:56px}
+  .plan-lock{position:absolute;left:0;right:0;bottom:0;top:auto;display:flex;align-items:center;justify-content:center;gap:10px;padding:14px;z-index:2}
+  [data-feature].is-locked{overflow:hidden}
+  .plan-lock-badge{font-size:18px;line-height:1}
+  .plan-lock-copy{font-size:12.5px;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 14px;box-shadow:0 6px 18px -10px rgba(26,22,20,.4);display:flex;align-items:center;gap:8px}
+  .plan-lock-cta{color:var(--r-d,#93274C);font-weight:700;text-decoration:none;border:0;background:none;cursor:pointer;font-family:inherit;font-size:12.5px;padding:0}
 </style>
   <script src="/starity-api.js"></script>
 </head>
@@ -221,9 +229,9 @@
             <div class="metric pos"><div class="v" id="m-evidence">—</div><div class="l">Evidence Signals</div></div>
           </div>
         </div>
-        <div class="forecast">
+        <div class="forecast" data-feature="career_forecast">
           <h3>Career DNA Summary</h3><div class="fsub">Intelligence extracted from your profile</div>
-          <div style="margin-top:10px" id="forecast-rows">
+          <div style="margin-top:10px" id="forecast-rows" data-feature-body>
             <div class="frow"><span>Career Stage</span><b id="f-stage">—</b></div>
             <div class="frow"><span>Target Salary</span><b id="f-salary">—</b></div>
             <div class="frow"><span>Next Move</span><b id="f-nextmove">—</b></div>
@@ -282,9 +290,9 @@
       </div>
 
       <!-- how recruiters see you -->
-      <div class="card recruit">
+      <div class="card recruit" data-feature="recruiter_view">
         <h3 class="h2" style="margin-bottom:8px">How Recruiters See You <span class="faint tiny" style="font-weight:500">&mdash; external market view</span></h3>
-        <div class="grid c2" style="margin-top:10px">
+        <div class="grid c2" style="margin-top:10px" data-feature-body>
           <div>
             <div class="sec-h" style="margin-bottom:6px">Best matching roles</div>
             <div id="recruit-roles"><p class="muted tiny" style="margin:6px 0;line-height:1.55">Role matching is not available on this page yet. Career Analytics runs it against your target role.</p></div>
@@ -300,28 +308,28 @@
 
       <!-- skills + development areas -->
       <div class="grid c2">
-        <div class="card">
+        <div class="card" data-feature="skills_intelligence">
           <div class="row" style="margin-bottom:6px"><h3 class="h2">Skills Intelligence</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add skills">&#65291;</button></div>
           <div class="faint tiny" style="margin-bottom:6px">Comprehensive mapping of validated &amp; inferred capabilities</div>
-          <div id="skills-list"><p class="muted" style="font-size:13px">No skills data yet.</p></div>
+          <div id="skills-list" data-feature-body><p class="muted" style="font-size:13px">No skills data yet.</p></div>
         </div>
-        <div class="card">
+        <div class="card" data-feature="development_areas">
           <h3 class="h2" style="margin-bottom:10px">Advanced Development Areas</h3>
-          <div id="dev-areas"><p class="muted" style="font-size:13px">No development areas identified yet.</p></div>
+          <div id="dev-areas" data-feature-body><p class="muted" style="font-size:13px">No development areas identified yet.</p></div>
         </div>
       </div>
 
       <!-- career evidence vault -->
-      <div class="card">
+      <div class="card" data-feature="evidence_vault">
         <div class="row" style="margin-bottom:12px"><h3 class="h2">Career Evidence Vault</h3><span class="tag green" id="proof-count">&mdash;</span></div>
-        <div id="proof-content"><p class="muted" style="font-size:13px">No external proof linked yet.</p></div>
+        <div id="proof-content" data-feature-body><p class="muted" style="font-size:13px">No external proof linked yet.</p></div>
       </div>
 
       <!-- career map -->
-      <div class="card">
+      <div class="card" data-feature="career_map">
         <h3 class="h2" style="margin-bottom:4px">Career Map</h3>
         <div class="faint tiny" style="margin-bottom:12px">Visual node-based intelligence mapping</div>
-        <div class="mapwrap">
+        <div class="mapwrap" data-feature-body>
           <svg class="links"><line x1="50%" y1="50%" x2="20%" y2="22%"/><line x1="50%" y1="50%" x2="50%" y2="16%"/><line x1="50%" y1="50%" x2="80%" y2="22%"/><line x1="50%" y1="50%" x2="16%" y2="52%"/><line x1="50%" y1="50%" x2="84%" y2="52%"/><line x1="50%" y1="50%" x2="24%" y2="82%"/><line x1="50%" y1="50%" x2="52%" y2="86%"/><line x1="50%" y1="50%" x2="80%" y2="82%"/></svg>
           <div class="node center" id="p-map-name">&mdash;</div>
           <div class="node blue" style="left:20%;top:22%">&mdash;</div>
@@ -336,16 +344,16 @@
       </div>
 
       <!-- work style & personality intelligence -->
-      <div class="card">
+      <div class="card" data-feature="work_style">
         <div class="row" style="margin-bottom:14px"><h3 class="h2">Work Style &amp; Personality Intelligence</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Update work style">&#65291;</button></div>
-        <div id="workstyle-content"><p class="muted" style="font-size:13px">No work style data yet.</p></div>
+        <div id="workstyle-content" data-feature-body><p class="muted" style="font-size:13px">No work style data yet.</p></div>
       </div>
 
       <!-- future career intelligence -->
-      <div class="card future">
+      <div class="card future" data-feature="future_career">
         <div class="row" style="margin-bottom:6px"><h3 class="h2">Future Career Intelligence</h3><span class="tag">Strategic roadmap</span></div>
         <div class="faint tiny" style="margin-bottom:8px">Strategic roadmap and market alignment path</div>
-        <div class="grid c2">
+        <div class="grid c2" data-feature-body>
           <div>
             <div class="sec-h" style="margin-bottom:6px">Target career path</div>
             <div id="future-path"><p class="muted tiny" style="margin:6px 0;line-height:1.55">Readiness and timing for your next roles are produced by Career Analytics, not stored on the profile.</p></div>
@@ -529,6 +537,16 @@
       window.history.replaceState({}, '', window.location.pathname);
     });
   }());
+
+  // Plan gating. The server has already withheld the underlying records; this
+  // blurs the sections and says which plan unlocks them.
+  window.StarityAPI.planStatus(pid).then(function (status) {
+    if (gp && gp.entitlements_unavailable) {
+      window.StarityAPI.applyPlanGate({unavailable: true});
+      return;
+    }
+    if (status) window.StarityAPI.applyPlanGate(status);
+  });
 
   var topAvatar = document.getElementById('top-avatar');
   if (topAvatar) {

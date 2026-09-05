@@ -462,6 +462,75 @@
     if (message) message.textContent = customMessage || 'Your saved data is safe. Check your connection and retry.';
   }
 
+  /* ── Plan gating ──────────────────────────────────────────────────────
+     A locked section keeps its heading and blurs its content behind a lock,
+     so a customer can see what the plan buys rather than a page that simply
+     lacks the section.
+
+     The server has already withheld the underlying data; this is the visible
+     half. Both are needed - hiding alone leaves the analysis in the network
+     tab, and withholding alone leaves an unexplained empty panel. */
+  var PLAN_LABELS = {
+    free: 'Free', starter: 'Starter', premium: 'Premium', pro: 'Pro'
+  };
+
+  function lockOverlay(feature, unlocksAt, unavailable) {
+    var wrap = global.document.createElement('div');
+    wrap.className = 'plan-lock';
+    if (unavailable) {
+      /* Never tell a paying customer to upgrade because a lookup failed. */
+      wrap.innerHTML =
+        '<div class="plan-lock-badge" aria-hidden="true">&#9888;</div>' +
+        '<div class="plan-lock-copy">We could not confirm your plan.' +
+        ' <button type="button" class="plan-lock-cta" ' +
+        'onclick="location.reload()">Retry</button></div>';
+      return wrap;
+    }
+    var planName = PLAN_LABELS[unlocksAt] || 'a paid plan';
+    wrap.innerHTML =
+      '<div class="plan-lock-badge" aria-hidden="true">&#128274;</div>' +
+      '<div class="plan-lock-copy">Available on <b>' + planName + '</b>' +
+      '<a class="plan-lock-cta" href="pricing.html">Upgrade</a></div>';
+    return wrap;
+  }
+
+  function applyPlanGate(status) {
+    var doc = global.document;
+    var features = (status && status.features) || {};
+    var upgrade = (status && status.upgrade) || {};
+    var unavailable = Boolean(status && status.unavailable);
+    var sections = doc.querySelectorAll('[data-feature]');
+    Array.prototype.forEach.call(sections, function (section) {
+      var feature = section.getAttribute('data-feature');
+      var allowed = features[feature] === true;
+      var body = section.querySelector('[data-feature-body]') || section;
+      section.classList.toggle('is-locked', !allowed);
+      var existing = section.querySelector(':scope > .plan-lock');
+      if (existing) existing.remove();
+      body.classList.toggle('plan-locked-body', !allowed);
+      if (allowed) {
+        body.removeAttribute('aria-hidden');
+        return;
+      }
+      /* Blurred content is decorative once locked: keep it out of the
+         accessibility tree and out of tab order. */
+      body.setAttribute('aria-hidden', 'true');
+      section.appendChild(lockOverlay(feature, upgrade[feature], unavailable));
+    });
+  }
+
+  function planStatus(personId) {
+    if (!personId) return Promise.resolve(null);
+    return serviceRequest(
+      'brain', '/billing/status/' + encodeURIComponent(personId)
+    ).then(function (response) {
+      if (!response.ok) throw new Error('billing status ' + response.status);
+      return response.json();
+    }).catch(function () {
+      return {unavailable: true, features: {}, upgrade: {}};
+    });
+  }
+
   global.StarityAPI = Object.freeze({
     base: function base(service) {
       return bases[service] || '';
@@ -536,5 +605,7 @@
     },
     uploadPresigned: uploadPresigned,
     request: request,
+    planStatus: planStatus,
+    applyPlanGate: applyPlanGate,
   });
 }(window));

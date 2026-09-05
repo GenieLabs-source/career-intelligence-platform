@@ -188,6 +188,37 @@ async def set_skill_gap(candidate_id: str, target_role: str, data: list) -> None
         pass
 
 
+# Short: a plan change should take effect within about a minute, and this sits
+# in front of a request that is already slow enough without a second hop.
+_TTL_ENTITLEMENTS = 60
+
+
+async def get_entitlements(person_id: str) -> dict | None:
+    try:
+        r = _get_redis()
+        erased, val = await r.mget(
+            _person_erasure_key(person_id),
+            _key("entitlements", pid=person_id),
+        )
+        if erased:
+            return None
+        return json.loads(val) if val else None
+    except Exception:
+        return None
+
+
+async def set_entitlements(person_id: str, data: dict) -> None:
+    try:
+        await _set_person_cache(
+            person_id,
+            _key("entitlements", pid=person_id),
+            _TTL_ENTITLEMENTS,
+            data,
+        )
+    except Exception:
+        pass
+
+
 async def get_career_dna(person_id: str) -> dict | None:
     try:
         r = _get_redis()

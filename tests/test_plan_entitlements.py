@@ -1,0 +1,229 @@
+"""What each plan buys, and the one property the gating depends on.
+
+The pricing page and the enforcement drifted apart once already: the plan cards
+offered Career Analytics on Premium while PLAN_LIMITS reserved it for Pro, and
+the Free card promised an evidence library the code granted but the comparison
+matrix denied. A customer could have paid 1,499 for two features that would
+have refused to open. So the matrix is checked against the table here, by
+label, rather than trusted.
+
+The gating itself rests on one property: the table is cumulative. Every
+capability flips False -> True exactly once as plans get more expensive, so
+"a higher plan includes everything lower" needs no rank comparison - reading
+the flag for someone's own plan is always right. The day that stops holding,
+rank-free logic would quietly grant the wrong things, so it is pinned.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+
+import pytest
+
+from brain_api.entitlements.limits import (
+    FEATURE_FLAGS,
+    PLAN_LIMITS,
+    PLAN_ORDER,
+    features_for,
+    unlocks_at,
+)
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+# -- The property the design depends on ---------------------------------------
+
+
+@pytest.mark.parametrize("feature", FEATURE_FLAGS)
+def test_every_capability_is_cumulative(feature):
+    """Once a plan includes something, no dearer plan may take it away."""
+    values = [bool(PLAN_LIMITS[plan][feature]) for plan in PLAN_ORDER]
+    assert values == sorted(values), (
+        f"{feature} is not cumulative across {PLAN_ORDER}: {values}"
+    )
+
+
+def test_every_plan_declares_every_capability():
+    """A missing key reads as False, which would silently lock a paid feature."""
+    for plan in PLAN_ORDER:
+        missing = [f for f in FEATURE_FLAGS if f not in PLAN_LIMITS[plan]]
+        assert not missing, f"{plan} is missing {missing}"
+
+
+# -- The approved matrix ------------------------------------------------------
+
+
+@pytest.mark.parametrize(("feature", "plan"), [
+    ("full_profile", "free"),
+    ("resume_optimizer", "free"),
+    ("evidence_vault", "starter"),
+    ("skills_intelligence", "starter"),
+    ("career_forecast", "starter"),
+    ("future_career", "premium"),
+    ("recruiter_view", "premium"),
+    ("career_analytics", "premium"),
+    ("development_areas", "pro"),
+    ("career_map", "pro"),
+    ("work_style", "pro"),
+])
+def test_the_feature_unlocks_where_the_matrix_says(feature, plan):
+    assert unlocks_at(feature) == plan
+
+
+def test_a_higher_plan_includes_everything_lower():
+    for cheaper, dearer in zip(PLAN_ORDER, PLAN_ORDER[1:]):
+        lower = {f for f, on in features_for(cheaper).items() if on}
+        higher = {f for f, on in features_for(dearer).items() if on}
+        assert lower <= higher, f"{dearer} lost {lower - higher} relative to {cheaper}"
+
+
+# -- The pricing page must say what the code enforces -------------------------
+
+
+MATRIX_ROWS = {
+    "Professional Profile": "full_profile",
+    "Skills Intelligence": "skills_intelligence",
+    "Evidence Vault": "evidence_vault",
+    "Career forecast + metrics": "career_forecast",
+    "Future Career Intelligence": "future_career",
+    "How Recruiters See You": "recruiter_view",
+    "Career Map": "career_map",
+    "Work Style &amp; Personality": "work_style",
+    "Resume Optimizer": "resume_optimizer",
+    "Career Analytics report": "career_analytics",
+    "Market Intelligence": "market_intel",
+}
+
+
+@pytest.mark.parametrize("page", ["ui/product/pricing.html", "ui/pricing.html"])
+def test_the_comparison_matrix_matches_the_enforcement(page):
+    source = (ROOT / page).read_text(encoding="utf-8")
+    body = source[source.index("<tbody>"):source.index("</tbody>")]
+
+    checked = 0
+    for row in re.findall(r"<tr>(.*?)</tr>", body, re.S):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+        if len(cells) != 5:
+            continue
+        label = re.sub(r"<[^>]*>", "", cells[0]).strip()
+        feature = MATRIX_ROWS.get(label)
+        if feature is None:
+            continue
+        shown = [
+            bool("&#10003;" in cell or "✓" in cell) for cell in cells[1:]
+        ]
+        enforced = [bool(PLAN_LIMITS[plan][feature]) for plan in PLAN_ORDER]
+        assert shown == enforced, f"{label}: page says {shown}, code enforces {enforced}"
+        checked += 1
+
+    assert checked >= 10, f"only {checked} rows were checked - did the table change shape?"
+
+
+# -- Withholding --------------------------------------------------------------
+
+
+def test_the_profile_withholds_what_was_not_paid_for():
+    from career_dna_service.entitlements import apply_to_profile
+
+    profile = {
+        "roles": [{"title": "QA"}],
+        "skills": [{"name": "Selenium"}],
+        "proof_of_work": [{"title": "deck"}],
+        "work_style": [{"pace": "fast"}],
+        "goals": [{"next_move": "Lead"}],
+        "career_stage": "Growth",
+    }
+    result = apply_to_profile(profile, features_for("free"))
+
+    assert result["skills"] == []
+    assert result["proof_of_work"] == []
+    assert result["work_style"] == []
+    assert result["goals"] == []
+    # Roles are not gated - the profile itself is free.
+    assert result["roles"] == [{"title": "QA"}]
+    assert set(result["withheld_features"]) >= {
+        "skills_intelligence", "evidence_vault", "work_style", "future_career",
+    }
+
+
+def test_a_pro_profile_keeps_everything():
+    from career_dna_service.entitlements import apply_to_profile, GATED_FIELDS
+
+    profile = {field: [{"x": 1}] for fields in GATED_FIELDS.values() for field in fields}
+    result = apply_to_profile(dict(profile), features_for("pro"))
+
+    assert result["withheld_features"] == []
+    for field in profile:
+        assert result[field] == [{"x": 1}], field
+
+
+def test_the_page_is_told_what_was_withheld():
+    """A locked section must know it is locked rather than merely empty, or a
+    paying customer with no data yet gets an upgrade prompt."""
+    from career_dna_service.entitlements import apply_to_profile
+
+    result = apply_to_profile({"skills": []}, features_for("free"))
+
+    assert "skills_intelligence" in result["withheld_features"]
+
+
+def test_the_lookup_fails_closed():
+    """A billing outage must not become a free-content giveaway."""
+    from career_dna_service.entitlements import apply_to_profile
+
+    result = apply_to_profile({"skills": [{"name": "x"}]}, {})
+
+    assert result["skills"] == []
+
+
+def test_derived_locks_are_documented_as_presentation_only():
+    """career_map and development_areas are drawn from the skills list, which a
+    Starter customer legitimately holds - so those two cannot be withheld
+    server-side without taking away skills that were paid for."""
+    from career_dna_service.entitlements import GATED_FIELDS
+
+    assert "career_map" not in GATED_FIELDS
+    assert "development_areas" not in GATED_FIELDS
+
+
+# -- The visible half ----------------------------------------------------------
+
+
+def test_the_shared_client_owns_the_gate():
+    """One implementation, so the pages cannot drift in how they lock."""
+    source = (ROOT / "ui" / "starity-api.js").read_text(encoding="utf-8")
+
+    assert "applyPlanGate" in source
+    assert "planStatus" in source
+    # Locked content is decorative: out of the accessibility tree.
+    assert "aria-hidden" in source
+    # A failed lookup must never read as "you have not paid".
+    assert "We could not confirm your plan" in source
+
+
+@pytest.mark.parametrize(("page", "feature"), [
+    ("ui/product/profile.html", "skills_intelligence"),
+    ("ui/product/profile.html", "evidence_vault"),
+    ("ui/product/profile.html", "development_areas"),
+    ("ui/product/profile.html", "career_map"),
+    ("ui/product/profile.html", "work_style"),
+    ("ui/product/profile.html", "future_career"),
+    ("ui/product/profile.html", "recruiter_view"),
+    ("ui/product/profile.html", "career_forecast"),
+    ("ui/product/analytics.html", "career_analytics"),
+])
+def test_the_section_is_marked_for_gating(page, feature):
+    source = (ROOT / page).read_text(encoding="utf-8")
+
+    assert f'data-feature="{feature}"' in source
+
+
+@pytest.mark.parametrize("page", ["ui/product/profile.html", "ui/product/analytics.html"])
+def test_the_heading_stays_readable_while_the_body_blurs(page):
+    source = (ROOT / page).read_text(encoding="utf-8")
+
+    assert "data-feature-body" in source
+    assert ".plan-locked-body{filter:blur(" in source
+    assert ".plan-lock{" in source

@@ -1882,16 +1882,31 @@ async def get_full_profile_endpoint(
 ) -> dict[str, Any]:
     """Full Career DNA profile — all nodes: roles, skills, goals, motivators, proof, etc."""
     from .graph.queries.profile import PersonNotFoundError, get_full_profile
+    from .entitlements import EntitlementsUnavailable, apply_to_profile, fetch_features
     await authorize_person(request, person_id, allow_privileged=True)
     try:
         async with _person_read_guard(person_id, require_identity=True):
-            return await get_full_profile(person_id)
+            profile = await get_full_profile(person_id)
     except PersonNotFoundError as exc:
         raise HTTPException(404, "Person not found") from exc
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(500, str(exc))
+
+    # Withhold what has not been paid for. Hiding it in the browser would leave
+    # the analysis sitting in the network tab; the lock is only real here.
+    try:
+        entitlements = await fetch_features(person_id)
+    except EntitlementsUnavailable:
+        # Fail closed on the data - a billing outage must not become a
+        # free-content giveaway - but say so, so the page can report that it
+        # could not confirm the plan rather than telling a paying customer to
+        # upgrade.
+        profile["entitlements_unavailable"] = True
+        return apply_to_profile(profile, {})
+    return apply_to_profile(profile, entitlements.get("features") or {})
+
 
 
 @app.get("/career-dna/narrative/{person_id}")

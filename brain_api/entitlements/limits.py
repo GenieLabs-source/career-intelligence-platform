@@ -11,13 +11,14 @@ PLAN_LIMITS: dict[str, dict[str, object]] = {
         "whatsapp": False,
         "coaching_model": "haiku",
         "live_research": False,
-        "full_profile": False,
-        "evidence_vault": True,
+        "full_profile": True,
+        "evidence_vault": False,
         "skills_intelligence": False,
-        "resume_optimizer": False,
+        "resume_optimizer": True,
         "career_forecast": False,
         "future_career": False,
         "recruiter_view": False,
+        "development_areas": False,
         "career_map": False,
         "work_style": False,
         "career_analytics": False,
@@ -37,6 +38,7 @@ PLAN_LIMITS: dict[str, dict[str, object]] = {
         "career_forecast": True,
         "future_career": False,
         "recruiter_view": False,
+        "development_areas": False,
         "career_map": False,
         "work_style": False,
         "career_analytics": False,
@@ -55,10 +57,11 @@ PLAN_LIMITS: dict[str, dict[str, object]] = {
         "resume_optimizer": True,
         "career_forecast": True,
         "future_career": True,
-        "recruiter_view": False,
+        "recruiter_view": True,
+        "development_areas": False,
         "career_map": False,
         "work_style": False,
-        "career_analytics": False,
+        "career_analytics": True,
         "market_intel": False,
     },
     "pro": {
@@ -75,6 +78,7 @@ PLAN_LIMITS: dict[str, dict[str, object]] = {
         "career_forecast": True,
         "future_career": True,
         "recruiter_view": True,
+        "development_areas": True,
         "career_map": True,
         "work_style": True,
         "career_analytics": True,
@@ -83,6 +87,39 @@ PLAN_LIMITS: dict[str, dict[str, object]] = {
 }
 
 METERED = ("chat_daily", "roadmaps_total", "voice_minutes_monthly")
+
+# Cheapest first. The table is cumulative - every boolean flips False -> True
+# exactly once as you move up - so "a higher plan includes everything lower"
+# needs no rank comparison anywhere: reading the flag for someone's own plan is
+# always right. test_plan_entitlements.py pins that property, because the day
+# it stops holding is the day rank-free logic would quietly grant the wrong
+# things.
+PLAN_ORDER = ("free", "starter", "premium", "pro")
+
+# The gateable capabilities, as opposed to the metered allowances in METERED
+# and settings like coaching_model.
+FEATURE_FLAGS = tuple(sorted(
+    name for name, value in PLAN_LIMITS["free"].items()
+    if isinstance(value, bool)
+))
+
+
+def features_for(plan: str) -> dict[str, bool]:
+    """Every capability flag resolved for one plan."""
+    limits = PLAN_LIMITS.get(plan, PLAN_LIMITS["free"])
+    return {name: bool(limits.get(name)) for name in FEATURE_FLAGS}
+
+
+def unlocks_at(feature: str) -> str | None:
+    """The cheapest plan that includes a capability, or None if none does.
+
+    Derived rather than written down, so upgrade prompts cannot drift from what
+    is actually enforced.
+    """
+    for plan in PLAN_ORDER:
+        if PLAN_LIMITS[plan].get(feature):
+            return plan
+    return None
 
 
 def limit_for(plan: str, metric: str):
