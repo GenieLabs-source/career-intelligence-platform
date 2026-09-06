@@ -249,29 +249,53 @@ def _quarantine_unsupported_records(
     rather than assuming one pass is enough. Bounded, because a gate that will
     not settle should reject rather than loop.
     """
-    survivor, current, dropped = extraction, correlation, []
+    survivor, report, dropped = extraction, correlation, []
+    findings = correlation
     for _ in range(_QUARANTINE_PASSES):
-        survivor, current, paths = _quarantine_once(resume_text, survivor, current)
+        survivor, merged, rechecked, paths = _quarantine_once(
+            resume_text,
+            survivor,
+            findings,
+            correlation,
+        )
         if not paths:
+            # Nothing left to drop. Keep the report from the last pass that did
+            # drop something - overwriting it here would discard the verdict
+            # that pass reached.
             break
-        dropped.extend(paths)
-        if current.get("passed"):
+        report, findings = merged, rechecked
+        # Iterate on what the recheck found, not on what the first pass found.
+        # Feeding the original list back in made every pass re-drop the fields
+        # already gone and never look at the failure that dropping them
+        # exposed - so "iterate to a fixed point" repeated pass one instead.
+        dropped.extend(path for path in paths if path not in dropped)
+        if report.get("passed"):
             break
     if dropped:
-        current = dict(current)
-        current["quarantined_records"] = sorted(dropped)
-    return survivor, current, dropped
+        report = dict(report)
+        report["quarantined_records"] = sorted(dropped)
+    return survivor, report, dropped
 
 
 def _quarantine_once(
     resume_text: str,
     extraction: dict[str, Any],
-    correlation: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
-    """One quarantine pass: drop what failed, re-verify what remains."""
-    unsupported = correlation.get("unsupported_claims") or []
-    if correlation.get("passed") or not unsupported:
-        return extraction, correlation, []
+    findings: dict[str, Any],
+    original: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[str]]:
+    """One quarantine pass: drop what failed, re-verify what remains.
+
+    `findings` is what to act on - the previous recheck once the loop is under
+    way. `original` is what to report, so diagnostics keep showing the failure
+    the model actually produced rather than whatever remained at the end.
+
+    Returns the survivor, the report, the fresh findings to iterate on, and the
+    paths dropped in this pass.
+    """
+    reported = original if original is not None else findings
+    unsupported = findings.get("unsupported_claims") or []
+    if findings.get("passed") or not unsupported:
+        return extraction, reported, findings, []
 
     drops: dict[str, set[int]] = {}
     field_drops: dict[tuple[str, int], set[str]] = {}
@@ -280,7 +304,7 @@ def _quarantine_once(
         location = _record_location(str(claim.get("path", "")))
         if location is None:
             # A failure that does not name a droppable record must still reject.
-            return extraction, correlation, []
+            return extraction, reported, findings, []
         section, index = location
         failures = claim.get("evidence_failures") or []
         fields = {
@@ -336,12 +360,12 @@ def _quarantine_once(
     # what it produced, and quarantining a record does not un-read the document.
     # Scoring completeness on the survivors would fail a resume for the very act
     # of protecting it.
-    completeness = correlation.get("completeness") or rechecked.get("completeness")
+    completeness = reported.get("completeness") or rechecked.get("completeness")
     # Report what the gate actually found - the unsupported claims and the
     # coverage it measured on the extraction the model returned. The recheck
     # decides only whether what survives may be stored; erasing the findings
     # would hide the reason a record was dropped from every diagnostic.
-    merged = dict(correlation)
+    merged = dict(reported)
     merged["completeness"] = completeness
     merged["recheck"] = {
         "claims_total": rechecked.get("claims_total"),
@@ -352,12 +376,12 @@ def _quarantine_once(
         not rechecked.get("unsupported_claims")
         and bool((completeness or {}).get("passed"))
     )
-    merged["status"] = "passed" if merged["passed"] else correlation.get("status")
+    merged["status"] = "passed" if merged["passed"] else reported.get("status")
     merged["disposition"] = (
-        "accept" if merged["passed"] else correlation.get("disposition")
+        "accept" if merged["passed"] else reported.get("disposition")
     )
     merged["quarantined_records"] = sorted(paths)
-    return survivor, merged, sorted(paths)
+    return survivor, merged, rechecked, sorted(paths)
 
 
 async def ingest_resume(
@@ -2534,6 +2558,19 @@ def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
                         clean["details"], resume_text
                     )
                     clean["details"] = {} if stripped is _DROP else stripped
+            # "Not specified" is the model saying a field is absent, not a
+            # fact about the candidate. It reads as a claim to the provenance
+            # gate, which then cannot find that string anywhere in the resume
+            # and rejects the whole record - so an unnamed employer sank eight
+            # roles that were otherwise verified perfectly well. _meaningful_text
+            # already encodes this judgement elsewhere in the pipeline; the
+            # extraction is where it has to be applied.
+            for key, value in list(clean.items()):
+                if key in required or key == "source_evidence":
+                    continue
+                if isinstance(value, str) and _meaningful_text(value) is None:
+                    if value.strip():
+                        del clean[key]
             for key, value in list(clean.items()):
                 if value is not None or key in required:
                     continue

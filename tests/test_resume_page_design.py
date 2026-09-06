@@ -334,3 +334,34 @@ def test_the_panels_sit_where_the_comp_puts_them():
         sidebar.index("Work Repository"),
     ]
     assert order == sorted(order), "sidebar cards are out of the comp's order"
+
+
+# -- The wait ------------------------------------------------------------------
+
+
+def test_the_loader_moves():
+    """A static sentence reads as a hung page. The profile round-trip takes
+    seconds, so the difference between "working" and "stuck" is motion."""
+    assert 'id="resume-loading"><span class="spinner"' in SOURCE
+    assert ".spinner{" in SOURCE
+    assert "@keyframes spin{" in SOURCE
+    # ...and it is static markup, so it is on screen before any script runs.
+    # The first <script> is in the head, so search from <body> onward.
+    body_start = SOURCE.index("<body>")
+    body = SOURCE[body_start:SOURCE.index("<script", body_start)]
+    assert 'id="resume-loading"' in body
+
+
+def test_motion_respects_the_reduced_motion_preference():
+    assert "prefers-reduced-motion" in SOURCE
+
+
+def test_the_two_profile_requests_do_not_wait_on_each_other():
+    """Neither depends on the other; they were serial only because they were
+    written as consecutive awaits, doubling the wait for no reason."""
+    assert "await Promise.all" in SOURCE
+    core = SOURCE[SOURCE.index("async function loadCoreData"):]
+    core = core[:core.index("if (localDemo)")]
+    assert "Promise.all" in core
+    assert "'/brain/profile/'" in core
+    assert "'/career-dna/profile/'" in core

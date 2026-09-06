@@ -165,6 +165,15 @@
   .empty-actions{display:flex;gap:9px;justify-content:center;flex-wrap:wrap}
   .empty-icon{font-size:26px;color:var(--r-d)}
   .loading{display:flex;align-items:center;gap:9px;color:var(--faint);font-size:12.5px;padding:30px 0;justify-content:center}
+  /* A static sentence reads as a hung page. Motion is the difference between
+     "working" and "stuck" while the profile round-trips. */
+  .spinner{width:15px;height:15px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--r);animation:spin .7s linear infinite;flex:none}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .skeleton{background:linear-gradient(90deg,var(--line2) 25%,var(--line) 37%,var(--line2) 63%);background-size:400% 100%;animation:shimmer 1.4s ease infinite;border-radius:5px;color:transparent!important}
+  @keyframes shimmer{0%{background-position:100% 0}100%{background-position:0 0}}
+  @media (prefers-reduced-motion: reduce){
+    .spinner{animation:none} .skeleton{animation:none}
+  }
   dialog{border:0;border-radius:12px;padding:0;max-width:520px;width:calc(100% - 32px);box-shadow:var(--sh)}
   dialog::backdrop{background:rgba(26,22,20,.45)}
   .dialog-body{padding:20px 22px}
@@ -256,7 +265,7 @@
         <div class="card ai-review" id="ai-review" aria-live="polite" hidden></div>
         <div class="notice info" id="search-empty" hidden>No resume sections match your search.</div>
         <article class="card paper" id="resume-paper" aria-busy="true">
-          <div class="loading" id="resume-loading">Loading your server-backed resume...</div>
+          <div class="loading" id="resume-loading"><span class="spinner" aria-hidden="true"></span><span>Loading your server-backed resume...</span></div>
         </article>
       </section>
 
@@ -291,7 +300,7 @@
 
         <section class="card">
           <div class="lbl" style="margin-bottom:10px">Critical Gaps</div>
-          <div id="gaps-list"><div class="tiny faint">Loading server profile...</div></div>
+          <div id="gaps-list"><div class="loading" style="padding:8px 0"><span class="spinner" aria-hidden="true"></span><span>Loading server profile...</span></div></div>
         </section>
 
 
@@ -1356,25 +1365,34 @@
     var graphProfile = null;
     var brainUnavailable = false;
     var graphUnavailable = false;
-    try {
-      var response = await window.StarityAPI.brain(
-        '/brain/profile/' + encodeURIComponent(pid)
-      );
-      var payload = await responseJson(response, 'Profile request');
+    // Neither request depends on the other, so they were serial only because
+    // they were written as consecutive awaits - two round-trips of latency for
+    // one round-trip of work. The graph profile alone runs 20 sequential Neo4j
+    // queries, so the wait it adds is the one worth not doubling.
+    var [brainSettled, graphSettled] = await Promise.all([
+      window.StarityAPI.brain('/brain/profile/' + encodeURIComponent(pid))
+        .then(function (response) {
+          return responseJson(response, 'Profile request');
+        })
+        .then(function (payload) { return {ok: true, payload: payload}; })
+        .catch(function () { return {ok: false}; }),
+      window.StarityAPI.careerDna('/career-dna/profile/' + encodeURIComponent(pid))
+        .then(function (response) {
+          return responseJson(response, 'Career DNA request');
+        })
+        .then(function (payload) { return {ok: true, payload: payload}; })
+        .catch(function () { return {ok: false}; })
+    ]);
+    if (brainSettled.ok) {
+      var payload = brainSettled.payload;
       if (payload && payload.profile) brainProfile = payload.profile;
       else if (payload && payload.person_id) brainProfile = payload;
-    } catch (error) {
+    } else {
       brainUnavailable = true;
     }
-    try {
-      var graphResponse = await window.StarityAPI.careerDna(
-        '/career-dna/profile/' + encodeURIComponent(pid)
-      );
-      graphProfile = await responseJson(
-        graphResponse,
-        'Career DNA request'
-      );
-    } catch (error) {
+    if (graphSettled.ok) {
+      graphProfile = graphSettled.payload;
+    } else {
       graphUnavailable = true;
     }
     if (localDemo) {

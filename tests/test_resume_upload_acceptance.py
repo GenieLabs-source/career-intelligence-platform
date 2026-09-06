@@ -338,3 +338,103 @@ async def test_provenance_is_absent_until_a_resume_has_been_ingested(monkeypatch
 
     assert await profile_queries._source_provenance("p1", None) is None
     assert await profile_queries._source_provenance("p1", "") is None
+
+
+# -- The production 422 of 2026-09-06 -----------------------------------------
+
+
+PLACEHOLDER_RESUME = (
+    "Vishwas Talule\n"
+    "Pune, India | +91 96572 12323 | v@example.test\n"
+    "WORK EXPERIENCE & PROJECTS\n"
+    "Scrum Master AI Agent | Dec 2025 - Present\n"
+    "Designed the overall architecture for an AI-powered Scrum Master agent.\n"
+)
+
+
+def _placeholder_role(**overrides):
+    role = {
+        "title_raw": "Scrum Master AI Agent",
+        # The model reinterprets the title rather than normalising it: nothing
+        # in the resume says "AI Engineer".
+        "title_canonical": "AI Engineer",
+        "title_confidence": 0.75,
+        # ...and writes a placeholder where the resume names no employer.
+        "employer_raw": "Not specified",
+        "location_raw": "Not specified",
+        "start_date": "2025-12",
+        "end_date": "present",
+        "is_current": True,
+        "description": (
+            "Designed the overall architecture for an AI-powered Scrum Master agent."
+        ),
+        "source_evidence": [
+            "Scrum Master AI Agent | Dec 2025 - Present",
+            "Designed the overall architecture for an AI-powered Scrum Master agent.",
+        ],
+    }
+    role.update(overrides)
+    return {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        "work_history": [role],
+        "education": [], "skills": [], "achievements": [],
+        "certifications": [], "additional_evidence": [],
+    }
+
+
+def test_a_placeholder_employer_is_not_a_claim_to_ground():
+    """"Not specified" is the model saying a field is absent. Treated as a
+    value it reads as a claim, the gate cannot find that string in the resume,
+    and eight otherwise-verified roles were rejected over an unnamed employer."""
+    from career_dna_service.ingestion.resume_pipeline import _normalize_extraction
+
+    normalized = _normalize_extraction(_placeholder_role(), PLACEHOLDER_RESUME)
+    role = normalized["work_history"][0]
+
+    assert "employer_raw" not in role
+    assert "location_raw" not in role
+    # The real facts are untouched.
+    assert role["title_raw"] == "Scrum Master AI Agent"
+    assert role["source_evidence"]
+
+
+def test_a_reinterpreted_title_is_dropped_and_the_role_survives():
+    """title_canonical "AI Engineer" is not derived from "Scrum Master AI
+    Agent", so it must go - but the role itself is grounded and must stay."""
+    from career_dna_service.ingestion.resume_pipeline import (
+        _normalize_extraction, _quarantine_unsupported_records,
+    )
+
+    normalized = _normalize_extraction(_placeholder_role(), PLACEHOLDER_RESUME)
+    correlation = correlate_extraction_to_cv(
+        PLACEHOLDER_RESUME, normalized, allow_legacy_import=False
+    )
+    survivor, report, dropped = _quarantine_unsupported_records(
+        PLACEHOLDER_RESUME, normalized, correlation
+    )
+
+    assert report["recheck"]["claims_unsupported"] == 0
+    assert survivor["work_history"], "the role itself must survive"
+    assert survivor["work_history"][0].get("title_canonical") is None
+    assert dropped == ["$.work_history[0] (title_canonical)"]
+
+
+def test_quarantine_iterates_rather_than_repeating_its_first_pass():
+    """Each pass must act on what the recheck found. Feeding the original list
+    back in re-dropped fields already gone and never reached the failure that
+    dropping them exposed - which is why one placeholder could not be
+    recovered from, and why every record appeared three times in the
+    diagnostics."""
+    from career_dna_service.ingestion.resume_pipeline import (
+        _normalize_extraction, _quarantine_unsupported_records,
+    )
+
+    normalized = _normalize_extraction(_placeholder_role(), PLACEHOLDER_RESUME)
+    correlation = correlate_extraction_to_cv(
+        PLACEHOLDER_RESUME, normalized, allow_legacy_import=False
+    )
+    _, _, dropped = _quarantine_unsupported_records(
+        PLACEHOLDER_RESUME, normalized, correlation
+    )
+
+    assert len(dropped) == len(set(dropped)), f"passes repeated: {dropped}"
