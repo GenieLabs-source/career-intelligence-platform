@@ -773,8 +773,18 @@ def _assess_extraction_completeness(
     """Measure reverse coverage from the submitted source into extracted source facts.
 
     This deliberately uses the resume's own lexical, structural, and numeric anchors.
-    Provider evidence quotes do not count as extracted facts, preventing a model from
-    claiming completeness by attaching the entire resume to one sparse record.
+    Provider evidence quotes do not count as extracted facts for token or unit
+    coverage: those are the anti-summarisation measures, and evidence is verbatim
+    resume text, so counting it would let a model claim completeness by attaching
+    the whole document to one sparse record.
+
+    Numeric anchors are the one exception, and only because the alternative was
+    worse. Every number in the resume had to appear in a claim value - so a digit
+    inside a product name ("Skyword 360") sank a whole resume whenever the model
+    shortened the title, while the same resume passed on a run where it did not.
+    Acceptance became a coin flip. A quote is verified against the resume before it
+    counts, so this credits only numbers the model demonstrably copied out of the
+    document, never one it invented.
     """
 
     source_tokens = Counter(_coverage_tokens(resume_text))
@@ -807,7 +817,14 @@ def _assess_extraction_completeness(
     unit_coverage = covered_units / len(source_units) if source_units else 1.0
 
     source_numbers = Counter(_number_anchors(resume_text))
-    extracted_numbers = Counter(_number_anchors(extracted_text))
+    # Claim values first, then numbers carried by verified evidence quotes.
+    # Deliberately not folded into extracted_text: that feeds token and unit
+    # coverage, and evidence is verbatim resume text, so including it there
+    # would push those to ~100% for free and gut the gate.
+    numeric_text = "\n".join(
+        [extracted_text, _verified_evidence_text(material_records, resume_text)]
+    )
+    extracted_numbers = Counter(_number_anchors(numeric_text))
     source_number_count = sum(source_numbers.values())
     matched_number_count = sum(
         min(count, extracted_numbers.get(number, 0))
@@ -861,6 +878,29 @@ def _assess_extraction_completeness(
         "catch_all_source_fact": catch_all_source_fact,
         "failure_reasons": failure_reasons,
     }
+
+
+def _verified_evidence_text(
+    records: list[tuple[str, str, Any]],
+    resume_text: str,
+) -> str:
+    """Evidence quotes that are genuinely present in the submitted resume.
+
+    Verified before use, so a fabricated quote cannot satisfy an anchor. This
+    feeds the numeric check only - see _source_completeness for why it must not
+    reach token or unit coverage.
+    """
+    quotes: list[str] = []
+    for _section, _path, item in records:
+        if not isinstance(item, dict):
+            continue
+        evidence = item.get("source_evidence")
+        if not isinstance(evidence, list):
+            continue
+        for quote in evidence:
+            if isinstance(quote, str) and quote_found_in_source(resume_text, quote):
+                quotes.append(quote)
+    return "\n".join(quotes)
 
 
 def _source_fact_values(

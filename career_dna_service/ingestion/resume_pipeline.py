@@ -579,9 +579,18 @@ async def ingest_resume(
         # coverage: dropping an ungrounded claim is what removed the content.
         # Reporting "you omitted part of your resume" there would blame the
         # candidate for the model's unsupported claim.
-        blame_claims = bool(correlation.get("claims_unsupported", 0)) or bool(
-            quarantined
+        # Blame the claims only when claims are actually what failed. The
+        # recheck is the one that decides: quarantine having dropped something
+        # says nothing about whether what survived is grounded, and reporting
+        # "unsupported claims" while the recheck shows 46 of 46 supported sent
+        # someone hunting a provenance problem that did not exist. The real
+        # failure there was completeness.
+        recheck = correlation.get("recheck") or {}
+        remaining_unsupported = recheck.get(
+            "claims_unsupported",
+            correlation.get("claims_unsupported", 0),
         )
+        blame_claims = bool(remaining_unsupported)
         return _quality_failure_response(
             reason=(
                 "unsupported_resume_claims"

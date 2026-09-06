@@ -438,3 +438,102 @@ def test_quarantine_iterates_rather_than_repeating_its_first_pass():
     )
 
     assert len(dropped) == len(set(dropped)), f"passes repeated: {dropped}"
+
+
+# -- Numeric anchors: the "Skyword 360" case ----------------------------------
+
+
+NUMERIC_RESUME = (
+    "Vishwas Talule\n"
+    "Skyword 360 - Content Marketing Platform (Client: Skyword)\n"
+    "Architected the system to support execution of more than 30,000 containers.\n"
+)
+
+
+def _numeric_extraction(title):
+    return {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        "work_history": [{
+            "title_raw": title,
+            "employer_raw": "Skyword",
+            "description": (
+                "Architected the system to support execution of more than "
+                "30,000 containers."
+            ),
+            "source_evidence": [
+                "Skyword 360 - Content Marketing Platform (Client: Skyword)",
+                "Architected the system to support execution of more than 30,000 containers.",
+            ],
+        }],
+        "education": [], "skills": [], "achievements": [],
+        "certifications": [], "additional_evidence": [],
+    }
+
+
+def test_a_number_the_model_quoted_but_did_not_restate_still_counts():
+    """"360" lives inside a product name. Requiring it in a claim value made
+    acceptance a coin flip: the same resume passed when the model kept
+    "Skyword 360" in the title and failed when it shortened it."""
+    provenance = correlate_extraction_to_cv(
+        NUMERIC_RESUME, _numeric_extraction("Software Engineer"),
+        allow_legacy_import=False,
+    )
+    completeness = provenance["completeness"]
+
+    assert completeness["numeric_anchor_coverage"] == 1.0
+    assert "unpreserved_numeric_source_anchors" not in completeness["failure_reasons"]
+
+
+def test_the_same_resume_passes_whether_or_not_the_title_keeps_the_number():
+    """Acceptance must not depend on a wording choice the model makes freshly
+    on every run."""
+    kept = correlate_extraction_to_cv(
+        NUMERIC_RESUME, _numeric_extraction("Software Engineer - Skyword 360"),
+        allow_legacy_import=False,
+    )["completeness"]["numeric_anchor_coverage"]
+    dropped = correlate_extraction_to_cv(
+        NUMERIC_RESUME, _numeric_extraction("Software Engineer"),
+        allow_legacy_import=False,
+    )["completeness"]["numeric_anchor_coverage"]
+
+    assert kept == dropped == 1.0
+
+
+def test_an_invented_number_is_not_rescued_by_an_invented_quote():
+    """A quote is checked against the resume before it can satisfy an anchor."""
+    extraction = _numeric_extraction("Software Engineer")
+    extraction["work_history"][0]["source_evidence"] = [
+        "Delivered 99 projects worth 250 crore",  # nowhere in the resume
+    ]
+    provenance = correlate_extraction_to_cv(
+        NUMERIC_RESUME, extraction, allow_legacy_import=False
+    )
+
+    assert provenance["completeness"]["numeric_anchor_coverage"] < 1.0
+
+
+def test_evidence_never_inflates_the_anti_summarisation_measures():
+    """Token and unit coverage must keep ignoring evidence. Folding it in would
+    push both to ~100% for free, because evidence is verbatim resume text - and
+    that is the whole gate against a model attaching the document to one sparse
+    record."""
+    thin = {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        "work_history": [{
+            "title_raw": "Engineer",
+            "employer_raw": "Skyword",
+            "source_evidence": [
+                "Skyword 360 - Content Marketing Platform (Client: Skyword)",
+                "Architected the system to support execution of more than 30,000 containers.",
+            ],
+        }],
+        "education": [], "skills": [], "achievements": [],
+        "certifications": [], "additional_evidence": [],
+    }
+    completeness = correlate_extraction_to_cv(
+        NUMERIC_RESUME, thin, allow_legacy_import=False
+    )["completeness"]
+
+    assert completeness["source_token_coverage"] < 0.9, (
+        "evidence leaked into token coverage"
+    )

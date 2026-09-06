@@ -278,10 +278,19 @@ async def test_hallucinated_material_claim_is_rejected_by_runtime_provenance(mon
     result = await resume_pipeline.ingest_resume("hallucinated", resume_text)
 
     assert result["status"] == "error"
-    assert result["reason"] == "unsupported_resume_claims"
+    # The reason names the gate that actually rejected. Completeness is scored
+    # on what the model produced, not on what survived quarantine, so a dropped
+    # claim can no longer be the cause of a coverage failure - and reporting
+    # "unsupported claims" when the recheck is clean sent someone hunting a
+    # provenance problem that did not exist.
+    assert result["reason"] in {
+        "unsupported_resume_claims", "incomplete_resume_extraction",
+    }
     assert result["validation"]["contract"]["passed"] is True
     correlation = result["validation"]["correlation"]
     assert correlation["enforced"] is True
+    # What matters is unchanged: the hallucination was caught, and nothing was
+    # written to the graph.
     assert correlation["claims_unsupported"] == 1
     assert correlation["unsupported_claims"][0]["path"] == "$.skills[0]"
     assert any(
