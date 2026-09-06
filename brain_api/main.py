@@ -3131,6 +3131,22 @@ async def billing_plans():
     }
 
 
+async def _close_quietly(conn) -> None:
+    """Close a connection without letting that failure mask the real outcome."""
+    try:
+        await conn.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_COUPON_STORE_UNAVAILABLE = {
+    "error": "coupon_store_unavailable",
+    "message": "Coupons cannot be checked right now. Please retry, "
+               "or continue without one.",
+    "retryable": True,
+}
+
+
 class OrderRequest(_VBaseModel):
     user_id: str
     plan: str
@@ -3153,27 +3169,66 @@ async def billing_order(req: OrderRequest, request: _BReq):
                        "detail": "Razorpay keys not set yet (RAZORPAY_KEY_ID/SECRET)."}, status_code=503)
 
     from .billing import coupons as coupon_catalogue
-    try:
-        coupon = coupon_catalogue.resolve(req.coupon, plan=req.plan)
-        amount_paise = coupon_catalogue.apply(plan["amount_paise"], coupon)
-    except coupon_catalogue.CouponError as exc:
-        # 400, not 503: the request is answerable and the customer can fix it by
-        # correcting or clearing the code.
-        raise HTTPException(
-            status_code=400,
-            detail={"error": "coupon_not_applicable", "message": str(exc)},
-        ) from exc
+
+    # Paying the list price is the ordinary path and must not acquire a database
+    # connection. Checkout has never needed one; adding the dependency here
+    # would give every full-price purchase a new way to fail.
+    amount_paise = plan["amount_paise"]
+    claim = None
+    coupon_conn = None
+    if coupon_catalogue.normalize(req.coupon):
+        from .coaching.db import connect
+        try:
+            coupon_conn = await connect()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=503, detail=dict(_COUPON_STORE_UNAVAILABLE),
+            ) from exc
+        try:
+            claim = await coupon_catalogue.hold(
+                coupon_conn,
+                code=req.coupon,
+                plan=req.plan,
+                person_id=req.user_id,
+                list_paise=plan["amount_paise"],
+            )
+        except coupon_catalogue.CouponError as exc:
+            await _close_quietly(coupon_conn)
+            # 400, not 503: the request is answerable and the customer can fix it
+            # by correcting or clearing the code.
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "coupon_not_applicable", "message": str(exc)},
+            ) from exc
+        except Exception as exc:  # noqa: BLE001
+            await _close_quietly(coupon_conn)
+            raise HTTPException(
+                status_code=503, detail=dict(_COUPON_STORE_UNAVAILABLE),
+            ) from exc
+        amount_paise = claim.paid_paise
 
     notes = {"person_id": req.user_id, "plan": req.plan}
-    if coupon is not None:
-        notes["coupon"] = coupon.code
+    if claim is not None:
+        notes["coupon"] = claim.code
     try:
         order = await rzp.create_order(
             amount_paise=amount_paise, currency=plan["currency"],
             receipt=f"{req.user_id[:28]}:{req.plan}"[:40], notes=notes,
         )
     except Exception as exc:  # noqa: BLE001
+        # There is no order to pay for, so hand the code straight back instead of
+        # making the next customer wait out a reservation for a checkout that
+        # never happened.
+        if claim is not None:
+            try:
+                await coupon_catalogue.release(coupon_conn, code=claim.code)
+            except Exception:  # noqa: BLE001
+                pass
+        if coupon_conn is not None:
+            await _close_quietly(coupon_conn)
         raise HTTPException(status_code=502, detail=f"razorpay order failed: {exc}")
+    if coupon_conn is not None:
+        await _close_quietly(coupon_conn)
     result = {
         "order_id": order["id"],
         "amount": order["amount"],
@@ -3181,8 +3236,8 @@ async def billing_order(req: OrderRequest, request: _BReq):
         "key_id": rzp.RAZORPAY_KEY_ID,
         "plan": req.plan,
         "list_amount": plan["amount_paise"],
-        "coupon": coupon.code if coupon is not None else None,
-        "discount_paise": plan["amount_paise"] - amount_paise,
+        "coupon": claim.code if claim is not None else None,
+        "discount_paise": claim.discount_paise if claim is not None else 0,
     }
     await _ensure_person_active(req.user_id)
     return result
@@ -3205,7 +3260,17 @@ def _payment_matches_plan(
     plan: dict,
     order_id: str,
     payment_id: str,
+    expected_amount_paise: int,
 ) -> bool:
+    """Whether this payment is the one we asked this person to make.
+
+    `expected_amount_paise` is required rather than derived from the plan: a
+    coupon means the order is deliberately worth less than the list price, and
+    comparing against the list price would reject every discounted payment after
+    the customer had already been charged. The caller works out what the order
+    was supposed to cost - see `_expected_charge_paise` - and it is never taken
+    from the browser.
+    """
     notes = order.get("notes")
     notes = notes if isinstance(notes, dict) else {}
     expected_currency = str(plan["currency"]).upper()
@@ -3213,14 +3278,66 @@ def _payment_matches_plan(
         order.get("id") == order_id
         and notes.get("person_id") == person_id
         and notes.get("plan") == plan_id
-        and int(order.get("amount") or 0) == int(plan["amount_paise"])
+        and int(order.get("amount") or 0) == int(expected_amount_paise)
         and str(order.get("currency") or "").upper() == expected_currency
         and payment.get("id") == payment_id
         and payment.get("order_id") == order_id
-        and int(payment.get("amount") or 0) == int(plan["amount_paise"])
+        and int(payment.get("amount") or 0) == int(expected_amount_paise)
         and str(payment.get("currency") or "").upper() == expected_currency
         and payment.get("status") == "captured"
     )
+
+
+def _order_notes(order: dict) -> dict:
+    notes = order.get("notes") if isinstance(order, dict) else {}
+    return notes if isinstance(notes, dict) else {}
+
+
+async def _expected_charge_paise(*, order: dict, person_id: str, plan: dict) -> int:
+    """What this order was supposed to cost, according to our own records.
+
+    Without a coupon that is simply the list price and nothing is read from the
+    database - the overwhelming majority of payments take this path. With one,
+    the answer is the amount reserved at checkout, so a coupon revoked or edited
+    in the meantime cannot change the price of an order already placed.
+    """
+    code = str(_order_notes(order).get("coupon") or "")
+    if not code:
+        return int(plan["amount_paise"])
+
+    from .billing import coupons as coupon_catalogue
+    from .coaching.db import connect
+    try:
+        conn = await connect()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503, detail=dict(_COUPON_STORE_UNAVAILABLE),
+        ) from exc
+    try:
+        amount = await coupon_catalogue.charged_amount(
+            conn, code=code, person_id=person_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503, detail=dict(_COUPON_STORE_UNAVAILABLE),
+        ) from exc
+    finally:
+        await _close_quietly(conn)
+
+    if amount is None:
+        # The order says a coupon was applied but we hold no reservation for it.
+        # Falling back to the list price here would reject a payment already
+        # taken; guessing the discount would activate a plan we cannot price.
+        # Refuse loudly so it is reconciled by hand.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "coupon_reservation_missing",
+                "message": "This payment used a coupon we cannot reconcile. "
+                           "Please contact support.",
+            },
+        )
+    return int(amount)
 
 
 @app.post("/billing/verify")
@@ -3252,6 +3369,9 @@ async def billing_verify(req: VerifyRequest, request: _BReq):
 
     if not isinstance(order, dict) or not isinstance(payment, dict):
         raise HTTPException(status_code=502, detail="invalid Razorpay verification response")
+    expected_amount_paise = await _expected_charge_paise(
+        order=order, person_id=req.user_id, plan=plan,
+    )
     if not _payment_matches_plan(
         order=order,
         payment=payment,
@@ -3260,6 +3380,7 @@ async def billing_verify(req: VerifyRequest, request: _BReq):
         plan=plan,
         order_id=req.razorpay_order_id,
         payment_id=req.razorpay_payment_id,
+        expected_amount_paise=expected_amount_paise,
     ):
         raise HTTPException(
             status_code=400,
@@ -3269,8 +3390,9 @@ async def billing_verify(req: VerifyRequest, request: _BReq):
     try:
         activated = await activate_plan(
             person_id=req.user_id, plan=req.plan, order_id=req.razorpay_order_id,
-            payment_id=req.razorpay_payment_id, amount_paise=plan["amount_paise"],
+            payment_id=req.razorpay_payment_id, amount_paise=expected_amount_paise,
             currency=plan["currency"],
+            coupon_code=str(_order_notes(order).get("coupon") or "") or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -3278,7 +3400,7 @@ async def billing_verify(req: VerifyRequest, request: _BReq):
     if activated:
         await record(person_id=req.user_id, operation="payment_verified", target_type="subscription",
                      target_id=req.plan, new_value={"order_id": req.razorpay_order_id,
-                                                    "amount_paise": plan["amount_paise"]})
+                                                    "amount_paise": expected_amount_paise})
     try:
         subscription_status = await get_status(req.user_id)
     except Exception as exc:
@@ -3308,7 +3430,10 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
         raise HTTPException(status_code=400, detail="invalid webhook signature")
 
     payload = _json.loads(raw)
-    if payload.get("event") not in ("payment.captured", "order.paid"):
+    event = payload.get("event")
+    if event in ("refund.created", "refund.processed"):
+        return await _apply_refund_webhook(payload)
+    if event not in ("payment.captured", "order.paid"):
         return {"status": "ignored"}
 
     entity = (payload.get("payload", {}).get("payment", {}) or {}).get("entity", {})
@@ -3333,7 +3458,12 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
     plan_id = str(notes.get("plan") or "")
     from .billing.store import activate_plan, PLANS
     plan = PLANS.get(plan_id)
-    if not person_id or not plan or not _payment_matches_plan(
+    if not person_id or not plan:
+        raise HTTPException(status_code=400, detail="webhook payment metadata does not match a plan")
+    expected_amount_paise = await _expected_charge_paise(
+        order=order, person_id=person_id, plan=plan,
+    )
+    if not _payment_matches_plan(
         order=order,
         payment=payment,
         person_id=person_id,
@@ -3341,6 +3471,7 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
         plan=plan,
         order_id=order_id,
         payment_id=payment_id,
+        expected_amount_paise=expected_amount_paise,
     ):
         raise HTTPException(status_code=400, detail="webhook payment metadata does not match a plan")
 
@@ -3350,12 +3481,81 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
             plan=plan_id,
             order_id=order_id,
             payment_id=payment_id,
-            amount_paise=plan["amount_paise"],
+            amount_paise=expected_amount_paise,
             currency=plan["currency"],
+            coupon_code=str(notes.get("coupon") or "") or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"status": "ok", "activated": activated}
+
+
+async def _apply_refund_webhook(payload: dict) -> dict:
+    """Record a refund and, when it settles the whole payment, take access back.
+
+    The webhook body says which refund happened; how much of the payment is now
+    refunded is read back from Razorpay rather than trusted from the body, the
+    same way a capture is verified. That also makes several partial refunds add
+    up correctly without this having to total them itself.
+    """
+    from .billing import razorpay_client as rzp
+
+    refund = (payload.get("payload", {}).get("refund", {}) or {}).get("entity", {})
+    refund_id = str(refund.get("id") or "")
+    payment_id = str(refund.get("payment_id") or "")
+    if not refund_id or not payment_id:
+        raise HTTPException(status_code=400, detail="refund webhook has no refund identity")
+
+    try:
+        payment = await rzp.fetch_payment(payment_id)
+    except Exception as exc:  # noqa: BLE001
+        # 503 so Razorpay retries: a refund we cannot read yet is not a refund
+        # we should drop on the floor.
+        raise HTTPException(
+            status_code=503, detail="could not read the refunded payment from Razorpay",
+        ) from exc
+    if not isinstance(payment, dict):
+        raise HTTPException(status_code=502, detail="invalid Razorpay payment response")
+
+    order_id = str(payment.get("order_id") or "")
+    try:
+        order = await rzp.fetch_order(order_id) if order_id else {}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503, detail="could not read the refunded order from Razorpay",
+        ) from exc
+
+    notes = _order_notes(order if isinstance(order, dict) else {})
+    person_id = str(notes.get("person_id") or "")
+    plan_id = str(notes.get("plan") or "")
+    if not person_id or not plan_id:
+        # Not one of ours - a refund on a payment we did not take.
+        return {"status": "ignored", "reason": "no plan metadata"}
+
+    from .billing.refunds import record_refund
+    result = await record_refund(
+        person_id=person_id,
+        plan=plan_id,
+        order_id=order_id or None,
+        payment_id=payment_id,
+        refund_id=refund_id,
+        amount_paid_paise=int(payment.get("amount") or 0),
+        amount_refunded_paise=int(payment.get("amount_refunded") or 0),
+    )
+    if result["applied"]:
+        from .audit_log import record
+        await record(
+            person_id=person_id, operation="payment_refunded",
+            target_type="subscription", target_id=plan_id,
+            new_value={
+                "refund_id": refund_id,
+                "payment_id": payment_id,
+                "amount_refunded_paise": int(payment.get("amount_refunded") or 0),
+                "full_refund": result["full_refund"],
+                "access_revoked": result["revoked"],
+            },
+        )
+    return {"status": "ok", **result}
 
 
 @app.get("/billing/status/{person_id}")
@@ -3415,6 +3615,141 @@ async def internal_entitlements(person_id: str, request: _BReq):
             if not allowed and unlocks_at(name)
         },
     }
+
+
+# ── Coupon issuing (operator only) ────────────────────────────────────────────
+#
+# Aurora is not reachable from outside the VPC, so coupon administration cannot
+# be a script talking straight to Postgres. It goes through the Brain instead,
+# behind the same shared secret as the other internal routes - never reachable
+# from a browser. scripts/coupons.py is the intended client.
+
+
+class PartnerRequest(_VBaseModel):
+    reference: str
+    name: str
+    contact: _Optional[str] = None
+
+
+class IssueRequest(_VBaseModel):
+    reference: str
+    count: int
+    expires_at: str
+    percent_off: int = 0
+    flat_paise_off: int = 0
+    plans: _Optional[list[str]] = None
+
+
+class RevokeRequest(_VBaseModel):
+    batch_id: _Optional[str] = None
+    code: _Optional[str] = None
+
+
+def _require_internal(request: _BReq) -> None:
+    from .auth import _valid_internal_request
+    if not _valid_internal_request(request):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+async def _issuing_connection():
+    from .coaching.db import connect
+    try:
+        return await connect()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503, detail="coupon store is unavailable",
+        ) from exc
+
+
+@app.post("/internal/coupons/partners")
+async def internal_coupon_partner(req: PartnerRequest, request: _BReq):
+    _require_internal(request)
+    from .billing import issuing
+    conn = await _issuing_connection()
+    try:
+        partner = await issuing.create_partner(
+            conn, reference=req.reference, name=req.name, contact=req.contact,
+        )
+    except issuing.IssuingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        await _close_quietly(conn)
+    return {"partner": {k: str(v) for k, v in partner.items()}}
+
+
+@app.post("/internal/coupons/issue")
+async def internal_coupon_issue(req: IssueRequest, request: _BReq):
+    _require_internal(request)
+    from .billing import issuing
+    import datetime as _dt
+    try:
+        expires_at = _dt.datetime.fromisoformat(req.expires_at)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="expires_at must be an ISO date, e.g. 2026-12-31",
+        ) from exc
+    conn = await _issuing_connection()
+    try:
+        batch = await issuing.issue_batch(
+            conn,
+            reference=req.reference,
+            count=req.count,
+            percent_off=req.percent_off,
+            flat_paise_off=req.flat_paise_off,
+            plans=req.plans,
+            expires_at=expires_at,
+        )
+    except issuing.IssuingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        await _close_quietly(conn)
+    batch["expires_at"] = batch["expires_at"].isoformat()
+    return batch
+
+
+@app.get("/internal/coupons/report")
+async def internal_coupon_report(request: _BReq):
+    _require_internal(request)
+    from .billing import issuing
+    import datetime as _dt
+    conn = await _issuing_connection()
+    try:
+        totals = await issuing.partner_totals(conn)
+    finally:
+        await _close_quietly(conn)
+    return {"partners": [{k: (v if not isinstance(v, _dt.datetime) else v.isoformat())
+                          for k, v in row.items()} for row in totals]}
+
+
+@app.get("/internal/coupons/report/{reference}")
+async def internal_coupon_report_partner(reference: str, request: _BReq):
+    _require_internal(request)
+    from .billing import issuing
+    import datetime as _dt
+    conn = await _issuing_connection()
+    try:
+        codes = await issuing.partner_detail(conn, reference=reference)
+    finally:
+        await _close_quietly(conn)
+    return {"reference": reference.upper(), "codes": [
+        {k: (v.isoformat() if isinstance(v, _dt.datetime) else v)
+         for k, v in row.items()} for row in codes
+    ]}
+
+
+@app.post("/internal/coupons/revoke")
+async def internal_coupon_revoke(req: RevokeRequest, request: _BReq):
+    _require_internal(request)
+    from .billing import issuing
+    conn = await _issuing_connection()
+    try:
+        revoked = await issuing.revoke(conn, batch_id=req.batch_id, code=req.code)
+    except issuing.IssuingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        await _close_quietly(conn)
+    return {"revoked": revoked}
 
 
 @app.get("/billing/usage/{person_id}")

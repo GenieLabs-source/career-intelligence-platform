@@ -663,6 +663,7 @@ def test_payment_validation_rejects_plan_or_owner_escalation():
         plan=starter,
         order_id="order-1",
         payment_id="payment-1",
+        expected_amount_paise=starter["amount_paise"],
     )
     assert not brain_main._payment_matches_plan(
         order=order,
@@ -672,6 +673,7 @@ def test_payment_validation_rejects_plan_or_owner_escalation():
         plan=store.PLANS["pro"],
         order_id="order-1",
         payment_id="payment-1",
+        expected_amount_paise=store.PLANS["pro"]["amount_paise"],
     )
     assert not brain_main._payment_matches_plan(
         order=order,
@@ -681,6 +683,32 @@ def test_payment_validation_rejects_plan_or_owner_escalation():
         plan=starter,
         order_id="order-1",
         payment_id="payment-1",
+        expected_amount_paise=starter["amount_paise"],
+    )
+    # A payment for less than the list price is exactly what a coupon produces.
+    # It must verify against what the order was actually priced at, and must
+    # still be refused when measured against the undiscounted plan.
+    discounted_order = dict(order, amount=starter["amount_paise"] - 10000)
+    discounted_payment = dict(payment, amount=starter["amount_paise"] - 10000)
+    assert brain_main._payment_matches_plan(
+        order=discounted_order,
+        payment=discounted_payment,
+        person_id="person-1",
+        plan_id="starter",
+        plan=starter,
+        order_id="order-1",
+        payment_id="payment-1",
+        expected_amount_paise=starter["amount_paise"] - 10000,
+    )
+    assert not brain_main._payment_matches_plan(
+        order=discounted_order,
+        payment=discounted_payment,
+        person_id="person-1",
+        plan_id="starter",
+        plan=starter,
+        order_id="order-1",
+        payment_id="payment-1",
+        expected_amount_paise=starter["amount_paise"],
     )
 
 

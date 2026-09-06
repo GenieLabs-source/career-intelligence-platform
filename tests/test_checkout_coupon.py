@@ -1,20 +1,73 @@
 """Checkout offers an optional coupon, and never silently ignores one.
 
-Coupon generation is not designed yet, so the catalogue is empty. What matters
-at this stage is the behaviour at the boundary: the field is optional, and a
-code that cannot be applied stops checkout with a message rather than quietly
+Codes are single-use and belong to a partner. The field is optional, and a code
+that cannot be applied stops checkout with a message rather than quietly
 charging the list price. Someone who types a coupon and is billed in full
 without being told is the failure this guards against.
+
+The database stands in as a small fake here. These tests are about the decisions
+`coupons.py` makes - which codes are refused and why, what a hold reserves, when
+a partner is credited - not about asyncpg.
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import pathlib
 
 import pytest
 
 from brain_api.billing import coupons
 from brain_api.billing.store import PLANS
+
+
+class _Connection:
+    """Stands in for the coupons table.
+
+    Dispatches on the distinctive fragment of each statement rather than parsing
+    SQL - enough to drive the branches in coupons.py and record what was written.
+    """
+
+    def __init__(self, row=None, already_redeemed_hash=None, paid_paise=None):
+        self.row = row
+        self.already_redeemed_hash = already_redeemed_hash
+        self.paid_paise = paid_paise
+        self.executions: list[tuple[str, tuple]] = []
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield
+
+    async def fetchrow(self, sql, *args):
+        if "FOR UPDATE" in sql:
+            return self.row
+        if "SELECT 1 FROM coupons" in sql:
+            return {"one": 1} if args[0] == self.already_redeemed_hash else None
+        if "SELECT paid_paise" in sql:
+            return None if self.paid_paise is None else {"paid_paise": self.paid_paise}
+        raise AssertionError(f"unexpected query: {sql}")
+
+    async def execute(self, sql, *args):
+        self.executions.append((sql, args))
+
+    def written(self, fragment):
+        return next(
+            (args for sql, args in self.executions if fragment in sql), None
+        )
+
+
+def _row(**overrides):
+    row = {
+        "code": "STAR7K2MQX4P",
+        "percent_off": 20,
+        "flat_paise_off": 0,
+        "plans": None,
+        "state": "available",
+        "expired": False,
+        "held": False,
+    }
+    row.update(overrides)
+    return row
 
 
 PRICING_PAGES = ("ui/pricing.html", "ui/product/pricing.html")
@@ -24,10 +77,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # -- Resolution --------------------------------------------------------------
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("empty", [None, "", "   ", "\t"])
-def test_no_coupon_is_the_normal_path(empty):
+async def test_no_coupon_is_the_normal_path(empty):
     """The field is optional: absence must never look like a bad code."""
-    assert coupons.resolve(empty, plan="premium") is None
+    claimed = await coupons.claim(
+        _Connection(), code=empty, plan="premium", person_id="person-1",
+    )
+
+    assert claimed is None
 
 
 @pytest.mark.parametrize("code", ["SAVE10", "  save10 ", "sAvE10", "s a v e 1 0"])
@@ -36,24 +94,103 @@ def test_lookup_is_case_and_space_insensitive(code):
     assert coupons.normalize(code) == "SAVE10"
 
 
-def test_an_unknown_code_is_rejected_not_ignored():
+@pytest.mark.asyncio
+async def test_an_unknown_code_is_rejected_not_ignored():
     with pytest.raises(coupons.CouponError) as failure:
-        coupons.resolve("NOTACOUPON", plan="premium")
+        await coupons.claim(
+            _Connection(row=None), code="NOTACOUPON", plan="premium",
+            person_id="person-1",
+        )
 
     assert "not valid" in str(failure.value)
 
 
-def test_a_coupon_restricted_to_other_plans_is_rejected(monkeypatch):
-    monkeypatch.setitem(
-        coupons.CATALOGUE,
-        "PROONLY",
-        coupons.Coupon(code="PROONLY", percent_off=10, plans=frozenset({"pro"})),
+@pytest.mark.asyncio
+async def test_a_coupon_restricted_to_other_plans_is_rejected():
+    connection = _Connection(row=_row(plans=["pro"]))
+
+    coupon, _ = await coupons.claim(
+        connection, code="star-7k2mqx4p", plan="pro", person_id="person-1",
+    )
+    assert coupon.code == "STAR7K2MQX4P"
+
+    with pytest.raises(coupons.CouponError) as failure:
+        await coupons.claim(
+            connection, code="star-7k2mqx4p", plan="starter",
+            person_id="person-1",
+        )
+    assert "does not apply" in str(failure.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "row,expected",
+    [
+        (_row(state="redeemed"), "already been used"),
+        (_row(state="revoked"), "not valid"),
+        (_row(expired=True), "expired"),
+        (_row(state="reserved", held=True), "being used right now"),
+    ],
+)
+async def test_a_code_that_cannot_be_used_says_why(row, expected):
+    """Each refusal is distinguishable, so the customer is told something true."""
+    with pytest.raises(coupons.CouponError) as failure:
+        await coupons.claim(
+            _Connection(row=row), code="STAR7K2MQX4P", plan="premium",
+            person_id="person-1",
+        )
+
+    assert expected in str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_a_customer_may_only_ever_redeem_one_coupon():
+    """Otherwise one customer can be claimed by two partners."""
+    connection = _Connection(
+        row=_row(), already_redeemed_hash=coupons._person_hash("person-1"),
     )
 
-    assert coupons.resolve("proonly", plan="pro").code == "PROONLY"
     with pytest.raises(coupons.CouponError) as failure:
-        coupons.resolve("proonly", plan="starter")
-    assert "does not apply" in str(failure.value)
+        await coupons.claim(
+            connection, code="STAR7K2MQX4P", plan="premium", person_id="person-1",
+        )
+
+    assert "already been used on this account" in str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_holding_reserves_the_code_and_prices_it():
+    connection = _Connection(row=_row(percent_off=20))
+
+    claim = await coupons.hold(
+        connection, code="STAR-7K2MQX4P", plan="premium",
+        person_id="person-1", list_paise=149900,
+    )
+
+    assert (claim.list_paise, claim.discount_paise, claim.paid_paise) == (
+        149900, 29980, 119920,
+    )
+    reserved = connection.written("state = 'reserved'")
+    assert reserved is not None
+    assert reserved[0] == "STAR7K2MQX4P"
+    assert reserved[1] == coupons._person_hash("person-1")
+    assert reserved[-1] == 119920
+
+
+@pytest.mark.asyncio
+async def test_a_code_is_never_stored_with_its_printed_hyphen():
+    """The hyphen is presentation. Storing it would split lookups in two."""
+    generated = coupons.generate_code()
+    assert "-" not in generated
+    assert "-" in coupons.format_code(generated)
+    assert coupons.normalize(coupons.format_code(generated)) == generated
+
+    connection = _Connection(row=_row())
+    await coupons.hold(
+        connection, code="star 7k2m-qx4p", plan="premium",
+        person_id="person-1", list_paise=149900,
+    )
+    assert "-" not in connection.written("state = 'reserved'")[0]
 
 
 # -- Amounts -----------------------------------------------------------------
@@ -85,9 +222,24 @@ def test_a_coupon_cannot_drive_the_charge_to_zero_or_below():
             coupons.apply(PLANS["starter"]["amount_paise"], coupon)
 
 
-def test_the_catalogue_ships_empty():
-    """Until generation is designed, no code should be redeemable in production."""
-    assert coupons.CATALOGUE == {}
+def test_a_generated_code_discloses_nothing_about_its_partner():
+    """Every code carries the same prefix, so one reveals no partner and no
+    sibling code becomes guessable from it."""
+    codes = {coupons.generate_code() for _ in range(200)}
+
+    assert len(codes) == 200, "generated codes must not repeat"
+    for code in codes:
+        assert code.startswith(coupons.CODE_PREFIX)
+        body = code[len(coupons.CODE_PREFIX):]
+        assert len(body) == coupons.CODE_LENGTH
+        assert set(body) <= set(coupons.CODE_ALPHABET)
+    # Nothing an eye could mistake for another character.
+    assert not set("O0I1L") & set(coupons.CODE_ALPHABET)
+
+
+def test_no_code_is_redeemable_without_a_row():
+    """The table is the only source of codes; nothing ships hardcoded."""
+    assert not hasattr(coupons, "CATALOGUE")
 
 
 # -- The checkout page -------------------------------------------------------

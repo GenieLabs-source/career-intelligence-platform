@@ -43,8 +43,19 @@ def _subject_hash(person_id: str) -> str:
 
 
 async def activate_plan(*, person_id: str, plan: str, order_id: str, payment_id: str,
-                        amount_paise: int, currency: str) -> bool:
-    """Activate a verified payment once; exact replays leave expiry unchanged."""
+                        amount_paise: int, currency: str,
+                        coupon_code: str | None = None) -> bool:
+    """Activate a verified payment once; exact replays leave expiry unchanged.
+
+    `amount_paise` is what was actually charged, which is below the list price
+    when a coupon was used - this is the commercial record, so it has to be the
+    real figure rather than what the plan costs.
+
+    `coupon_code`, when given, is redeemed in the same transaction as the
+    activation: a partner is credited exactly when the plan they sold turns on,
+    never separately from it. An exact replay returns before this point, so a
+    retried webhook cannot credit the partner twice.
+    """
     period = PLANS.get(plan, {}).get("period_days", 30)
     conn = await connect()
     try:
@@ -125,6 +136,15 @@ async def activate_plan(*, person_id: str, plan: str, order_id: str, payment_id:
                 """,
                 person_id, plan, order_id, payment_id, amount_paise, currency, period,
             )
+            if coupon_code:
+                from .coupons import redeem
+                await redeem(
+                    conn,
+                    code=coupon_code,
+                    person_id=person_id,
+                    order_id=order_id,
+                    payment_id=payment_id,
+                )
             return True
     finally:
         await conn.close()
