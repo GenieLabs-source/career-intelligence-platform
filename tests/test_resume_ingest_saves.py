@@ -188,3 +188,47 @@ async def test_nothing_is_written_when_the_resume_is_not_covered(monkeypatch, gr
     assert result["status"] == "error"
     assert result["reason"] == "incomplete_resume_extraction"
     assert not graph
+
+
+# -- Reading the same resume again must not duplicate what it corrects ---------
+
+
+def _prune_sql(**kwargs):
+    from career_dna_service.ingestion.resume_pipeline import (
+        _resume_graph_prune_statements,
+    )
+
+    statements = _resume_graph_prune_statements(
+        person_id="p1", resume_fingerprint="fp", source_id="s1", **kwargs
+    )
+    return [sql for sql, _ in statements]
+
+
+def test_a_corrected_record_replaces_the_one_it_corrects():
+    """Role identity covers employer, so fixing an employer mints a new node.
+
+    Without this the old one stays: one resume produced ten roles for eight
+    entries, and four certifications for two.
+    """
+    sql = " ".join(_prune_sql(
+        written_role_ids=["role-a"], written_certification_ids=["cert-a"],
+    ))
+
+    assert "NOT role.id IN $written_role_ids" in sql
+    assert "NOT certification.id IN $written_certification_ids" in sql
+    assert "= $resume_fingerprint" in sql
+
+
+def test_a_run_that_wrote_nothing_prunes_nothing():
+    """No roles written is not a finding that the person holds none."""
+    sql = " ".join(_prune_sql(written_role_ids=[], written_certification_ids=[]))
+
+    assert "written_role_ids" not in sql
+    assert "written_certification_ids" not in sql
+
+
+def test_the_fingerprint_prune_still_covers_a_replaced_resume():
+    """The same-resume prune is an addition, not a substitution."""
+    sql = " ".join(_prune_sql(written_role_ids=["role-a"]))
+
+    assert "<> $resume_fingerprint" in sql

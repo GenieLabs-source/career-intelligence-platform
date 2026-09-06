@@ -648,6 +648,8 @@ async def ingest_resume(
     additional_evidence = _collect_unmapped_extraction_fields(extraction)
     skills_written = 0
     written_achievement_indexes: set[int] = set()
+    written_role_ids: list[str] = []
+    written_certification_ids: list[str] = []
     graph_statements: list[tuple[str, dict[str, Any] | None]] = []
     role_identity_counts: dict[tuple[str, ...], int] = {}
     achievement_identity_counts: dict[tuple[str, ...], int] = {}
@@ -678,6 +680,7 @@ async def ingest_resume(
             ),
             role_identity_counts,
         )
+        written_role_ids.append(role_id)
         employer_id = _source_entity_id(
             "employer",
             raw=role.get("employer_raw"),
@@ -1016,6 +1019,7 @@ async def ingest_resume(
             str(cert.get("name") or "").casefold(),
             str(cert.get("issuer") or "").casefold(),
         )
+        written_certification_ids.append(cert_id)
         graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
@@ -1172,6 +1176,8 @@ async def ingest_resume(
             person_id=person_id,
             resume_fingerprint=resume_fingerprint,
             source_id=source_id,
+            written_role_ids=written_role_ids,
+            written_certification_ids=written_certification_ids,
         )
     )
     try:
@@ -1282,6 +1288,54 @@ def _resume_owned_record_id(
     return _stable_id(kind, person_id, *identity, occurrence)
 
 
+def _same_resume_prune_statements(
+    params: dict[str, Any],
+) -> list[tuple[str, dict[str, Any]]]:
+    """Drop records this resume used to produce but no longer does.
+
+    Every other prune here keys on the fingerprint changing, which answers "a
+    new resume replaced the old one" and nothing else. Reading the same resume
+    again is not that case: the fingerprint is identical, so a record the new
+    reading corrects is not stale by that test and both survive. Identity
+    covers the fields being corrected - a role is keyed on title, employer and
+    start date - so fixing an employer does not update a role, it mints a
+    second one beside the first. One resume produced ten roles for eight
+    entries that way, and four certifications for two.
+
+    So the current reading also says which records it wrote, and anything else
+    this resume owns goes. Empty lists prune nothing: a run that wrote no roles
+    has not established that the person holds none.
+    """
+    statements: list[tuple[str, dict[str, Any]]] = []
+    if params.get("written_role_ids"):
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[held:HELD_ROLE]->(role:Role)
+            WHERE coalesce(role.resume_fingerprint, held.resume_fingerprint, '')
+                    = $resume_fingerprint
+              AND NOT role.id IN $written_role_ids
+            OPTIONAL MATCH (role)-[:HAS_ACHIEVEMENT]->(achievement:Achievement)
+            WITH collect(DISTINCT role) AS stale_roles,
+                 collect(DISTINCT achievement) AS stale_achievements
+            FOREACH (node IN stale_achievements | DETACH DELETE node)
+            FOREACH (node IN stale_roles | DETACH DELETE node)
+            """,
+            params,
+        ))
+    if params.get("written_certification_ids"):
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[cert:HAS_CERTIFICATION]
+                  ->(certification:Certification)
+            WHERE coalesce(cert.resume_fingerprint, '') = $resume_fingerprint
+              AND NOT certification.id IN $written_certification_ids
+            DELETE cert
+            """,
+            params,
+        ))
+    return statements
+
+
 _RESUME_GRAPH_SOURCES = (
     "resume",
     "resume_pipeline",
@@ -1302,6 +1356,8 @@ def _resume_graph_prune_statements(
     person_id: str,
     resume_fingerprint: str,
     source_id: str,
+    written_role_ids: list[str] | None = None,
+    written_certification_ids: list[str] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """Delete stale person-owned resume facts after current upserts succeed."""
 
@@ -1311,8 +1367,10 @@ def _resume_graph_prune_statements(
         "source_id": source_id,
         "resume_sources": list(_RESUME_GRAPH_SOURCES),
         "legacy_uuid_pattern": _LEGACY_UUID_PATTERN,
+        "written_role_ids": list(written_role_ids or []),
+        "written_certification_ids": list(written_certification_ids or []),
     }
-    return [
+    return _same_resume_prune_statements(params) + [
         (
             """
             MATCH (p:Person {id: $person_id})-[cert:HAS_CERTIFICATION]
