@@ -94,3 +94,63 @@ async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatc
     assert result["filename"] == "older-resume.txt"
     assert result["format"] == "txt"
     assert side_effects == []
+
+
+# -- Reading back the resume on file -------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_endpoint_returns_the_stored_resume(monkeypatch):
+    """The page needs the document, not a reconstruction of it."""
+    async def _stored(person_id):
+        return {
+            "resume_text": "Vishwas Talule\nSenior Engineer at Acme",
+            "resume_fingerprint": "abc123",
+            "upload_order": 2,
+            "characters": 37,
+        }
+
+    monkeypatch.setattr(career_main, "authorize_person", _noop_authorize)
+    _open_read_guard(monkeypatch)
+    monkeypatch.setattr(
+        "career_dna_service.ingestion.resume_pipeline.load_current_resume",
+        _stored,
+    )
+    result = await career_main.get_current_resume_endpoint("person-1", request=None)
+
+    assert result["has_resume"] is True
+    assert result["resume_text"].startswith("Vishwas Talule")
+    assert result["characters"] == 37
+
+
+@pytest.mark.asyncio
+async def test_no_resume_is_a_state_not_an_error(monkeypatch):
+    """"You have not uploaded one yet" is a page the UI draws, not a 404."""
+    async def _none(person_id):
+        return None
+
+    monkeypatch.setattr(career_main, "authorize_person", _noop_authorize)
+    _open_read_guard(monkeypatch)
+    monkeypatch.setattr(
+        "career_dna_service.ingestion.resume_pipeline.load_current_resume",
+        _none,
+    )
+    result = await career_main.get_current_resume_endpoint("person-1", request=None)
+
+    assert result["has_resume"] is False
+    assert result["resume_text"] == ""
+
+
+async def _noop_authorize(request, person_id, **kwargs):
+    return None
+
+
+def _open_read_guard(monkeypatch):
+    """The privacy guard needs a live store; these tests are about the payload."""
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def _guard(*_args, **_kwargs):
+        yield None
+
+    monkeypatch.setattr(career_main, "_person_read_guard", _guard)

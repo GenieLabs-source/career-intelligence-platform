@@ -365,3 +365,43 @@ def test_the_two_profile_requests_do_not_wait_on_each_other():
     assert "Promise.all" in core
     assert "'/brain/profile/'" in core
     assert "'/career-dna/profile/'" in core
+
+
+# -- The uploaded document, not a reconstruction --------------------------------
+#
+# The page rebuilt a resume out of the graph and called it the person's resume.
+# That text can only contain what extraction captured, so a role whose employer
+# was dropped and an achievement that failed provenance simply were not in it -
+# and the optimizer then graded a document its author never wrote. The upload is
+# kept on file, so the page serves the file.
+
+
+def test_the_uploaded_resume_can_be_opened():
+    assert 'id="btn-view-original"' in SOURCE
+    assert 'id="original-dialog"' in SOURCE
+    assert 'aria-label="View the resume you uploaded"' in SOURCE
+
+
+def test_the_page_reads_the_stored_resume():
+    assert "'/career-dna/resume/' + encodeURIComponent(pid)" in SOURCE
+
+
+def test_the_optimizer_grades_the_document_that_was_uploaded():
+    """Prefer the upload; the reconstruction stays only as the fallback."""
+    body = SOURCE[SOURCE.index("function resumeText()"):]
+    body = body[: body.index("\n  }\n")]
+    assert "state.uploadedResume" in body
+    assert body.index("uploadedResume") < body.index("state.model")
+
+
+def test_the_button_hides_when_there_is_no_upload():
+    """An empty dialog is worse than no button."""
+    body = SOURCE[SOURCE.index("function renderUploadedResume()"):]
+    assert "button.hidden = !text;" in body[:900]
+
+
+def test_the_stored_resume_is_rendered_as_text_not_markup():
+    """It is an uploaded file: it must never reach the page as HTML."""
+    body = SOURCE[SOURCE.index("function renderUploadedResume()"):]
+    assert "textContent = text" in body[:900]
+    assert "innerHTML" not in body[:900]

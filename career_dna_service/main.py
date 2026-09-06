@@ -1542,6 +1542,33 @@ async def get_proof_endpoint(
         raise _graph_unavailable(exc) from exc
 
 
+@app.get("/career-dna/resume/{person_id}")
+async def get_current_resume_endpoint(
+    person_id: str,
+    request: Request = None,
+) -> dict[str, Any]:
+    """The text of the resume on file for this person.
+
+    Their own uploaded document, so it is not gated: withholding it would be
+    charging someone to read a file they wrote. ``has_resume`` is false rather
+    than a 404 when nothing has been uploaded, because "you have not uploaded
+    one yet" is a normal state the page has to draw, not an error.
+    """
+    from .ingestion.resume_pipeline import load_current_resume
+
+    await authorize_person(request, person_id, allow_privileged=True)
+    try:
+        async with _person_read_guard(person_id):
+            stored = await load_current_resume(person_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _graph_unavailable(exc) from exc
+    if not stored:
+        return {"person_id": person_id, "has_resume": False, "resume_text": ""}
+    return {"person_id": person_id, "has_resume": True, **stored}
+
+
 @app.get("/career-dna/platforms/{person_id}")
 async def get_platforms_endpoint(
     person_id: str,

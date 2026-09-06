@@ -1485,6 +1485,33 @@ async def _load_resume_snapshot(
     return rows[0]
 
 
+async def load_current_resume(person_id: str) -> dict[str, Any] | None:
+    """The resume this person actually uploaded, as it was read at upload.
+
+    The Resume Optimizer used to rebuild a resume out of the graph, which meant
+    it could only ever show what extraction managed to capture: a role whose
+    employer was dropped, or an achievement that failed provenance, simply was
+    not there. People read that as their resume having been lost. The text is
+    on file either way, so serve the file.
+    """
+    state = await _current_resume_upload_state(person_id)
+    fingerprint = state.get("current_resume_fingerprint")
+    if not fingerprint:
+        return None
+    snapshot = await _load_resume_snapshot(person_id, str(fingerprint))
+    if not snapshot:
+        return None
+    text = snapshot.get("resume_text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return {
+        "resume_text": text,
+        "resume_fingerprint": str(fingerprint),
+        "upload_order": state.get("current_resume_upload_order"),
+        "characters": len(text),
+    }
+
+
 async def _current_resume_upload_state(person_id: str) -> dict[str, Any]:
     rows = await run_query(
         """

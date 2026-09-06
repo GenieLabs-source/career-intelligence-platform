@@ -256,6 +256,7 @@
         <div class="toolbar">
           <button class="btn" id="btn-pdf" type="button" aria-label="Print or save as PDF">&#x2913; PDF</button>
           <button class="btn b" id="btn-optimize" type="button" aria-label="AI Finalize">&#x2726; AI Finalize</button>
+          <button class="btn" id="btn-view-original" type="button" aria-label="View the resume you uploaded" hidden>&#128196; Original</button>
           <button class="btn primary" id="btn-upload-resume" type="button" aria-label="Upload Resume">&#8593; Upload Resume</button>
           <span class="toolbar-status" id="save-status">Loading server profile...</span>
         </div>
@@ -345,6 +346,18 @@
     <div class="form-error" id="optimize-error" role="alert" hidden></div>
     <div class="dialog-actions"><button class="btn" type="button" data-close-dialog="optimize-dialog">Cancel</button><button class="btn b" id="optimize-submit" type="submit">&#x2726; Analyze Resume</button></div>
   </form>
+</dialog>
+
+<dialog id="original-dialog" aria-labelledby="original-title">
+  <div class="dialog-body">
+    <div class="dialog-head">
+      <div><h2 id="original-title">Your uploaded resume</h2><p>The document on file, exactly as it was read at upload. The sections on the page behind this are what Career DNA extracted from it.</p></div>
+      <button class="icon-button" type="button" data-close-dialog="original-dialog" aria-label="Close">&times;</button>
+    </div>
+    <div class="tiny faint" id="original-meta"></div>
+    <pre id="original-text" style="white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.55;margin-top:10px;max-height:60vh;overflow:auto"></pre>
+    <div class="dialog-actions"><button class="btn" type="button" data-close-dialog="original-dialog">Close</button></div>
+  </div>
 </dialog>
 
 <dialog id="proof-dialog" aria-labelledby="proof-title">
@@ -578,7 +591,8 @@
     model: null,
     verifications: null,
     bulletSuggestions: null,
-    resumeUploadInFlight: false
+    resumeUploadInFlight: false,
+    uploadedResume: null
   };
 
   function buildWorkData(roles, careerHistory, achievements) {
@@ -1441,6 +1455,21 @@
       state.proofUnavailable = true;
     }
     try {
+      var originalResponse = await window.StarityAPI.careerDna(
+        '/career-dna/resume/' + encodeURIComponent(pid)
+      );
+      var originalPayload = await responseJson(
+        originalResponse,
+        'Uploaded resume request'
+      );
+      state.uploadedResume = originalPayload && originalPayload.has_resume
+        ? originalPayload
+        : null;
+    } catch (error) {
+      state.uploadedResume = null;
+    }
+    renderUploadedResume();
+    try {
       var documentResponse = await window.StarityAPI.brain(
         '/files/list/' + encodeURIComponent(pid) + '?kind=evidence'
       );
@@ -1457,7 +1486,35 @@
     renderEvidence();
   }
 
+  // The resume the person actually uploaded, shown as-is. Everything else on
+  // this page is what extraction made of it, which is a different thing and is
+  // only as complete as the extraction was.
+  function renderUploadedResume() {
+    var button = document.getElementById('btn-view-original');
+    if (!button) return;
+    var stored = state.uploadedResume;
+    var text = stored && typeof stored.resume_text === 'string'
+      ? stored.resume_text : '';
+    button.hidden = !text;
+    if (!text) return;
+    document.getElementById('original-text').textContent = text;
+    var characters = Number(stored.characters);
+    document.getElementById('original-meta').textContent =
+      Number.isFinite(characters) && characters > 0
+        ? characters.toLocaleString() + ' characters on file'
+        : '';
+  }
+
+  // Prefer the uploaded document over the reconstruction. Rebuilding a resume
+  // out of the graph silently drops whatever failed extraction - a role with no
+  // employer, an achievement that failed provenance - so analysing that text
+  // graded a document the person never wrote.
   function resumeText() {
+    var stored = state.uploadedResume;
+    if (stored && typeof stored.resume_text === 'string'
+        && stored.resume_text.trim()) {
+      return stored.resume_text.slice(0, 30000);
+    }
     var model = state.model;
     if (!model) return '';
     var lines = [
@@ -1990,6 +2047,10 @@
   document.getElementById('btn-pdf')
     .addEventListener('click', function () {
       window.print();
+    });
+  document.getElementById('btn-view-original')
+    .addEventListener('click', function () {
+      openDialog('original-dialog');
     });
   document.getElementById('btn-optimize')
     .addEventListener('click', function () {
