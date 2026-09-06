@@ -238,11 +238,15 @@ async def deactivate_auth_account(person_id: str) -> None:
 
 
 async def reactivate_auth_account(person_id: str) -> bool:
-    """Clear the deactivation on sign-in. True if the account had been deleted."""
+    """Clear the deactivation on sign-in. True if the account had been deleted.
+
+    No DDL here: this runs on every sign-in, and initialize_auth_schema has
+    already created the table and added the column at startup. Issuing
+    CREATE TABLE / ALTER TABLE per login would take locks on the hot path for
+    nothing.
+    """
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
-        await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
-        await connection.execute(_ADD_DEACTIVATED_AT_SQL)
         row = await connection.fetchval(
             "UPDATE auth_accounts SET deactivated_at = NULL, updated_at = now() "
             "WHERE person_id = $1 AND deactivated_at IS NOT NULL "
@@ -250,19 +254,6 @@ async def reactivate_auth_account(person_id: str) -> bool:
             person_id,
         )
         return row is not None
-    finally:
-        await connection.close()
-
-
-async def account_is_deactivated(person_id: str) -> bool:
-    connection = await asyncpg.connect(_asyncpg_dsn())
-    try:
-        await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
-        await connection.execute(_ADD_DEACTIVATED_AT_SQL)
-        return bool(await connection.fetchval(
-            "SELECT deactivated_at IS NOT NULL FROM auth_accounts WHERE person_id = $1",
-            person_id,
-        ))
     finally:
         await connection.close()
 

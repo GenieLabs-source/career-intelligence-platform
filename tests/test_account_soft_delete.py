@@ -166,3 +166,32 @@ def test_the_endpoint_reports_what_it_did():
     source = (ROOT / "brain_api" / "main.py").read_text(encoding="utf-8")
 
     assert '"status": "deactivated"' in source
+
+
+def test_sign_in_does_no_schema_work():
+    """reactivate_auth_account runs on every login. CREATE TABLE / ALTER TABLE
+    there would take locks on the hot path for nothing - initialize_auth_schema
+    has already run at startup."""
+    import inspect
+    from brain_api import google_auth
+
+    body = inspect.getsource(google_auth.reactivate_auth_account).split('"""')[-1]
+
+    assert "connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)" not in body
+    assert "connection.execute(_ADD_DEACTIVATED_AT_SQL)" not in body
+
+
+def test_deactivation_still_self_heals_the_schema():
+    """It is rare and must not fail on a deployment that predates the column."""
+    import inspect
+    from brain_api import google_auth
+
+    body = inspect.getsource(google_auth.deactivate_auth_account).split('"""')[-1]
+
+    assert "connection.execute(_ADD_DEACTIVATED_AT_SQL)" in body
+
+
+def test_the_startup_path_applies_the_migration():
+    source = (ROOT / "brain_api" / "main.py").read_text(encoding="utf-8")
+
+    assert "await initialize_auth_schema()" in source
