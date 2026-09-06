@@ -410,6 +410,7 @@ async def ingest_resume(
     resume_text: str,
     upload_order: int | None = None,
     rebuild_graph: bool = False,
+    reuse_extraction: bool = True,
 ) -> dict[str, Any]:
     """
     Full resume ingestion pipeline.
@@ -422,6 +423,14 @@ async def ingest_resume(
     That assumption breaks whenever the write itself changes - as it did when
     skills stopped being keyed on the taxonomy - leaving existing profiles
     stranded on the old shape with no way forward short of editing the resume.
+
+    ``reuse_extraction=False`` asks the model again instead. Replaying the
+    stored extraction cannot recover what that extraction never contained, so a
+    change to how a resume is *read* - a prompt, a ceiling, a provenance rule -
+    reached new uploads of new files and nothing else. The stored copy is also
+    post-quarantine: records dropped as ungrounded are already gone from it, so
+    a fix that stops them being dropped has nothing to act on. This is the path
+    for those, and it costs a full extraction, so it is never the default.
     """
     if not gateway.is_configured():
         anthropic_default = gateway.config.ai_provider == "anthropic"
@@ -498,7 +507,9 @@ async def ingest_resume(
     # this point is the ordinary path, so a rebuilt profile is validated and
     # written exactly like a fresh upload.
     stored_extraction = (
-        _snapshot_extraction(existing_snapshot) if rebuild_graph else None
+        _snapshot_extraction(existing_snapshot)
+        if rebuild_graph and reuse_extraction
+        else None
     )
     if stored_extraction is not None:
         extraction = stored_extraction
@@ -1641,7 +1652,11 @@ def _snapshot_extraction(snapshot: dict[str, Any] | None) -> dict[str, Any] | No
     return extraction if isinstance(extraction, dict) else None
 
 
-async def rebuild_profile_from_snapshot(person_id: str) -> dict[str, Any]:
+async def rebuild_profile_from_snapshot(
+    person_id: str,
+    *,
+    re_extract: bool = False,
+) -> dict[str, Any]:
     """Re-run the graph write for the resume already on file.
 
     Uploading the same resume again cannot achieve this - that path reuses the
@@ -1677,6 +1692,7 @@ async def rebuild_profile_from_snapshot(person_id: str) -> dict[str, Any]:
         resume_text,
         upload_order=state.get("current_resume_upload_order"),
         rebuild_graph=True,
+        reuse_extraction=not re_extract,
     )
 
 

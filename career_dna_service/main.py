@@ -965,6 +965,7 @@ async def reserve_resume_upload(
 @app.post("/career-dna/profile/{person_id}/rebuild")
 async def rebuild_profile_endpoint(
     person_id: str,
+    re_extract: bool = False,
     request: Request = None,
 ) -> dict[str, Any]:
     """Re-run the graph write for the resume already on file.
@@ -973,11 +974,18 @@ async def rebuild_profile_endpoint(
     an existing profile never: uploading the same resume again takes the
     snapshot-reuse path and reports nodes_created: 0. This is the way an
     existing profile picks up a corrected write.
+
+    ``re_extract=true`` reads the resume again with the model instead of
+    replaying the stored extraction. A change to how a resume is read cannot
+    reach an existing profile any other way: the stored extraction is what that
+    reading produced, and it is kept post-quarantine, so records dropped as
+    ungrounded are not in it to recover. It costs a full extraction, which is
+    why it is opt-in.
     """
     from . import cache
 
     await authorize_person(request, person_id)
-    result = await rebuild_profile_from_snapshot(person_id)
+    result = await rebuild_profile_from_snapshot(person_id, re_extract=re_extract)
     _raise_for_resume_ingest_error(result)
 
     await cache.invalidate_person(person_id)

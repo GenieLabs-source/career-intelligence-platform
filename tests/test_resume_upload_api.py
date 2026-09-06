@@ -154,3 +154,59 @@ def _open_read_guard(monkeypatch):
         yield None
 
     monkeypatch.setattr(career_main, "_person_read_guard", _guard)
+
+
+# -- Reaching a profile whose stored extraction is the thing that is wrong -----
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_replays_the_stored_extraction_by_default(monkeypatch):
+    """The stored extraction already cleared every gate; do not pay to redo it."""
+    seen = {}
+
+    async def _ingest(person_id, resume_text, **kwargs):
+        seen.update(kwargs)
+        return {"status": "ok"}
+
+    await _drive_rebuild(monkeypatch, _ingest)
+
+    assert seen["rebuild_graph"] is True
+    assert seen["reuse_extraction"] is True
+
+
+@pytest.mark.asyncio
+async def test_re_extract_asks_the_model_again(monkeypatch):
+    """A change to how a resume is read cannot reach a profile any other way.
+
+    The stored extraction is kept post-quarantine, so records dropped as
+    ungrounded are not in it and replaying it can never bring them back.
+    """
+    seen = {}
+
+    async def _ingest(person_id, resume_text, **kwargs):
+        seen.update(kwargs)
+        return {"status": "ok"}
+
+    await _drive_rebuild(monkeypatch, _ingest, re_extract=True)
+
+    assert seen["reuse_extraction"] is False
+
+
+async def _drive_rebuild(monkeypatch, ingest, *, re_extract=False):
+    from career_dna_service.ingestion import resume_pipeline
+
+    async def _state(_person_id):
+        return {
+            "current_resume_fingerprint": "fp",
+            "current_resume_upload_order": 1,
+        }
+
+    async def _snapshot(_person_id, _fingerprint):
+        return {"resume_text": "Vishwas Talule\nEngineer", "source_id": "s"}
+
+    monkeypatch.setattr(resume_pipeline, "_current_resume_upload_state", _state)
+    monkeypatch.setattr(resume_pipeline, "_load_resume_snapshot", _snapshot)
+    monkeypatch.setattr(resume_pipeline, "ingest_resume", ingest)
+    return await resume_pipeline.rebuild_profile_from_snapshot(
+        "person-1", re_extract=re_extract,
+    )
