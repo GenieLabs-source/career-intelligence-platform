@@ -219,12 +219,26 @@ def test_a_corrected_record_replaces_the_one_it_corrects():
     assert "= $resume_fingerprint" in sql
 
 
+def test_a_restated_achievement_replaces_the_one_it_restates():
+    """Keyed on role and description, so a trailing full stop writes a second.
+
+    Its role is unchanged, so the role prune never reaches it.
+    """
+    sql = " ".join(_prune_sql(written_achievement_ids=["ach-a"]))
+
+    assert "NOT achievement.id IN $written_achievement_ids" in sql
+
+
 def test_a_run_that_wrote_nothing_prunes_nothing():
     """No roles written is not a finding that the person holds none."""
-    sql = " ".join(_prune_sql(written_role_ids=[], written_certification_ids=[]))
+    sql = " ".join(_prune_sql(
+        written_role_ids=[], written_certification_ids=[],
+        written_achievement_ids=[],
+    ))
 
     assert "written_role_ids" not in sql
     assert "written_certification_ids" not in sql
+    assert "written_achievement_ids" not in sql
 
 
 def test_the_fingerprint_prune_still_covers_a_replaced_resume():

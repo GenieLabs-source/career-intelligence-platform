@@ -650,6 +650,7 @@ async def ingest_resume(
     written_achievement_indexes: set[int] = set()
     written_role_ids: list[str] = []
     written_certification_ids: list[str] = []
+    written_achievement_ids: list[str] = []
     graph_statements: list[tuple[str, dict[str, Any] | None]] = []
     role_identity_counts: dict[tuple[str, ...], int] = {}
     achievement_identity_counts: dict[tuple[str, ...], int] = {}
@@ -774,6 +775,7 @@ async def ingest_resume(
                     (role_id, ach.get("description")),
                     achievement_identity_counts,
                 )
+                written_achievement_ids.append(ach_id)
                 graph_statements.append((
                     """
                     MATCH (r:Role {id: $role_id})
@@ -1178,6 +1180,7 @@ async def ingest_resume(
             source_id=source_id,
             written_role_ids=written_role_ids,
             written_certification_ids=written_certification_ids,
+            written_achievement_ids=written_achievement_ids,
         )
     )
     try:
@@ -1322,6 +1325,21 @@ def _same_resume_prune_statements(
             """,
             params,
         ))
+    if params.get("written_achievement_ids"):
+        # An achievement is keyed on its role and its description, so a reading
+        # that returns the same sentence with a full stop on the end writes a
+        # second one. The role it hangs off is unchanged, so the prune above
+        # never sees it.
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[:HELD_ROLE]->(:Role)
+                  -[:HAS_ACHIEVEMENT]->(achievement:Achievement)
+            WHERE coalesce(achievement.resume_fingerprint, '') = $resume_fingerprint
+              AND NOT achievement.id IN $written_achievement_ids
+            DETACH DELETE achievement
+            """,
+            params,
+        ))
     if params.get("written_certification_ids"):
         statements.append((
             """
@@ -1358,6 +1376,7 @@ def _resume_graph_prune_statements(
     source_id: str,
     written_role_ids: list[str] | None = None,
     written_certification_ids: list[str] | None = None,
+    written_achievement_ids: list[str] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """Delete stale person-owned resume facts after current upserts succeed."""
 
@@ -1369,6 +1388,7 @@ def _resume_graph_prune_statements(
         "legacy_uuid_pattern": _LEGACY_UUID_PATTERN,
         "written_role_ids": list(written_role_ids or []),
         "written_certification_ids": list(written_certification_ids or []),
+        "written_achievement_ids": list(written_achievement_ids or []),
     }
     return _same_resume_prune_statements(params) + [
         (
