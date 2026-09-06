@@ -1408,16 +1408,57 @@ def _value_sha256(value: Any) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def _find_source_excerpt(resume_text: str, quote: str) -> tuple[int, int] | None:
-    """Locate an excerpt exactly, allowing only whitespace/case normalization."""
+# Typographic variants a document carries and a model does not reproduce.
+#
+# A resume read out of a PDF is full of en dashes, curly quotes and no-break
+# spaces. Asked to copy an excerpt verbatim, a model routinely returns the
+# ASCII forms instead - "Skyword 360 - Content Marketing Platform" for a line
+# typeset with an en dash. Compared literally that is not a match, so the
+# record was quarantined as ungrounded although every word of it was in the
+# resume. Whole roles disappeared that way, and the achievements attached to
+# them went too.
+#
+# Folding is strictly one character for one. Callers compare the offsets this
+# returns against 0 and len(text) and store them as spans, so a mapping that
+# changed length would silently corrupt every span it touched.
+_TYPOGRAPHIC_FOLD = str.maketrans({
+    "\u2010": "-",  # hyphen
+    "\u2011": "-",  # non-breaking hyphen
+    "\u2012": "-",  # figure dash
+    "\u2013": "-",  # en dash
+    "\u2014": "-",  # em dash
+    "\u2015": "-",  # horizontal bar
+    "\u2212": "-",  # minus sign
+    "\u2018": "'",  # left single quote
+    "\u2019": "'",  # right single quote / apostrophe
+    "\u201a": "'",  # single low quote
+    "\u201b": "'",  # single high-reversed quote
+    "\u201c": '"',  # left double quote
+    "\u201d": '"',  # right double quote
+    "\u201e": '"',  # double low quote
+    "\u201f": '"',  # double high-reversed quote
+    "\u00a0": " ",  # no-break space
+    "\u2007": " ",  # figure space
+    "\u2009": " ",  # thin space
+    "\u202f": " ",  # narrow no-break space
+})
 
-    stripped = quote.strip()
+
+def _fold_typography(text: str) -> str:
+    """ASCII-equivalent punctuation, without changing the length of the text."""
+    return text.translate(_TYPOGRAPHIC_FOLD)
+
+
+def _find_source_excerpt(resume_text: str, quote: str) -> tuple[int, int] | None:
+    """Locate an excerpt exactly, allowing only whitespace/case/typographic normalization."""
+
+    stripped = _fold_typography(quote).strip()
     if not stripped:
         return None
     parts = re.split(r"\s+", stripped)
     pattern = r"\s+".join(re.escape(part) for part in parts)
     pattern = _with_token_boundaries(pattern, parts[0], parts[-1])
-    match = re.search(pattern, resume_text, flags=re.IGNORECASE)
+    match = re.search(pattern, _fold_typography(resume_text), flags=re.IGNORECASE)
     if match is None:
         return None
     return match.start(), match.end()

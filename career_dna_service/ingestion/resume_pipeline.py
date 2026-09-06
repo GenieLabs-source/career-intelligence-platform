@@ -107,6 +107,14 @@ Rules:
 - canonical employer, institution, and title values are AI-derived normalization metadata,
   not source quotations; they must preserve the exact identity in the corresponding raw field
 - never replace a raw employer, institution, or title with a different canonical identity
+- employer_raw is the organisation the work was done for, named as such in the resume.
+  A resume that names it as "Client: Acme" gives the employer "Acme"
+- never derive an employer by splitting a title. A domain, product, platform, or
+  industry label inside a title ("Offer Fulfillment Agents - Banking Domain") names
+  the work, not the organisation - omit employer_raw rather than inventing one from it
+- a resume may legitimately name no employer anywhere; omit the field, do not guess
+- copy titles exactly as written, including punctuation, rather than normalising
+  dashes, quotes, or spacing
 - all confidence values: 0.0-1.0 floats
 - extract every substantive fact present in the resume
 - if a fact does not fit work history, education, skills, achievements, or certifications, preserve it in additional_evidence

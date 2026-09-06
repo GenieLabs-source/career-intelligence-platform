@@ -735,3 +735,86 @@ def test_legitimate_canonical_normalization_is_explicitly_derived_not_source_fac
         and claim["identity_preserved"] is True
         for claim in result["derived_claims"]
     )
+
+
+# -- Typography must not read as a fabricated claim ----------------------------
+#
+# A resume read out of a PDF is typeset with en dashes, curly quotes and
+# no-break spaces. A model asked to copy an excerpt verbatim returns the ASCII
+# forms instead, and comparing those literally made a real line look invented:
+# whole roles were quarantined as ungrounded, and every achievement hanging off
+# them went with them. One real resume lost five of its eight entries this way,
+# which is also why its owner's experience read as two years.
+
+
+_EN_DASH_RESUME = (
+    "WORK EXPERIENCE\n"
+    "Skyword 360 – Content Marketing Platform (Client: Skyword)\n"
+    "Architected the system to support more than 30,000 containers.\n"
+)
+
+
+def _role(title, evidence, **extra):
+    record = {
+        "title_raw": title,
+        "title_canonical": title,
+        "title_confidence": 0.9,
+        "source_evidence": [evidence],
+    }
+    record.update(extra)
+    return record
+
+
+def _extraction(*roles):
+    return {
+        "contract_version": "resume_extraction.v2",
+        "work_history": list(roles),
+        "achievements": [],
+        "education": [],
+        "skills": [],
+        "certifications": [],
+        "additional_evidence": [],
+    }
+
+
+def test_an_ascii_dash_still_matches_the_resumes_en_dash():
+    """The words are the resume's; only the typesetting differs."""
+    result = correlate_extraction_to_cv(
+        _EN_DASH_RESUME,
+        _extraction(_role(
+            "Skyword 360 - Content Marketing Platform",
+            "Skyword 360 - Content Marketing Platform (Client: Skyword)",
+        )),
+    )
+
+    assert result["claims_unsupported"] == 0
+
+
+def test_curly_quotes_and_no_break_spaces_fold_too():
+    resume = "Led the client’s migration to AWS.\n"
+    result = correlate_extraction_to_cv(
+        resume,
+        _extraction(_role("Led the client's migration to AWS",
+                          "Led the client's migration to AWS")),
+    )
+
+    assert result["claims_unsupported"] == 0
+
+
+def test_folding_does_not_ground_a_claim_the_resume_never_makes():
+    """Punctuation is forgiven. Invented content is not."""
+    result = correlate_extraction_to_cv(
+        _EN_DASH_RESUME,
+        _extraction(_role("Chief Revenue Officer - Global",
+                          "Chief Revenue Officer - Global")),
+    )
+
+    assert result["claims_unsupported"] >= 1
+
+
+def test_the_fold_preserves_length_so_spans_stay_valid():
+    """Callers compare these offsets against 0 and len(text) and store them."""
+    from career_dna_service.validation.cv_correlation import _fold_typography
+
+    for original in (_EN_DASH_RESUME, "a–b’c d", "“quoted”"):
+        assert len(_fold_typography(original)) == len(original)
