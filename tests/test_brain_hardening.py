@@ -835,7 +835,9 @@ async def test_deletion_retry_does_not_recreate_person_audit_data(monkeypatch):
         _request({"X-Person-Id": "person-1"}),
     )
 
-    assert response["status"] == "deleted"
+    # The identity is kept and marked deactivated; the Career DNA and
+    # uploaded files are what get deleted.
+    assert response["status"] == "deactivated"
     assert connection.events == ["transaction", "lock", "tombstone"]
     assert "insert" not in connection.events
     assert erasure_events == ["barrier", "redis", "career-delete"]
@@ -890,7 +892,9 @@ async def test_erasure_revokes_redis_before_object_deletion(monkeypatch):
         _request({"X-Person-Id": "person-1"}),
     )
 
-    assert response["status"] == "deleted"
+    # The identity is kept and marked deactivated; the Career DNA and
+    # uploaded files are what get deleted.
+    assert response["status"] == "deactivated"
     assert events.index("barrier") < events.index("redis") < events.index("storage")
 
 

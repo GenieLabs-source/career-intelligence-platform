@@ -196,7 +196,7 @@
       <!-- Danger Zone -->
       <div class="section danger-zone">
         <h2>Delete Account</h2>
-        <p class="desc">Permanently delete your account and all associated data. This action cannot be undone — all your Career DNA, conversations, plans, and files will be erased.</p>
+        <p class="desc">Deletes your Career DNA and every file you uploaded, including your resume. Your sign-in and billing history are kept so you can return; signing in again starts you with an empty profile.</p>
         <button class="btn btn-danger" id="deleteBtn">Delete my account</button>
       </div>
 
@@ -208,7 +208,7 @@
 <div class="modal-overlay" id="deleteModal">
   <div class="modal">
     <h3>Delete your account?</h3>
-    <p>This will permanently erase all your data including your Career DNA, conversation history, career plans, uploaded files, and billing records. This cannot be undone.</p>
+    <p>Your Career DNA and every uploaded file, including your resume, will be deleted and cannot be recovered. Your sign-in and billing history are kept, and signing in again gives you an empty profile to start over.</p>
     <div class="field"><label id="deleteConfirmationLabel">Type your email to confirm</label><input id="confirmEmail" autocomplete="off" placeholder="you@example.com"/>
       <div class="hint" id="deleteConfirmationHint"></div></div>
     <div class="actions">
@@ -458,7 +458,7 @@ $("#confirmDelete").onclick = async () => {
     window.StarityAPI.clearIdentity();
     window.StarityAPI.clearSession();
     $("#deleteModal").classList.remove("show");
-    toast("Account deleted");
+    toast("Account deleted \u2014 your Career DNA and files have been removed");
     setTimeout(()=>location.href="/", 1500);
   }catch(e){
     toast(e.message || "Deletion failed. Please try again.");

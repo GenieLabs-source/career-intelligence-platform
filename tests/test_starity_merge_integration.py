@@ -1146,7 +1146,9 @@ async def test_account_deletion_delegates_to_canonical_cross_store_erasure(monke
         _request({"X-Person-Id": "person-1"}),
     )
 
-    assert response["status"] == "deleted"
+    # The identity is kept and marked deactivated; the Career DNA and
+    # uploaded files are what get deleted.
+    assert response["status"] == "deactivated"
     assert response["career_dna"]["status"] == "deleted"
     assert response["final_object_sweep_scheduled"] is True
     assert events == [

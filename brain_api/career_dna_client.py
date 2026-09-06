@@ -90,6 +90,18 @@ async def begin_erasure(person_id: str) -> None:
     response.raise_for_status()
 
 
+async def reactivate_person(person_id: str) -> None:
+    """Lift a deletion barrier so this identity can build a profile again.
+
+    Nothing is restored - the graph was DETACH DELETEd - this only removes the
+    tombstone that would otherwise make the account permanently unusable.
+    """
+    url = f"{_base_url()}/career-dna/{quote(person_id, safe='')}/reactivate"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        response = await client.post(url, headers=internal_headers())
+    response.raise_for_status()
+
+
 async def erase_person(person_id: str) -> dict[str, Any]:
     """Delegate erasure to the service that owns graph and cross-store barriers."""
     url = f"{_base_url()}/career-dna/{quote(person_id, safe='')}"

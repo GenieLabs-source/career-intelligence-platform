@@ -202,8 +202,14 @@ async def test_auth_schema_initializes_idempotent_table_and_index(monkeypatch):
 
     await auth.initialize_auth_schema()
 
-    assert "CREATE TABLE IF NOT EXISTS auth_accounts" in executed[0]
-    assert "CREATE INDEX IF NOT EXISTS auth_accounts_email_idx" in executed[1]
+    # Asserted by content, not position: the schema step gained the
+    # deactivated_at migration between the table and the index, and a
+    # positional assertion would fail on any future addition too.
+    statements = " | ".join(str(item) for item in executed)
+    assert "CREATE TABLE IF NOT EXISTS auth_accounts" in statements
+    assert "CREATE INDEX IF NOT EXISTS auth_accounts_email_idx" in statements
+    # Soft delete needs the column on tables that already exist.
+    assert "ADD COLUMN IF NOT EXISTS deactivated_at" in statements
     assert executed[-1] == "closed"
 
 

@@ -20,7 +20,7 @@ from authn import SessionAuthMiddleware, clear_session_cookie
 from settings import settings as app_settings
 
 from .google_auth import (
-    delete_auth_account,
+    deactivate_auth_account,
     google_auth_configured,
     initialize_auth_schema,
     router as google_auth_router,
@@ -3924,7 +3924,18 @@ async def delete_user(
     request: _BReq,
     response: Response = None,
 ):
-    """Erase Starity data plus canonical Career DNA stores. Irreversible."""
+    """Delete the account: wipe the Career DNA and files, keep the identity.
+
+    The Career DNA graph is DETACH DELETEd outright and the uploaded resume and
+    evidence files are removed from object storage - none of that comes back.
+    What survives is the sign-in row, the subscription and the audit trail,
+    marked deactivated, so a returning customer is not a stranger and the
+    billing history stays intact.
+
+    Signing in again lifts the erasure barrier and starts an empty profile. It
+    used to be irreversible: the tombstone had no un-delete path anywhere, so a
+    deleted account was permanently unusable by the same Google identity.
+    """
     await _require_person_owner(request, person_id, allow_erased=True)
     from .audit_log import record
     from .career_dna_client import begin_erasure, erase_person
@@ -4064,7 +4075,7 @@ async def delete_user(
         )
     if auth_session_config.configured:
         try:
-            await delete_auth_account(person_id)
+            await deactivate_auth_account(person_id)
         except Exception as exc:
             raise HTTPException(
                 status_code=503,
@@ -4084,7 +4095,7 @@ async def delete_user(
     if response is not None:
         clear_session_cookie(response, auth_session_config)
     return {
-        "status": "deleted",
+        "status": "deactivated",
         "person_id": person_id,
         "files_removed": files_removed,
         "workspaces_removed": workspaces_removed,

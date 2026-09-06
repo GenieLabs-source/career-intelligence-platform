@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import os
 import secrets
 from typing import Any
@@ -45,8 +46,15 @@ _CREATE_AUTH_ACCOUNTS_SQL = """
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         last_login_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        deactivated_at TIMESTAMPTZ,
         PRIMARY KEY (provider, provider_subject)
     )
+"""
+
+# Existing deployments predate the column, and CREATE TABLE IF NOT EXISTS will
+# not add it to a table that is already there.
+_ADD_DEACTIVATED_AT_SQL = """
+    ALTER TABLE auth_accounts ADD COLUMN IF NOT EXISTS deactivated_at TIMESTAMPTZ
 """
 
 _CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL = """
@@ -208,13 +216,53 @@ async def upsert_auth_account(claims: dict[str, Any]) -> str:
     return person_id
 
 
-async def delete_auth_account(person_id: str) -> None:
+async def deactivate_auth_account(person_id: str) -> None:
+    """Mark the sign-in record deactivated, keeping the row.
+
+    Deleting it would strand the subscription and audit history that reference
+    this person, and would mean a returning customer arrives as a stranger. The
+    Career DNA and the uploaded resume are wiped regardless - this is only the
+    identity.
+    """
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
+        await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
+        await connection.execute(_ADD_DEACTIVATED_AT_SQL)
         await connection.execute(
-            "DELETE FROM auth_accounts WHERE person_id = $1",
+            "UPDATE auth_accounts SET deactivated_at = now(), updated_at = now() "
+            "WHERE person_id = $1",
             person_id,
         )
+    finally:
+        await connection.close()
+
+
+async def reactivate_auth_account(person_id: str) -> bool:
+    """Clear the deactivation on sign-in. True if the account had been deleted."""
+    connection = await asyncpg.connect(_asyncpg_dsn())
+    try:
+        await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
+        await connection.execute(_ADD_DEACTIVATED_AT_SQL)
+        row = await connection.fetchval(
+            "UPDATE auth_accounts SET deactivated_at = NULL, updated_at = now() "
+            "WHERE person_id = $1 AND deactivated_at IS NOT NULL "
+            "RETURNING person_id",
+            person_id,
+        )
+        return row is not None
+    finally:
+        await connection.close()
+
+
+async def account_is_deactivated(person_id: str) -> bool:
+    connection = await asyncpg.connect(_asyncpg_dsn())
+    try:
+        await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
+        await connection.execute(_ADD_DEACTIVATED_AT_SQL)
+        return bool(await connection.fetchval(
+            "SELECT deactivated_at IS NOT NULL FROM auth_accounts WHERE person_id = $1",
+            person_id,
+        ))
     finally:
         await connection.close()
 
@@ -223,6 +271,7 @@ async def initialize_auth_schema() -> None:
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
         await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
+        await connection.execute(_ADD_DEACTIVATED_AT_SQL)
         await connection.execute(_CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL)
     finally:
         await connection.close()
@@ -287,6 +336,22 @@ async def google_login(
             status_code=503,
             detail="Account storage is unavailable. Try again shortly.",
         ) from exc
+
+    # Signing in again after a deletion undoes the deletion. Nothing is
+    # restored - the Career DNA and the uploaded resume were wiped - but the
+    # erasure barrier is lifted so a fresh profile can be built. Without this
+    # the account stayed authenticated and permanently unable to ingest.
+    try:
+        if await reactivate_auth_account(person_id):
+            from .career_dna_client import reactivate_person
+
+            await reactivate_person(person_id)
+    except Exception as exc:  # a failed lift must not block signing in
+        logging.getLogger("brain_api.auth").warning(
+            "reactivation_failed person_id=%s error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
 
     user = AuthenticatedUser(
         subject=str(claims["sub"]),

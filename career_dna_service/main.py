@@ -509,6 +509,70 @@ async def _establish_postgres_erasure_barrier(person_id: str) -> None:
 
 # ── Health ──────────────────────────────────────────────────────────────────
 
+async def _lift_postgres_erasure_barrier(person_id: str) -> None:
+    """Remove the Postgres erasure barrier so this identity can be used again.
+
+    The barrier is what stops an in-flight write from resurrecting data during
+    a deletion. It is not meant to be a life sentence: once the wipe has
+    finished, a deliberate sign-in by the same person should be able to start
+    over rather than find the account permanently unusable.
+    """
+    import asyncpg
+
+    connection = await asyncpg.connect(_asyncpg_dsn())
+    try:
+        await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
+        await connection.execute(
+            "DELETE FROM privacy_erasure_tombstones WHERE subject_id_hash = $1",
+            _person_erasure_hash(person_id),
+        )
+    finally:
+        await connection.close()
+
+
+@app.post("/career-dna/{person_id}/reactivate")
+async def reactivate_person(
+    person_id: str,
+    request: Request = None,
+    x_brain_internal_secret: str = Header(default=""),
+) -> dict[str, Any]:
+    """Lift a deletion so the same identity can start again, empty.
+
+    Deletion wipes the graph outright - every private node is DETACH DELETEd -
+    and leaves only a tombstone acting as a barrier. Without a way to lift it,
+    signing in again returned a permanently dead account: authenticated, unable
+    to ingest a resume, with no recovery path in the codebase at all.
+
+    Nothing is restored. The Career DNA and the uploaded resume are gone for
+    good; this only clears the barrier so a fresh profile can be built.
+    """
+    person_id = canonical_person_id(person_id)
+    if request is None and x_brain_internal_secret:
+        import hmac
+
+        expected = os.environ.get("BRAIN_INTERNAL_SHARED_SECRET", "")
+        if not expected or not hmac.compare_digest(
+            x_brain_internal_secret,
+            expected,
+        ):
+            raise HTTPException(status_code=401, detail="invalid internal credential")
+    else:
+        await require_internal(request)
+
+    await _lift_postgres_erasure_barrier(person_id)
+    # Delete the tombstone node rather than clearing its properties, so the
+    # next ingest MERGEs a genuinely new Person.
+    await run_write(
+        """
+        MATCH (p:Person {id: $person_id})
+        WHERE p.deleted_at IS NOT NULL
+        DETACH DELETE p
+        """,
+        {"person_id": person_id},
+    )
+    return {"status": "reactivated", "person_id": person_id}
+
+
 @app.get("/health")
 async def health():
     return {
