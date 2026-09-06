@@ -1232,13 +1232,65 @@ _GATE_ERROR_LOG_LIMIT = 6
 
 
 def _validation_failure_summary(result: dict[str, Any]) -> str:
-    """Compact `path:code` list from whichever quality gate rejected the resume."""
+    """Compact `path:code` list from whichever quality gate rejected the resume.
+
+    A quality-gate rejection carries no flat `errors` list - the detail sits in
+    contract.errors and correlation.completeness.failure_reasons - so this
+    logged "-" for every gate failure and made each one undiagnosable without
+    catching the 422 in a browser. It now reports whichever gate rejected, with
+    the coverage figures needed to tell "the model summarised the resume" from
+    "one number went missing".
+    """
     validation = result.get("validation")
     if not isinstance(validation, dict):
         return "-"
+
     errors = validation.get("errors")
     if not isinstance(errors, list) or not errors:
-        return "-"
+        parts: list[str] = []
+        contract = validation.get("contract")
+        if isinstance(contract, dict) and not contract.get("passed", True):
+            for error in (contract.get("errors") or [])[:_GATE_ERROR_LOG_LIMIT]:
+                if isinstance(error, dict):
+                    parts.append(f"{error.get('path', '?')}:{error.get('code', '?')}")
+        correlation = validation.get("correlation")
+        if isinstance(correlation, dict):
+            recheck = correlation.get("recheck") or {}
+            remaining = recheck.get(
+                "claims_unsupported", correlation.get("claims_unsupported")
+            )
+            if remaining:
+                for claim in (correlation.get("unsupported_claims") or [])[
+                    :_GATE_ERROR_LOG_LIMIT
+                ]:
+                    if isinstance(claim, dict):
+                        fields = ",".join(
+                            str(failure.get("field"))
+                            for failure in (claim.get("evidence_failures") or [])
+                            if isinstance(failure, dict) and failure.get("field")
+                        )
+                        parts.append(
+                            f"{claim.get('path', '?')}:{claim.get('reason', '?')}"
+                            + (f"[{fields}]" if fields else "")
+                        )
+            completeness = correlation.get("completeness")
+            if isinstance(completeness, dict) and not completeness.get("passed", True):
+                for reason in completeness.get("failure_reasons") or []:
+                    parts.append(f"completeness:{reason}")
+                # The coverage figures are what separate a summarised resume
+                # from one that lost a single anchor.
+                parts.append(
+                    "cov(token=%s,unit=%s,num=%s/%s)" % (
+                        completeness.get("source_token_coverage"),
+                        completeness.get("source_unit_coverage"),
+                        completeness.get("numeric_anchors_accounted"),
+                        completeness.get("numeric_anchors"),
+                    )
+                )
+            quarantined = correlation.get("quarantined_records") or []
+            if quarantined:
+                parts.append(f"quarantined={len(quarantined)}")
+        return ",".join(parts) or "-"
     parts = []
     for error in errors[:_GATE_ERROR_LOG_LIMIT]:
         if not isinstance(error, dict):

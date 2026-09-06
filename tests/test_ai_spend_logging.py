@@ -276,3 +276,80 @@ def test_a_failed_ingest_logs_at_warning_so_it_cannot_be_filtered_out(caplog):
     assert "reason=extraction_truncated" in _spend_lines(
         caplog, "resume_ingest_spend"
     )[0]
+
+
+def test_a_quality_gate_failure_is_greppable():
+    """It logged "-" for every gate rejection: _validation_failure_summary read
+    validation["errors"], which a quality-gate failure does not have - the
+    detail sits under contract.errors and correlation.completeness. Every 422
+    therefore had to be caught in a browser to be diagnosed at all."""
+    from career_dna_service.main import _validation_failure_summary
+
+    summary = _validation_failure_summary({
+        "validation": {
+            "contract": {"passed": True, "errors": []},
+            "correlation": {
+                "claims_unsupported": 8,
+                "recheck": {"claims_unsupported": 0},
+                "quarantined_records": ["$.work_history[0] (title_canonical)"],
+                "completeness": {
+                    "passed": False,
+                    "failure_reasons": ["unpreserved_numeric_source_anchors"],
+                    "source_token_coverage": 0.9554,
+                    "source_unit_coverage": 0.9221,
+                    "numeric_anchors": 11,
+                    "numeric_anchors_accounted": 10,
+                },
+            },
+        }
+    })
+
+    assert summary != "-"
+    assert "completeness:unpreserved_numeric_source_anchors" in summary
+    # The coverage figures separate "the model summarised it" from "one number
+    # went missing".
+    assert "num=10/11" in summary
+    assert "quarantined=1" in summary
+
+
+def test_a_claim_that_survived_quarantine_is_not_logged_as_a_failure():
+    """The recheck decides. Listing claims that were dropped and re-verified
+    would point at the wrong cause."""
+    from career_dna_service.main import _validation_failure_summary
+
+    summary = _validation_failure_summary({
+        "validation": {
+            "contract": {"passed": True, "errors": []},
+            "correlation": {
+                "claims_unsupported": 8,
+                "recheck": {"claims_unsupported": 0},
+                "unsupported_claims": [
+                    {"path": "$.work_history[0]", "reason": "invalid_canonical_identity"}
+                ],
+                "completeness": {"passed": True, "failure_reasons": []},
+            },
+        }
+    })
+
+    assert "invalid_canonical_identity" not in summary
+
+
+def test_remaining_unsupported_claims_are_named():
+    from career_dna_service.main import _validation_failure_summary
+
+    summary = _validation_failure_summary({
+        "validation": {
+            "contract": {"passed": True, "errors": []},
+            "correlation": {
+                "recheck": {"claims_unsupported": 1},
+                "unsupported_claims": [{
+                    "path": "$.work_history[2]",
+                    "reason": "unverified_source_evidence",
+                    "evidence_failures": [{"field": "employer_raw"}],
+                }],
+                "completeness": {"passed": True, "failure_reasons": []},
+            },
+        }
+    })
+
+    assert "$.work_history[2]:unverified_source_evidence[employer_raw]" in summary
