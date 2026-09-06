@@ -3340,6 +3340,23 @@ async def _expected_charge_paise(*, order: dict, person_id: str, plan: dict) -> 
     return int(amount)
 
 
+async def _publish_plan_change(person_id: str) -> None:
+    """Push a plan change to the service that gates the profile on it.
+
+    career_dna_service decides what to serve from a plan it caches for a
+    minute, and cannot see a payment land. Best-effort on purpose: a cache that
+    refuses to clear must never fail a payment we have already taken - the TTL
+    is the backstop, and it is a short one.
+    """
+    try:
+        from .career_dna_client import forget_entitlements
+        await forget_entitlements(person_id)
+    except Exception:
+        logger.warning(
+            "entitlement_cache_invalidation_failed person_id=%s", person_id,
+        )
+
+
 @app.post("/billing/verify")
 async def billing_verify(req: VerifyRequest, request: _BReq):
     """Verify the checkout signature and activate the plan. Never trusts the client."""
@@ -3396,6 +3413,7 @@ async def billing_verify(req: VerifyRequest, request: _BReq):
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await _publish_plan_change(req.user_id)
     from .audit_log import record
     if activated:
         await record(person_id=req.user_id, operation="payment_verified", target_type="subscription",
@@ -3487,6 +3505,7 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await _publish_plan_change(person_id)
     return {"status": "ok", "activated": activated}
 
 
@@ -3543,6 +3562,7 @@ async def _apply_refund_webhook(payload: dict) -> dict:
         amount_refunded_paise=int(payment.get("amount_refunded") or 0),
     )
     if result["applied"]:
+        await _publish_plan_change(person_id)
         from .audit_log import record
         await record(
             person_id=person_id, operation="payment_refunded",

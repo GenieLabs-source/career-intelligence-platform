@@ -1989,6 +1989,25 @@ async def discovery_status(
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+@app.post("/internal/entitlements/{person_id}/invalidate")
+async def invalidate_entitlements(
+    person_id: str,
+    request: Request = None,
+) -> dict[str, Any]:
+    """Forget what we cached about this person's plan.
+
+    The profile endpoint gates on a plan it caches for a minute. brain_api owns
+    the subscription, so it is the only thing that knows a plan just changed;
+    this is how it says so. Without it, someone who has just paid keeps seeing
+    the locks until the TTL runs out.
+    """
+    await require_internal(request)
+    from . import cache
+
+    await cache.forget_entitlements(canonical_person_id(person_id))
+    return {"status": "ok"}
+
+
 # ── Career DNA Full Profile ──────────────────────────────────────────────────
 
 @app.get("/career-dna/profile/{person_id}")

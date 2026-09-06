@@ -219,6 +219,22 @@ async def set_entitlements(person_id: str, data: dict) -> None:
         pass
 
 
+async def forget_entitlements(person_id: str) -> None:
+    """Drop the cached plan for one person, so a change takes effect at once.
+
+    The TTL alone would clear this within a minute, but a minute spent showing
+    a paying customer the locks they just paid to remove is the worst minute
+    of the product. brain_api calls this the moment a plan changes.
+    """
+    try:
+        r = _get_redis()
+        key = _key("entitlements", pid=person_id)
+        await r.delete(key)
+        await r.srem(_person_key_index(person_id), key)
+    except Exception:
+        pass
+
+
 async def get_career_dna(person_id: str) -> dict | None:
     try:
         r = _get_redis()

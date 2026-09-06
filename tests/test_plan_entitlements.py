@@ -227,3 +227,52 @@ def test_the_heading_stays_readable_while_the_body_blurs(page):
     assert "data-feature-body" in source
     assert ".plan-locked-body{filter:blur(" in source
     assert ".plan-lock{" in source
+
+
+# -- A plan change has to reach the service that gates on it -------------------
+#
+# The profile payload is gated in career_dna_service, which caches the plan it
+# gates on and cannot see a payment land. Until the cache was pushed to, a
+# customer who had just paid kept seeing the locks they had paid to remove
+# until the TTL ran out - the worst minute in the product, on the one screen
+# that had to convince them the purchase was real.
+
+
+def test_every_plan_change_clears_the_cached_plan():
+    """Activation and refund both change what may be served, so both push."""
+    source = (ROOT / "brain_api" / "main.py").read_text(encoding="utf-8")
+
+    activations = source.count("await activate_plan(")
+    assert activations == 2, "checkout and webhook - a new one needs a push too"
+    assert source.count("await _publish_plan_change(") == activations + 1, (
+        "every activation, plus the refund that takes access back"
+    )
+
+
+def test_the_cached_plan_can_actually_be_dropped():
+    """The push is only worth making if the far end honours it."""
+    from career_dna_service import cache
+
+    assert hasattr(cache, "forget_entitlements")
+    service = (ROOT / "career_dna_service" / "main.py").read_text(encoding="utf-8")
+    assert "/internal/entitlements/{person_id}/invalidate" in service
+    assert "forget_entitlements" in (
+        ROOT / "brain_api" / "career_dna_client.py"
+    ).read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_cache_that_will_not_clear_never_fails_a_payment():
+    """We have already taken the money. The TTL is the backstop."""
+    import brain_api.career_dna_client as client
+    from brain_api.main import _publish_plan_change
+
+    async def refuse(person_id):
+        raise RuntimeError("redis is down")
+
+    original = client.forget_entitlements
+    client.forget_entitlements = refuse
+    try:
+        await _publish_plan_change("person-1")  # must not raise
+    finally:
+        client.forget_entitlements = original

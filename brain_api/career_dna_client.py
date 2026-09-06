@@ -102,6 +102,24 @@ async def reactivate_person(person_id: str) -> None:
     response.raise_for_status()
 
 
+async def forget_entitlements(person_id: str) -> None:
+    """Tell the profile service that this person's plan has changed.
+
+    That service gates the profile payload on a plan it caches briefly. It has
+    no way to learn about a payment on its own, so a plan change here has to be
+    pushed there, or the customer keeps seeing the locks they just paid off.
+    """
+    if not person_id:
+        return
+    url = (
+        f"{_base_url()}/internal/entitlements/"
+        f"{quote(person_id, safe='')}/invalidate"
+    )
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        response = await client.post(url, headers=internal_headers())
+    response.raise_for_status()
+
+
 async def erase_person(person_id: str) -> dict[str, Any]:
     """Delegate erasure to the service that owns graph and cross-store barriers."""
     url = f"{_base_url()}/career-dna/{quote(person_id, safe='')}"
