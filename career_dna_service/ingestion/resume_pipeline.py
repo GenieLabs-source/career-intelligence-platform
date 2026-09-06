@@ -117,6 +117,15 @@ Rules:
   dashes, quotes, or spacing
 - all confidence values: 0.0-1.0 floats
 - extract every substantive fact present in the resume
+- every entry listed under a work, experience, employment, or projects heading is a
+  work_history record, including entries that give no dates. A missing date is not a
+  reason to drop an entry: omit start_date and end_date and keep the record
+- a heading such as "WORK EXPERIENCE & PROJECTS" covers one list; every entry under
+  it belongs in work_history, whether it reads as a job, a client engagement, or a
+  product
+- every bullet stating a result, scale, saving, or improvement is an achievements
+  record, with in_role_sequence pointing at the entry it sits under. A result stated
+  without a number is still an achievement: use metric_type "qualitative"
 - if a fact does not fit work history, education, skills, achievements, or certifications, preserve it in additional_evidence
 - do not discard projects, publications, awards, volunteering, languages, interests, portfolio links, or unusual domain experience
 - if a canonical value is unknown, omit that value without omitting the source fact
@@ -137,7 +146,11 @@ Rules:
 # cut off, not because the model wrote it wrong. Output is billed per token
 # generated, not per token allowed, so a higher ceiling costs nothing for a
 # short resume; it only stops long ones being severed.
-_DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 16000
+# 16000 then truncated a five-thousand-character resume once its entries stopped
+# being dropped: the contract's verbatim quotes mean output grows with how much is
+# correctly extracted, so the ceiling that fit a lossy extraction did not fit a
+# complete one. The cap is billed on tokens generated, not tokens allowed.
+_DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 32000
 
 
 def _resume_extraction_max_tokens() -> int:

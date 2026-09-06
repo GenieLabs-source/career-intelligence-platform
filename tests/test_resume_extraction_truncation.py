@@ -137,8 +137,11 @@ async def test_extraction_asks_for_more_than_the_ceiling_that_broke_production(
 
 
 def test_the_output_ceiling_is_configurable_and_bounded(monkeypatch):
+    # 16000 fit a lossy extraction and truncated a complete one: the contract
+    # puts a verbatim quote behind every record, so output grows with how much
+    # is correctly extracted, not with the length of the resume.
     monkeypatch.delenv("RESUME_EXTRACTION_MAX_TOKENS", raising=False)
-    assert resume_pipeline._resume_extraction_max_tokens() == 16000
+    assert resume_pipeline._resume_extraction_max_tokens() == 32000
 
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "24000")
     assert resume_pipeline._resume_extraction_max_tokens() == 24000
@@ -150,7 +153,7 @@ def test_the_output_ceiling_is_configurable_and_bounded(monkeypatch):
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "999999")
     assert resume_pipeline._resume_extraction_max_tokens() == 64000
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "not-a-number")
-    assert resume_pipeline._resume_extraction_max_tokens() == 16000
+    assert resume_pipeline._resume_extraction_max_tokens() == 32000
 
 
 def test_truncation_is_a_content_failure_not_a_provider_outage():
