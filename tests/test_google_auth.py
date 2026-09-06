@@ -302,6 +302,15 @@ async def test_erased_google_subject_cannot_recreate_an_auth_account(monkeypatch
         lambda _person_id: _async_value(True),
     )
     monkeypatch.setattr(auth.asyncpg, "connect", connect)
+    # Deletion is a soft delete, so sign-in attempts to lift the barrier first.
+    # Here the lift runs and the barrier survives it - an identity that is still
+    # erased afterwards is refused, and no account is recreated for it.
+    import brain_api.career_dna_client as career_dna_client
+
+    async def lift(_person_id):
+        return None
+
+    monkeypatch.setattr(career_dna_client, "reactivate_person", lift)
 
     with pytest.raises(HTTPException) as error:
         await auth.upsert_auth_account(_claims())

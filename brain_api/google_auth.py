@@ -169,6 +169,18 @@ def _proposed_person_id(subject: str) -> str:
 
 
 async def _ensure_login_allowed(person_id: str) -> None:
+    """Let a deleted account back in, because deletion is a soft delete now.
+
+    The lift has to happen HERE, before the refusal. It used to run in
+    google_login after upsert_auth_account returned - but upsert_auth_account
+    calls this function first, so the 410 was raised before the lift could ever
+    execute and every deleted account stayed permanently locked out. The soft
+    delete was unreachable for exactly the people it was written for.
+
+    Nothing is restored: the Career DNA and uploaded files were deleted when
+    the account was. Signing in is the deliberate act that clears the barrier
+    so a fresh profile can be built.
+    """
     try:
         erased = await person_is_erased(person_id)
     except Exception as exc:
@@ -176,6 +188,27 @@ async def _ensure_login_allowed(person_id: str) -> None:
             status_code=503,
             detail="Account privacy status is temporarily unavailable.",
         ) from exc
+    if not erased:
+        return
+
+    try:
+        from .career_dna_client import reactivate_person
+
+        await reactivate_person(person_id)
+        erased = await person_is_erased(person_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.getLogger("brain_api.auth").warning(
+            "reactivation_failed person_id=%s error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Your account could not be restored just now. Please retry.",
+        ) from exc
+
     if erased:
         raise HTTPException(
             status_code=410,
@@ -328,16 +361,12 @@ async def google_login(
             detail="Account storage is unavailable. Try again shortly.",
         ) from exc
 
-    # Signing in again after a deletion undoes the deletion. Nothing is
-    # restored - the Career DNA and the uploaded resume were wiped - but the
-    # erasure barrier is lifted so a fresh profile can be built. Without this
-    # the account stayed authenticated and permanently unable to ingest.
+    # The erasure barrier is lifted in _ensure_login_allowed, which runs inside
+    # upsert_auth_account before it can refuse. This clears the deactivation
+    # flag on the sign-in row, which that path does not touch.
     try:
-        if await reactivate_auth_account(person_id):
-            from .career_dna_client import reactivate_person
-
-            await reactivate_person(person_id)
-    except Exception as exc:  # a failed lift must not block signing in
+        await reactivate_auth_account(person_id)
+    except Exception as exc:  # a failed flag clear must not block signing in
         logging.getLogger("brain_api.auth").warning(
             "reactivation_failed person_id=%s error_type=%s",
             person_id,

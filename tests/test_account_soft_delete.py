@@ -119,11 +119,13 @@ def test_signing_in_lifts_the_deletion():
     assert "reactivate_person(person_id)" in source
 
 
-def test_a_failed_lift_does_not_block_sign_in():
-    """Being unable to reach the graph service must not lock someone out of
-    their own account a second time."""
+def test_a_failed_flag_clear_does_not_block_sign_in():
+    """Clearing deactivated_at is bookkeeping. Failing it must not lock someone
+    out - unlike failing to lift the erasure barrier, which must, because an
+    account admitted with the barrier still up is signed in and unable to
+    ingest: the exact broken state this work exists to remove."""
     source = (ROOT / "brain_api" / "google_auth.py").read_text(encoding="utf-8")
-    block = source[source.index("if await reactivate_auth_account(person_id)"):]
+    block = source[source.index("await reactivate_auth_account(person_id)"):]
     block = block[:block.index("user = AuthenticatedUser(")]
 
     assert "except Exception" in block
@@ -195,3 +197,40 @@ def test_the_startup_path_applies_the_migration():
     source = (ROOT / "brain_api" / "main.py").read_text(encoding="utf-8")
 
     assert "await initialize_auth_schema()" in source
+
+
+def test_the_barrier_is_lifted_before_the_login_refusal():
+    """The lift used to run in google_login after upsert_auth_account returned.
+    But upsert_auth_account calls _ensure_login_allowed first, which raises 410
+    for an erased person - so the lift could never execute and every deleted
+    account stayed permanently locked out. The soft delete was unreachable for
+    exactly the people it was written for."""
+    import inspect
+    from brain_api import google_auth
+
+    body = inspect.getsource(google_auth._ensure_login_allowed)
+    assert "reactivate_person" in body
+    # The lift must precede the refusal, not follow it.
+    assert body.index("reactivate_person") < body.index("cannot be reactivated")
+
+
+def test_a_still_erased_person_is_still_refused():
+    """Lifting is attempted, not assumed. If the barrier survives the attempt,
+    the sign-in is refused rather than waved through."""
+    import inspect
+    from brain_api import google_auth
+
+    body = inspect.getsource(google_auth._ensure_login_allowed)
+    assert "erased = await person_is_erased(person_id)" in body
+    assert "if erased:" in body
+    assert "status_code=410" in body
+
+
+def test_a_failed_lift_does_not_silently_admit_the_account():
+    """Being unable to reach the graph service must not look like success."""
+    import inspect
+    from brain_api import google_auth
+
+    body = inspect.getsource(google_auth._ensure_login_allowed)
+    assert "status_code=503" in body
+    assert "warning" in body
