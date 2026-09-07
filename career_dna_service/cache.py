@@ -12,16 +12,9 @@ _TTL_SKILL_GAP = 3600
 _TTL_CAREER_DNA = 300
 _TTL_PERSON_KEY_INDEX = max(_TTL_SKILL_GAP, _TTL_CAREER_DNA) * 2
 
-_PERSON_CACHE_WRITE_SCRIPT = """
-if redis.call('EXISTS', KEYS[1]) == 1 then
-  return 0
-end
-redis.call('SETEX', KEYS[2], ARGV[1], ARGV[2])
-redis.call('SADD', KEYS[3], KEYS[2])
-redis.call('EXPIRE', KEYS[3], ARGV[3])
-return 1
-"""
-
+# The person-cache write was a Lua script over three keys. Redis requires every
+# key an EVAL touches to be in one slot, and a person's barrier, value and index
+# keys are not, so on this cluster it never ran. See _set_person_cache.
 _pool: aioredis.Redis | None = None
 
 
@@ -36,6 +29,29 @@ def _key(namespace: str, **params) -> str:
     raw = json.dumps(params, sort_keys=True)
     h = hashlib.sha256(raw.encode()).hexdigest()[:16]
     return f"brain:{namespace}:{h}"
+
+
+async def _read_person_keys(r, person_id: str, *keys: str) -> list:
+    """Read a person's erasure barrier and their cached values.
+
+    One MGET would be fewer round trips and is what this used to do. The cache
+    is cluster mode, and a person's barrier key and their value keys hash to
+    different slots, so every one of those reads was refused:
+
+        CROSSSLOT Keys in request don't hash to the same slot
+
+    Every caller wrapped that in "except Exception: return None", so it read as
+    a cache that simply never had anything in it - the profile was rebuilt from
+    the graph on every request and nobody saw an error. Separate reads route
+    per key and work.
+    """
+    erased = await r.get(_person_erasure_key(person_id))
+    if erased:
+        return [erased] + [None] * len(keys)
+    values = []
+    for key in keys:
+        values.append(await r.get(key))
+    return [erased] + values
 
 
 def _person_token(person_id: str) -> str:
@@ -65,18 +81,39 @@ async def _set_person_cache(
     ttl: int,
     data: dict | list,
 ) -> bool:
+    """Cache one value for a person, unless their record has been erased.
+
+    This was a Lua script over three keys - the erasure barrier, the value and
+    the person's key index - which is the right shape for the guarantee and the
+    wrong shape for this cache. Redis requires every key an EVAL touches to
+    live in one slot, these three do not, and the cache is cluster mode, so
+    every write was refused with CROSSSLOT and swallowed by the caller. Nothing
+    has been cached for anyone. The delete path a few lines down already knew
+    this and works around it one key at a time; the read and write paths never
+    got the same treatment.
+
+    The barrier is still honoured, now by checking it either side of the write.
+    Erasure sets the barrier and then deletes what it finds, so the only way a
+    value survives is a write that read the barrier before it was set and
+    landed after the sweep had passed. The check afterwards removes exactly
+    that value. It is a compensation rather than a transaction, and it holds
+    because the barrier is permanent: once set, it is never unset by anything
+    here, so the second read cannot miss it.
+    """
     r = _get_redis()
-    result = await r.eval(
-        _PERSON_CACHE_WRITE_SCRIPT,
-        3,
-        _person_erasure_key(person_id),
-        cache_key,
-        _person_key_index(person_id),
-        ttl,
-        json.dumps(data, default=str),
-        _TTL_PERSON_KEY_INDEX,
-    )
-    return bool(result)
+    if await r.get(_person_erasure_key(person_id)):
+        return False
+
+    index_key = _person_key_index(person_id)
+    await r.setex(cache_key, ttl, json.dumps(data, default=str))
+    await r.sadd(index_key, cache_key)
+    await r.expire(index_key, _TTL_PERSON_KEY_INDEX)
+
+    if await r.get(_person_erasure_key(person_id)):
+        await r.delete(cache_key)
+        await r.srem(index_key, cache_key)
+        return False
+    return True
 
 
 async def _delete_person_cache_keys(person_id: str) -> int:
@@ -163,8 +200,9 @@ async def set_trajectory(
 async def get_skill_gap(candidate_id: str, target_role: str) -> list | None:
     try:
         r = _get_redis()
-        erased, val, legacy_val = await r.mget(
-            _person_erasure_key(candidate_id),
+        erased, val, legacy_val = await _read_person_keys(
+            r,
+            candidate_id,
             _skill_gap_key(candidate_id, target_role),
             _legacy_skill_gap_key(candidate_id, target_role),
         )
@@ -196,9 +234,8 @@ _TTL_ENTITLEMENTS = 60
 async def get_entitlements(person_id: str) -> dict | None:
     try:
         r = _get_redis()
-        erased, val = await r.mget(
-            _person_erasure_key(person_id),
-            _key("entitlements", pid=person_id),
+        erased, val = await _read_person_keys(
+            r, person_id, _key("entitlements", pid=person_id),
         )
         if erased:
             return None
@@ -274,9 +311,8 @@ async def get_resume_job(person_id: str) -> dict | None:
 async def get_career_dna(person_id: str) -> dict | None:
     try:
         r = _get_redis()
-        erased, val = await r.mget(
-            _person_erasure_key(person_id),
-            _key("career_dna", pid=person_id),
+        erased, val = await _read_person_keys(
+            r, person_id, _key("career_dna", pid=person_id),
         )
         if erased:
             return None

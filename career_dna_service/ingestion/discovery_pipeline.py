@@ -597,7 +597,22 @@ async def _set_session(
                 "discovery session has no owner"
             )
         try:
-            async with redis_client.pipeline(transaction=True) as pipeline:
+            # Not a transaction. These four keys - the session, the person's
+            # session index, the start-request replay key and its index - hash
+            # to four different slots, and the cache is cluster mode, where
+            # MULTI/EXEC across slots is refused outright:
+            #
+            #   CROSSSLOT Keys in request don't hash to the same slot
+            #
+            # So every discovery start failed, every time, from the first one.
+            # It surfaced as DiscoverySessionStoreUnavailable and a 503 saying
+            # "please retry", which was never going to help.
+            #
+            # Atomicity across these four is not something the code needs. The
+            # session blob is the record and lands in one SETEX of its own; the
+            # rest are indexes that the next save rewrites and that expire on
+            # their own. A partial write costs a lookup, not a session.
+            async with redis_client.pipeline(transaction=False) as pipeline:
                 pipeline.setex(
                     _session_key(session_id),
                     _SESSION_TTL_SECONDS,

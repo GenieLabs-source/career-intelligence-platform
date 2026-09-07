@@ -1908,7 +1908,12 @@ class _FakeRedis:
         return self.values.get(key)
 
     def pipeline(self, *, transaction):
-        assert transaction is True
+        # Must not be a transaction. The session, the person's session index
+        # and the start-request keys hash to different slots, and the cache is
+        # cluster mode, where MULTI/EXEC across slots is refused with
+        # CROSSSLOT - so pinning transaction=True here pinned the bug that
+        # failed every discovery start in production.
+        assert transaction is False
         return _FakeRedisPipeline(self)
 
     async def smembers(self, key):
