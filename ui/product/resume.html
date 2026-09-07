@@ -841,7 +841,7 @@
         sectionHeader('Professional Summary', 'Improve Section');
       if (model.summary) {
         html += '<p class="body resume-bullet">' + esc(model.summary) +
-          '</p><div class="tiny faint">Source: Current resume</div>';
+          '</p>';
       } else {
         html += '<p class="body faint">No professional summary was found in ' +
           'your resume. Add one and re-upload, and it will appear here.</p>';
@@ -924,11 +924,16 @@
         html += '<section class="sec" data-searchable>' +
           sectionHeader('Work Experience', 'Add Experience');
         model.workItems.forEach(function (work) {
-          html += '<article class="job"><div class="job-head"><div>' +
-            '<div class="co">' +
-            esc(work.company || 'Company') + '</div>' +
-            '<div class="r">' +
-            esc(work.title || 'Role') + '</div>';
+          html += '<article class="job"><div class="job-head"><div>';
+          // Plenty of resumes list projects, or clients, and name no employer
+          // at all. Printing "Company" there asserted one the document never
+          // gave, so an entry with no employer leads with its own title.
+          if (work.company) {
+            html += '<div class="co">' + esc(work.company) + '</div>' +
+              '<div class="r">' + esc(work.title || 'Role') + '</div>';
+          } else {
+            html += '<div class="co">' + esc(work.title || 'Role') + '</div>';
+          }
           var dates = work.start
             ? work.start + (work.current
               ? ' \u2013 Present'
@@ -937,8 +942,7 @@
           if (dates) {
             html += '<div class="when">' + esc(dates) + '</div>';
           }
-          html += '<div class="when">Source: ' +
-            esc(work.source) + '</div>';
+
           html += '</div><div class="section-actions">';
           if (work.current) {
             html += '<span class="tag g">Current</span>';
@@ -1019,9 +1023,8 @@
           var text = achievementText(item);
           if (!text) return;
           html += '<li class="resume-bullet">' + esc(text) +
-            '<div class="tiny faint">Source: ' +
-            esc(sourceLabel(item && item.source, 'Career DNA')) +
-            '; not linked to a specific role in the source record.</div></li>';
+            '<div class="tiny faint">Not linked to a specific role in the ' +
+            'source record.</div></li>';
         });
         html += '</ul></section>';
       }
@@ -1045,9 +1048,6 @@
             educationDetails.push('GPA ' + item.gpa);
           }
           if (item.honors) educationDetails.push(String(item.honors));
-          educationDetails.push(
-            'Source: ' + sourceLabel(item.source, 'Career DNA')
-          );
           html += '<div class="education-item"><b>' +
             esc(degree + field || 'Education') + '</b>';
           html += '<div class="tiny faint">' +
@@ -1079,8 +1079,7 @@
           if (!text) return;
           var category = String(item.category || 'other').split('_').join(' ');
           html += '<li class="resume-bullet">' + esc(text) +
-            '<div class="tiny faint">' + esc(category) + ' \u00b7 Source: ' +
-            esc(sourceLabel(item.source, 'Career DNA')) + '</div></li>';
+            '<div class="tiny faint">' + esc(category) + '</div></li>';
         });
         html += '</ul></section>';
       }
@@ -1149,10 +1148,15 @@
 
     var gaps = [];
     if (!model.skills.length) {
-      gaps.push({
-        title:'No mapped skills',
-        description:'Career DNA returned no skills for this profile.'
-      });
+      gaps.push(withheld('skills_intelligence')
+        ? {
+            title:'Skills are not on your plan',
+            description:'Your skills are extracted and stored. Upgrade to see them.'
+          }
+        : {
+            title:'No mapped skills',
+            description:'Career DNA returned no skills for this profile.'
+          });
     }
     if (!model.workItems.length) {
       gaps.push({
@@ -1368,7 +1372,10 @@
       html = '<div class="tiny faint">' +
         (unavailable
           ? 'Some evidence could not be loaded. Your saved data was not changed.'
-          : 'No evidence yet. Upload a private file or add a proof link.') +
+          : withheld('evidence_vault')
+            ? 'Your Career Evidence Vault is not on your plan. Anything you '
+              + 'have stored is kept; upgrade to see it.'
+            : 'No evidence yet. Upload a private file or add a proof link.') +
         '</div>';
     }
     list.innerHTML = html;
@@ -1509,6 +1516,15 @@
   // out of the graph silently drops whatever failed extraction - a role with no
   // employer, an achievement that failed provenance - so analysing that text
   // graded a document the person never wrote.
+  // A section the plan withholds is not a section with no data. The profile
+  // payload says which ones were held back, and saying "Career DNA returned no
+  // skills" about a profile holding thirty-three of them is not a shortage of
+  // data, it is the page reporting a lock as an absence.
+  function withheld(feature) {
+    var list = (state.graphProfile && state.graphProfile.withheld_features) || [];
+    return Array.isArray(list) && list.indexOf(feature) !== -1;
+  }
+
   function resumeText() {
     var stored = state.uploadedResume;
     if (stored && typeof stored.resume_text === 'string'

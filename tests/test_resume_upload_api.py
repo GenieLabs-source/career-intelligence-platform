@@ -236,3 +236,68 @@ def test_the_reuse_path_answers_a_shortfall_before_refusing():
     assert source.index("_quarantine_unsupported_records") < source.index(
         "stored_extraction_quality_failed"
     )
+
+
+def test_a_preserved_line_carries_every_field_the_contract_requires():
+    """Records written without "details" failed re-validation.
+
+    additional_evidence requires it, so a resume salvaged on one upload was
+    refused on the next - and the person was told their upload had failed about
+    the resume already sitting in their graph.
+    """
+    from career_dna_service.ingestion.resume_pipeline import (
+        _REQUIRED_V2_FIELDS, _preserve_uncovered_source,
+        correlate_extraction_to_cv,
+    )
+
+    resume = (
+        "Jane Doe\n"
+        "Staff Engineer at Acme from 2019 to 2023.\n"
+        "Ran the on-call rotation for twelve engineers.\n"
+    )
+    extraction = {
+        "contract_version": "resume_extraction.v2",
+        "work_history": [{
+            "title_raw": "Staff Engineer", "title_canonical": "Staff Engineer",
+            "title_confidence": 0.9,
+            "source_evidence": ["Staff Engineer at Acme from 2019 to 2023."],
+        }],
+        "achievements": [], "education": [],
+        "skills": [], "certifications": [], "additional_evidence": [],
+    }
+    correlation = correlate_extraction_to_cv(resume, extraction)
+
+    salvaged, _corr, preserved = _preserve_uncovered_source(
+        resume, extraction, correlation,
+    )
+
+    assert preserved
+    for record in salvaged["additional_evidence"]:
+        assert _REQUIRED_V2_FIELDS["additional_evidence"] <= set(record)
+
+
+def test_a_stored_record_missing_details_is_repaired_on_read():
+    """The ones already written, which no new record can fix."""
+    from career_dna_service.ingestion.resume_pipeline import (
+        _repair_stored_extraction, validate_extraction_contract,
+    )
+
+    stored = {
+        "contract_version": "resume_extraction.v2",
+        "work_history": [], "education": [], "skills": [],
+        "achievements": [], "certifications": [],
+        "additional_evidence": [
+            {"category": "other", "text": "Pune, India",
+             "source_evidence": ["Pune, India"]},
+        ],
+    }
+
+    assert validate_extraction_contract(
+        dict(stored), allow_legacy_import=True,
+    )["passed"] is False
+    repaired = _repair_stored_extraction(stored)
+    assert validate_extraction_contract(
+        repaired, allow_legacy_import=True,
+    )["passed"] is True
+    # Restored shape, invented content: none.
+    assert repaired["additional_evidence"][0]["details"] == {}

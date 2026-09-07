@@ -571,11 +571,19 @@ def _preserve_uncovered_source(
     salvaged = dict(extraction)
     evidence = list(salvaged.get("additional_evidence") or [])
     evidence.extend(
-        # Only the fields the contract defines. A bookkeeping field added here
-        # is a claim value like any other, and one the resume does not contain:
+        # Every field the contract requires, and not one more. An extra field
+        # is a claim value like any other and one the resume does not contain:
         # tagging each preserved line with why it was preserved turned 77
-        # grounded records into 77 unsupported ones.
-        {"category": "other", "text": unit, "source_evidence": [unit]}
+        # grounded records into 77 unsupported ones. Leaving out "details" was
+        # the same mistake from the other side - the contract requires it, so
+        # every record written without it failed re-validation and the person
+        # was told their upload had failed on the resume already in their graph.
+        {
+            "category": "other",
+            "text": unit,
+            "details": {},
+            "source_evidence": [unit],
+        }
         for unit in preserved
     )
     salvaged["additional_evidence"] = evidence
@@ -2100,6 +2108,32 @@ async def reserve_resume_upload_order(person_id: str) -> int:
         return rows[0]["upload_order"]
 
 
+def _repair_stored_extraction(extraction: dict[str, Any]) -> dict[str, Any]:
+    """Fill in what a stored extraction is missing but the contract requires.
+
+    Records preserved from uncovered source lines were written without their
+    ``details`` field, so re-reading them failed the contract and refused an
+    upload of a resume that was already on file and already in the graph. New
+    ones carry it; these are the ones already written.
+
+    Only the absent field is added, and it is added empty. There is nothing to
+    put in it - the record is one verbatim line of the resume, which is already
+    in ``text`` - so this restores the shape without inventing content.
+    """
+    records = extraction.get("additional_evidence")
+    if not isinstance(records, list):
+        return extraction
+    repaired = [
+        {**record, "details": {}}
+        if isinstance(record, dict) and "details" not in record
+        else record
+        for record in records
+    ]
+    if repaired == records:
+        return extraction
+    return {**extraction, "additional_evidence": repaired}
+
+
 def _snapshot_extraction(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
     """The extraction stored alongside a resume, or None if unusable.
 
@@ -2113,7 +2147,9 @@ def _snapshot_extraction(snapshot: dict[str, Any] | None) -> dict[str, Any] | No
         extraction = json.loads(str(snapshot.get("extraction_json") or ""))
     except (TypeError, ValueError):
         return None
-    return extraction if isinstance(extraction, dict) else None
+    if not isinstance(extraction, dict):
+        return None
+    return _repair_stored_extraction(extraction)
 
 
 async def rebuild_profile_from_snapshot(
@@ -2189,6 +2225,7 @@ async def _reuse_resume_snapshot(
         raise ResumeSourceIntegrityError(
             "Stored resume extraction must be a JSON object"
         )
+    extraction = _repair_stored_extraction(extraction)
 
     contract_validation = validate_extraction_contract(
         extraction,

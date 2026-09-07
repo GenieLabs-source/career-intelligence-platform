@@ -405,3 +405,30 @@ def test_the_stored_resume_is_rendered_as_text_not_markup():
     body = SOURCE[SOURCE.index("function renderUploadedResume()"):]
     assert "textContent = text" in body[:900]
     assert "innerHTML" not in body[:900]
+
+
+# -- Reporting the record, not a placeholder -----------------------------------
+
+
+def test_an_entry_with_no_employer_does_not_invent_one():
+    """A resume that lists projects or clients names no employer at all.
+
+    The row printed the literal word "Company" in that slot, which asserted an
+    employer the document never gave - so a project read as a job at a firm
+    called Company.
+    """
+    assert "work.company || 'Company'" not in SOURCE
+    assert "if (work.company) {" in SOURCE
+
+
+def test_a_locked_section_is_not_reported_as_an_empty_one():
+    """"Career DNA returned no skills for this profile" about a profile holding
+    thirty-three of them is a lock being reported as an absence."""
+    assert "withheld_features" in SOURCE
+    assert "Skills are not on your plan" in SOURCE
+    assert "Career Evidence Vault is not on your plan" in SOURCE
+
+
+def test_provenance_is_stated_once_and_not_on_every_row():
+    """It said the same thing under every entry on the page."""
+    assert SOURCE.count("Source: ") == 1
