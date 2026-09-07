@@ -467,3 +467,64 @@ def test_our_google_button_waits_until_googles_did_not_draw():
     assert "fallback.hidden = container.childElementCount > 0" in page
     # A visitor Google cannot serve still needs something to click.
     assert "if (fallback) fallback.hidden = false;" in page
+
+
+def _signup_source():
+    import pathlib
+
+    return (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "ui" / "product" / "signup.html"
+    ).read_text(encoding="utf-8")
+
+
+def test_the_synthesis_steps_report_work_instead_of_performing_it():
+    """They advanced on a timer and all five ticked green by 5400ms.
+
+    Wired to nothing: they reported success whether or not the work behind them
+    ran, or failed.
+    """
+    page = _signup_source()
+
+    assert "animateProgress" not in page
+    assert "function markStep" in page
+    assert "async function runStep" in page
+    # Each enrichment read ticks its own step.
+    assert page.count("await runStep(") == 3
+
+
+def test_no_step_claims_a_score_is_computed():
+    """Nothing computes a Career DNA score.
+
+    The profile on the other side of this screen leaves every such tile empty
+    for that reason, so a green tick saying it had been scored was the last
+    thing a person saw before reading "Not scored".
+    """
+    import re
+
+    # The comment above the step list explains what was removed and why, so
+    # look at what ships rather than at what the file says about it.
+    shipped = re.sub(r"<!--.*?-->", "", _signup_source(), flags=re.DOTALL)
+
+    assert "Computing Career DNA scores" not in shipped
+    assert "Reading your Career DNA" in shipped
+
+
+def test_the_screen_promises_no_duration_it_cannot_keep():
+    """The animation ended at 5.4s, the redirect at 6s, and the real ingest is
+    neither."""
+    page = _signup_source()
+
+    assert "This takes about 15 seconds" not in page
+
+
+def test_the_redirect_waits_for_the_work_with_a_backstop():
+    """It used to fire on a fixed six-second timer whatever happened below it.
+
+    A stalled read must still not trap anyone on this screen, so the timer
+    survives as the backstop rather than as the trigger.
+    """
+    page = _signup_source()
+
+    assert "var backstop = setTimeout(leave, 15000);" in page
+    assert "clearTimeout(backstop);" in page

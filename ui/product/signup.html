@@ -468,14 +468,18 @@ textarea{resize:vertical;min-height:80px}
     <div class="analyzing">
       <div class="spinner"></div>
       <h2 style="font-size:22px;font-weight:700;margin-bottom:8px">Synthesizing your Career DNA...</h2>
-      <p style="color:var(--sub);font-size:14px;margin-bottom:0">This takes about 15 seconds</p>
+      <p style="color:var(--sub);font-size:14px;margin-bottom:0">Bringing together what you told us</p>
     </div>
+    <!-- Each of these names one thing this screen really does, and is ticked
+         when that thing returns. "Computing Career DNA scores" used to sit in
+         this list; nothing computes a score, and the profile these steps lead
+         to leaves every such tile empty for exactly that reason. -->
     <div class="progress-steps" id="build-steps">
-      <div class="progress-step active" id="ps-1"><div class="check"></div> Verifying achievements</div>
-      <div class="progress-step" id="ps-2"><div class="check"></div> Mapping skills & competencies</div>
-      <div class="progress-step" id="ps-3"><div class="check"></div> Analyzing career trajectory</div>
-      <div class="progress-step" id="ps-4"><div class="check"></div> Computing Career DNA scores</div>
-      <div class="progress-step" id="ps-5"><div class="check"></div> Generating your profile</div>
+      <div class="progress-step active" id="ps-1"><div class="check"></div> Saving your answers</div>
+      <div class="progress-step" id="ps-2"><div class="check"></div> Reading your Career DNA</div>
+      <div class="progress-step" id="ps-3"><div class="check"></div> Building your career narrative</div>
+      <div class="progress-step" id="ps-4"><div class="check"></div> Loading your coaching profile</div>
+      <div class="progress-step" id="ps-5"><div class="check"></div> Opening your profile</div>
     </div>
   </div>
 </div>
@@ -2452,66 +2456,74 @@ async function completeInterview() {
 
   setTimeout(async function() {
     showPage('page-analyzing');
-    animateProgress();
-    // Completion is already durable. Enrichment is best-effort and must never
-    // hold the user on this screen if a downstream read stalls.
     var destination = _postOnboardingDestination();
-    setTimeout(function() { window.location.href = destination; }, 6000);
 
-    // Fetch the full Career DNA profile from the backend (graph + scores)
-    try {
-      var profileRes = await window.StarityAPI.careerDna('/career-dna/profile/' + encodeURIComponent(pid));
+    // Completion is already durable. Enrichment is best effort and must never
+    // hold someone on this screen if a downstream read stalls, so this is the
+    // backstop - not, as it used to be, the actual trigger. The redirect fired
+    // on a fixed six-second timer whatever happened underneath it.
+    var left = false;
+    function leave() {
+      if (left) return;
+      left = true;
+      window.location.href = destination;
+    }
+    var backstop = setTimeout(leave, 15000);
+
+    // The interview is saved before this screen opens: that step is done, and
+    // saying so is a report rather than a promise.
+    markStep('ps-1', 'done');
+
+    await runStep('ps-2', async function () {
+      var profileRes = await window.StarityAPI.careerDna(
+        '/career-dna/profile/' + encodeURIComponent(pid)
+      );
       if (!profileRes.ok) throw new Error('Career DNA profile is unavailable');
       var fullProfile = await profileRes.json();
-      if (fullProfile) {
-        // Merge backend profile into localStorage for profile.html
-        var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
-        existing.backend_profile = fullProfile;
+      if (!fullProfile) return;
+      var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+      existing.backend_profile = fullProfile;
+      if (fullProfile.roles) existing.work_history = fullProfile.roles;
+      if (fullProfile.skills) existing.skills_graph = fullProfile.skills;
+      if (fullProfile.achievements) existing.achievements = fullProfile.achievements;
+      if (fullProfile.goals) existing.goals = fullProfile.goals;
+      if (fullProfile.motivators) existing.motivators_graph = fullProfile.motivators;
+      if (fullProfile.work_style) existing.work_style_graph = fullProfile.work_style;
+      if (fullProfile.hidden_strengths) existing.hidden_strengths = fullProfile.hidden_strengths;
+      if (fullProfile.defining_stories) existing.defining_stories = fullProfile.defining_stories;
+      if (fullProfile.education) existing.education = fullProfile.education;
+      if (fullProfile.certifications) existing.certifications = fullProfile.certifications;
+      if (fullProfile.completeness) existing.completeness = fullProfile.completeness;
+      localStorage.setItem('starity_career_dna', JSON.stringify(existing));
+    });
 
-        // Extract structured fields from the graph profile
-        if (fullProfile.roles) existing.work_history = fullProfile.roles;
-        if (fullProfile.skills) existing.skills_graph = fullProfile.skills;
-        if (fullProfile.achievements) existing.achievements = fullProfile.achievements;
-        if (fullProfile.goals) existing.goals = fullProfile.goals;
-        if (fullProfile.motivators) existing.motivators_graph = fullProfile.motivators;
-        if (fullProfile.work_style) existing.work_style_graph = fullProfile.work_style;
-        if (fullProfile.hidden_strengths) existing.hidden_strengths = fullProfile.hidden_strengths;
-        if (fullProfile.defining_stories) existing.defining_stories = fullProfile.defining_stories;
-        if (fullProfile.education) existing.education = fullProfile.education;
-        if (fullProfile.certifications) existing.certifications = fullProfile.certifications;
-        if (fullProfile.completeness) existing.completeness = fullProfile.completeness;
-
-        localStorage.setItem('starity_career_dna', JSON.stringify(existing));
-        console.log('Full Career DNA profile loaded from backend');
-      }
-    } catch(e) {
-      console.warn('Profile fetch failed, using local data:', e);
-    }
-
-    // Also fetch narrative
-    try {
-      var narRes = await window.StarityAPI.careerDna('/career-dna/narrative/' + encodeURIComponent(pid));
+    await runStep('ps-3', async function () {
+      var narRes = await window.StarityAPI.careerDna(
+        '/career-dna/narrative/' + encodeURIComponent(pid)
+      );
       if (!narRes.ok) throw new Error('Career narrative is unavailable');
       var narData = await narRes.json();
-      if (narData && narData.narrative) {
-        var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
-        existing.narrative = narData.narrative;
-        localStorage.setItem('starity_career_dna', JSON.stringify(existing));
-      }
-    } catch(e) { console.warn('Narrative fetch failed:', e); }
+      if (!narData || !narData.narrative) return;
+      var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+      existing.narrative = narData.narrative;
+      localStorage.setItem('starity_career_dna', JSON.stringify(existing));
+    });
 
-    // Also fetch from brain_api profiles table
-    try {
-      var brainRes = await window.StarityAPI.brain('/brain/profile/' + encodeURIComponent(pid));
+    await runStep('ps-4', async function () {
+      var brainRes = await window.StarityAPI.brain(
+        '/brain/profile/' + encodeURIComponent(pid)
+      );
       if (!brainRes.ok) throw new Error('Coaching profile is unavailable');
       var brainData = await brainRes.json();
-      if (brainData && brainData.profile) {
-        var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
-        existing.brain_profile = brainData.profile;
-        localStorage.setItem('starity_career_dna', JSON.stringify(existing));
-      }
-    } catch(e) { console.warn('Brain profile fetch failed:', e); }
+      if (!brainData || !brainData.profile) return;
+      var existing = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
+      existing.brain_profile = brainData.profile;
+      localStorage.setItem('starity_career_dna', JSON.stringify(existing));
+    });
 
+    markStep('ps-5', 'done');
+    clearTimeout(backstop);
+    leave();
   }, 2000);
 }
 
@@ -2611,26 +2623,44 @@ function toggleMic() {
   _micStart();
 }
 
-// ── Synthesis animation ──
-function animateProgress() {
-  var steps = ['ps-1','ps-2','ps-3','ps-4','ps-5'];
-  for (var i = 0; i < steps.length; i++) {
-    (function(idx) {
-      setTimeout(function() {
-        if (idx > 0) {
-          document.getElementById(steps[idx-1]).classList.remove('active');
-          document.getElementById(steps[idx-1]).classList.add('done');
-          document.getElementById(steps[idx-1]).querySelector('.check').textContent = '✓';
-        }
-        document.getElementById(steps[idx]).classList.add('active');
-      }, idx * 1200);
-    })(i);
+// -- Synthesis progress --
+//
+// These five steps used to advance on a timer - 1200ms apart, all five ticked
+// green by 5400ms - wired to nothing at all. They reported success whether or
+// not the work behind them ran, or failed. One of them claimed to compute
+// Career DNA scores, which nothing computes: the profile waiting on the other
+// side of this screen leaves every one of those tiles empty for exactly that
+// reason, so the last thing a person saw before reading "Not scored" was a
+// green tick saying it had been scored.
+//
+// Each step is now marked when its own work returns, and a step whose work
+// failed is left unticked rather than ticked anyway. A partial build is a
+// thing that happens and the screen is allowed to say so.
+function markStep(id, state) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.classList.remove('active', 'done');
+  if (state === 'active') { el.classList.add('active'); return; }
+  if (state === 'done') {
+    el.classList.add('done');
+    el.querySelector('.check').textContent = '\u2713';
   }
-  setTimeout(function() {
-    document.getElementById(steps[4]).classList.remove('active');
-    document.getElementById(steps[4]).classList.add('done');
-    document.getElementById(steps[4]).querySelector('.check').textContent = '✓';
-  }, 5400);
+}
+
+// Every step here is enrichment: the interview is already saved durably by the
+// time this screen opens, so a failure marks the step and moves on rather than
+// stripping the person of a profile they have finished building.
+async function runStep(id, work) {
+  markStep(id, 'active');
+  try {
+    await work();
+    markStep(id, 'done');
+    return true;
+  } catch (error) {
+    console.warn(id + ' did not complete:', error);
+    markStep(id, null);
+    return false;
+  }
 }
 </script>
 </body>
