@@ -235,6 +235,42 @@ async def forget_entitlements(person_id: str) -> None:
         pass
 
 
+# A resume ingest runs an extraction, fourteen to eighteen canonicalization
+# calls and an embedding pass. That is minutes of work, and it was being done
+# inside the upload request - CloudFront gives an origin sixty seconds and then
+# returns a 504, so the browser was told the upload failed while the ingest
+# carried on and finished. The upload now records a job here and returns; this
+# is where the outcome waits to be collected.
+_TTL_RESUME_JOB = 3600
+
+
+def _resume_job_key(person_id: str) -> str:
+    return f"brain:resume_job:{_person_token(person_id)}"
+
+
+async def set_resume_job(person_id: str, data: dict) -> None:
+    """Record where an ingest has got to. Never raises: losing the status must
+    not lose the ingest."""
+    try:
+        r = _get_redis()
+        await r.setex(
+            _resume_job_key(person_id),
+            _TTL_RESUME_JOB,
+            json.dumps(data, default=str),
+        )
+    except Exception:
+        pass
+
+
+async def get_resume_job(person_id: str) -> dict | None:
+    try:
+        r = _get_redis()
+        value = await r.get(_resume_job_key(person_id))
+        return json.loads(value) if value else None
+    except Exception:
+        return None
+
+
 async def get_career_dna(person_id: str) -> dict | None:
     try:
         r = _get_redis()

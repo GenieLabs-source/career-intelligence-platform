@@ -84,15 +84,31 @@ async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatc
         filename="older-resume.txt",
         headers=Headers({"content-type": "text/plain"}),
     )
-    result = await career_main.upload_resume_file(
+    from fastapi import BackgroundTasks
+
+    jobs: list[dict] = []
+
+    async def record(_person_id, data):
+        jobs.append(data)
+
+    monkeypatch.setattr(cache, "set_resume_job", record)
+
+    background = BackgroundTasks()
+    response = await career_main.upload_resume_file(
+        background,
         person_id="api-person",
         file=upload,
         upload_order=2,
     )
+    # The upload is answered before the ingest runs, so the outcome arrives on
+    # the job rather than in this response.
+    assert response.status_code == 202
+    await background()
 
-    assert result["status"] == "superseded"
-    assert result["filename"] == "older-resume.txt"
-    assert result["format"] == "txt"
+    finished = jobs[-1]
+    assert finished["status"] == "superseded"
+    assert finished["filename"] == "older-resume.txt"
+    assert finished["format"] == "txt"
     assert side_effects == []
 
 
@@ -301,3 +317,43 @@ def test_a_stored_record_missing_details_is_repaired_on_read():
     )["passed"] is True
     # Restored shape, invented content: none.
     assert repaired["additional_evidence"][0]["details"] == {}
+
+
+# -- The upload answers; the reading follows ----------------------------------
+
+
+def test_the_upload_hands_off_instead_of_doing_the_work():
+    """An ingest is an extraction, fourteen to eighteen canonicalization calls
+    and an embedding pass - minutes of work. It ran inside the upload request,
+    and CloudFront ends an origin request at sixty seconds, so the browser got a
+    504 while the ingest carried on behind it and finished."""
+    import inspect
+    import career_dna_service.main as career_main
+
+    source = inspect.getsource(career_main.upload_resume_file)
+
+    assert "background.add_task" in source
+    assert "_process_resume_upload" in source
+    assert "status_code=202" in source
+    # The ingest itself must not be awaited in the request path.
+    assert "await ingest_resume(" not in source
+
+
+def test_the_worker_reports_every_ending_to_the_job():
+    """There is no request left to raise into, so a failure that is not written
+    to the job is a page waiting on something that already stopped."""
+    import inspect
+    import career_dna_service.main as career_main
+
+    source = inspect.getsource(career_main._process_resume_upload)
+
+    assert "except Exception" in source
+    assert source.count("set_resume_job") >= 3
+
+
+def test_a_person_with_nothing_in_flight_is_told_so():
+    """"no_job" is a state the page draws, not an error it retries forever."""
+    import inspect
+    import career_dna_service.main as career_main
+
+    assert "no_job" in inspect.getsource(career_main.resume_upload_status)

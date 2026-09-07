@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from io import BytesIO
 
 import pytest
-from fastapi import HTTPException, UploadFile
+from fastapi import BackgroundTasks, HTTPException, UploadFile
 from starlette.datastructures import Headers
 
 import career_dna_service.main as career_main
@@ -144,46 +144,76 @@ def _reject_post_ingestion(monkeypatch):
     monkeypatch.setattr(career_main, "_generate_embeddings", unexpected)
 
 
+def _capture_job(monkeypatch):
+    """The job is where an ingest reports now, so it is where tests read.
+
+    A resume ingest is minutes of work and it used to run inside the upload
+    request; CloudFront ends an origin request at sixty seconds, so the browser
+    got a 504 while the ingest carried on behind it. The upload is answered
+    immediately now and the outcome - including a failure - is written here.
+    """
+    from career_dna_service import cache
+
+    jobs: list[dict] = []
+
+    async def record(_person_id, data):
+        jobs.append(data)
+
+    monkeypatch.setattr(cache, "set_resume_job", record)
+    return jobs
+
+
+async def _upload_and_drain(monkeypatch, *, person_id="api-person"):
+    background = BackgroundTasks()
+    upload = UploadFile(
+        file=BytesIO(RESUME_TEXT.encode()),
+        filename="resume.txt",
+        headers=Headers({"content-type": "text/plain"}),
+    )
+    response = await career_main.upload_resume_file(
+        background,
+        person_id=person_id,
+        file=upload,
+        upload_order=1,
+    )
+    await background()
+    return response
+
+
 @pytest.mark.parametrize(
-    ("reason", "expected_status"),
+    "reason",
     [
-        ("ai_provider_credentials_rejected", 503),
-        ("ai_provider_unavailable", 503),
-        ("llm_provider_not_configured", 503),
-        ("missing_anthropic_api_key", 503),
-        ("extraction_parse_failed", 422),
-        ("unsupported_resume_claims", 422),
-        ("person_erased", 410),
+        "ai_provider_credentials_rejected",
+        "ai_provider_unavailable",
+        "llm_provider_not_configured",
+        "missing_anthropic_api_key",
+        "extraction_parse_failed",
+        "unsupported_resume_claims",
+        "person_erased",
     ],
 )
 @pytest.mark.asyncio
-async def test_file_upload_maps_ingestion_failures_to_the_right_status(
+async def test_file_upload_reports_ingestion_failures_on_the_job(
     monkeypatch,
     reason,
-    expected_status,
 ):
     async def ingest(*, person_id, resume_text, upload_order):
         return _error_result(reason)
 
     monkeypatch.setattr(career_main, "ingest_resume", ingest)
     _reject_post_ingestion(monkeypatch)
+    jobs = _capture_job(monkeypatch)
 
-    upload = UploadFile(
-        file=BytesIO(RESUME_TEXT.encode()),
-        filename="resume.txt",
-        headers=Headers({"content-type": "text/plain"}),
-    )
+    response = await _upload_and_drain(monkeypatch)
 
-    with pytest.raises(HTTPException) as failure:
-        await career_main.upload_resume_file(
-            person_id="api-person",
-            file=upload,
-            upload_order=1,
-        )
+    # The file was accepted. Whether it could be read is a separate question
+    # and a later answer.
+    assert response.status_code == 202
 
-    assert failure.value.status_code == expected_status
-    assert failure.value.detail["reason"] == reason
-    assert failure.value.detail["message"]
+    finished = jobs[-1]
+    assert finished["status"] == "error"
+    assert finished["reason"] == reason
+    assert finished["message"]
 
 
 @pytest.mark.parametrize(
@@ -235,9 +265,15 @@ async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume():
         headers=Headers({"content-type": "application/msword"}),
     )
 
+    # A format we cannot open is known before any work starts, so it still
+    # fails the upload itself. Only what happens after the file is accepted
+    # moves to the job.
     with pytest.raises(HTTPException) as failure:
         await career_main.upload_resume_file(
-            person_id="api-person", file=upload, upload_order=1
+            BackgroundTasks(),
+            person_id="api-person",
+            file=upload,
+            upload_order=1,
         )
 
     assert failure.value.status_code == 415

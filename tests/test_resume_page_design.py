@@ -452,3 +452,13 @@ def test_a_job_comparison_still_wins_where_it_ran():
     ATS score once AI Finalize has produced one."""
     body = SOURCE[SOURCE.index("if (intel.ats_readiness)"):]
     assert "ats.textContent === 'Not run'" in body[:400]
+
+
+def test_the_page_waits_for_the_ingest_rather_than_the_request():
+    """The upload returns as soon as the file is stored, so the page follows
+    the job instead of holding a connection open through the whole ingest."""
+    assert "waitForResumeIngest" in SOURCE
+    assert "/career-dna/ingest/resume/status/" in SOURCE
+    # Bounded: a job that never settles has to end as something actionable.
+    assert "Date.now() + 300000" in SOURCE
+    assert "still being read" in SOURCE

@@ -9,7 +9,18 @@ import os
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, UploadFile, File, Form
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
@@ -560,6 +571,12 @@ async def reactivate_person(
         await require_internal(request)
 
     await _lift_postgres_erasure_barrier(person_id)
+    # Imported here because the module-level import does not carry run_write,
+    # and this function referenced it anyway: reactivating an account raised
+    # NameError before it could clear the tombstone, so signing back in after a
+    # delete failed with a 500 and the account stayed unusable.
+    from .graph.neo4j_client import run_write
+
     # Delete the tombstone node rather than clearing its properties, so the
     # next ingest MERGEs a genuinely new Person.
     await run_write(
@@ -1040,11 +1057,12 @@ async def ingest_resume_endpoint(
 
 @app.post("/career-dna/ingest/resume/upload")
 async def upload_resume_file(
+    background: BackgroundTasks,
     person_id: str = Form(...),
     file: UploadFile = File(...),
     upload_order: int | None = Form(None, ge=0),
     request: Request = None,
-) -> dict[str, Any]:
+):
     """
     Pipeline 1 (extension) — accept PDF, DOCX, or TXT resume file.
     Extracts text, then passes to the same ingest_resume pipeline as text paste.
@@ -1105,37 +1123,130 @@ async def upload_resume_file(
                    "Please check your file or paste the text directly.",
         )
 
-    # Run the same resume pipeline
-    result = await ingest_resume(
-        person_id=person_id,
-        resume_text=resume_text,
-        upload_order=upload_order,
-    )
-    _raise_for_resume_ingest_error(result)
-
-    if result.get("status") == "superseded":
-        return {
-            **result,
-            "filename": file.filename,
-            "format": fmt,
-            "extracted_chars": len(resume_text),
-        }
-
-    await cache.invalidate_person(person_id)
-    embedding_usage = await _generate_embeddings(
-        person_id,
-        expected_resume_fingerprint=result.get("resume_fingerprint"),
-        expected_upload_order=result.get("upload_order"),
-    )
-
-    enriched = {
-        **_include_embedding_usage(result, embedding_usage),
+    # The upload ends here. Everything past this point - an extraction, the
+    # canonicalization calls, the embedding pass - is minutes of work, and it
+    # was being done inside this request: CloudFront gives an origin sixty
+    # seconds and then returns a 504, so the browser was told the upload had
+    # failed while the ingest carried on behind it and finished. The file is
+    # accepted, the work is handed off, and the outcome is collected from
+    # /career-dna/ingest/resume/status.
+    await cache.set_resume_job(person_id, {
+        "status": "processing",
         "filename": file.filename,
         "format": fmt,
         "extracted_chars": len(resume_text),
+        "upload_order": upload_order,
+        "started_at": _utc_now_iso(),
+    })
+    background.add_task(
+        _process_resume_upload,
+        person_id=person_id,
+        resume_text=resume_text,
+        upload_order=upload_order,
+        filename=file.filename or "",
+        fmt=fmt,
+    )
+    return JSONResponse(
+        status_code=202,
+        content={
+            "status": "processing",
+            "person_id": person_id,
+            "filename": file.filename,
+            "format": fmt,
+            "extracted_chars": len(resume_text),
+            "upload_order": upload_order,
+            "poll": f"/career-dna/ingest/resume/status/{person_id}",
+        },
+    )
+
+
+def _utc_now_iso() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def _process_resume_upload(
+    *,
+    person_id: str,
+    resume_text: str,
+    upload_order: int | None,
+    filename: str,
+    fmt: str,
+) -> None:
+    """Run the ingest after the upload has already been answered.
+
+    Nothing here may raise into the request - there is no longer a request to
+    raise into. Every outcome, including a failure, is written to the job so the
+    page can collect it and say something true.
+    """
+    from . import cache
+
+    trailer = {
+        "filename": filename,
+        "format": fmt,
+        "extracted_chars": len(resume_text),
     }
-    _log_resume_ingest_spend(enriched, source="upload")
-    return enriched
+    try:
+        result = await ingest_resume(
+            person_id=person_id,
+            resume_text=resume_text,
+            upload_order=upload_order,
+        )
+        if result.get("status") in {"error", "superseded"}:
+            await cache.set_resume_job(person_id, {
+                **result, **trailer, "finished_at": _utc_now_iso(),
+            })
+            _log_resume_ingest_spend({**result, **trailer}, source="upload")
+            return
+
+        await cache.invalidate_person(person_id)
+        embedding_usage = await _generate_embeddings(
+            person_id,
+            expected_resume_fingerprint=result.get("resume_fingerprint"),
+            expected_upload_order=result.get("upload_order"),
+        )
+        enriched = {
+            **_include_embedding_usage(result, embedding_usage),
+            **trailer,
+            "finished_at": _utc_now_iso(),
+        }
+        _log_resume_ingest_spend(enriched, source="upload")
+        await cache.set_resume_job(person_id, enriched)
+    except Exception as exc:  # noqa: BLE001 - the job is the only place to report
+        logger.exception("resume_upload_processing_failed person_id=%s", person_id)
+        await cache.set_resume_job(person_id, {
+            "status": "error",
+            "reason": "resume_processing_failed",
+            "message": (
+                "Your resume was uploaded but could not be processed. "
+                "Please try uploading it again."
+            ),
+            "retryable": True,
+            "error_type": type(exc).__name__,
+            **trailer,
+            "finished_at": _utc_now_iso(),
+        })
+
+
+@app.get("/career-dna/ingest/resume/status/{person_id}")
+async def resume_upload_status(
+    person_id: str,
+    request: Request = None,
+) -> dict[str, Any]:
+    """Where the ingest for the last upload has got to.
+
+    "no_job" is not an error: a person who has never uploaded, or whose job has
+    aged out of the store, has nothing in flight and the page should say so
+    rather than spin.
+    """
+    from . import cache
+
+    await authorize_person(request, person_id)
+    job = await cache.get_resume_job(person_id)
+    if not isinstance(job, dict):
+        return {"status": "no_job", "person_id": person_id}
+    return {"person_id": person_id, **job}
 
 
 async def _generate_embeddings(
@@ -1747,9 +1858,17 @@ async def discovery_start(
     except HTTPException:
         raise
     except Exception as exc:
+        # The type alone is not enough to act on. DiscoverySessionStoreUnavailable
+        # says a Redis call raised and nothing else - not which call, and not
+        # what Redis actually said - so the only visible symptom of a broken
+        # session store was a 503 with no cause attached to it anywhere.
+        cause = exc.__cause__ or exc.__context__
         logging.getLogger(__name__).warning(
-            "Discovery start failed (%s)",
+            "Discovery start failed (%s: %s) cause=%s: %s",
             type(exc).__name__,
+            exc,
+            type(cause).__name__ if cause else "none",
+            cause if cause else "",
         )
         raise HTTPException(
             status_code=503,
