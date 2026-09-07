@@ -592,7 +592,8 @@
     verifications: null,
     bulletSuggestions: null,
     resumeUploadInFlight: false,
-    uploadedResume: null
+    uploadedResume: null,
+    intel: null
   };
 
   function buildWorkData(roles, careerHistory, achievements) {
@@ -1476,6 +1477,19 @@
       state.uploadedResume = null;
     }
     renderUploadedResume();
+    // Three panels on this page had nothing behind them - AI Signal
+    // Extraction, Career Trajectory, Peer Benchmarking - and the ATS estimate
+    // only appeared once someone ran a job comparison. All four can be read
+    // off the record that is already here.
+    try {
+      var intelResponse = await window.StarityAPI.brain(
+        '/brain/profile-intelligence/' + encodeURIComponent(pid)
+      );
+      state.intel = await responseJson(intelResponse, 'Profile intelligence request');
+      renderRecordSignals();
+    } catch (error) {
+      console.warn('Profile intelligence fetch:', error);
+    }
     try {
       var documentResponse = await window.StarityAPI.brain(
         '/files/list/' + encodeURIComponent(pid) + '?kind=evidence'
@@ -1523,6 +1537,43 @@
   function withheld(feature) {
     var list = (state.graphProfile && state.graphProfile.withheld_features) || [];
     return Array.isArray(list) && list.indexOf(feature) !== -1;
+  }
+
+  // Read off the stored record rather than off a job comparison, so these say
+  // something before anyone runs AI Finalize and keep saying it afterwards.
+  function renderRecordSignals() {
+    var intel = state.intel || {};
+
+    if (intel.ats_readiness) {
+      var ats = document.getElementById('s-ats');
+      if (ats && ats.textContent === 'Not run') {
+        ats.textContent = intel.ats_readiness + ' ready';
+      }
+    }
+
+    var signals = document.getElementById('signal-panel');
+    if (signals && Array.isArray(intel.trait_signals) && intel.trait_signals.length) {
+      signals.innerHTML = '<ul style="margin:6px 0 0;padding-left:18px;' +
+        'font-size:12.5px;line-height:1.6">' +
+        intel.trait_signals.map(function (line) {
+          return '<li>' + esc(String(line)) + '</li>';
+        }).join('') + '</ul>';
+    }
+
+    var trajectory = document.getElementById('trajectory-panel');
+    if (trajectory && intel.trajectory) {
+      trajectory.innerHTML = '<div class="tiny" style="line-height:1.6">' +
+        esc(intel.trajectory) + '</div>';
+    }
+
+    var benchmark = document.getElementById('benchmark-panel');
+    if (benchmark && intel.market_position) {
+      benchmark.innerHTML = '<div class="lbl">Peer Benchmarking</div>' +
+        '<div style="font-size:20px;font-weight:700;margin-top:8px">' +
+        esc(intel.market_position) + '</div>' +
+        '<div class="tiny faint" style="margin-top:6px">' +
+        esc(intel.scores_basis || '') + '</div>';
+    }
   }
 
   function resumeText() {

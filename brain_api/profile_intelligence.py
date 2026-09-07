@@ -130,6 +130,33 @@ def _seniority(profile: dict[str, Any], roles: list[dict[str, Any]]) -> float:
     return min(1.0, 0.55 * min(1.0, hits / 3.0) + 0.45 * tenure)
 
 
+def _trait_signals(
+    roles: list[dict[str, Any]],
+    achievements: list[dict[str, Any]],
+    skills: list[dict[str, Any]],
+    seniority: float,
+) -> list[str]:
+    """Traits this record evidences, each with the thing that evidences it.
+
+    Not a personality read. Every line names what in the profile produced it, so
+    a trait disappears when the record behind it does.
+    """
+    signals: list[str] = []
+    if seniority >= 0.6:
+        signals.append("Ownership - senior scope across the history on file")
+    if len(skills) >= 20:
+        signals.append(f"Breadth - {len(skills)} distinct skills evidenced")
+    quantified = _quantified(achievements)
+    if quantified:
+        signals.append(f"Measurable impact - {quantified} quantified result"
+                       + ("s" if quantified != 1 else ""))
+    if len(roles) >= 5:
+        signals.append(f"Delivery range - {len(roles)} engagements recorded")
+    if any(r.get("is_current") for r in roles):
+        signals.append("Currently active in a role")
+    return signals
+
+
 def scores(profile: dict[str, Any]) -> dict[str, str]:
     """A value for every tile the design asks for, derived from the records.
 
@@ -148,6 +175,7 @@ def scores(profile: dict[str, Any]) -> dict[str, str]:
 
     span = _years_span(roles)
     seniority = _seniority(profile, roles)
+    dated = sum(1 for r in roles if _text(r.get("start_date")))
     quantified = _quantified(achievements)
     evidence_density = (len(achievements) + len(proof)) / max(1, len(roles))
     breadth = min(1.0, len(skills) / 25.0)
@@ -201,6 +229,20 @@ def scores(profile: dict[str, Any]) -> dict[str, str]:
         "score_projection": f"+{projection}%",
         "hire_confidence": f"{hire_confidence}%",
         "market_position": f"{market_value}%",
+        # What an applicant tracking system can actually read off this record:
+        # dated roles it can place, results with a number in them, enough named
+        # skills to match against. Nothing here needs a job description, which
+        # is why it can be shown before anyone runs a comparison.
+        "ats_readiness": f"{_clamp(100 * (0.35 * min(1.0, dated / max(1, len(roles))) + 0.30 * breadth + 0.20 * min(1.0, quantified / max(1, len(achievements)) if achievements else 0.0) + 0.15 * documented))}%",
+        # A trajectory is the shape of the history, not a score: how many roles,
+        # over how long, and how recently.
+        "trajectory": (
+            f"{len(roles)} roles on file"
+            + (f" spanning about {int(span)} years" if span >= 1 else "")
+            + (", currently in role" if any(r.get("is_current") for r in roles)
+               else "")
+        ) if roles else "",
+        "trait_signals": _trait_signals(roles, achievements, skills, seniority),
         # A timeline nobody stated. Derived from how ready the record already
         # looks, so it is an estimate rather than a promise, and the stated one
         # overrides it whenever the person has given one.

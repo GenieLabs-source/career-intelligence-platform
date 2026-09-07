@@ -183,9 +183,15 @@ def test_recruiter_view_is_empty_rather_than_generated():
     assert "Not generated yet." in SOURCE
 
 
-def test_the_target_path_defers_to_the_page_that_computes_it():
+def test_the_target_path_is_written_here_rather_than_deferred():
+    """It used to point at another page and show nothing on this one.
+
+    Every section carries a value now, so a block that pointed elsewhere was a
+    block that never filled.
+    """
     assert 'id="future-path"' in SOURCE
-    assert "produced by Career Analytics" in SOURCE
+    assert "produced by Career Analytics" not in SOURCE
+    assert "fillList('future-path', intel.target_path" in SOURCE
 
 
 def test_goals_and_constraints_render_only_the_rows_on_file():

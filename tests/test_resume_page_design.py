@@ -432,3 +432,23 @@ def test_a_locked_section_is_not_reported_as_an_empty_one():
 def test_provenance_is_stated_once_and_not_on_every_row():
     """It said the same thing under every entry on the page."""
     assert SOURCE.count("Source: ") == 1
+
+
+# -- Panels that had nothing behind them ---------------------------------------
+
+
+def test_the_dead_panels_are_filled_from_the_stored_record():
+    """AI Signal Extraction, Career Trajectory and Peer Benchmarking had no
+    code that ever wrote them, and the ATS estimate appeared only after someone
+    ran a job comparison. All four can be read off what is already stored."""
+    assert "renderRecordSignals" in SOURCE
+    assert "/brain/profile-intelligence/" in SOURCE
+    for panel in ("signal-panel", "trajectory-panel", "benchmark-panel", "s-ats"):
+        assert panel in SOURCE, panel
+
+
+def test_a_job_comparison_still_wins_where_it_ran():
+    """The stored-record estimate fills the gap; it does not overwrite a real
+    ATS score once AI Finalize has produced one."""
+    body = SOURCE[SOURCE.index("if (intel.ats_readiness)"):]
+    assert "ats.textContent === 'Not run'" in body[:400]
