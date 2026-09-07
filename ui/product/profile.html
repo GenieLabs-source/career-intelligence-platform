@@ -688,6 +688,25 @@
     if (note) note.textContent = intel.scores_basis;
   }
 
+  // Sections that had no code behind them at all and read "Not generated yet"
+  // on every profile forever. They are written from the same records as the
+  // summaries above, so what fills them is this person's own history.
+  function fillList(id, items, ordered) {
+    var el = document.getElementById(id);
+    if (!el || !Array.isArray(items) || !items.length) return;
+    el.innerHTML = '<ul style="margin:6px 0 0;padding-left:18px;' +
+      'font-size:13px;line-height:1.65">' +
+      items.slice(0, 6).map(function (item, index) {
+        var text = esc(String(item));
+        return '<li>' + (ordered ? '<b>' + (index + 1) + '.</b> ' : '') +
+          text + '</li>';
+      }).join('') + '</ul>';
+  }
+  fillList('recruit-roles', intel.matching_roles);
+  fillList('recruit-reasons', intel.reasons_to_contact);
+  fillList('recruit-concerns', intel.concerns);
+  fillList('future-path', intel.target_path, true);
+
   // Written from the records above. Blank stays blank: a section with nothing
   // behind it shows the em dash it shipped with rather than filler.
   [['x-summary', 'executive_summary'],

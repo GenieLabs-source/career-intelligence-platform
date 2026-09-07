@@ -276,3 +276,37 @@ async def test_a_cache_that_will_not_clear_never_fails_a_payment():
         await _publish_plan_change("person-1")  # must not raise
     finally:
         client.forget_entitlements = original
+
+
+# -- A plan changes what you are shown, not what your career is worth ----------
+
+
+def test_a_trusted_service_reads_the_whole_record():
+    """The scores must not move with the plan.
+
+    brain_api computes Growth Health, Market Value and the rest from these
+    records and returns only the numbers. Gating the read meant the same person
+    scored 36% on free and 82% on starter off identical history, because the
+    skills were stripped before anything counted them.
+    """
+    import inspect
+    import career_dna_service.main as career_main
+
+    source = inspect.getsource(career_main.get_full_profile_endpoint)
+
+    assert 'getattr(principal, "internal", False)' in source
+    # The trusted-service return comes before the gate runs.
+    assert source.index('getattr(principal, "internal", False)') < source.index(
+        "apply_to_profile(profile, {})"
+    )
+
+
+def test_a_browser_still_gets_only_what_it_paid_for():
+    """The lock is still real where it was always real."""
+    import inspect
+    import career_dna_service.main as career_main
+
+    source = inspect.getsource(career_main.get_full_profile_endpoint)
+
+    assert "apply_to_profile(profile, entitlements.get" in source
+    assert "apply_to_profile(profile, {})" in source

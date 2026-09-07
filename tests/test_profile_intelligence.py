@@ -131,9 +131,15 @@ async def test_an_empty_profile_gets_no_summary():
         "roles": [], "achievements": [], "skills": [], "goals": [],
     })
 
-    assert result == {
-        "executive_summary": "", "recruiter_pitch": "", "leadership_summary": "",
-    }
+    assert result["executive_summary"] == ""
+    assert result["recruiter_pitch"] == ""
+    assert result["leadership_summary"] == ""
+    # The sections that used to read "Not generated yet" forever are written
+    # from the same records, so they are empty for the same reason.
+    assert result["matching_roles"] == []
+    assert result["reasons_to_contact"] == []
+    assert result["concerns"] == []
+    assert result["target_path"] == []
 
 
 @pytest.mark.asyncio
@@ -169,3 +175,50 @@ async def test_the_copy_does_not_reword_itself_between_visits(monkeypatch):
 
     assert seen["temperature"] == 0.0
     assert result["executive_summary"] == "a"
+
+
+@pytest.mark.asyncio
+async def test_the_sections_that_had_no_code_behind_them_get_filled(monkeypatch):
+    """recruit-roles, recruit-reasons, recruit-concerns and future-path read
+    "Not generated yet" on every profile because nothing ever wrote them."""
+    class _Model:
+        async def generate(self, **_kwargs):
+            class R:
+                text = (
+                    '{"executive_summary":"a","recruiter_pitch":"b",'
+                    '"leadership_summary":"c",'
+                    '"matching_roles":["Principal Engineer","Staff Engineer"],'
+                    '"reasons_to_contact":["Shipped agent systems"],'
+                    '"concerns":["Several entries carry no dates"],'
+                    '"target_path":["Principal Engineer","Director"]}'
+                )
+            return R()
+
+    monkeypatch.setattr("ai_gateway.gateway", _Model())
+
+    result = await pi.narrative(_profile())
+
+    assert result["matching_roles"] == ["Principal Engineer", "Staff Engineer"]
+    assert result["reasons_to_contact"] == ["Shipped agent systems"]
+    assert result["concerns"] == ["Several entries carry no dates"]
+    assert result["target_path"] == ["Principal Engineer", "Director"]
+
+
+@pytest.mark.asyncio
+async def test_a_list_that_comes_back_malformed_is_dropped_not_rendered(monkeypatch):
+    class _Junk:
+        async def generate(self, **_kwargs):
+            class R:
+                text = ('{"executive_summary":"a","recruiter_pitch":"b",'
+                        '"leadership_summary":"c","matching_roles":"not a list",'
+                        '"reasons_to_contact":[""],"concerns":null,'
+                        '"target_path":[]}')
+            return R()
+
+    monkeypatch.setattr("ai_gateway.gateway", _Junk())
+
+    result = await pi.narrative(_profile())
+
+    assert result["matching_roles"] == []
+    assert result["reasons_to_contact"] == []
+    assert result["concerns"] == []

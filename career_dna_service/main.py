@@ -2053,7 +2053,7 @@ async def get_full_profile_endpoint(
     """Full Career DNA profile — all nodes: roles, skills, goals, motivators, proof, etc."""
     from .graph.queries.profile import PersonNotFoundError, get_full_profile
     from .entitlements import EntitlementsUnavailable, apply_to_profile, fetch_features
-    await authorize_person(request, person_id, allow_privileged=True)
+    principal = await authorize_person(request, person_id, allow_privileged=True)
     try:
         async with _person_read_guard(person_id, require_identity=True):
             profile = await get_full_profile(person_id)
@@ -2063,6 +2063,16 @@ async def get_full_profile_endpoint(
         raise
     except Exception as exc:
         raise HTTPException(500, str(exc))
+
+    # A trusted service gets the whole record. The lock exists to keep paid
+    # analysis out of a browser's network tab, and the Brain is not a browser:
+    # it reads these records to compute a score and returns the score, never the
+    # records. Gating it here meant the same person scored 36% on free and 82%
+    # on starter off identical history, because the skills had been stripped
+    # before anything counted them - a plan changing what someone's career is
+    # worth, rather than what they are shown.
+    if getattr(principal, "internal", False):
+        return profile
 
     # Withhold what has not been paid for. Hiding it in the browser would leave
     # the analysis sitting in the network tab; the lock is only real here.

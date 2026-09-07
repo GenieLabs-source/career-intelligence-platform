@@ -244,7 +244,15 @@ Rules:
 Return JSON only:
 {"executive_summary": "2-3 sentences: what they do and what they are known for",
  "recruiter_pitch": "2-3 sentences: why a recruiter would reach out",
- "leadership_summary": "1-2 sentences on scope of ownership, or an empty string"}"""
+ "leadership_summary": "1-2 sentences on scope of ownership, or an empty string",
+ "matching_roles": ["3-5 job titles this history genuinely fits"],
+ "reasons_to_contact": ["3-4 short reasons, each pointing at real work"],
+ "concerns": ["2-3 short gaps a reader of this record would actually notice"],
+ "target_path": ["3-4 titles in order, the realistic progression from here"]}
+
+matching_roles and target_path are titles, not sentences. concerns are about
+what this record does not show - a missing employer, no dates on an entry, few
+quantified results - and never about the person."""
 
 
 def _text(value: Any) -> str:
@@ -332,7 +340,7 @@ def grounding(profile: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
-async def narrative(profile: dict[str, Any]) -> dict[str, str]:
+async def narrative(profile: dict[str, Any]) -> dict[str, Any]:
     """Executive summary, recruiter pitch and leadership summary.
 
     Empty strings whenever there is nothing to write from, and empty strings
@@ -340,7 +348,11 @@ async def narrative(profile: dict[str, Any]) -> dict[str, str]:
     that still has to render, so a provider outage costs three paragraphs
     rather than the profile.
     """
-    empty = {"executive_summary": "", "recruiter_pitch": "", "leadership_summary": ""}
+    empty: dict[str, Any] = {
+        "executive_summary": "", "recruiter_pitch": "", "leadership_summary": "",
+        "matching_roles": [], "reasons_to_contact": [], "concerns": [],
+        "target_path": [],
+    }
     context = grounding(profile)
     if not context.strip():
         return empty
@@ -365,7 +377,16 @@ async def narrative(profile: dict[str, Any]) -> dict[str, str]:
 
     if not isinstance(parsed, dict):
         return empty
-    return {key: _text(parsed.get(key)) for key in empty}
+    result: dict[str, Any] = {}
+    for key, blank in empty.items():
+        value = parsed.get(key)
+        if isinstance(blank, list):
+            result[key] = [
+                _text(item) for item in value if _text(item)
+            ] if isinstance(value, list) else []
+        else:
+            result[key] = _text(value)
+    return result
 
 
 async def build(profile: dict[str, Any]) -> dict[str, Any]:
