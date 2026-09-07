@@ -290,11 +290,22 @@ Return JSON only:
  "matching_roles": ["3-5 job titles this history genuinely fits"],
  "reasons_to_contact": ["3-4 short reasons, each pointing at real work"],
  "concerns": ["2-3 short gaps a reader of this record would actually notice"],
- "target_path": ["3-4 titles in order, the realistic progression from here"]}
+ "target_path": ["3-4 titles in order, the realistic progression from here"],
+ "work_style": ["2-4 short lines on how this person evidently works"],
+ "motivators": ["2-3 short lines on what the work suggests they move toward"],
+ "development_areas": ["2-3 short lines on what the next step would need"]}
 
 matching_roles and target_path are titles, not sentences. concerns are about
 what this record does not show - a missing employer, no dates on an entry, few
-quantified results - and never about the person."""
+quantified results - and never about the person.
+
+work_style, motivators and development_areas are read off the work itself: the
+kind of systems they build, the scale they operate at, what they moved toward
+over time, what the progression they are on would ask of them next. Each line
+must be defensible from the roles and achievements above - "designs for scale,
+having architected for 30,000 concurrent containers" is a reading; "prefers
+remote work" is not, because nothing here says it. If the work does not support
+a line, leave it out."""
 
 
 def _text(value: Any) -> str:
@@ -393,7 +404,8 @@ async def narrative(profile: dict[str, Any]) -> dict[str, Any]:
     empty: dict[str, Any] = {
         "executive_summary": "", "recruiter_pitch": "", "leadership_summary": "",
         "matching_roles": [], "reasons_to_contact": [], "concerns": [],
-        "target_path": [],
+        "target_path": [], "work_style": [], "motivators": [],
+        "development_areas": [],
     }
     context = grounding(profile)
     if not context.strip():

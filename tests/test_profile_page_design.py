@@ -303,3 +303,12 @@ def test_a_section_with_nothing_behind_it_is_left_alone():
     """Blank stays blank rather than being filled."""
     body = SOURCE[SOURCE.index("['x-summary', 'executive_summary']"):]
     assert "if (!text) return;" in body[:600]
+
+
+def test_what_the_person_told_the_coach_is_never_overwritten():
+    """Read from the resume fills a blank section; it does not replace an
+    answer somebody actually gave."""
+    body = SOURCE[SOURCE.index("function fillIfEmpty"):]
+    assert "if (!unfilled) return;" in body[:900]
+    # And the reader is told which one they are looking at.
+    assert "Read from your resume" in SOURCE

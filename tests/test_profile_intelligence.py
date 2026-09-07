@@ -222,3 +222,45 @@ async def test_a_list_that_comes_back_malformed_is_dropped_not_rendered(monkeypa
     assert result["matching_roles"] == []
     assert result["reasons_to_contact"] == []
     assert result["concerns"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_discovery_sections_are_read_off_the_resume_too(monkeypatch):
+    """A resume shows how somebody works without ever saying so in those words.
+
+    Work Style, Motivators and Development Areas are filled by the coach
+    conversation, so a profile built from a resume alone left three sections
+    blank. They are read off the work instead - what was built, at what scale,
+    what the person moved toward - until discovery replaces them.
+    """
+    class _Model:
+        async def generate(self, **_kwargs):
+            class R:
+                text = (
+                    '{"executive_summary":"a","recruiter_pitch":"b",'
+                    '"leadership_summary":"c","matching_roles":[],'
+                    '"reasons_to_contact":[],"concerns":[],"target_path":[],'
+                    '"work_style":["Designs for scale"],'
+                    '"motivators":["Moved toward agentic systems"],'
+                    '"development_areas":["Formal people leadership"]}'
+                )
+            return R()
+
+    monkeypatch.setattr("ai_gateway.gateway", _Model())
+
+    result = await pi.narrative(_profile())
+
+    assert result["work_style"] == ["Designs for scale"]
+    assert result["motivators"] == ["Moved toward agentic systems"]
+    assert result["development_areas"] == ["Formal people leadership"]
+
+
+def test_the_prompt_refuses_a_reading_the_work_does_not_support():
+    """"prefers remote work" is not in a resume. "designs for scale, having
+    architected for 30,000 containers" is."""
+    import re
+
+    prompt = re.sub(r"\s+", " ", pi._NARRATIVE_SYSTEM)
+
+    assert "is not, because nothing here says it" in prompt
+    assert "If the work does not support a line, leave it out" in prompt

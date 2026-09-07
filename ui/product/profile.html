@@ -702,10 +702,39 @@
           text + '</li>';
       }).join('') + '</ul>';
   }
+  // Discovery fills these when the person has talked to the coach. Until then
+  // they read off the resume, because a resume shows how somebody works even
+  // though it never says so in those words - what they build, at what scale,
+  // what they moved toward. Stated always beats read: anything the person
+  // actually told us is already rendered below and is not overwritten here.
+  function fillIfEmpty(id, items) {
+    var el = document.getElementById(id);
+    if (!el || !Array.isArray(items) || !items.length) return;
+    var existing = el.textContent.replace(/\s+/g, ' ').trim();
+    var unfilled = !existing || existing === '\u2014'
+      || /^No [a-z]/.test(existing) || /^Reading your/.test(existing);
+    if (!unfilled) return;
+    el.innerHTML = '<ul style="margin:6px 0 0;padding-left:18px;' +
+      'font-size:13px;line-height:1.65">' +
+      items.slice(0, 4).map(function (item) {
+        return '<li>' + esc(String(item)) + '</li>';
+      }).join('') + '</ul>'
+      + '<div class="tiny faint" style="margin-top:8px">Read from your resume. '
+      + 'Career Discovery replaces this with what you tell the coach.</div>';
+  }
+
   fillList('recruit-roles', intel.matching_roles);
   fillList('recruit-reasons', intel.reasons_to_contact);
   fillList('recruit-concerns', intel.concerns);
   fillList('future-path', intel.target_path, true);
+
+  // Run after the discovery-backed renderers below have had their turn, so a
+  // section the person has actually answered keeps their answer.
+  setTimeout(function () {
+    fillIfEmpty('workstyle-content', intel.work_style);
+    fillIfEmpty('dev-areas', intel.development_areas);
+    fillIfEmpty('future-goals', intel.motivators);
+  }, 0);
 
   // Written from the records above. Blank stays blank: a section with nothing
   // behind it shows the em dash it shipped with rather than filler.
