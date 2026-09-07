@@ -5,6 +5,8 @@ Used by the candidate profile dashboard.
 
 from __future__ import annotations
 
+import asyncio
+
 import json
 
 from ..neo4j_client import run_query
@@ -91,8 +93,13 @@ async def get_full_profile(person_id: str) -> dict:
     snapshot = await _active_person_snapshot(person_id)
     current_resume_fingerprint = snapshot.get("current_resume_fingerprint")
 
-    # ── Roles ──────────────────────────────────────────────────────────────────
-    roles = await run_query("""
+    # Every read below is keyed on this one person and none of them consumes
+    # another's result, so running them in sequence made a profile load cost
+    # eighteen round trips to Aura instead of one. They are issued together
+    # now; run_query takes its own session per call, so the driver pool hands
+    # each of them a connection.
+    _specs = (
+        ("roles", """
         MATCH (p:Person {id: $pid})-[hr:HELD_ROLE]->(r:Role)
         OPTIONAL MATCH (r)-[at:AT_EMPLOYER]->(e:Employer)
         WITH r, hr, head(collect(e)) AS e, head(collect(at)) AS at
@@ -126,11 +133,8 @@ async def get_full_profile(person_id: str) -> dict:
         ORDER BY CASE WHEN hr.sequence IS NULL THEN 1 ELSE 0 END,
                  hr.sequence ASC,
                  rp['start_date'] DESC
-    """, {"pid": person_id})
-    roles = _filter_current_resume_rows(roles, current_resume_fingerprint)
-
-    # ── Skills ─────────────────────────────────────────────────────────────────
-    skills = await run_query("""
+    """, {"pid": person_id}),
+        ("skills", """
         MATCH (p:Person {id: $pid})-[hs:HAS_SKILL]->(s:Skill)
         WITH s, properties(s) AS sp, properties(hs) AS hp
         RETURN coalesce(sp['id'], sp['canonical_id'], elementId(s)) AS id,
@@ -151,12 +155,8 @@ async def get_full_profile(person_id: str) -> dict:
                hp['resume_fingerprint'] AS resume_fingerprint,
                hp['context_snippets_json'] AS context_snippets_json
         ORDER BY hp['is_primary'] DESC, hp['confidence'] DESC, name ASC
-    """, {"pid": person_id})
-    skills = _filter_current_resume_rows(skills, current_resume_fingerprint)
-    skills = [_normalize_skill_row(skill) for skill in skills]
-
-    # ── Education ──────────────────────────────────────────────────────────────
-    degree_education = await run_query("""
+    """, {"pid": person_id}),
+        ("degree_education", """
         MATCH (p:Person {id: $pid})-[:EARNED_DEGREE]->(d:Degree)
         OPTIONAL MATCH (d)-[:FROM_INSTITUTION]->(i:Institution)
         WITH d, properties(d) AS dp,
@@ -176,11 +176,8 @@ async def get_full_profile(person_id: str) -> dict:
                dp['source'] AS source,
                dp['resume_fingerprint'] AS resume_fingerprint
         ORDER BY year DESC, institution ASC
-    """, {"pid": person_id})
-    degree_education = _filter_current_resume_rows(
-        degree_education, current_resume_fingerprint
-    )
-    legacy_education = await run_query("""
+    """, {"pid": person_id}),
+        ("legacy_education", """
         MATCH (p:Person {id: $pid})-[:HAS_EDUCATION]->(e:Education)
         WITH e, properties(e) AS ep
         RETURN coalesce(toString(ep['id']), elementId(e)) AS id,
@@ -198,14 +195,8 @@ async def get_full_profile(person_id: str) -> dict:
                ep['source'] AS source,
                ep['resume_fingerprint'] AS resume_fingerprint
         ORDER BY year DESC, institution ASC
-    """, {"pid": person_id})
-    legacy_education = _filter_current_resume_rows(
-        legacy_education, current_resume_fingerprint
-    )
-    education = _merge_education_rows(degree_education + legacy_education)
-
-    # ── Achievements ───────────────────────────────────────────────────────────
-    role_achievements = await run_query("""
+    """, {"pid": person_id}),
+        ("role_achievements", """
         MATCH (p:Person {id: $pid})-[hr:HELD_ROLE]->(r:Role)-[:HAS_ACHIEVEMENT]->(a:Achievement)
         WITH r, a, properties(r) AS rp, properties(a) AS ap
         RETURN ap['description'] AS description,
@@ -232,11 +223,8 @@ async def get_full_profile(person_id: str) -> dict:
                coalesce(toString(rp['id']), elementId(r)) AS role_id,
                coalesce(rp['title_canonical'], rp['title'], rp['title_raw']) AS role_title
         ORDER BY confidence DESC, role_title ASC
-    """, {"pid": person_id})
-    role_achievements = _filter_current_resume_rows(
-        role_achievements, current_resume_fingerprint
-    )
-    legacy_achievements = await run_query("""
+    """, {"pid": person_id}),
+        ("legacy_achievements", """
         MATCH (p:Person {id: $pid})-[:HAS_ACHIEVEMENT]->(a:Achievement)
         WITH properties(a) AS ap
         RETURN ap['description'] AS description,
@@ -263,17 +251,8 @@ async def get_full_profile(person_id: str) -> dict:
                NULL AS role_id,
                NULL AS role_title
         ORDER BY confidence DESC, description ASC
-    """, {"pid": person_id})
-    legacy_achievements = _filter_current_resume_rows(
-        legacy_achievements, current_resume_fingerprint
-    )
-    achievements = [
-        _normalize_achievement_row(a)
-        for a in _merge_achievement_rows(role_achievements, legacy_achievements)
-    ]
-
-    # ── Goals / Aspirations ─────────────────────────────────────────────────────
-    goals = await run_query("""
+    """, {"pid": person_id}),
+        ("goals", """
         MATCH (p:Person {id: $pid})-[rel]->(g)
         WHERE type(rel) IN ['HAS_GOAL', 'ASPIRES_TO']
         WITH properties(g) AS gp
@@ -301,9 +280,8 @@ async def get_full_profile(person_id: str) -> dict:
                gp['evidence_json'] AS evidence_json,
                gp['confidence'] AS confidence
         ORDER BY priority ASC
-    """, {"pid": person_id})
-    # ── Motivators ─────────────────────────────────────────────────────────────
-    motivators = await run_query("""
+    """, {"pid": person_id}),
+        ("motivators", """
         MATCH (p:Person {id: $pid})-[rel]->(m)
         WHERE type(rel) IN ['MOTIVATED_BY', 'HAS_MOTIVATOR']
         WITH properties(m) AS mp
@@ -327,9 +305,8 @@ async def get_full_profile(person_id: str) -> dict:
                mp['evidence_json'] AS evidence_json,
                mp['confidence'] AS confidence
         ORDER BY strength DESC
-    """, {"pid": person_id})
-    # ── Work Style / Behavioral Profile ─────────────────────────────────────────
-    work_style = await run_query("""
+    """, {"pid": person_id}),
+        ("work_style", """
         MATCH (p:Person {id: $pid})-[rel]->(ws)
         WHERE type(rel) IN ['HAS_WORK_STYLE', 'HAS_BEHAVIORAL_PROFILE']
         WITH properties(ws) AS wsp
@@ -355,10 +332,8 @@ async def get_full_profile(person_id: str) -> dict:
                wsp['source_interaction_ids'] AS source_interaction_ids,
                wsp['evidence_json'] AS evidence_json,
                wsp['confidence'] AS confidence
-    """, {"pid": person_id})
-
-    # ── Constraints / Personal Constraints ────────────────────────────────────
-    constraints = await run_query("""
+    """, {"pid": person_id}),
+        ("constraints", """
         MATCH (p:Person {id: $pid})-[rel]->(c)
         WHERE type(rel) IN ['HAS_CONSTRAINT', 'CONSTRAINED_BY']
         WITH properties(c) AS cp
@@ -382,10 +357,8 @@ async def get_full_profile(person_id: str) -> dict:
                cp['source_interaction_ids'] AS source_interaction_ids,
                cp['evidence_json'] AS evidence_json,
                cp['confidence'] AS confidence
-    """, {"pid": person_id})
-
-    # ── Hidden Strengths ───────────────────────────────────────────────────────
-    hidden_strengths = await run_query("""
+    """, {"pid": person_id}),
+        ("hidden_strengths", """
         MATCH (p:Person {id: $pid})-[rel]->(hs)
         WHERE type(rel) = 'HAS_HIDDEN_STRENGTH'
         WITH properties(hs) AS hsp
@@ -402,10 +375,8 @@ async def get_full_profile(person_id: str) -> dict:
                hsp['source_interaction_ids'] AS source_interaction_ids,
                hsp['evidence_json'] AS evidence_json,
                hsp['confidence'] AS confidence
-    """, {"pid": person_id})
-
-    # ── Defining Stories ───────────────────────────────────────────────────────
-    defining_stories = await run_query("""
+    """, {"pid": person_id}),
+        ("defining_stories", """
         MATCH (p:Person {id: $pid})-[rel]->(ds)
         WHERE type(rel) = 'HAS_DEFINING_STORY'
         WITH properties(ds) AS dsp
@@ -422,20 +393,16 @@ async def get_full_profile(person_id: str) -> dict:
                dsp['source_interaction_ids'] AS source_interaction_ids,
                dsp['evidence_json'] AS evidence_json,
                dsp['confidence'] AS confidence
-    """, {"pid": person_id})
-
-    # ── Platform Connections ───────────────────────────────────────────────────
-    platforms = await run_query("""
+    """, {"pid": person_id}),
+        ("platforms", """
         MATCH (p:Person {id: $pid})-[rel]->(pc)
         WHERE type(rel) = 'CONNECTED_TO'
         WITH properties(pc) AS pcp
         RETURN pcp['platform'] AS platform, pcp['username'] AS username,
                pcp['verified'] AS verified, pcp['confidence'] AS confidence,
                toString(pcp['connected_at']) AS connected_at
-    """, {"pid": person_id})
-
-    # ── Proof of Work ──────────────────────────────────────────────────────────
-    proof = await run_query("""
+    """, {"pid": person_id}),
+        ("proof", """
         MATCH (p:Person {id: $pid})-[rel]->(pw)
         WHERE type(rel) IN ['HAS_PROOF', 'HAS_PROOF_OF_WORK']
         WITH properties(pw) AS pwp
@@ -444,10 +411,8 @@ async def get_full_profile(person_id: str) -> dict:
                pwp['language'] AS language, pwp['confidence'] AS confidence,
                pwp['verified'] AS verified
         ORDER BY stars DESC
-    """, {"pid": person_id})
-
-    # ── Certifications ─────────────────────────────────────────────────────────
-    certifications = await run_query("""
+    """, {"pid": person_id}),
+        ("certifications", """
         MATCH (p:Person {id: $pid})-[hc:HAS_CERTIFICATION]->(c:Certification)
         RETURN coalesce(toString(c.id), c.name + '|' + coalesce(c.issuer, '')) AS id,
                c.name AS name,
@@ -456,13 +421,8 @@ async def get_full_profile(person_id: str) -> dict:
                coalesce(hc.source, c.source) AS source,
                hc.resume_fingerprint AS resume_fingerprint
         ORDER BY hc.year DESC, c.name ASC
-    """, {"pid": person_id})
-    certifications = _filter_current_resume_rows(
-        certifications, current_resume_fingerprint
-    )
-
-    # ── Additional / Misc Evidence ─────────────────────────────────────────────
-    additional_evidence_rows = await run_query("""
+    """, {"pid": person_id}),
+        ("additional_evidence_rows", """
         MATCH (p:Person {id: $pid})-[:HAS_ADDITIONAL_EVIDENCE]->(ae:AdditionalEvidence)
         WITH ae, properties(ae) AS ap
         WHERE coalesce(ap['profile_eligible'], true) = true
@@ -481,7 +441,90 @@ async def get_full_profile(person_id: str) -> dict:
                ap['resume_fingerprint'] AS resume_fingerprint,
                toString(ap['created_at']) AS created_at
         ORDER BY created_at DESC
-    """, {"pid": person_id})
+    """, {"pid": person_id}),
+        ("career_stage_rows", """
+        MATCH (p:Person {id: $pid})-[:IN_CAREER_STAGE]->(cs:CareerStage)
+        RETURN cs.stage AS stage, cs.source AS source
+    """, {"pid": person_id}),
+        ("salary_rows", """
+        MATCH (p:Person {id: $pid})-[:HAS_SALARY_EXPECTATION]->(se:SalaryExpectation)
+        RETURN se.target_lpa AS target_lpa, se.currency AS currency, se.source AS source
+    """, {"pid": person_id}),
+    )
+    _rows = dict(
+        zip(
+            (name for name, _cypher, _params in _specs),
+            await asyncio.gather(
+                *(run_query(cypher, params) for _name, cypher, params in _specs)
+            ),
+        )
+    )
+
+
+    # ── Roles ──────────────────────────────────────────────────────────────────
+    roles = _rows["roles"]
+    roles = _filter_current_resume_rows(roles, current_resume_fingerprint)
+
+    # ── Skills ─────────────────────────────────────────────────────────────────
+    skills = _rows["skills"]
+    skills = _filter_current_resume_rows(skills, current_resume_fingerprint)
+    skills = [_normalize_skill_row(skill) for skill in skills]
+
+    # ── Education ──────────────────────────────────────────────────────────────
+    degree_education = _rows["degree_education"]
+    degree_education = _filter_current_resume_rows(
+        degree_education, current_resume_fingerprint
+    )
+    legacy_education = _rows["legacy_education"]
+    legacy_education = _filter_current_resume_rows(
+        legacy_education, current_resume_fingerprint
+    )
+    education = _merge_education_rows(degree_education + legacy_education)
+
+    # ── Achievements ───────────────────────────────────────────────────────────
+    role_achievements = _rows["role_achievements"]
+    role_achievements = _filter_current_resume_rows(
+        role_achievements, current_resume_fingerprint
+    )
+    legacy_achievements = _rows["legacy_achievements"]
+    legacy_achievements = _filter_current_resume_rows(
+        legacy_achievements, current_resume_fingerprint
+    )
+    achievements = [
+        _normalize_achievement_row(a)
+        for a in _merge_achievement_rows(role_achievements, legacy_achievements)
+    ]
+
+    # ── Goals / Aspirations ─────────────────────────────────────────────────────
+    goals = _rows["goals"]
+    # ── Motivators ─────────────────────────────────────────────────────────────
+    motivators = _rows["motivators"]
+    # ── Work Style / Behavioral Profile ─────────────────────────────────────────
+    work_style = _rows["work_style"]
+
+    # ── Constraints / Personal Constraints ────────────────────────────────────
+    constraints = _rows["constraints"]
+
+    # ── Hidden Strengths ───────────────────────────────────────────────────────
+    hidden_strengths = _rows["hidden_strengths"]
+
+    # ── Defining Stories ───────────────────────────────────────────────────────
+    defining_stories = _rows["defining_stories"]
+
+    # ── Platform Connections ───────────────────────────────────────────────────
+    platforms = _rows["platforms"]
+
+    # ── Proof of Work ──────────────────────────────────────────────────────────
+    proof = _rows["proof"]
+
+    # ── Certifications ─────────────────────────────────────────────────────────
+    certifications = _rows["certifications"]
+    certifications = _filter_current_resume_rows(
+        certifications, current_resume_fingerprint
+    )
+
+    # ── Additional / Misc Evidence ─────────────────────────────────────────────
+    additional_evidence_rows = _rows["additional_evidence_rows"]
     additional_evidence_rows = _filter_current_resume_rows(
         additional_evidence_rows, current_resume_fingerprint
     )
@@ -492,17 +535,11 @@ async def get_full_profile(person_id: str) -> dict:
     ]
 
     # ── Career Stage (Phase 1) ────────────────────────────────────────────────
-    career_stage_rows = await run_query("""
-        MATCH (p:Person {id: $pid})-[:IN_CAREER_STAGE]->(cs:CareerStage)
-        RETURN cs.stage AS stage, cs.source AS source
-    """, {"pid": person_id})
+    career_stage_rows = _rows["career_stage_rows"]
     career_stage = career_stage_rows[0]["stage"] if career_stage_rows else None
 
     # ── Salary Expectation (Phase 1) ──────────────────────────────────────────
-    salary_rows = await run_query("""
-        MATCH (p:Person {id: $pid})-[:HAS_SALARY_EXPECTATION]->(se:SalaryExpectation)
-        RETURN se.target_lpa AS target_lpa, se.currency AS currency, se.source AS source
-    """, {"pid": person_id})
+    salary_rows = _rows["salary_rows"]
     salary_expectation = salary_rows[0] if salary_rows else None
 
     # ── DNA score summary ──────────────────────────────────────────────────────
@@ -561,8 +598,24 @@ async def get_full_profile(person_id: str) -> dict:
     return profile
 
 
-async def get_career_narrative(person_id: str) -> str:
-    """Generate lossless Career DNA context for validation and downstream AI."""
+async def get_career_narrative(person_id: str, *, lossless: bool = True) -> str:
+    """Career DNA context for downstream AI.
+
+    Two consumers want opposite things from this. Validation and the analysis
+    agents want every field, so the default appends the whole profile as JSON
+    and nothing is lost. A coach wants to read it: on a real profile that dump
+    was 26,000 of 30,000 characters - hashes, ids, timestamps, and the person's
+    phone number four times over - leaving the career story a rounding error in
+    its own context window. Asked to open by naming someone's current role, the
+    model was working from a few hundred tokens of prose buried under several
+    thousand of machine metadata, and asked the generic questions you would
+    expect of something that could not find the specifics.
+
+    So ``lossless=False`` returns the prose only. It drops nothing a reader
+    needs: every category above is already rendered in it, in sentences. The
+    default is unchanged, because the voice service and the analysis agents
+    read this endpoint too and neither asked for a new shape.
+    """
     profile = await get_full_profile(person_id)
     lines = []
     current = profile["summary"].get("current_role")
@@ -736,16 +789,17 @@ async def get_career_narrative(person_id: str) -> str:
             "additional_evidence",
         )
     }
-    lines.append(
-        "Structured Career DNA: "
-        + json.dumps(
-            lossless_categories,
-            ensure_ascii=False,
-            default=str,
-            separators=(",", ":"),
-            sort_keys=True,
+    if lossless:
+        lines.append(
+            "Structured Career DNA: "
+            + json.dumps(
+                lossless_categories,
+                ensure_ascii=False,
+                default=str,
+                separators=(",", ":"),
+                sort_keys=True,
+            )
         )
-    )
     return " | ".join(lines)
 
 

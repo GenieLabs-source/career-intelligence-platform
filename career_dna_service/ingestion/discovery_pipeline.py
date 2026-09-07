@@ -1664,7 +1664,9 @@ async def _load_canonical_summary(person_id: str) -> str:
     from ..graph.queries.profile import PersonNotFoundError, get_career_narrative
 
     try:
-        narrative = await get_career_narrative(person_id)
+        # Prose, not the structured dump: this becomes the system prompt the
+        # coach reasons over, and it cannot ask about a role it cannot find.
+        narrative = await get_career_narrative(person_id, lossless=False)
     except PersonNotFoundError:
         return ""
     return narrative.strip() if isinstance(narrative, str) else ""

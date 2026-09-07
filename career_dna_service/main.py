@@ -2082,14 +2082,20 @@ async def get_full_profile_endpoint(
 @app.get("/career-dna/narrative/{person_id}")
 async def get_narrative(
     person_id: str,
+    lossless: bool = True,
     request: Request = None,
 ) -> dict[str, Any]:
-    """AI-ready Career DNA narrative string — for use as LLM context."""
+    """AI-ready Career DNA narrative string - for use as LLM context.
+
+    ``lossless=false`` returns the readable prose without the structured dump,
+    for a caller that has to reason over it rather than store it. The default
+    is unchanged: the voice service and the analysis agents read this too.
+    """
     from .graph.queries.profile import PersonNotFoundError, get_career_narrative
     await authorize_person(request, person_id, allow_privileged=True)
     try:
         async with _person_read_guard(person_id, require_identity=True):
-            narrative = await get_career_narrative(person_id)
+            narrative = await get_career_narrative(person_id, lossless=lossless)
             return {"person_id": person_id, "narrative": narrative}
     except PersonNotFoundError as exc:
         raise HTTPException(404, "Person not found") from exc

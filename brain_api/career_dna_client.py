@@ -20,11 +20,19 @@ def internal_headers() -> dict[str, str]:
     return {"X-Brain-Internal-Secret": secret} if secret else {}
 
 
-async def get_narrative(person_id: str) -> str:
-    """Read the canonical, graph-backed Career DNA narrative."""
+async def get_narrative(person_id: str, *, lossless: bool = False) -> str:
+    """Read the canonical, graph-backed Career DNA narrative.
+
+    Prose by default here, because the only caller is the coach's recall
+    context and it has to read this. The voice service calls the endpoint
+    directly and keeps the lossless default.
+    """
     if not person_id:
         return ""
-    url = f"{_base_url()}/career-dna/narrative/{quote(person_id, safe='')}"
+    url = (
+        f"{_base_url()}/career-dna/narrative/{quote(person_id, safe='')}"
+        f"?lossless={'true' if lossless else 'false'}"
+    )
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.get(url, headers=internal_headers())
     if response.status_code == 404:

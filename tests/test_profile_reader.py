@@ -976,3 +976,58 @@ def test_education_dedupe_preserves_distinct_degree_types():
 
     assert [row["id"] for row in merged] == ["degree-bachelor", "degree-master"]
     assert {row["degree_type"] for row in merged} == {"bachelor", "master"}
+
+
+# -- What the reads cost, and what the coach is asked to read ------------------
+
+
+def test_the_profile_reads_are_issued_together():
+    """Eighteen reads keyed on one person, none consuming another's result.
+
+    In sequence that was eighteen Aura round trips for one page load, and the
+    page was slow enough that it needed a spinner to explain itself.
+    """
+    import inspect
+    from career_dna_service.graph.queries import profile
+
+    source = inspect.getsource(profile.get_full_profile)
+
+    assert "asyncio.gather" in source
+    # The snapshot has to land first; everything after it goes at once.
+    assert source.index("_active_person_snapshot") < source.index("asyncio.gather")
+    assert "await run_query" not in source
+
+
+@pytest.mark.asyncio
+async def test_the_coach_gets_prose_and_the_agents_keep_the_dump(monkeypatch):
+    """One narrative, two consumers that want opposite things.
+
+    The structured dump is most of the text - on a real profile 26,000 of
+    30,000 characters, ids and hashes and a phone number four times over - so a
+    model asked to open by naming someone's current role was reading a few
+    hundred tokens of story under several thousand of metadata.
+    """
+    from career_dna_service.graph.queries import profile as profile_module
+
+    async def _profile(_person_id):
+        return {
+            "roles": [{"id": "r1", "title": "Staff Engineer", "is_current": True}],
+            "skills": [{"name": "Python"}],
+            "education": [], "achievements": [], "certifications": [],
+            "goals": [], "motivators": [], "work_style": [], "constraints": [],
+            "hidden_strengths": [], "defining_stories": [], "platforms": [],
+            "proof_of_work": [], "additional_evidence": [],
+            "summary": {"current_role": {"id": "r1", "title": "Staff Engineer"}},
+        }
+
+    monkeypatch.setattr(profile_module, "get_full_profile", _profile)
+
+    lossless = await profile_module.get_career_narrative("p1")
+    prose = await profile_module.get_career_narrative("p1", lossless=False)
+
+    assert "Structured Career DNA" in lossless
+    assert "Structured Career DNA" not in prose
+    # The prose still carries the facts; it drops the second copy of them.
+    assert "Staff Engineer" in prose
+    assert "Python" in prose
+    assert len(prose) < len(lossless)

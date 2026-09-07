@@ -342,6 +342,121 @@ async def _retry_dropped_sections(
     return extraction, correlation, retried
 
 
+# The fields that decide whether two records are the same fact. These mirror
+# the graph's own identity for each kind, so a merge here and a MERGE there
+# agree about what is a duplicate.
+_RECORD_IDENTITY_FIELDS = {
+    "work_history": ("title_raw", "employer_raw", "start_date"),
+    "education": ("institution_raw", "degree_type", "field"),
+    "skills": ("skill_raw",),
+    "achievements": ("description", "in_role_sequence"),
+    "certifications": ("name", "issuer"),
+    "additional_evidence": ("text",),
+}
+
+
+def _record_identity(section: str, item: Any) -> tuple[str, ...]:
+    fields = _RECORD_IDENTITY_FIELDS.get(section)
+    if not isinstance(item, dict) or not fields:
+        return (json.dumps(item, sort_keys=True, default=str),)
+    return tuple(
+        str(item.get(field) or "").strip().casefold() for field in fields
+    )
+
+
+def _merge_new_records(
+    section: str,
+    existing: list[Any],
+    incoming: list[Any],
+) -> list[Any]:
+    """Add only the records this section does not already hold.
+
+    Asked for the lines nothing covers, a model may return the whole resume
+    again. Appending that gave two of every role and two of every skill, and
+    the duplicates were as grounded as the originals so nothing downstream
+    refused them.
+    """
+    seen = {_record_identity(section, item) for item in existing}
+    merged = list(existing)
+    for item in incoming:
+        identity = _record_identity(section, item)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        merged.append(item)
+    return merged
+
+
+async def _structure_uncovered_lines(
+    resume_text: str,
+    extraction: dict[str, Any],
+    lines: list[str],
+) -> tuple[dict[str, Any], dict[str, Any] | None, list[str]]:
+    """Read the lines nothing accounted for, as schema rather than as text.
+
+    Preserving an uncovered line keeps the words and loses the shape: a role
+    saved this way is a sentence in Additional Details, not a Role - no
+    employer, no dates, absent from the timeline, uncounted in the total. That
+    is better than dropping it and worse than reading it.
+
+    So the lines get one more reading first, on their own rather than as part
+    of the resume, and whatever comes back goes through the same gate as any
+    other extraction. Records that ground are merged; the lines still spoken
+    for by nothing are preserved as text by the caller, which is where this
+    started.
+    """
+    if not lines:
+        return extraction, None, []
+    excerpt = "\n".join(lines)
+    try:
+        response = await gateway.generate(
+            task="extraction",
+            max_tokens=_resume_extraction_max_tokens(),
+            system=EXTRACTION_SYSTEM,
+            user=(
+                f"Resume text:\n\n{resume_text}\n\n"
+                f"These lines of that resume are not represented in any record "
+                f"yet:\n\n{excerpt}\n\n"
+                f"Return records covering only those lines. Every other part of "
+                f"the resume is already extracted - do not return it again."
+            ),
+            temperature=0.0,
+        )
+        candidate = _normalize_extraction(extract_json(response.text))
+    except Exception as exc:  # noqa: BLE001 - a failed reading is not a failed ingest
+        logger.warning(
+            "uncovered_line_structuring_failed error_type=%s", type(exc).__name__,
+        )
+        return extraction, None, []
+
+    merged = dict(extraction)
+    added: list[str] = []
+    for section in SECTION_ALLOWED_KEYS:
+        records = candidate.get(section)
+        if isinstance(records, list) and records:
+            before = list(merged.get(section) or [])
+            after = _merge_new_records(section, before, records)
+            if len(after) > len(before):
+                merged[section] = after
+                added.append(section)
+    if not added:
+        return extraction, None, []
+
+    checked = correlate_extraction_to_cv(
+        resume_text, merged, allow_legacy_import=False,
+    )
+    survivor, rechecked, _dropped = _quarantine_unsupported_records(
+        resume_text, merged, checked,
+    )
+    gained = any(
+        len(survivor.get(section) or []) > len(extraction.get(section) or [])
+        for section in added
+    )
+    if not gained:
+        return extraction, None, []
+    return survivor, rechecked, added
+
+
 # A coverage shortfall means the resume said something the extraction did not
 # carry. Refusing the upload for it throws away the rest of the document too,
 # and the person is told to fix a file that was never wrong. These are the
@@ -353,10 +468,71 @@ _SALVAGEABLE_COMPLETENESS_FAILURES = frozenset({
 })
 
 
+def _uncovered_source_lines(
+    resume_text: str,
+    correlation: dict[str, Any],
+) -> list[str]:
+    """Resume lines no record accounts for, verbatim and de-duplicated."""
+    completeness = correlation.get("completeness") or {}
+    units = [
+        unit for unit in (completeness.get("uncovered_units") or [])
+        if isinstance(unit, str) and unit.strip()
+    ]
+    anchors = [
+        str(a) for a in (completeness.get("unaccounted_numeric_anchors") or [])
+    ]
+    if anchors:
+        for unit in _source_lines_holding(resume_text, anchors):
+            if unit not in units:
+                units.append(unit)
+    return [
+        unit for unit in dict.fromkeys(units)
+        if quote_found_in_source(resume_text, unit)
+    ]
+
+
+async def _account_for_uncovered_source(
+    resume_text: str,
+    extraction: dict[str, Any],
+    correlation: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], list[str], list[str]]:
+    """Read what nothing accounts for, then keep whatever is still unread.
+
+    This used to run only when the gate failed, which left the ordinary case
+    unhandled: a resume passing at 0.85 unit coverage dropped the other 0.15
+    in silence, because passing meant nobody looked. Coverage is now answered
+    whenever there is anything to answer, not only when it is bad enough to
+    refuse over.
+
+    Two steps, in this order. Read the uncovered lines as schema first, so a
+    role the model skipped becomes a role. Whatever is still unaccounted after
+    that is preserved verbatim, so the words survive even when the shape does
+    not. Nothing is invented in either step: the structuring goes through the
+    provenance gate like any extraction, and the preserved text is copied out
+    of the resume.
+    """
+    lines = _uncovered_source_lines(resume_text, correlation)
+    if not lines:
+        return extraction, correlation, [], []
+
+    extraction, restructured, structured_sections = await _structure_uncovered_lines(
+        resume_text, extraction, lines,
+    )
+    if restructured is not None:
+        correlation = restructured
+        lines = _uncovered_source_lines(resume_text, correlation)
+
+    extraction, correlation, preserved = _preserve_uncovered_source(
+        resume_text, extraction, correlation, lines,
+    )
+    return extraction, correlation, preserved, structured_sections
+
+
 def _preserve_uncovered_source(
     resume_text: str,
     extraction: dict[str, Any],
     correlation: dict[str, Any],
+    lines: list[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     """Keep the lines the extraction did not account for, rather than refusing.
 
@@ -378,22 +554,17 @@ def _preserve_uncovered_source(
     """
     completeness = correlation.get("completeness") or {}
     reasons = set(completeness.get("failure_reasons") or ())
-    if not reasons or not reasons <= _SALVAGEABLE_COMPLETENESS_FAILURES:
+    # A failure that is not a shortfall is not answered by keeping text. An
+    # extraction with no records, or one answering the whole resume with a
+    # single catch-all, has not fallen short of the document - it has failed to
+    # read it, and that still refuses.
+    if reasons and not reasons <= _SALVAGEABLE_COMPLETENESS_FAILURES:
         return extraction, correlation, []
 
-    units = [
-        unit for unit in (completeness.get("uncovered_units") or [])
-        if isinstance(unit, str) and unit.strip()
-    ]
-    anchors = [str(a) for a in (completeness.get("unaccounted_numeric_anchors") or [])]
-    if anchors:
-        for unit in _source_lines_holding(resume_text, anchors):
-            if unit not in units:
-                units.append(unit)
-    preserved = [
-        unit for unit in dict.fromkeys(units)
-        if quote_found_in_source(resume_text, unit)
-    ]
+    preserved = (
+        list(lines) if lines is not None
+        else _uncovered_source_lines(resume_text, correlation)
+    )
     if not preserved:
         return extraction, correlation, []
 
@@ -411,6 +582,11 @@ def _preserve_uncovered_source(
     rechecked = correlate_extraction_to_cv(
         resume_text, salvaged, allow_legacy_import=False,
     )
+    # Preserving verbatim text can only add coverage, but it now runs on
+    # resumes that were already passing, so a reading that somehow came back
+    # worse must leave them exactly as they were.
+    if not rechecked.get("passed") and correlation.get("passed"):
+        return extraction, correlation, []
     if not rechecked.get("passed"):
         return extraction, correlation, []
     return salvaged, rechecked, preserved
@@ -798,7 +974,12 @@ async def ingest_resume(
     # by refusing the document. This is the last all-or-nothing check in the
     # path: quarantine already drops a bad field rather than the record, and a
     # bad record rather than the resume.
-    extraction, correlation, preserved_units = _preserve_uncovered_source(
+    (
+        extraction,
+        correlation,
+        preserved_units,
+        structured_sections,
+    ) = await _account_for_uncovered_source(
         resume_text,
         extraction,
         correlation,
@@ -1307,6 +1488,7 @@ async def ingest_resume(
         # the difference is exactly what tells us the reading needs work.
         "quarantined_records": len(quarantined),
         "retried_sections": retried_sections,
+        "structured_sections": structured_sections,
         "preserved_source_lines": len(preserved_units),
     }
     source_id = _stable_id("resume-source", person_id)

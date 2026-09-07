@@ -202,13 +202,13 @@ async def test_canonical_summary_distinguishes_absent_profile_from_dependency_fa
 ):
     from career_dna_service.graph.queries import profile
 
-    async def absent(_person_id):
+    async def absent(_person_id, **_kwargs):
         raise profile.PersonNotFoundError("missing")
 
     monkeypatch.setattr(profile, "get_career_narrative", absent)
     assert await _load_canonical_summary("missing-person") == ""
 
-    async def unavailable(_person_id):
+    async def unavailable(_person_id, **_kwargs):
         raise RuntimeError("neo4j unavailable")
 
     monkeypatch.setattr(profile, "get_career_narrative", unavailable)

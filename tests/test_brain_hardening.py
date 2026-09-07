@@ -686,7 +686,13 @@ async def test_career_narrative_forwards_internal_service_secret(monkeypatch):
     assert observed["headers"] == {
         "X-Brain-Internal-Secret": "career-secret",
     }
-    assert observed["url"].endswith("/career-dna/narrative/person%2F1")
+    # The Brain asks for prose: this narrative becomes a prompt the coach has
+    # to read, not a record it stores. The lossless default stays for the voice
+    # service, which calls the endpoint itself.
+    assert observed["url"].startswith(
+        "http://career_dna_service:8001/career-dna/narrative/person%2F1"
+    )
+    assert "lossless=false" in observed["url"]
 
 
 @pytest.mark.asyncio

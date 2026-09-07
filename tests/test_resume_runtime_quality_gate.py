@@ -539,3 +539,64 @@ def test_only_the_sections_that_lost_records_are_re_read():
         "$.work_history[2] (start_date)", "$.work_history[3]", "$.skills[0]",
     ]) == ["work_history", "skills"]
     assert resume_pipeline._SECTION_RETRY_LIMIT <= 2
+
+
+def test_coverage_is_answered_even_when_the_gate_passes():
+    """Passing at 0.85 unit coverage used to drop the other 0.15 in silence.
+
+    Salvage ran only on failure, so the ordinary case - a resume good enough to
+    accept but not complete - was the one nobody looked at.
+    """
+    resume = (
+        "Jane Doe\nStaff Engineer at Acme from 2019 to 2023.\n"
+        "Cut deploy time from 40 minutes to 6.\n"
+    )
+    extraction = {
+        "contract_version": "resume_extraction.v2",
+        "work_history": [{
+            "title_raw": "Staff Engineer", "title_canonical": "Staff Engineer",
+            "title_confidence": 0.9,
+            "source_evidence": ["Staff Engineer at Acme from 2019 to 2023."],
+        }],
+        "achievements": [], "education": [], "skills": [],
+        "certifications": [], "additional_evidence": [],
+    }
+    correlation = resume_pipeline.correlate_extraction_to_cv(resume, extraction)
+    # Force the passing case: the guard must not be what decides to look.
+    correlation["completeness"]["failure_reasons"] = []
+    correlation["passed"] = True
+
+    _ex, _corr, preserved = resume_pipeline._preserve_uncovered_source(
+        resume, extraction, correlation,
+    )
+
+    assert preserved, "an uncovered line must be kept even on a passing resume"
+
+
+def test_a_second_reading_that_repeats_itself_adds_nothing():
+    """Asked for the uncovered lines, a model may return the whole resume."""
+    existing = [{"skill_raw": "COBOL++"}]
+    incoming = [{"skill_raw": "COBOL++"}, {"skill_raw": "Fortran"}]
+
+    merged = resume_pipeline._merge_new_records("skills", existing, incoming)
+
+    assert [r["skill_raw"] for r in merged] == ["COBOL++", "Fortran"]
+
+
+def test_records_are_matched_on_the_fields_the_graph_keys_on():
+    """A merge here and a MERGE there must agree about what is a duplicate."""
+    same = resume_pipeline._record_identity(
+        "work_history", {"title_raw": "Staff Engineer", "employer_raw": "Acme",
+                         "start_date": "2019"},
+    )
+    cased = resume_pipeline._record_identity(
+        "work_history", {"title_raw": "staff engineer ", "employer_raw": "ACME",
+                         "start_date": "2019"},
+    )
+    other = resume_pipeline._record_identity(
+        "work_history", {"title_raw": "Staff Engineer", "employer_raw": "Globex",
+                         "start_date": "2019"},
+    )
+
+    assert same == cased
+    assert same != other

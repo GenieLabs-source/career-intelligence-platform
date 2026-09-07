@@ -230,7 +230,12 @@ async def test_resume_ingestion_preserves_unmapped_and_low_confidence_evidence(m
     # COBOL++ is no longer among these. A skill the taxonomy cannot map is now
     # stored as a skill, which is a stronger preservation guarantee than an
     # evidence row: it reaches Core Competencies instead of a leftovers list.
-    assert result["additional_evidence"] == 4
+    #
+    # Four from the extraction, plus any line of the resume that no record
+    # covered: coverage is answered whenever there is something to answer, so
+    # what the reading missed is kept as text rather than dropped in silence.
+    assert result["additional_evidence"] == 4 + result["preserved_source_lines"]
+    assert result["additional_evidence"] >= 4
     assert result["tokens_used"] == 30
     assert result["estimated_cost_usd"] == 0.0012
     assert result["ai_usage"]["extraction"]["model"] == "test-extraction-model"
