@@ -61,6 +61,21 @@ _CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL = """
     CREATE INDEX IF NOT EXISTS auth_accounts_email_idx ON auth_accounts (email)
 """
 
+_EXISTING_PROVIDER_IDENTITY_SQL = """
+    SELECT person_id FROM auth_accounts
+    WHERE provider = $1 AND provider_subject = $2
+"""
+
+# The same human, arriving through a different door. Matched on the verified
+# email only - an unverified one would let anybody register a second provider
+# against someone else's address and inherit their profile.
+_EXISTING_PERSON_BY_EMAIL_SQL = """
+    SELECT person_id FROM auth_accounts
+    WHERE lower(email) = lower($1) AND deactivated_at IS NULL
+    ORDER BY created_at ASC
+    LIMIT 1
+"""
+
 _UPSERT_AUTH_ACCOUNT_SQL = """
     INSERT INTO auth_accounts (
         provider,
@@ -71,7 +86,7 @@ _UPSERT_AUTH_ACCOUNT_SQL = """
         picture_url,
         hosted_domain
     )
-    VALUES ('google', $1, $2, $3, $4, $5, $6)
+    VALUES ($7, $1, $2, $3, $4, $5, $6)
     ON CONFLICT (provider, provider_subject) DO UPDATE
     SET email = EXCLUDED.email,
         display_name = EXCLUDED.display_name,
@@ -164,8 +179,48 @@ async def verify_google_credential(credential: str) -> dict[str, Any]:
     return claims
 
 
-def _proposed_person_id(subject: str) -> str:
-    return provider_subject_person_id("google", subject)
+def _proposed_person_id(subject: str, provider: str = "google") -> str:
+    return provider_subject_person_id(provider, subject)
+
+
+async def _person_id_for_login(
+    connection: Any,
+    *,
+    provider: str,
+    subject: str,
+    email: str,
+) -> str:
+    """The profile this sign-in belongs to.
+
+    A person_id is derived from the provider and its subject, so the same
+    person arriving through a second provider would derive a different one and
+    be handed a new, empty profile - their roles, skills and history still
+    sitting under the identity they first signed up with. The table has always
+    been keyed on (provider, provider_subject) precisely so one person can hold
+    several sign-ins; nothing was choosing the person for them.
+
+    Order matters. This exact sign-in keeps whatever it already had, so no
+    existing account can be moved by this. Otherwise a verified email that is
+    already known attaches to the profile behind it. Only then is a new
+    identity minted.
+
+    The email must be verified by the provider before this is called. Matching
+    on an unverified one would let anyone register a second provider against
+    somebody else's address and inherit their profile.
+    """
+    row = await connection.fetchrow(
+        _EXISTING_PROVIDER_IDENTITY_SQL, provider, subject,
+    )
+    if row and str(row["person_id"]).strip():
+        return str(row["person_id"])
+
+    clean_email = str(email or "").strip().lower()
+    if clean_email:
+        row = await connection.fetchrow(_EXISTING_PERSON_BY_EMAIL_SQL, clean_email)
+        if row and str(row["person_id"]).strip():
+            return str(row["person_id"])
+
+    return _proposed_person_id(subject, provider)
 
 
 async def _ensure_login_allowed(person_id: str) -> None:
@@ -216,16 +271,23 @@ async def _ensure_login_allowed(person_id: str) -> None:
         )
 
 
-async def upsert_auth_account(claims: dict[str, Any]) -> str:
+async def upsert_auth_account(
+    claims: dict[str, Any],
+    *,
+    provider: str = "google",
+) -> str:
     subject = str(claims["sub"])
-    proposed_person_id = _proposed_person_id(subject)
-    await _ensure_login_allowed(proposed_person_id)
+    email = str(claims["email"]).strip().lower()
+    await _ensure_login_allowed(_proposed_person_id(subject, provider))
 
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
         async with connection.transaction():
             await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
             await connection.execute(_CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL)
+            proposed_person_id = await _person_id_for_login(
+                connection, provider=provider, subject=subject, email=email,
+            )
             if not await person_write_allowed(connection, proposed_person_id):
                 raise HTTPException(
                     status_code=410,
@@ -235,15 +297,16 @@ async def upsert_auth_account(claims: dict[str, Any]) -> str:
                 _UPSERT_AUTH_ACCOUNT_SQL,
                 subject,
                 proposed_person_id,
-                str(claims["email"]).strip().lower(),
+                email,
                 str(claims.get("name") or claims["email"]).strip()[:200],
                 str(claims.get("picture") or "")[:2048],
                 str(claims.get("hd") or "").strip().lower()[:255],
+                provider,
             )
     finally:
         await connection.close()
     if row is None or not str(row["person_id"]).strip():
-        raise RuntimeError("Google account mapping did not return a person_id")
+        raise RuntimeError("Sign-in account mapping did not return a person_id")
     person_id = str(row["person_id"])
     await _ensure_login_allowed(person_id)
     return person_id

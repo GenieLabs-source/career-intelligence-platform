@@ -156,9 +156,15 @@ async def test_auth_account_upsert_holds_erasure_lock_through_write(monkeypatch)
         async def execute(self, statement, *_args):
             events.append("schema" if "CREATE" in statement else "execute")
 
-        async def fetchrow(self, _statement, _subject, person_id, *_args):
+        async def fetchrow(self, statement, *args):
+            # Sign-in first looks for an identity it already knows, then for a
+            # verified email already on file. Both are reads and neither is the
+            # write the erasure lock is guarding.
+            if "SELECT person_id" in statement:
+                events.append("lookup")
+                return None
             events.append("upsert")
-            return {"person_id": person_id}
+            return {"person_id": args[1]}
 
         async def close(self):
             events.append("closed")
@@ -179,6 +185,9 @@ async def test_auth_account_upsert_holds_erasure_lock_through_write(monkeypatch)
 
     assert person_id == auth._proposed_person_id(_claims()["sub"])
     assert events.index("transaction-enter") < events.index("erasure-lock")
+    # The lock is held across the write. The lookups before it are reads that
+    # decide which profile this sign-in belongs to and change nothing.
+    assert events.index("lookup") < events.index("erasure-lock")
     assert events.index("erasure-lock") < events.index("upsert")
     assert events.index("upsert") < events.index("transaction-exit")
 
@@ -332,3 +341,93 @@ async def test_development_config_preserves_explicit_local_demo_flow(monkeypatch
 
 async def _async_value(value):
     return value
+
+
+# -- One person, several ways in ----------------------------------------------
+#
+# person_id is derived from the provider and its subject, so the same human
+# arriving through a second provider would derive a different one and be handed
+# a new, empty profile - their roles and history still sitting under the
+# identity they first signed up with. The table has always been keyed on
+# (provider, provider_subject) so one person can hold several sign-ins; nothing
+# was choosing the person for them.
+
+
+class _LookupConnection:
+    def __init__(self, by_identity=None, by_email=None):
+        self._by_identity = by_identity
+        self._by_email = by_email
+        self.queries: list[str] = []
+
+    async def fetchrow(self, statement, *args):
+        self.queries.append(statement)
+        if "provider_subject = $2" in statement:
+            return {"person_id": self._by_identity} if self._by_identity else None
+        if "lower(email)" in statement:
+            return {"person_id": self._by_email} if self._by_email else None
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_known_sign_in_keeps_the_profile_it_already_had():
+    """Nothing here can move an account that already exists."""
+    connection = _LookupConnection(by_identity="person-original")
+
+    person_id = await auth._person_id_for_login(
+        connection, provider="google", subject="sub-1", email="a@example.com",
+    )
+
+    assert person_id == "person-original"
+
+
+@pytest.mark.asyncio
+async def test_a_second_provider_joins_the_profile_already_on_file():
+    """Signing in with a different provider must not start a second profile."""
+    connection = _LookupConnection(by_email="person-original")
+
+    person_id = await auth._person_id_for_login(
+        connection, provider="linkedin", subject="li-9", email="a@example.com",
+    )
+
+    assert person_id == "person-original"
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_person_gets_a_new_identity():
+    connection = _LookupConnection()
+
+    person_id = await auth._person_id_for_login(
+        connection, provider="google", subject="sub-new", email="new@example.com",
+    )
+
+    assert person_id == auth._proposed_person_id("sub-new", "google")
+
+
+@pytest.mark.asyncio
+async def test_the_identity_lookup_is_tried_before_the_email_one():
+    """Order is the safety property: an existing sign-in is never re-pointed at
+    somebody else's profile because the addresses happen to match."""
+    connection = _LookupConnection(by_identity="person-a", by_email="person-b")
+
+    person_id = await auth._person_id_for_login(
+        connection, provider="google", subject="sub-1", email="shared@example.com",
+    )
+
+    assert person_id == "person-a"
+    assert len(connection.queries) == 1, "the email lookup should not have run"
+
+
+@pytest.mark.asyncio
+async def test_a_deactivated_account_is_not_joined():
+    """A deleted profile is not the one a new sign-in should land in."""
+    assert "deactivated_at IS NULL" in auth._EXISTING_PERSON_BY_EMAIL_SQL
+
+
+def test_linking_only_ever_follows_an_email_the_provider_verified():
+    """Matching an unverified address would let anyone register a second
+    provider against somebody else's email and inherit their profile."""
+    import inspect
+
+    source = inspect.getsource(auth.verify_google_credential)
+
+    assert 'claims.get("email_verified") is not True' in source
