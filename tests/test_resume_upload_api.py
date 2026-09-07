@@ -210,3 +210,29 @@ async def _drive_rebuild(monkeypatch, ingest, *, re_extract=False):
     return await resume_pipeline.rebuild_profile_from_snapshot(
         "person-1", re_extract=re_extract,
     )
+
+
+# -- Re-uploading a file that is already on file ------------------------------
+
+
+def test_the_reuse_path_answers_a_shortfall_before_refusing():
+    """It re-gates an extraction that already cleared the gate.
+
+    Uploading the same resume again lands on the snapshot-reuse path, which
+    re-validated the stored extraction and rejected outright on any failure.
+    Every answer the ingest path has for a shortfall - quarantine the bad
+    field, keep the lines nothing covered - was built into that path and never
+    reached this one, so a re-upload came back "Resume upload didn't finish"
+    while the profile it was worried about sat there intact.
+    """
+    import inspect
+    from career_dna_service.ingestion import resume_pipeline
+
+    source = inspect.getsource(resume_pipeline._reuse_resume_snapshot)
+
+    assert "_quarantine_unsupported_records" in source
+    assert "_preserve_uncovered_source" in source
+    # Accounting comes first; the refusal is what is left over.
+    assert source.index("_quarantine_unsupported_records") < source.index(
+        "stored_extraction_quality_failed"
+    )

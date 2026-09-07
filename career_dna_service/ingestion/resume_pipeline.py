@@ -2208,6 +2208,25 @@ async def _reuse_resume_snapshot(
             "reason": "extraction_contract_failed",
         }
     )
+    # Re-uploading the same file lands here, and this re-gates an extraction
+    # that already cleared the gate when it was written and is already in the
+    # graph. Rejecting it now tells someone their upload failed while their
+    # profile sits there intact, and every answer the ingest path has for a
+    # shortfall - quarantine a bad field, keep the lines nothing covered - was
+    # built into that path and never reached this one.
+    #
+    # So account for it the same way before refusing. The stored extraction is
+    # not rewritten from here: this decides whether the upload is accepted, and
+    # a re-upload that changes nothing should be accepted, because nothing
+    # about the resume changed.
+    if correlation.get("passed") is False:
+        _survivor, correlation, _dropped = _quarantine_unsupported_records(
+            resume_text, extraction, correlation,
+        )
+        if not correlation.get("passed"):
+            _survivor, correlation, _preserved = _preserve_uncovered_source(
+                resume_text, _survivor, correlation,
+            )
     validation = _runtime_validation(contract_validation, correlation)
     if not validation["passed"]:
         reused_usage = _reused_snapshot_ai_usage()["extraction"]

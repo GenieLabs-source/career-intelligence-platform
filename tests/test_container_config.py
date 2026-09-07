@@ -224,3 +224,21 @@ def test_python_312_test_commands_install_both_application_requirements():
         assert contents.count(
             "--with-requirements career_dna_service/requirements.txt"
         ) >= 2
+
+
+def test_the_csp_header_lets_googles_sign_in_button_style_itself():
+    """Two policies apply to this page and the strictest wins.
+
+    signup.html carries a meta CSP that allows accounts.google.com in
+    style-src; the CloudFront header did not, so the intersection blocked
+    https://accounts.google.com/gsi/style and Google's button rendered
+    unstyled on every visit.
+    """
+    import pathlib
+
+    tf = (
+        pathlib.Path(__file__).resolve().parents[1] / "iac" / "cloudfront.tf"
+    ).read_text(encoding="utf-8")
+    style_src = tf.split("style-src", 1)[1].split(";", 1)[0]
+
+    assert "https://accounts.google.com" in style_src
