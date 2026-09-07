@@ -282,3 +282,18 @@ def test_the_tiles_discovery_can_answer_are_read_not_estimated():
     assert "leadership_appetite" in SOURCE
     # Read straight through, with no arithmetic dressed up as a measurement.
     assert "Individual contributor" in SOURCE
+
+
+def test_the_written_sections_are_filled_from_the_records():
+    """Executive Summary, Recruiter Pitch and Leadership Summary read '—' until
+    something writes them, and what writes them may only use records already on
+    the profile."""
+    assert "/brain/profile-intelligence/" in SOURCE
+    for element in ("x-summary", "x-pitch", "x-leadsummary"):
+        assert f'id="{element}"' in SOURCE, element
+
+
+def test_a_section_with_nothing_behind_it_is_left_alone():
+    """Blank stays blank rather than being filled."""
+    body = SOURCE[SOURCE.index("['x-summary', 'executive_summary']"):]
+    assert "if (!text) return;" in body[:600]

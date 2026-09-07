@@ -435,6 +435,7 @@
 
   var bp = null;
   var gp = null;
+  var intel = null;
   var brainProfileUnavailable = false;
   var graphProfileUnavailable = false;
   if (pid) {
@@ -447,8 +448,18 @@
       var res2 = await window.StarityAPI.careerDna('/career-dna/profile/' + encodeURIComponent(pid));
       gp = await responseJson(res2, 'Career DNA request');
     } catch(e) { graphProfileUnavailable = true; console.warn('Graph profile fetch:', e); }
+    // The written half of this page: what this person does, how a recruiter
+    // would pitch them, what their leadership covers. Drawn from the same
+    // records above, so it fails on its own without taking the page with it.
+    try {
+      var res3 = await window.StarityAPI.brain(
+        '/brain/profile-intelligence/' + encodeURIComponent(pid)
+      );
+      intel = await responseJson(res3, 'Profile intelligence request');
+    } catch(e) { console.warn('Profile intelligence fetch:', e); }
   }
   if (!bp && dna.brain_profile) bp = dna.brain_profile;
+  intel = intel || {};
   if (!gp && dna.backend_profile) gp = dna.backend_profile;
   if (brainProfileUnavailable && graphProfileUnavailable && !bp && !gp && Object.keys(dna).length === 0) {
     window.StarityAPI.showDataUnavailable();
@@ -647,6 +658,21 @@
   // rather than scores anyone has to compute: how long they said they want to
   // take, and how much they want to lead. Read them, do not estimate them.
   // The other two stay "Not scored" because nothing here can answer them.
+  // Written from the records above. Blank stays blank: a section with nothing
+  // behind it shows the em dash it shipped with rather than filler.
+  [['x-summary', 'executive_summary'],
+   ['x-pitch', 'recruiter_pitch'],
+   ['x-leadsummary', 'leadership_summary']].forEach(function (pair) {
+    var text = String(intel[pair[1]] || '').trim();
+    if (!text) return;
+    var el = document.getElementById(pair[0]);
+    if (el) el.textContent = text;
+  });
+  if (intel.next_role) {
+    document.getElementById('exec-subtitle').textContent =
+      '\u2014 most likely next role: ' + intel.next_role;
+  }
+
   var goalRows = (gp && gp.goals) || [];
   var firstGoal = Array.isArray(goalRows) && goalRows.length ? goalRows[0] : null;
   var months = firstGoal && firstGoal.target_timeline_months;

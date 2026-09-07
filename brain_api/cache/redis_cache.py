@@ -85,6 +85,33 @@ async def set_career_dna(person_id: str, data: dict) -> None:
         pass
 
 
+async def get_profile_intelligence(person_id: str) -> dict | None:
+    try:
+        r = _get_redis()
+        val = await r.get(_key("profile_intelligence", pid=person_id))
+        return json.loads(val) if val else None
+    except Exception:
+        return None
+
+
+async def set_profile_intelligence(person_id: str, data: dict) -> None:
+    """Cache the written half of the profile.
+
+    The prose costs a model call and describes records that change only when a
+    resume or an interview does, so re-writing it on every page load would be
+    paying repeatedly for the same paragraphs.
+    """
+    try:
+        r = _get_redis()
+        await r.setex(
+            _key("profile_intelligence", pid=person_id),
+            _TTL_CAREER_DNA,
+            json.dumps(data, default=str),
+        )
+    except Exception:
+        pass
+
+
 async def invalidate_person(person_id: str) -> None:
     """Clear all cached data for a person (call after ingest/update)."""
     try:

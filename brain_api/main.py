@@ -5862,6 +5862,46 @@ async def market_intelligence(
     return result
 
 
+@app.get("/brain/profile-intelligence/{person_id}")
+async def brain_profile_intelligence(
+    person_id: str,
+    request: _BReq = None,
+):
+    """The written half of the Professional Profile.
+
+    Everything the comp asks for that is not already a record: what this person
+    does, how a recruiter would pitch them, where their leadership sits. Drawn
+    only from roles, achievements and the goals they gave in discovery.
+
+    The figures the comp fills its bands with are not here and cannot be. Every
+    one of them is a percentile or an index, and there is no population to place
+    anyone in; they come back named in ``unscoreable`` so the page draws the
+    label and leaves it empty rather than inventing a number to fill it.
+
+    Not plan-gated. It is a reading of the person's own records, and charging
+    someone to be told what their own resume says is not a product decision
+    anyone would defend.
+    """
+    from . import cache
+    from .profile_intelligence import build
+
+    await _require_person_owner(request, person_id)
+
+    cached = await cache.get_profile_intelligence(person_id)
+    if isinstance(cached, dict):
+        return {"person_id": person_id, **cached}
+
+    profile = await _fetch_full_career_dna_profile(person_id)
+    result = await build(profile)
+    # Only worth keeping once there is something in it: caching an empty read
+    # would hold a new account at "no profile yet" for the whole TTL, through
+    # the upload that fixes it.
+    if any(result.get(key) for key in
+           ("executive_summary", "recruiter_pitch", "leadership_summary")):
+        await cache.set_profile_intelligence(person_id, result)
+    return {"person_id": person_id, **result}
+
+
 @app.get("/candidate/recruiter-view/{person_id}")
 async def candidate_recruiter_view(
     person_id: str,
