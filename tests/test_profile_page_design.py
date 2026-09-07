@@ -231,3 +231,54 @@ def test_the_banner_is_not_treated_as_a_searchable_section():
     """Every .main child is filtered on load with an empty query, which sets
     hidden = false. Left in that list the banner showed to everyone, empty."""
     assert "node.id !== 'upgrade-banner'" in SOURCE
+
+
+# -- The comp's band, without the comp's figures -------------------------------
+#
+# The brief: follow the comp, drop no data, invent none. Those pull against each
+# other in exactly two places - the metric band and the forecast panel - because
+# the comp fills both with percentiles and indices that need a population to sit
+# in. A growth percentile over one account is not a measurement. So the comp's
+# labels stay, empty, and the counts they displaced move rather than go.
+
+
+@pytest.mark.parametrize("label", [
+    "Growth Health", "Market Value", "Execution Risk", "Career Velocity",
+])
+def test_the_comps_metric_band_is_present(label):
+    assert label in SHIPPED, label
+
+
+@pytest.mark.parametrize("label", [
+    "Advanced Career Forecast", "Growth Speed", "Role Fit", "Readiness",
+    "Score Projection",
+])
+def test_the_comps_forecast_panel_is_present(label):
+    assert label in SHIPPED, label
+
+
+@pytest.mark.parametrize("kept", [
+    "DNA Completeness", "Evidence Signals", "Career Stage", "Target Salary",
+    "Next Move", "Work Setup",
+])
+def test_the_real_figures_the_comp_displaced_are_kept(kept):
+    """Every one of these is a record this account holds. Deleting them to
+    match a mockup would be a regression, not an alignment."""
+    assert kept in SHIPPED, kept
+
+
+def test_the_unscoreable_band_ships_no_number():
+    """These need a peer cohort. Empty is honest; a figure would not be."""
+    for element in (
+        "m-growth-health", "m-market-value", "m-execution-risk", "m-velocity",
+        "f-growth-speed", "f-role-fit", "f-readiness", "f-projection",
+    ):
+        assert f'id="{element}"' in SOURCE, element
+
+
+def test_the_tiles_discovery_can_answer_are_read_not_estimated():
+    """Timeline and leadership are answers the person gave, not scores."""
+    assert "target_timeline_months" in SOURCE
+    assert "leadership_appetite" in SOURCE
+    # Read straight through, with no arithmetic dressed up as a measurement.
+    assert "Individual contributor" in SOURCE

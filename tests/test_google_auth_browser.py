@@ -447,3 +447,23 @@ def test_failed_logout_preserves_session_and_shows_visible_error():
             }
             assert "temporary sign-out failure" in page.locator(".toast").inner_text()
             browser.close()
+
+
+def test_our_google_button_waits_until_googles_did_not_draw():
+    """Both used to be visible at once for a second and a half on every load.
+
+    _initGoogleSignin runs on DOMContentLoaded, so Google's own button renders
+    straight away; ours started visible and hid itself 1500ms later. Two
+    identical "Continue with Google" buttons stacked, then one disappeared.
+    """
+    import pathlib
+
+    page = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "ui" / "product" / "signup.html"
+    ).read_text(encoding="utf-8")
+
+    assert 'id="google-fallback" onclick="handleGoogleSignup()" hidden' in page
+    assert "fallback.hidden = container.childElementCount > 0" in page
+    # A visitor Google cannot serve still needs something to click.
+    assert "if (fallback) fallback.hidden = false;" in page

@@ -221,7 +221,20 @@
               </div>
             </div>
           </div>
+          <!-- The comp's band. Each of these is a percentile or an index, and
+               every one needs a population to sit in: a growth percentile over
+               one account is not a measurement. They keep their place and stay
+               empty until there is something to put in them. -->
           <div class="metrics" id="metrics-bar">
+            <div class="metric"><div class="v faint" id="m-growth-health">Not scored</div><div class="l">Growth Health</div></div>
+            <div class="metric"><div class="v faint" id="m-market-value">Not scored</div><div class="l">Market Value</div></div>
+            <div class="metric"><div class="v faint" id="m-leadership">Not scored</div><div class="l">Leadership</div></div>
+            <div class="metric"><div class="v faint" id="m-execution-risk">Not scored</div><div class="l">Execution Risk</div></div>
+            <div class="metric"><div class="v faint" id="m-velocity">Not scored</div><div class="l">Career Velocity</div></div>
+          </div>
+          <!-- What the band above displaced. These are counts of records this
+               account actually holds, so they move rather than go. -->
+          <div class="metrics" id="record-counts">
             <div class="metric pos"><div class="v" id="m-completeness">—</div><div class="l">DNA Completeness</div></div>
             <div class="metric"><div class="v" id="m-skills">—</div><div class="l">Skills</div></div>
             <div class="metric"><div class="v" id="m-roles">—</div><div class="l">Roles</div></div>
@@ -230,8 +243,12 @@
           </div>
         </div>
         <div class="forecast" data-feature="career_forecast">
-          <h3>Career DNA Summary</h3><div class="fsub">Intelligence extracted from your profile</div>
+          <h3>Advanced Career Forecast</h3><div class="fsub">Predictive trajectory &middot; next 24 months</div>
           <div style="margin-top:10px" id="forecast-rows" data-feature-body>
+            <div class="frow"><span>Growth Speed</span><b class="faint" id="f-growth-speed">Not scored</b></div>
+            <div class="frow"><span>Role Fit</span><b class="faint" id="f-role-fit">Not scored</b></div>
+            <div class="frow"><span>Readiness</span><b class="faint" id="f-readiness">Not scored</b></div>
+            <div class="frow"><span>Score Projection</span><b class="faint" id="f-projection">Not scored</b></div>
             <div class="frow"><span>Career Stage</span><b id="f-stage">—</b></div>
             <div class="frow"><span>Target Salary</span><b id="f-salary">—</b></div>
             <div class="frow"><span>Next Move</span><b id="f-nextmove">—</b></div>
@@ -625,6 +642,34 @@
   document.getElementById('f-nextmove').textContent = nextMove || '—';
   document.getElementById('f-worksetup').textContent = workSetup || '—';
   document.getElementById('f-nodes').textContent = evidenceCount || '0';
+
+  // Two of the comp's tiles are answers the person already gave in discovery
+  // rather than scores anyone has to compute: how long they said they want to
+  // take, and how much they want to lead. Read them, do not estimate them.
+  // The other two stay "Not scored" because nothing here can answer them.
+  var goalRows = (gp && gp.goals) || [];
+  var firstGoal = Array.isArray(goalRows) && goalRows.length ? goalRows[0] : null;
+  var months = firstGoal && firstGoal.target_timeline_months;
+  if (typeof months === 'number' && months > 0) {
+    var timeline = document.getElementById('x-timeline');
+    timeline.textContent = months + ' months';
+    timeline.classList.remove('faint');
+  }
+  var appetite = firstWorkStyleValue(workStyleArr, 'leadership_appetite');
+  var leadershipLabel = {
+    ic: 'Individual contributor',
+    manager: 'Manager',
+    executive: 'Executive',
+    flexible: 'Flexible'
+  }[String(appetite || '').toLowerCase()];
+  if (leadershipLabel) {
+    ['x-leadership', 'm-leadership'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = leadershipLabel;
+      el.classList.remove('faint');
+    });
+  }
 
   // ── Skills map nodes ──
   var allSkills = [];

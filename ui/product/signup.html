@@ -315,7 +315,7 @@ textarea{resize:vertical;min-height:80px}
         <button class="btn-google" id="profile-retry" type="button" style="display:none">
           Retry loading my profile
         </button>
-        <button class="btn-google" id="google-fallback" onclick="handleGoogleSignup()">
+        <button class="btn-google" id="google-fallback" onclick="handleGoogleSignup()" hidden>
           <svg viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
           Continue with Google
         </button>
@@ -587,13 +587,20 @@ async function _initGoogleSignin() {
     });
     // Google draws nothing and reports no error when third-party cookies are
     // blocked, an extension blocks accounts.google.com, or the origin is not
-    // authorised for the client id. Their styled button stays visible in that
-    // case so the visitor still has something to click.
+    // authorised for the client id. Our own button is the answer to that, so it
+    // appears only once we know theirs did not.
+    //
+    // It used to be the other way round: visible from the start and hidden a
+    // second and a half later if Google's button turned up. Since this runs on
+    // page load, every visitor watched two identical "Continue with Google"
+    // buttons sit on top of each other and then one vanish.
     setTimeout(() => {
       const fallback = document.getElementById('google-fallback');
-      if (container.childElementCount > 0 && fallback) fallback.style.display = 'none';
+      if (fallback) fallback.hidden = container.childElementCount > 0;
     }, 1500);
   } catch (error) {
+    const fallback = document.getElementById('google-fallback');
+    if (fallback) fallback.hidden = false;
     _signinError(error.message);
   }
 }
