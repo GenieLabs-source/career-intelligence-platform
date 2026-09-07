@@ -142,25 +142,46 @@ Rules:
 
 
 # The v2 contract requires a verbatim `source_evidence` excerpt behind every
-# extracted record, so the JSON is several times the size of the resume itself.
-# 4096 output tokens truncated real two-page resumes mid-object, and the caller
-# only saw "extraction_parse_failed" — the JSON was unparseable because it was
-# cut off, not because the model wrote it wrong. Output is billed per token
-# generated, not per token allowed, so a higher ceiling costs nothing for a
-# short resume; it only stops long ones being severed.
-# 16000 then truncated a five-thousand-character resume once its entries stopped
-# being dropped: the contract's verbatim quotes mean output grows with how much is
-# correctly extracted, so the ceiling that fit a lossy extraction did not fit a
-# complete one. The cap is billed on tokens generated, not tokens allowed.
+# extracted record, so the JSON is several times the size of the resume itself
+# and grows with how much is correctly extracted rather than with the page count.
+#
+# A fixed ceiling was wrong twice for the same reason. 4096 severed two-page
+# resumes mid-object and the caller saw only "extraction_parse_failed" - the
+# JSON was unparseable because it was cut off, not because the model wrote it
+# badly. 16000 then severed a five-thousand-character resume as soon as its
+# entries stopped being dropped.
+#
+# So it scales with the document. Real extractions run about 1.7 to 2.3 output
+# tokens per input character; 4.0 leaves room for a resume that is denser than
+# any seen so far, and none of it is spent unless the model writes it, because
+# output is billed per token generated and not per token allowed.
+#
+# The ceiling is not a quality setting and never was - it is the guard against
+# a model that starts repeating itself and bills until something stops it. That
+# is the only thing the cap is for, so it sits well clear of any real document:
+# 80000 is roughly a twenty-thousand-character CV extracted in full, and
+# nothing reaches it except a response that has stopped making progress.
+_RESUME_EXTRACTION_TOKENS_PER_CHAR = 4.0
+_RESUME_EXTRACTION_FLOOR = 8000
+_RESUME_EXTRACTION_CAP = 80000
 _DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 32000
 
 
-def _resume_extraction_max_tokens() -> int:
+def _resume_extraction_max_tokens(resume_text: str = "") -> int:
+    """Room for the extraction this resume should produce, and no more.
+
+    An explicit RESUME_EXTRACTION_MAX_TOKENS overrides the scaling entirely, so
+    a deployment that has found its own number keeps it.
+    """
+    configured = os.getenv("RESUME_EXTRACTION_MAX_TOKENS", "")
     try:
-        configured = int(os.getenv("RESUME_EXTRACTION_MAX_TOKENS", "").strip())
+        return min(_RESUME_EXTRACTION_CAP, max(4096, int(configured.strip())))
     except (AttributeError, TypeError, ValueError):
+        pass
+    if not resume_text:
         return _DEFAULT_RESUME_EXTRACTION_MAX_TOKENS
-    return min(64000, max(4096, configured))
+    scaled = len(resume_text) * _RESUME_EXTRACTION_TOKENS_PER_CHAR
+    return int(min(_RESUME_EXTRACTION_CAP, max(_RESUME_EXTRACTION_FLOOR, scaled)))
 
 
 def _extraction_was_truncated(response: Any) -> bool:
@@ -306,7 +327,7 @@ async def _retry_dropped_sections(
         try:
             response = await gateway.generate(
                 task="extraction",
-                max_tokens=_resume_extraction_max_tokens(),
+                max_tokens=_resume_extraction_max_tokens(resume_text),
                 system=EXTRACTION_SYSTEM,
                 user=(
                     f"Resume text:\n\n{resume_text}\n\n"
@@ -411,7 +432,7 @@ async def _structure_uncovered_lines(
     try:
         response = await gateway.generate(
             task="extraction",
-            max_tokens=_resume_extraction_max_tokens(),
+            max_tokens=_resume_extraction_max_tokens(resume_text),
             system=EXTRACTION_SYSTEM,
             user=(
                 f"Resume text:\n\n{resume_text}\n\n"
@@ -875,7 +896,7 @@ async def ingest_resume(
         try:
             response = await gateway.generate(
                 task="extraction",
-                max_tokens=_resume_extraction_max_tokens(),
+                max_tokens=_resume_extraction_max_tokens(resume_text),
                 system=EXTRACTION_SYSTEM,
                 user=f"Resume text:\n\n{resume_text}",
                 # Copying a document into a schema has one right answer, and no

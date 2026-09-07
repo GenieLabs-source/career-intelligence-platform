@@ -136,10 +136,30 @@ async def test_extraction_asks_for_more_than_the_ceiling_that_broke_production(
     assert type(stub).seen["max_tokens"] > 4096
 
 
+def test_the_output_ceiling_scales_with_the_document(monkeypatch):
+    """A fixed ceiling was wrong twice for the same reason.
+
+    4096 severed two-page resumes; 16000 severed a five-thousand-character one
+    as soon as its entries stopped being dropped. Real extractions run 1.7 to
+    2.3 output tokens per input character, so the room is bought per character
+    - and none of it is spent unless the model writes it.
+    """
+    monkeypatch.delenv("RESUME_EXTRACTION_MAX_TOKENS", raising=False)
+    tokens = resume_pipeline._resume_extraction_max_tokens
+
+    # The resume that truncated at 16000 now gets room to finish.
+    assert tokens("x" * 5239) > 16000
+    # A long CV gets proportionally more, and a short one is not starved.
+    assert tokens("x" * 15000) > tokens("x" * 5239)
+    assert tokens("x" * 200) >= 8000
+    # The cap is the runaway guard, not a quality setting, so it sits well
+    # clear of any real document.
+    assert tokens("x" * 500000) == 80000
+    # No text - a rebuild that has not read the file yet - keeps a usable default.
+    assert tokens("") == 32000
+
+
 def test_the_output_ceiling_is_configurable_and_bounded(monkeypatch):
-    # 16000 fit a lossy extraction and truncated a complete one: the contract
-    # puts a verbatim quote behind every record, so output grows with how much
-    # is correctly extracted, not with the length of the resume.
     monkeypatch.delenv("RESUME_EXTRACTION_MAX_TOKENS", raising=False)
     assert resume_pipeline._resume_extraction_max_tokens() == 32000
 
@@ -151,7 +171,7 @@ def test_the_output_ceiling_is_configurable_and_bounded(monkeypatch):
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "10")
     assert resume_pipeline._resume_extraction_max_tokens() == 4096
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "999999")
-    assert resume_pipeline._resume_extraction_max_tokens() == 64000
+    assert resume_pipeline._resume_extraction_max_tokens() == 80000
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "not-a-number")
     assert resume_pipeline._resume_extraction_max_tokens() == 32000
 
