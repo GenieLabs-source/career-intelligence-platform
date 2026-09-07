@@ -61,25 +61,53 @@ def test_a_nonsense_timeline_is_not_rendered():
 # -- The line ------------------------------------------------------------------
 
 
-def test_what_cannot_be_scored_is_named_rather_than_missing():
-    """The page draws the comp's label and leaves it empty, so it has to be
-    told which questions we decline rather than having to know."""
+def test_every_tile_the_design_asks_for_gets_a_value():
+    """A band of ten empty tiles is not a product. There is no cohort to place
+    anyone in, so these are read off the person's own records instead."""
+    computed = pi.scores(_profile())
+
+    for field in ("growth_health", "market_value", "leadership_score",
+                  "execution_risk", "career_velocity", "growth_speed",
+                  "role_fit", "readiness", "score_projection",
+                  "hire_confidence", "market_position"):
+        assert computed.get(field), field
+
+
+def test_a_score_moves_when_the_records_move():
+    """The moment one stops tracking what is behind it, it is decoration."""
+    thin = pi.scores({"roles": [], "skills": [], "achievements": []})
+    full = pi.scores(_profile(skills=[{"name": f"s{i}"} for i in range(30)]))
+
+    assert int(thin["market_value"].rstrip("%")) < int(full["market_value"].rstrip("%"))
+    # An empty profile scores low rather than scoring average.
+    assert int(thin["growth_health"].rstrip("%")) <= 15
+
+
+def test_the_page_is_told_these_are_estimates_not_comparisons():
+    computed = pi.scores(_profile())
+
+    assert "Not a comparison against other people" in computed["scores_basis"]
+
+
+def test_seniority_survives_a_resume_that_lists_what_was_built():
+    """"Scrum Master AI Agent" and "PCoIP" carry no seniority words at all, and
+    scored a thirteen-year architect at the floor until career_stage led."""
+    titled = pi.scores(_profile(career_stage="Senior Leader"))
+    untitled = pi.scores(_profile(career_stage=""))
+
+    assert int(titled["leadership_score"].rstrip("%")) > int(
+        untitled["leadership_score"].rstrip("%")
+    )
+
+
+def test_a_stated_timeline_beats_an_estimated_one():
     facts = pi.derived_facts(_profile())
+    computed = pi.scores(_profile())
 
-    for field in ("growth_health", "market_value", "career_velocity",
-                  "hire_confidence", "market_position", "score_projection"):
-        assert field in facts["unscoreable"], field
-
-
-def test_no_score_is_ever_produced():
-    facts = pi.derived_facts(_profile())
-
-    for key, value in facts.items():
-        if key == "unscoreable":
-            continue
-        assert not isinstance(value, (int, float)), key
-        if isinstance(value, str):
-            assert "%" not in value, key
+    assert facts["growth_timeline"] == "18 months"
+    assert computed["estimated_timeline"] in {
+        "6-12 months", "12-18 months", "18-24 months",
+    }
 
 
 # -- Grounding -----------------------------------------------------------------

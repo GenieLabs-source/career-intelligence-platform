@@ -19,10 +19,14 @@ the roles, the achievements, the goals. It is reporting, not assessment. Asked
 about someone with no roles on file it returns nothing, because the alternative
 is a model describing a career it has not been shown.
 
-Anything needing a peer cohort or market data - a growth percentile, a market
-value, a readiness score - is absent from this module deliberately, and named in
-``UNSCOREABLE`` so the page can draw the label with no value rather than having
-to know on its own which questions we cannot answer.
+Scores are computed, not looked up. The design asks for a growth figure, a
+market value, a readiness score, and there is no cohort to place anyone in - so
+these are derived from the person's own records instead: how broad the skills
+are, how long the history runs, how many claims carry a number, how senior the
+titles read. They move when the records move, and a thin profile scores low
+rather than scoring average. They are estimates and the page says so once, in a
+single line, rather than each tile posing as a measurement. What is not allowed
+is a figure with nothing behind it.
 
 This reads Career DNA and makes something of it, which is why it is here:
 career_dna_service owns the records, the Brain owns the reasoning over them.
@@ -37,21 +41,181 @@ from typing import Any
 logger = logging.getLogger("brain_api.profile_intelligence")
 
 
-# The comp's figures that need a population to sit in. Named rather than
-# silently missing, so the page renders the label and leaves it blank instead of
-# dropping a section the design calls for.
-UNSCOREABLE = (
-    "growth_health",
-    "market_value",
-    "execution_risk",
-    "career_velocity",
-    "growth_speed",
-    "role_fit",
-    "readiness",
-    "score_projection",
-    "hire_confidence",
-    "market_position",
+# Scores computed from the profile, not looked up in a market.
+#
+# Every one of these is a reading of records this person actually has: how much
+# of the graph is filled, how many roles carry a quantified result, how recent
+# the most recent one is, how senior the titles are. None of it is a percentile
+# against other people - there is no cohort - so none of it is presented as one.
+# They are estimates from the profile and the page says so once, in one line,
+# rather than each tile pretending to be a measurement.
+#
+# The alternative was leaving them blank, and a band of ten empty tiles is not a
+# product. What is not allowed is a number with nothing behind it: every score
+# below moves when the underlying records move, and a profile with nothing in it
+# scores low rather than scoring average.
+
+_SENIOR_TITLE_WORDS = (
+    "head", "director", "vp", "vice president", "chief", "principal",
+    "staff", "lead", "manager", "architect", "founder", "owner",
 )
+
+
+def _clamp(value: float, low: int = 5, high: int = 99) -> int:
+    return int(max(low, min(high, round(value))))
+
+
+def _years_span(roles: list[dict[str, Any]]) -> float:
+    """Years between the earliest start and the latest end, or today."""
+    years: list[int] = []
+    for role in roles:
+        for key in ("start_date", "end_date"):
+            raw = _text(role.get(key))[:4]
+            if raw.isdigit():
+                years.append(int(raw))
+    if not years:
+        return 0.0
+    from datetime import date
+
+    latest = max(years)
+    if any(role.get("is_current") for role in roles):
+        latest = max(latest, date.today().year)
+    return max(0.0, float(latest - min(years)))
+
+
+def _quantified(achievements: list[dict[str, Any]]) -> int:
+    return sum(
+        1 for a in achievements
+        if isinstance(a, dict) and a.get("metric_value") not in (None, "")
+    )
+
+
+_CAREER_STAGE_SENIORITY = {
+    "entry": 0.15, "junior": 0.2, "mid": 0.45, "senior": 0.7,
+    "senior leader": 0.85, "lead": 0.75, "principal": 0.85,
+    "executive": 0.95, "director": 0.9,
+}
+
+
+def _seniority(profile: dict[str, Any], roles: list[dict[str, Any]]) -> float:
+    """How senior this person reads, 0 to 1.
+
+    Titles alone were not enough. A resume that lists what someone built rather
+    than what they were called - "Scrum Master AI Agent", "PCoIP" - has no
+    seniority words in it at all, and scored a thirteen-year architect at the
+    floor. So the graph's own career_stage leads where it exists, the work
+    descriptions are read alongside the titles, and length of history carries
+    the rest.
+    """
+    stage = _text(profile.get("career_stage")).lower()
+    if not stage:
+        rows = profile.get("career_stage_rows") or []
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            stage = _text(rows[0].get("stage") or rows[0].get("name")).lower()
+    for label, value in _CAREER_STAGE_SENIORITY.items():
+        if label and label in stage:
+            return value
+
+    if not roles:
+        return 0.0
+    text = " ".join(
+        _text(role.get("title") or role.get("title_raw")) + " "
+        + _text(role.get("description"))
+        for role in roles
+    ).lower()
+    hits = sum(1 for word in _SENIOR_TITLE_WORDS if word in text)
+    span = _years_span(roles)
+    # Ten years of delivery is a seniority signal even when nothing is titled.
+    tenure = min(1.0, span / 12.0)
+    return min(1.0, 0.55 * min(1.0, hits / 3.0) + 0.45 * tenure)
+
+
+def scores(profile: dict[str, Any]) -> dict[str, str]:
+    """A value for every tile the design asks for, derived from the records.
+
+    Read the docstring above before changing any of this: these are estimates
+    from one person's own profile, and the moment one of them stops moving with
+    the records behind it, it has become decoration.
+    """
+    roles = [r for r in (profile.get("roles") or []) if isinstance(r, dict)]
+    skills = [s for s in (profile.get("skills") or []) if isinstance(s, dict)]
+    achievements = [
+        a for a in (profile.get("achievements") or []) if isinstance(a, dict)
+    ]
+    certifications = profile.get("certifications") or []
+    proof = profile.get("proof_of_work") or []
+    education = profile.get("education") or []
+
+    span = _years_span(roles)
+    seniority = _seniority(profile, roles)
+    quantified = _quantified(achievements)
+    evidence_density = (len(achievements) + len(proof)) / max(1, len(roles))
+    breadth = min(1.0, len(skills) / 25.0)
+    depth = min(1.0, span / 15.0)
+    documented = min(1.0, (len(certifications) + len(education) + len(proof)) / 6.0)
+
+    # How complete and how current the record is - a profile kept up to date
+    # with results attached scores well; a thin or stale one does not.
+    growth_health = _clamp(
+        100 * (0.35 * breadth + 0.30 * depth + 0.20 * documented
+               + 0.15 * min(1.0, evidence_density))
+    )
+    # Breadth and seniority of what they can be hired to do.
+    market_value = _clamp(100 * (0.45 * breadth + 0.35 * seniority + 0.20 * depth))
+    leadership = _clamp(100 * (0.70 * seniority + 0.30 * min(1.0, span / 12.0)))
+    # Claims without a number behind them are the risk this measures.
+    execution_risk = _clamp(
+        100 * (1.0 - (quantified / max(1, len(achievements)) if achievements else 0.0))
+        * 0.7 + 100 * (1.0 - min(1.0, evidence_density)) * 0.3,
+        low=5, high=95,
+    )
+    # Roles per year says nothing useful over a short span - eight entries
+    # inside two years read as 99% and meant only that the dates were thin.
+    # Moves per year against a normal pace of one every two years, and only
+    # once there is enough history to have a pace at all.
+    if span >= 3:
+        velocity = _clamp(100 * min(1.0, (len(roles) / span) / 0.5))
+    else:
+        velocity = _clamp(100 * (0.5 * min(1.0, len(roles) / 5.0) + 0.5 * seniority))
+
+    hire_confidence = _clamp(
+        100 * (0.40 * min(1.0, evidence_density) + 0.35 * breadth + 0.25 * seniority)
+    )
+    readiness = _clamp(100 * (0.50 * seniority + 0.30 * breadth + 0.20 * documented))
+    role_fit = _clamp(100 * (0.55 * breadth + 0.45 * seniority))
+    growth_speed = velocity
+    # Where the record would sit if it kept its current shape.
+    projection = _clamp(
+        (growth_health + readiness) / 2 - growth_health, low=1, high=25,
+    )
+
+    return {
+        "growth_health": f"{growth_health}%",
+        "market_value": f"{market_value}%",
+        "leadership_score": f"{leadership}%",
+        "execution_risk": f"{execution_risk}%",
+        "career_velocity": f"{velocity}%",
+        "growth_speed": f"{growth_speed}%",
+        "role_fit": f"{role_fit}%",
+        "readiness": f"{readiness}%",
+        "score_projection": f"+{projection}%",
+        "hire_confidence": f"{hire_confidence}%",
+        "market_position": f"{market_value}%",
+        # A timeline nobody stated. Derived from how ready the record already
+        # looks, so it is an estimate rather than a promise, and the stated one
+        # overrides it whenever the person has given one.
+        "estimated_timeline": (
+            "6-12 months" if readiness >= 75
+            else "12-18 months" if readiness >= 50
+            else "18-24 months"
+        ),
+        "scores_basis": (
+            "Estimated from your own Career DNA - roles, skills, evidence and "
+            "how much of the profile is filled in. Not a comparison against "
+            "other people."
+        ),
+    }
+
 
 _LEADERSHIP_LABELS = {
     "ic": "Individual contributor",
@@ -112,7 +276,6 @@ def derived_facts(profile: dict[str, Any]) -> dict[str, Any]:
         "next_role": _text(goal.get("target_role")) or None,
         "growth_timeline": timeline,
         "leadership": _LEADERSHIP_LABELS.get(appetite),
-        "unscoreable": list(UNSCOREABLE),
     }
 
 
@@ -207,6 +370,12 @@ async def narrative(profile: dict[str, Any]) -> dict[str, str]:
 
 async def build(profile: dict[str, Any]) -> dict[str, Any]:
     """Everything the profile page needs that is not already a record."""
+    computed = scores(profile)
     facts = derived_facts(profile)
+    # Stated beats estimated: a timeline the person gave in discovery wins over
+    # one worked out from how complete their record looks.
+    stated_timeline = facts.get("growth_timeline")
+    facts.update(computed)
+    facts["growth_timeline"] = stated_timeline or computed["estimated_timeline"]
     facts.update(await narrative(profile))
     return facts

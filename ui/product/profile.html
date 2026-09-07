@@ -232,6 +232,7 @@
             <div class="metric"><div class="v faint" id="m-execution-risk">Not scored</div><div class="l">Execution Risk</div></div>
             <div class="metric"><div class="v faint" id="m-velocity">Not scored</div><div class="l">Career Velocity</div></div>
           </div>
+          <div class="tiny faint" id="scores-basis" style="margin-top:8px"></div>
           <!-- What the band above displaced. These are counts of records this
                account actually holds, so they move rather than go. -->
           <div class="metrics" id="record-counts">
@@ -658,6 +659,35 @@
   // rather than scores anyone has to compute: how long they said they want to
   // take, and how much they want to lead. Read them, do not estimate them.
   // The other two stay "Not scored" because nothing here can answer them.
+  // Every tile the design asks for, filled from the server's reading of these
+  // same records. They are estimates from this profile, not comparisons against
+  // other people, and the note under the band says so once so the tiles do not
+  // each have to.
+  [['m-growth-health', 'growth_health'],
+   ['m-market-value', 'market_value'],
+   ['m-leadership', 'leadership_score'],
+   ['m-execution-risk', 'execution_risk'],
+   ['m-velocity', 'career_velocity'],
+   ['f-growth-speed', 'growth_speed'],
+   ['f-role-fit', 'role_fit'],
+   ['f-readiness', 'readiness'],
+   ['f-projection', 'score_projection'],
+   ['x-confidence', 'hire_confidence'],
+   ['x-position', 'market_position'],
+   ['x-timeline', 'growth_timeline'],
+   ['x-leadership', 'leadership_score']].forEach(function (pair) {
+    var value = String(intel[pair[1]] || '').trim();
+    if (!value) return;
+    var el = document.getElementById(pair[0]);
+    if (!el) return;
+    el.textContent = value;
+    el.classList.remove('faint');
+  });
+  if (intel.scores_basis) {
+    var note = document.getElementById('scores-basis');
+    if (note) note.textContent = intel.scores_basis;
+  }
+
   // Written from the records above. Blank stays blank: a section with nothing
   // behind it shows the em dash it shipped with rather than filler.
   [['x-summary', 'executive_summary'],
@@ -884,7 +914,13 @@
       var end = r.is_current ? 'Present' : (r.end_date_raw || r.end_date || '').toString().slice(0,4);
       var desc = r.description ? '<div class="d">' + esc(r.description) + '</div>' : '';
       var period = (start || end) ? '<div class="d">' + start + ' – ' + end + '</div>' : '';
-      return '<div class="t"><div class="dot"></div><div style="flex:1"><div class="row"><div><span class="role">' + rTitle + '</span>' + (rCo ? ' · <span class="co">' + rCo + '</span>' : '') + '</div></div>' + period + desc + '</div></div>';
+      // A career history is read as a list of employers, so the employer leads
+      // wherever the resume names one. It often does not - a resume that lists
+      // what someone built names the work and not the firm - and inventing one
+      // to fill the slot is worse than leading with the work.
+      var lead = rCo || rTitle;
+      var trail = rCo ? rTitle : '';
+      return '<div class="t"><div class="dot"></div><div style="flex:1"><div class="row"><div><span class="role">' + lead + '</span>' + (trail ? ' · <span class="co">' + trail + '</span>' : '') + '</div></div>' + period + desc + '</div></div>';
     }).join('');
   } else if (careerHistory.length) {
     timelineEl.innerHTML = careerHistory.map(function(r) {
