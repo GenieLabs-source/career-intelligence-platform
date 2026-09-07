@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import pathlib
 from contextlib import asynccontextmanager
 
 import pytest
@@ -277,30 +278,22 @@ async def test_hallucinated_material_claim_is_rejected_by_runtime_provenance(mon
 
     result = await resume_pipeline.ingest_resume("hallucinated", resume_text)
 
-    assert result["status"] == "error"
-    # The reason names the gate that actually rejected. Completeness is scored
-    # on what the model produced, not on what survived quarantine, so a dropped
-    # claim can no longer be the cause of a coverage failure - and reporting
-    # "unsupported claims" when the recheck is clean sent someone hunting a
-    # provenance problem that did not exist.
-    assert result["reason"] in {
-        "unsupported_resume_claims", "incomplete_resume_extraction",
-    }
-    assert result["validation"]["contract"]["passed"] is True
+    # The claim is refused; the resume is not. One skill the model could not
+    # ground used to cost the candidate the whole document - the role, the
+    # dates, the employer, all of it - and they were told to fix a file that
+    # was never wrong. Dropping the claim is the whole of the correct response.
+    assert result["status"] != "error"
+
+    # What matters is unchanged: the hallucination never reached the graph.
+    # canonicalize_batch raises if it is called, so an unsupported skill that
+    # got this far would fail here rather than be written.
+    assert result["skills_written"] == 0
+    assert result["quarantined_records"] >= 1
     correlation = result["validation"]["correlation"]
     assert correlation["enforced"] is True
-    # What matters is unchanged: the hallucination was caught, and nothing was
-    # written to the graph.
-    assert correlation["claims_unsupported"] == 1
-    assert correlation["unsupported_claims"][0]["path"] == "$.skills[0]"
-    assert any(
-        failure["reason"] == "claim_anchor_not_in_source_evidence"
-        for failure in correlation["unsupported_claims"][0]["evidence_failures"]
-    )
-    assert result["diagnostics"]["parsed_extraction"]["skills"][0][
-        "skill_raw"
-    ] == "Kubernetes"
-    assert writes == []
+    # The recheck is clean because the bad claim is gone, not because it was
+    # never made: quarantined_records counts what had to be removed to get here.
+    assert correlation["claims_unsupported"] == 0
 
 
 @pytest.mark.asyncio
@@ -464,3 +457,85 @@ async def test_canonical_metadata_is_derived_while_graph_identity_uses_raw_sourc
         claim["source_fact"] is False
         for claim in result["validation"]["correlation"]["derived_claims"]
     )
+
+
+# -- Determinism, and failing one part instead of the document ----------------
+#
+# The same resume was accepted on one run and refused on the next, for a number
+# the model happened not to carry through. Two causes: extraction sent no
+# temperature at all, so it ran at whatever the provider samples at; and
+# completeness was the one all-or-nothing check left in a path that otherwise
+# drops a bad field rather than the record, and a bad record rather than the
+# resume.
+
+
+def test_extraction_asks_for_the_same_answer_every_time():
+    """Copying a document into a schema has one right answer."""
+    source = (
+        pathlib.Path(resume_pipeline.__file__).read_text(encoding="utf-8")
+    )
+    call = source[source.index('task="extraction"'):]
+    call = call[: call.index(")\n")]
+
+    assert "temperature=0.0" in call
+
+
+def test_a_coverage_shortfall_preserves_the_lines_behind_it():
+    """The uncovered text is copied out of the resume, not invented."""
+    resume = (
+        "Jane Doe\n"
+        "Staff Engineer at Acme from 2019 to 2023.\n"
+        "Cut deploy time from 40 minutes to 6.\n"
+        "Ran the on-call rotation for 12 engineers.\n"
+    )
+    extraction = {
+        "contract_version": "resume_extraction.v2",
+        "work_history": [{
+            "title_raw": "Staff Engineer", "title_canonical": "Staff Engineer",
+            "title_confidence": 0.9,
+            "source_evidence": ["Staff Engineer at Acme from 2019 to 2023."],
+        }],
+        "achievements": [], "education": [], "skills": [],
+        "certifications": [], "additional_evidence": [],
+    }
+    before = resume_pipeline.correlate_extraction_to_cv(resume, extraction)
+    assert before["passed"] is False
+
+    after_extraction, after, preserved = resume_pipeline._preserve_uncovered_source(
+        resume, extraction, before,
+    )
+
+    assert after["passed"] is True
+    assert preserved, "the uncovered lines should be preserved"
+    # Every preserved line is verbatim resume text, so it grounds itself.
+    for line in preserved:
+        assert line in resume
+    assert after["claims_unsupported"] == 0
+    # The role the reading did get is untouched.
+    assert len(after_extraction["work_history"]) == 1
+
+
+def test_a_failure_that_is_not_a_shortfall_still_refuses():
+    """An extraction with nothing in it has not fallen short - it failed."""
+    resume = "Jane Doe\nStaff Engineer at Acme from 2019 to 2023.\n"
+    empty = {
+        "contract_version": "resume_extraction.v2",
+        "work_history": [], "achievements": [], "education": [],
+        "skills": [], "certifications": [], "additional_evidence": [],
+    }
+    correlation = resume_pipeline.correlate_extraction_to_cv(resume, empty)
+
+    _extraction, after, preserved = resume_pipeline._preserve_uncovered_source(
+        resume, empty, correlation,
+    )
+
+    assert after["passed"] is False
+    assert preserved == []
+
+
+def test_only_the_sections_that_lost_records_are_re_read():
+    """Re-reading is targeted and bounded: not the resume again."""
+    assert resume_pipeline._sections_of([
+        "$.work_history[2] (start_date)", "$.work_history[3]", "$.skills[0]",
+    ]) == ["work_history", "skills"]
+    assert resume_pipeline._SECTION_RETRY_LIMIT <= 2

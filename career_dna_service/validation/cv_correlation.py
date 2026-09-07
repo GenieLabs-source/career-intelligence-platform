@@ -805,6 +805,7 @@ def _assess_extraction_completeness(
     )
 
     covered_units = 0
+    uncovered_units: list[str] = []
     for unit in source_units:
         unit_tokens = Counter(_coverage_tokens(unit))
         unit_count = sum(unit_tokens.values())
@@ -814,6 +815,8 @@ def _assess_extraction_completeness(
         )
         if unit_count and matched / unit_count >= 0.50:
             covered_units += 1
+        elif unit_count:
+            uncovered_units.append(unit)
     unit_coverage = covered_units / len(source_units) if source_units else 1.0
 
     source_numbers = Counter(_number_anchors(resume_text))
@@ -832,6 +835,9 @@ def _assess_extraction_completeness(
     )
     number_coverage = (
         matched_number_count / source_number_count if source_number_count else 1.0
+    )
+    unaccounted_numbers = sorted(
+        (source_numbers - extracted_numbers).elements()
     )
     catch_all_source_fact = (
         substantive
@@ -877,6 +883,10 @@ def _assess_extraction_completeness(
         "numeric_anchor_coverage": round(number_coverage, 4),
         "catch_all_source_fact": catch_all_source_fact,
         "failure_reasons": failure_reasons,
+        # What specifically went unaccounted, so a shortfall can be answered by
+        # preserving the lines behind it rather than by refusing the document.
+        "uncovered_units": uncovered_units,
+        "unaccounted_numeric_anchors": unaccounted_numbers,
     }
 
 
@@ -1018,6 +1028,11 @@ def _source_units(resume_text: str) -> list[str]:
             if _coverage_tokens(unit):
                 units.append(unit.strip())
     return units
+
+
+def number_anchors(value: str) -> list[str]:
+    """The numeric anchors this gate reads out of a piece of text."""
+    return _number_anchors(value)
 
 
 def _number_anchors(value: str) -> list[str]:

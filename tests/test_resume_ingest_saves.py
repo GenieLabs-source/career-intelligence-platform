@@ -167,12 +167,17 @@ async def test_nothing_is_written_when_the_provider_fails(monkeypatch, graph):
 
 
 @pytest.mark.asyncio
-async def test_nothing_is_written_when_the_resume_is_not_covered(monkeypatch, graph):
-    """Completeness is the interlock.
+async def test_a_thin_reading_keeps_the_resume_rather_than_refusing_it(monkeypatch, graph):
+    """A shortfall is answered by preserving the text, not by refusing the file.
 
-    Everything kept here is grounded, so nothing is quarantined - the extraction
-    is simply too thin to represent the resume. That isolates the completeness
-    gate from the provenance one.
+    Everything kept here is grounded - the extraction is simply too thin to
+    represent the resume - which isolates the completeness gate from the
+    provenance one. Refusing on that told the candidate to fix a document that
+    was correct, and threw away the records the reading did get right.
+
+    Nothing is invented to make it pass: the lines the reading missed are
+    copied out of the resume verbatim and kept as evidence, so the profile
+    holds the whole document even where the model failed to structure it.
     """
     extraction = _extraction()
     extraction["work_history"] = extraction["work_history"][:1]
@@ -185,9 +190,11 @@ async def test_nothing_is_written_when_the_resume_is_not_covered(monkeypatch, gr
 
     result = await resume_pipeline.ingest_resume("save-person", RESUME)
 
-    assert result["status"] == "error"
-    assert result["reason"] == "incomplete_resume_extraction"
-    assert not graph
+    assert result["status"] != "error"
+    # The one role the reading did get is kept, and what it missed is preserved.
+    assert result["work_history_entries"] == 1
+    assert result["preserved_source_lines"] > 0
+    assert graph
 
 
 # -- Reading the same resume again must not duplicate what it corrects ---------

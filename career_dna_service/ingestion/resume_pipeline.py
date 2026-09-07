@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import os
+import re
 from datetime import date
 from typing import Any
 
@@ -21,6 +22,7 @@ from ..graph.neo4j_client import run_query, run_write, run_write_batch
 from ..validation.cv_correlation import (
     RUNTIME_EXTRACTION_CONTRACT,
     correlate_extraction_to_cv,
+    number_anchors,
     quote_found_in_source,
     value_grounded_in_source,
 )
@@ -256,6 +258,175 @@ _SYNTHETIC_CLAIM_FIELDS = {"metric": ("metric_value", "metric_unit")}
 def _claim_field_keys(field: str) -> tuple[str, ...]:
     root = field.split(".")[0].split("[")[0]
     return _SYNTHETIC_CLAIM_FIELDS.get(root, (root,))
+
+
+# Re-reading costs a model call, so it is bounded and it is targeted: the
+# sections that actually lost records, not the resume again.
+_SECTION_RETRY_LIMIT = 2
+
+
+def _sections_of(paths: list[str]) -> list[str]:
+    """The extraction sections a list of quarantine paths belongs to."""
+    sections: list[str] = []
+    for path in paths:
+        match = re.match(r"\$\.([A-Za-z_]+)", str(path))
+        if match and match.group(1) not in sections:
+            sections.append(match.group(1))
+    return sections
+
+
+async def _retry_dropped_sections(
+    resume_text: str,
+    extraction: dict[str, Any],
+    correlation: dict[str, Any],
+    quarantined: list[str],
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Read the sections that lost records again, and keep the reading if better.
+
+    A record dropped for bad provenance is a record the model got wrong, not
+    one the resume lacks - the role is on the page either way. Asking again for
+    just that section costs a fraction of an extraction and usually returns it
+    intact, where re-reading the whole document would pay for every section to
+    recover one.
+
+    The retry earns its place or it is discarded. Its records go through the
+    same gate, and they are kept only when the section ends up with more
+    grounded records than it had. A second bad reading changes nothing.
+    """
+    sections = [
+        section for section in _sections_of(quarantined)
+        if section in SECTION_ALLOWED_KEYS
+    ][:_SECTION_RETRY_LIMIT]
+    if not sections:
+        return extraction, correlation, []
+
+    retried: list[str] = []
+    for section in sections:
+        before = len(extraction.get(section) or [])
+        try:
+            response = await gateway.generate(
+                task="extraction",
+                max_tokens=_resume_extraction_max_tokens(),
+                system=EXTRACTION_SYSTEM,
+                user=(
+                    f"Resume text:\n\n{resume_text}\n\n"
+                    f"Return only the \"{section}\" section of the schema, as "
+                    f"complete and as literally copied as you can make it. "
+                    f"Every other section must be an empty list."
+                ),
+                temperature=0.0,
+            )
+            candidate = _normalize_extraction(extract_json(response.text))
+        except Exception as exc:  # noqa: BLE001 - a failed retry is not a failed ingest
+            logger.warning(
+                "section_retry_failed section=%s error_type=%s",
+                section,
+                type(exc).__name__,
+            )
+            continue
+        records = candidate.get(section) or []
+        if not isinstance(records, list) or not records:
+            continue
+
+        merged = dict(extraction)
+        merged[section] = records
+        checked = correlate_extraction_to_cv(
+            resume_text, merged, allow_legacy_import=False,
+        )
+        survivor, rechecked, _dropped = _quarantine_unsupported_records(
+            resume_text, merged, checked,
+        )
+        if len(survivor.get(section) or []) > before:
+            extraction, correlation = survivor, rechecked
+            retried.append(section)
+    return extraction, correlation, retried
+
+
+# A coverage shortfall means the resume said something the extraction did not
+# carry. Refusing the upload for it throws away the rest of the document too,
+# and the person is told to fix a file that was never wrong. These are the
+# failures that can be answered by keeping the text instead.
+_SALVAGEABLE_COMPLETENESS_FAILURES = frozenset({
+    "insufficient_source_token_coverage",
+    "insufficient_source_unit_coverage",
+    "unpreserved_numeric_source_anchors",
+})
+
+
+def _preserve_uncovered_source(
+    resume_text: str,
+    extraction: dict[str, Any],
+    correlation: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Keep the lines the extraction did not account for, rather than refusing.
+
+    The gate measures what of the resume reached a claim, and it was the only
+    all-or-nothing check left: one number the model did not carry through -
+    a "360" inside a product name - refused a document whose every other claim
+    was verified. The same resume passed on the next attempt, so acceptance
+    turned on the draw rather than on the file.
+
+    Nothing here invents a record. The uncovered lines are copied out of the
+    resume verbatim and kept as evidence, which is what the contract already
+    asks for anything that fits no other section, and being verbatim they are
+    grounded by construction. The person keeps the whole document; what the
+    model failed to structure is preserved as text instead of discarded.
+
+    Only shortfalls are salvaged. An extraction with no records at all, or one
+    that answered the whole resume with a single catch-all, has not fallen
+    short of the document - it has failed to read it, and that still refuses.
+    """
+    completeness = correlation.get("completeness") or {}
+    reasons = set(completeness.get("failure_reasons") or ())
+    if not reasons or not reasons <= _SALVAGEABLE_COMPLETENESS_FAILURES:
+        return extraction, correlation, []
+
+    units = [
+        unit for unit in (completeness.get("uncovered_units") or [])
+        if isinstance(unit, str) and unit.strip()
+    ]
+    anchors = [str(a) for a in (completeness.get("unaccounted_numeric_anchors") or [])]
+    if anchors:
+        for unit in _source_lines_holding(resume_text, anchors):
+            if unit not in units:
+                units.append(unit)
+    preserved = [
+        unit for unit in dict.fromkeys(units)
+        if quote_found_in_source(resume_text, unit)
+    ]
+    if not preserved:
+        return extraction, correlation, []
+
+    salvaged = dict(extraction)
+    evidence = list(salvaged.get("additional_evidence") or [])
+    evidence.extend(
+        # Only the fields the contract defines. A bookkeeping field added here
+        # is a claim value like any other, and one the resume does not contain:
+        # tagging each preserved line with why it was preserved turned 77
+        # grounded records into 77 unsupported ones.
+        {"category": "other", "text": unit, "source_evidence": [unit]}
+        for unit in preserved
+    )
+    salvaged["additional_evidence"] = evidence
+    rechecked = correlate_extraction_to_cv(
+        resume_text, salvaged, allow_legacy_import=False,
+    )
+    if not rechecked.get("passed"):
+        return extraction, correlation, []
+    return salvaged, rechecked, preserved
+
+
+def _source_lines_holding(resume_text: str, anchors: list[str]) -> list[str]:
+    """Resume lines carrying a number the extraction did not preserve."""
+    wanted = set(anchors)
+    lines: list[str] = []
+    for line in re.split(r"[\r\n]+", resume_text):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if wanted & set(number_anchors(stripped)):
+            lines.append(stripped)
+    return lines
 
 
 def _quarantine_unsupported_records(
@@ -523,6 +694,15 @@ async def ingest_resume(
                 max_tokens=_resume_extraction_max_tokens(),
                 system=EXTRACTION_SYSTEM,
                 user=f"Resume text:\n\n{resume_text}",
+                # Copying a document into a schema has one right answer, and no
+                # temperature was being sent at all, so extraction ran at
+                # whatever the provider defaults to. The same resume came back
+                # with a different set of records each time: accepted on one
+                # run, refused on the next for a number the model happened not
+                # to carry through. Sampling bought nothing here and cost
+                # reproducibility, including the ability to tell a fix from a
+                # lucky draw.
+                temperature=0.0,
             )
         except ProviderError as exc:
             return _provider_failure_response(exc)
@@ -601,6 +781,24 @@ async def ingest_resume(
     # the dropped record is precisely what someone debugging needs to see.
     model_extraction = extraction
     extraction, correlation, quarantined = _quarantine_unsupported_records(
+        resume_text,
+        extraction,
+        correlation,
+    )
+    # A record dropped for bad provenance is one the model got wrong, not one
+    # the resume lacks. Ask again for that section alone before giving up on it.
+    extraction, correlation, retried_sections = await _retry_dropped_sections(
+        resume_text,
+        extraction,
+        correlation,
+        quarantined,
+    )
+
+    # A shortfall in coverage is answered by keeping the lines behind it, not
+    # by refusing the document. This is the last all-or-nothing check in the
+    # path: quarantine already drops a bad field rather than the record, and a
+    # bad record rather than the resume.
+    extraction, correlation, preserved_units = _preserve_uncovered_source(
         resume_text,
         extraction,
         correlation,
@@ -1104,6 +1302,12 @@ async def ingest_resume(
         "review_queue_size": len(stats["review_queue"]),
         "validation_status": validation["status"],
         "provenance_mode": correlation["mode"],
+        # What the ingest had to do to accept the document. Silence here would
+        # make a salvaged resume indistinguishable from a cleanly read one, and
+        # the difference is exactly what tells us the reading needs work.
+        "quarantined_records": len(quarantined),
+        "retried_sections": retried_sections,
+        "preserved_source_lines": len(preserved_units),
     }
     source_id = _stable_id("resume-source", person_id)
     graph_statements.append((

@@ -83,6 +83,9 @@ async def _canonicalize_with_usage(
         parsed, response = await gateway.generate_json(
             task="extraction",
             max_tokens=150,
+            # Same skill, same taxonomy, same answer - two ingests of one
+            # resume must not disagree about what "Spring Boot" maps to.
+            temperature=0.0,
             user=(
                 f"Map this raw skill to the closest canonical skill ID from the taxonomy below.\n"
                 f"Raw skill: \"{raw_skill}\"\n\n"
