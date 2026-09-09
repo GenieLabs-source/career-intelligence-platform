@@ -1943,10 +1943,21 @@
           'The server did not reserve this resume upload. Please retry.'
         );
       }
+      var rawIdentityEpoch = reservation.identity_epoch;
+      var identityEpoch = Number(rawIdentityEpoch);
+      if (
+        rawIdentityEpoch === null || rawIdentityEpoch === undefined ||
+        !Number.isSafeInteger(identityEpoch) || identityEpoch < 0
+      ) {
+        throw new Error(
+          'The server did not bind this upload to your account. Please retry.'
+        );
+      }
       var form = new FormData();
       form.append('person_id', pid);
       form.append('file', file, file.name);
       form.append('upload_order', String(uploadOrder));
+      form.append('identity_epoch', String(identityEpoch));
       var uploadResponse = await window.StarityAPI.careerDna(
         '/career-dna/ingest/resume/upload',
         {

@@ -7,7 +7,7 @@ import socketserver
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
@@ -149,7 +149,6 @@ def test_canonical_dashboard_forwards_oidc_bearer_token():
 @pytest.mark.parametrize(
     ("page_name", "required_text"),
     [
-        ("coach.html", "Sign in to use your career coach."),
         ("roadmap.html", "Sign in to view your roadmaps"),
         ("settings.html", "Sign in to manage your settings"),
         ("pricing.html", "Sign in to manage a plan."),
@@ -205,6 +204,63 @@ def test_deployed_pages_never_fall_back_to_demo_identity(
         )
         assert required.is_visible()
         assert api_calls == []
+        assert page.evaluate(
+            """
+            () => ({
+              personId: localStorage.getItem('starity_person_id'),
+              legacyId: localStorage.getItem('gc_uid')
+            })
+            """
+        ) == {"personId": None, "legacyId": None}
+        assert page_errors == []
+        browser.close()
+
+
+def test_deployed_coach_redirects_to_sign_in_without_demo_identity():
+    sync_api = _require_browser_tests()
+    ui_dir = Path(__file__).resolve().parents[1] / "ui"
+    api_calls: list[str] = []
+
+    def serve_deployed_page(route):
+        path = urlparse(route.request.url).path
+        if path.startswith("/api/"):
+            api_calls.append(route.request.url)
+            route.fulfill(
+                status=401,
+                json={"detail": "authenticated principal is required"},
+            )
+            return
+        target = ui_dir / path.lstrip("/")
+        if target.is_file():
+            content_type = (
+                "application/javascript"
+                if target.suffix == ".js"
+                else "text/html"
+            )
+            route.fulfill(body=target.read_bytes(), content_type=content_type)
+            return
+        route.abort()
+
+    with sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.route("https://**/*", serve_deployed_page)
+        page.goto(
+            "https://app.starity.test/coach.html?mode=discovery#resume",
+            wait_until="domcontentloaded",
+        )
+        page.wait_for_url("**/product/signup.html?return_to=**")
+
+        redirected = urlparse(page.url)
+        return_target = parse_qs(redirected.query)["return_to"][0]
+        assert redirected.path == "/product/signup.html"
+        assert return_target == (
+            "/product/coach.html?mode=discovery#resume"
+        )
+        assert api_calls
+        assert all(call.startswith("https://app.starity.test/api/") for call in api_calls)
         assert page.evaluate(
             """
             () => ({
@@ -372,7 +428,7 @@ def test_signup_visible_controls_complete_career_dna_journey():
         )
 
         if path.endswith("/career-dna/ingest/resume/reserve"):
-            route.fulfill(json={"upload_order": 1})
+            route.fulfill(json={"upload_order": 1, "identity_epoch": 0})
             return
         if path.endswith("/career-dna/ingest/resume/upload"):
             route.fulfill(json={"status": "success"})
@@ -653,9 +709,10 @@ def test_signup_visible_controls_complete_career_dna_journey():
             page.locator(".iv-msg.ai").filter(
                 has_text=expected_responses[index]
             ).wait_for()
-            if index == len(answers) - 1:
-                page.locator("#page-analyzing").wait_for(state="visible")
 
+        # Enrichment can settle immediately against these deterministic mocks,
+        # making the analyzing page too brief to observe. The durable completion,
+        # enrichment calls, and canonical destination are the real contract.
         page.wait_for_url(
             f"{base_url}/product/profile.html",
             timeout=12_000,
@@ -691,12 +748,34 @@ def test_signup_visible_controls_complete_career_dna_journey():
     assert message_count == 7
     assert "/career-dna/ingest/resume/reserve" in paths
     assert "/career-dna/ingest/resume/upload" in paths
+    resume_upload = next(
+        call
+        for call in calls
+        if call["path"].endswith("/career-dna/ingest/resume/upload")
+    )
+    assert 'name="identity_epoch"\r\n\r\n0' in resume_upload["post_data"]
     assert "/career-dna/discovery/start" in paths
     assert "/career-dna/discovery/visible-e2e-session/complete" in paths
-    phase1_call = next(
+    phase1_calls = [
         call
         for call in calls
         if call["path"].endswith("/career-dna/ingest/phase1")
+    ]
+    phase1_payloads = [json.loads(call["post_data"]) for call in phase1_calls]
+    assert [payload["answer_key"] for payload in phase1_payloads] == [
+        "career_stage",
+        "motivators",
+        "next_move",
+        "work_setup",
+        "risk_tolerance",
+        "salary_target",
+        "locations",
+        "completed",
+    ]
+    phase1_call = next(
+        call
+        for call, payload in zip(phase1_calls, phase1_payloads)
+        if payload["answer_key"] == "completed"
     )
     payload = json.loads(phase1_call["post_data"])
     assert stored == {

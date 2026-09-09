@@ -573,7 +573,11 @@ def test_resume_empty_state_reuploads_and_refreshes_current_server_profile():
         def route_reserve(route):
             upload_state["reserve_headers"] = route.request.all_headers()
             route.fulfill(
-                json={"person_id": PERSON_ID, "upload_order": 12}
+                json={
+                    "person_id": PERSON_ID,
+                    "upload_order": 12,
+                    "identity_epoch": 4,
+                }
             )
 
         def route_upload(route):
@@ -636,6 +640,13 @@ def test_resume_empty_state_reuploads_and_refreshes_current_server_profile():
         )
         assert reupload_button.evaluate(
             "button => button.previousElementSibling.id"
+        ) == "btn-view-original"
+        original_button = page.locator("#btn-view-original")
+        assert original_button.get_attribute("aria-label") == (
+            "View the resume you uploaded"
+        )
+        assert original_button.evaluate(
+            "button => button.previousElementSibling.id"
         ) == "btn-optimize"
 
         reserve_headers = upload_state["reserve_headers"]
@@ -646,7 +657,8 @@ def test_resume_empty_state_reuploads_and_refreshes_current_server_profile():
         assert "multipart/form-data" in upload_headers["content-type"]
         assert PERSON_ID.encode() in multipart
         assert b"replacement.txt" in multipart
-        assert b"12" in multipart
+        assert b'name="upload_order"\r\n\r\n12' in multipart
+        assert b'name="identity_epoch"\r\n\r\n4' in multipart
         assert "current resume" in page.locator("#save-status").inner_text()
         assert "processed successfully" in page.locator(
             "#page-message"

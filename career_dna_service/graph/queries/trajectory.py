@@ -31,7 +31,7 @@ async def trajectory_query(
         MATCH (peer)-[hs:HAS_SKILL]->(s:Skill)
         RETURN peer.id AS person_id,
                duration.inDays(start.start_date, end.start_date) AS days_to_transition,
-               COLLECT(DISTINCT s.canonical_id)[..8] AS skills,
+               COLLECT(DISTINCT coalesce(s.id, s.canonical_id))[..8] AS skills,
                1.0 AS match_confidence
         ORDER BY days_to_transition ASC
         LIMIT $limit

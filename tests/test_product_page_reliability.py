@@ -21,6 +21,20 @@ def test_signup_explains_one_google_flow_for_new_and_returning_users():
     assert source.count('class="step-label done">Your account</span>') == 2
 
 
+def test_signup_resume_upload_is_bound_to_the_reserved_identity_epoch():
+    source = _page("signup.html")
+    upload = source[source.index("async function beginResumeUpload("):]
+    upload = upload[:upload.index("function resetResumeLoadingState()")]
+
+    assert "var identityEpoch = reservation && reservation.identity_epoch;" in upload
+    assert "Number.isSafeInteger(identityEpoch)" in upload
+    assert "identityEpoch < 0" in upload
+    assert "fd.append('identity_epoch', String(identityEpoch));" in upload
+    assert upload.index("Number.isSafeInteger(identityEpoch)") < upload.index(
+        "window.StarityAPI.careerDna('/career-dna/ingest/resume/upload'"
+    )
+
+
 def test_profile_consumers_use_session_scoped_identity_and_shared_api_client():
     for name in ("profile.html", "analytics.html", "resume.html"):
         source = _page(name)

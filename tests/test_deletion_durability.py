@@ -19,6 +19,7 @@ import redis.asyncio as aioredis
 from fastapi import HTTPException
 
 import brain_api.main as brain_main
+from brain_api.entitlements import usage as entitlement_usage
 import career_dna_service.cache as career_cache
 import career_dna_service.main as career_main
 import career_dna_service.ingestion.resume_pipeline as resume_pipeline
@@ -31,7 +32,31 @@ class _MemoryRedis:
         self.values: dict[str, str] = {}
         self.sets: dict[str, set[str]] = {}
 
-    async def eval(self, _script, _numkeys, *args):
+    async def eval(self, script, _numkeys, *args):
+        if "cjson.decode" in script:
+            key, _ttl, payload, incoming_order, incoming_status, incoming_epoch = args
+            current = json.loads(self.values[key]) if key in self.values else None
+            if current is not None:
+                current_epoch = current.get("identity_epoch")
+                current_order = current.get("upload_order")
+                if type(current_epoch) is not int:
+                    current_epoch = 0
+                if current_epoch > incoming_epoch:
+                    return 0
+                same_epoch = current_epoch == incoming_epoch
+                if same_epoch and type(current_order) is int:
+                    if current_order > incoming_order:
+                        return 0
+                    if (
+                        current_order == incoming_order
+                        and career_cache._resume_job_status_rank(
+                            str(current.get("status") or "")
+                        )
+                        > career_cache._resume_job_status_rank(incoming_status)
+                    ):
+                        return 0
+            self.values[key] = payload
+            return 1
         erasure_key, cache_key, index_key, _ttl, payload, _index_ttl = args
         if erasure_key in self.values:
             return 0
@@ -51,6 +76,19 @@ class _MemoryRedis:
 
     async def setex(self, key, _ttl, value):
         self.values[key] = value
+        return True
+
+    async def sadd(self, key, value):
+        self.sets.setdefault(key, set()).add(value)
+        return 1
+
+    async def srem(self, key, value):
+        members = self.sets.get(key, set())
+        existed = value in members
+        members.discard(value)
+        return int(existed)
+
+    async def expire(self, _key, _ttl):
         return True
 
     async def smembers(self, key):
@@ -74,6 +112,66 @@ class _MemoryRedis:
 
 
 @pytest.mark.asyncio
+async def test_usage_release_cannot_recreate_data_behind_erasure_barrier(monkeypatch):
+    person_id = "person-being-reactivated"
+    metric = "brain_requests_daily"
+    idempotency_key = "request-1"
+    replay_hash = entitlement_usage.hashlib.sha256(
+        idempotency_key.encode()
+    ).hexdigest()
+    marker = entitlement_usage._erasure_key(person_id)
+    usage_key, _ttl = entitlement_usage._key(person_id, metric)
+    replay_key = entitlement_usage._usage_request_key(
+        person_id,
+        metric,
+        replay_hash,
+    )
+
+    class Redis:
+        def __init__(self):
+            self.values = {marker: "1", replay_key: person_id, usage_key: 1}
+
+        async def eval(self, _script, numkeys, *args):
+            assert numkeys == 3
+            erasure_key, supplied_replay_key, supplied_usage_key, amount = args
+            if erasure_key in self.values:
+                return -1
+            if supplied_replay_key not in self.values:
+                return 0
+            self.values.pop(supplied_replay_key)
+            remaining = int(self.values.get(supplied_usage_key, 0)) - int(amount)
+            if remaining <= 0:
+                self.values.pop(supplied_usage_key, None)
+            else:
+                self.values[supplied_usage_key] = remaining
+            return 1
+
+        async def aclose(self):
+            return None
+
+    redis = Redis()
+    monkeypatch.setattr(entitlement_usage, "_metering_redis", lambda: redis)
+
+    assert await entitlement_usage.release_consumption(
+        person_id,
+        metric,
+        idempotency_key,
+    ) is False
+    assert redis.values == {marker: "1", replay_key: person_id, usage_key: 1}
+
+    # Once reactivation intentionally lifts the marker, the same compensation
+    # remains retryable and removes the reservation exactly once.
+    redis.values.pop(marker)
+    assert await entitlement_usage.release_consumption(
+        person_id,
+        metric,
+        idempotency_key,
+    ) is True
+    assert replay_key not in redis.values
+    assert usage_key not in redis.values
+
+
+@pytest.mark.asyncio
 async def test_person_erasure_invalidates_profile_and_every_skill_gap(monkeypatch):
     redis = _MemoryRedis()
     monkeypatch.setattr(career_cache, "_get_redis", lambda: redis)
@@ -89,14 +187,19 @@ async def test_person_erasure_invalidates_profile_and_every_skill_gap(monkeypatc
 
     legacy_key = career_cache._legacy_skill_gap_key(person_id, "Legacy Role")
     redis.values[legacy_key] = json.dumps([{"skill": "legacy"}])
+    # Simulate an old/partially indexed entitlements write. Predictable
+    # person-scoped keys must still be swept without trusting the index.
+    unindexed_entitlements = career_cache._key("entitlements", pid=person_id)
+    redis.values[unindexed_entitlements] = json.dumps({"features": {"old": True}})
 
     deleted = await career_cache.erase_person(person_id)
 
-    assert deleted >= 4
+    assert deleted >= 5
     assert await career_cache.get_career_dna(person_id) is None
     assert await career_cache.get_skill_gap(person_id, "Staff Engineer") is None
     assert await career_cache.get_skill_gap(person_id, "Engineering Manager") is None
     assert legacy_key not in redis.values
+    assert unindexed_entitlements not in redis.values
     assert redis.values[career_cache._person_erasure_key(person_id)] == "1"
 
     assert await career_cache.get_career_dna(other_person_id) == {
@@ -113,6 +216,218 @@ async def test_person_erasure_invalidates_profile_and_every_skill_gap(monkeypatc
     await career_cache.set_skill_gap(person_id, "New Role", [{"skill": "new"}])
     assert await career_cache.get_career_dna(person_id) is None
     assert await career_cache.get_skill_gap(person_id, "New Role") is None
+
+
+@pytest.mark.asyncio
+async def test_person_reactivation_starts_with_empty_unblocked_cache(monkeypatch):
+    redis = _MemoryRedis()
+    monkeypatch.setattr(career_cache, "_get_redis", lambda: redis)
+    person_id = "returning-person"
+    profile_key = career_cache._key("career_dna", pid=person_id)
+    job_key = career_cache._resume_job_key(person_id)
+    marker_key = career_cache._person_erasure_key(person_id)
+    redis.values.update({
+        profile_key: json.dumps({"person_id": person_id, "old": True}),
+        job_key: json.dumps({"status": "complete", "old": True}),
+        marker_key: "1",
+    })
+
+    await career_cache.reactivate_person(person_id)
+
+    assert marker_key not in redis.values
+    assert profile_key not in redis.values
+    assert job_key not in redis.values
+    await career_cache.set_career_dna(person_id, {"person_id": person_id})
+    assert await career_cache.get_career_dna(person_id) == {
+        "person_id": person_id
+    }
+
+
+@pytest.mark.asyncio
+async def test_person_cache_writes_reject_delete_reactivate_aba(monkeypatch):
+    redis = _MemoryRedis()
+
+    @asynccontextmanager
+    async def stale_identity_guard(
+        _person_id,
+        *,
+        expected_identity_epoch=None,
+    ):
+        assert expected_identity_epoch == 5
+        raise semantic.PersonIdentitySupersededError("identity advanced to 6")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(career_cache, "_get_redis", lambda: redis)
+    monkeypatch.setattr(semantic, "person_ingestion_guard", stale_identity_guard)
+
+    with pytest.raises(semantic.PersonIdentitySupersededError):
+        await career_cache.set_career_dna(
+            "person-1",
+            {"person_id": "person-1", "generation": "old"},
+            identity_epoch=5,
+        )
+    with pytest.raises(semantic.PersonIdentitySupersededError):
+        await career_cache.set_skill_gap(
+            "person-1",
+            "Staff Engineer",
+            [{"skill": "old"}],
+            identity_epoch=5,
+        )
+    with pytest.raises(semantic.PersonIdentitySupersededError):
+        await career_cache.set_entitlements(
+            "person-1",
+            {"features": {"old": True}},
+            identity_epoch=5,
+        )
+
+    assert career_cache._key("career_dna", pid="person-1") not in redis.values
+    assert (
+        career_cache._skill_gap_key("person-1", "Staff Engineer")
+        not in redis.values
+    )
+    assert career_cache._key("entitlements", pid="person-1") not in redis.values
+
+
+@pytest.mark.asyncio
+async def test_person_cache_compensation_failure_is_not_swallowed(monkeypatch):
+    class CompensationFailureRedis(_MemoryRedis):
+        async def sadd(self, _key, _value):
+            raise ConnectionError("index unavailable")
+
+        async def delete(self, *_keys):
+            raise ConnectionError("compensating delete unavailable")
+
+    redis = CompensationFailureRedis()
+    monkeypatch.setattr(career_cache, "_get_redis", lambda: redis)
+
+    with pytest.raises(
+        career_cache.PersonCachePrivacyError,
+        match="privacy compensation failed",
+    ):
+        await career_cache.set_career_dna(
+            "person-1",
+            {"person_id": "person-1", "private": True},
+        )
+
+
+@pytest.mark.asyncio
+async def test_person_cache_indeterminate_post_check_removes_value(monkeypatch):
+    class PostCheckFailureRedis(_MemoryRedis):
+        def __init__(self):
+            super().__init__()
+            self.get_calls = 0
+
+        async def get(self, key):
+            self.get_calls += 1
+            if self.get_calls == 2:
+                raise ConnectionError("erasure marker read unavailable")
+            return await super().get(key)
+
+    redis = PostCheckFailureRedis()
+    person_id = "person-1"
+    cache_key = career_cache._key("career_dna", pid=person_id)
+    monkeypatch.setattr(career_cache, "_get_redis", lambda: redis)
+
+    with pytest.raises(
+        career_cache.PersonCachePrivacyError,
+        match="post-write privacy check failed",
+    ):
+        await career_cache.set_career_dna(
+            person_id,
+            {"person_id": person_id, "private": True},
+        )
+
+    assert cache_key not in redis.values
+    assert cache_key not in redis.sets.get(
+        career_cache._person_key_index(person_id),
+        set(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_resume_job_rejects_a_pre_delete_identity_epoch(monkeypatch):
+    redis = _MemoryRedis()
+    current_epoch = 3
+
+    @asynccontextmanager
+    async def guard(_person_id, *, expected_identity_epoch=None):
+        if expected_identity_epoch != current_epoch:
+            raise semantic.PersonIdentitySupersededError("stale identity epoch")
+        yield current_epoch
+
+    monkeypatch.setattr(career_cache, "_get_redis", lambda: redis)
+    monkeypatch.setattr(semantic, "person_ingestion_guard", guard)
+
+    with pytest.raises(semantic.PersonIdentitySupersededError):
+        await career_cache.set_resume_job("person-1", {
+            "status": "error",
+            "upload_order": 1,
+            "identity_epoch": 2,
+        })
+
+    assert career_cache._resume_job_key("person-1") not in redis.values
+
+
+@pytest.mark.asyncio
+async def test_older_resume_failure_cannot_clobber_newer_success(monkeypatch):
+    redis = _MemoryRedis()
+
+    @asynccontextmanager
+    async def guard(_person_id, *, expected_identity_epoch=None):
+        assert expected_identity_epoch == 4
+        yield 4
+
+    monkeypatch.setattr(career_cache, "_get_redis", lambda: redis)
+    monkeypatch.setattr(semantic, "person_ingestion_guard", guard)
+
+    assert await career_cache.set_resume_job("person-1", {
+        "status": "ok",
+        "upload_order": 2,
+        "identity_epoch": 4,
+        "filename": "new.pdf",
+    }) is True
+    assert await career_cache.set_resume_job("person-1", {
+        "status": "error",
+        "upload_order": 1,
+        "identity_epoch": 4,
+        "filename": "old.pdf",
+    }) is False
+
+    stored = json.loads(redis.values[career_cache._resume_job_key("person-1")])
+    assert stored["status"] == "ok"
+    assert stored["filename"] == "new.pdf"
+
+
+@pytest.mark.asyncio
+async def test_resume_job_compares_identity_epoch_before_upload_order(monkeypatch):
+    redis = _MemoryRedis()
+    key = career_cache._resume_job_key("person-1")
+    redis.values[key] = json.dumps({
+        "status": "ok",
+        "upload_order": 99,
+        "identity_epoch": 3,
+        "filename": "deleted-identity.pdf",
+    })
+
+    @asynccontextmanager
+    async def guard(_person_id, *, expected_identity_epoch=None):
+        assert expected_identity_epoch == 4
+        yield 4
+
+    monkeypatch.setattr(career_cache, "_get_redis", lambda: redis)
+    monkeypatch.setattr(semantic, "person_ingestion_guard", guard)
+
+    assert await career_cache.set_resume_job("person-1", {
+        "status": "processing",
+        "upload_order": 1,
+        "identity_epoch": 4,
+        "filename": "fresh-identity.pdf",
+    }) is True
+
+    stored = json.loads(redis.values[key])
+    assert stored["identity_epoch"] == 4
+    assert stored["upload_order"] == 1
+    assert stored["filename"] == "fresh-identity.pdf"
 
 
 @pytest.mark.asyncio
@@ -202,6 +517,7 @@ class _CoordinatedPostgres:
     def __init__(self):
         self.locks: dict[int, asyncio.Lock] = {}
         self.markers: set[str] = set()
+        self.identity_epochs: dict[str, int] = {}
         self.episodic_people: list[str] = []
         self.connection_count = 0
         self.pauses: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
@@ -229,6 +545,8 @@ class _CoordinatedConnection:
         normalized = " ".join(sql.split())
         if "CREATE TABLE IF NOT EXISTS privacy_erasure_tombstones" in normalized:
             return "CREATE TABLE"
+        if "CREATE TABLE IF NOT EXISTS privacy_identity_epochs" in normalized:
+            return "CREATE TABLE"
         if "pg_advisory_xact_lock" in normalized:
             lock = self.store.locks.setdefault(args[0], asyncio.Lock())
             await lock.acquire()
@@ -242,6 +560,12 @@ class _CoordinatedConnection:
             return "SELECT 1"
         if "INSERT INTO privacy_erasure_tombstones" in normalized:
             self.store.markers.add(args[0])
+            return "INSERT 0 1"
+        if "INSERT INTO privacy_identity_epochs" in normalized:
+            person_hash = args[0]
+            self.store.identity_epochs[person_hash] = (
+                self.store.identity_epochs.get(person_hash, 0) + 1
+            )
             return "INSERT 0 1"
         if "INSERT INTO episodic_memory" in normalized:
             person_id = args[1]
@@ -262,6 +586,10 @@ class _CoordinatedConnection:
         assert "information_schema.columns" in sql
         return [{"table_schema": "public", "table_name": "episodic_memory"}]
 
+    async def fetchval(self, sql, *_args):
+        assert "current_schema()" in sql
+        return "public"
+
     async def close(self):
         return None
 
@@ -274,6 +602,20 @@ async def _write_test_turn(person_id: str) -> bool:
         content={"private": True},
         trace_id=f"trace-{person_id}",
     )
+
+
+@pytest.mark.asyncio
+async def test_each_deletion_retry_advances_the_operation_watermark(monkeypatch):
+    postgres = _CoordinatedPostgres()
+    person_id = "retried-erasure-person"
+    person_hash = career_main._person_erasure_hash(person_id)
+    monkeypatch.setattr(asyncpg, "connect", postgres.connect)
+    monkeypatch.setattr(career_main, "_asyncpg_dsn", lambda: "postgresql://test")
+
+    await career_main._purge_postgres_person_data(person_id)
+    await career_main._purge_postgres_person_data(person_id)
+
+    assert postgres.identity_epochs[person_hash] == 2
 
 
 @pytest.mark.asyncio
@@ -495,6 +837,43 @@ async def test_resume_commit_and_erasure_are_serialized_in_both_orders(monkeypat
         )
 
 
+@pytest.mark.asyncio
+async def test_delayed_resume_cannot_commit_after_delete_and_reactivation(monkeypatch):
+    graph_written = False
+
+    @asynccontextmanager
+    async def current_identity_guard(
+        _person_id,
+        *,
+        expected_identity_epoch=None,
+    ):
+        assert expected_identity_epoch == 1
+        raise semantic.PersonIdentitySupersededError("identity advanced to 2")
+        yield  # pragma: no cover
+
+    async def graph_write(_statements):
+        nonlocal graph_written
+        graph_written = True
+
+    monkeypatch.setattr(
+        resume_pipeline.semantic_memory,
+        "person_ingestion_guard",
+        current_identity_guard,
+    )
+    monkeypatch.setattr(resume_pipeline, "run_write_batch", graph_write)
+
+    with pytest.raises(semantic.PersonIdentitySupersededError):
+        await resume_pipeline._commit_resume_snapshot(
+            person_id="reactivated-person",
+            source_id="old-source",
+            extraction={},
+            graph_statements=[("OLD_RESUME_WRITE", {})],
+            expected_identity_epoch=1,
+        )
+
+    assert graph_written is False
+
+
 def _setting(name: str, default: str) -> str:
     if os.environ.get(name):
         return os.environ[name]
@@ -584,8 +963,123 @@ class _LiveConnectionProxy:
     async def fetch(self, sql, *args):
         return await self.connection.fetch(sql, *args)
 
+    async def fetchval(self, sql, *args):
+        return await self.connection.fetchval(sql, *args)
+
     async def close(self):
         await self.connection.close()
+
+
+@pytest.mark.asyncio
+async def test_live_postgres_reactivation_migration_blocks_legacy_delete():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION=1 to run live PostgreSQL erasure tests"
+        )
+
+    dsn = (
+        f"postgresql://{_setting('POSTGRES_USER', 'brain')}:"
+        f"{_setting('POSTGRES_PASSWORD', 'brainsecret')}@127.0.0.1:"
+        f"{_setting('POSTGRES_HOST_PORT', '5435')}/"
+        f"{_setting('POSTGRES_DB', 'brain')}"
+    )
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "infra"
+        / "postgres"
+        / "migrations"
+        / "017_privacy_identity_epochs.sql"
+    ).read_text(encoding="utf-8")
+    schema_name = f"privacy_epoch_test_{uuid.uuid4().hex}"
+
+    connection = None
+    schema_created = False
+    try:
+        try:
+            connection = await asyncpg.connect(dsn)
+        except Exception as exc:
+            pytest.skip(f"Live PostgreSQL is not reachable: {exc}")
+
+        await connection.execute(f"CREATE SCHEMA {schema_name}")
+        schema_created = True
+        await connection.execute(f"SET search_path TO {schema_name}, public")
+        await connection.execute(career_main._CREATE_ERASURE_TOMBSTONES_SQL)
+        await connection.execute(
+            """
+            CREATE TABLE auth_accounts (
+                person_id TEXT PRIMARY KEY,
+                deactivated_at TIMESTAMPTZ
+            )
+            """
+        )
+        await connection.execute(
+            """
+            INSERT INTO auth_accounts (person_id, deactivated_at)
+            VALUES ('legacy-deactivated', now()), ('still-active', NULL)
+            """
+        )
+        await connection.execute(migration)
+
+        legacy_hash = career_main._person_erasure_hash("legacy-deactivated")
+        active_hash = career_main._person_erasure_hash("still-active")
+        assert await connection.fetchval(
+            """
+            SELECT identity_epoch
+              FROM privacy_identity_epochs
+             WHERE subject_id_hash = $1
+            """,
+            legacy_hash,
+        ) == 1
+        assert await connection.fetchval(
+            """
+            SELECT identity_epoch
+              FROM privacy_identity_epochs
+             WHERE subject_id_hash = $1
+            """,
+            active_hash,
+        ) is None
+
+        person_hash = "legacy-worker-tombstone"
+        await connection.execute(
+            "INSERT INTO privacy_erasure_tombstones (subject_id_hash) VALUES ($1)",
+            person_hash,
+        )
+
+        with pytest.raises(
+            asyncpg.PostgresError,
+            match="privacy tombstone removal requires identity-epoch-v1 protocol",
+        ):
+            await connection.execute(
+                "DELETE FROM privacy_erasure_tombstones WHERE subject_id_hash = $1",
+                person_hash,
+            )
+        assert await connection.fetchval(
+            "SELECT count(*) FROM privacy_erasure_tombstones "
+            "WHERE subject_id_hash = $1",
+            person_hash,
+        ) == 1
+
+        async with connection.transaction():
+            await connection.execute(
+                "SELECT set_config("
+                "'starity.privacy_reactivation_protocol', $1, true)",
+                career_main._PRIVACY_REACTIVATION_PROTOCOL,
+            )
+            await connection.execute(
+                "DELETE FROM privacy_erasure_tombstones WHERE subject_id_hash = $1",
+                person_hash,
+            )
+        assert await connection.fetchval(
+            "SELECT count(*) FROM privacy_erasure_tombstones "
+            "WHERE subject_id_hash = $1",
+            person_hash,
+        ) == 0
+    finally:
+        if connection is not None:
+            if schema_created:
+                await connection.execute("RESET search_path")
+                await connection.execute(f"DROP SCHEMA {schema_name} CASCADE")
+            await connection.close()
 
 
 @pytest.mark.asyncio

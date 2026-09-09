@@ -26,15 +26,182 @@ def _superseded_result(person_id: str) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_resume_reservation_returns_the_identity_epoch(monkeypatch):
+    async def identity_epoch(_person_id):
+        return 7
+
+    async def reserve(_person_id, *, expected_identity_epoch=None):
+        assert expected_identity_epoch == 7
+        return 4
+
+    monkeypatch.setattr(career_main, "authorize_person", _noop_authorize)
+    monkeypatch.setattr(
+        "memory.semantic.person_identity_epoch",
+        identity_epoch,
+    )
+    monkeypatch.setattr(career_main, "reserve_resume_upload_order", reserve)
+
+    result = await career_main.reserve_resume_upload(
+        career_main.ResumeUploadReservationRequest(person_id="person-1"),
+    )
+
+    assert result == {
+        "person_id": "person-1",
+        "upload_order": 4,
+        "identity_epoch": 7,
+    }
+
+
+@pytest.mark.asyncio
+async def test_old_identity_reservation_is_rejected_before_file_read(monkeypatch):
+    read = False
+
+    class UnreadUpload:
+        filename = "old-resume.txt"
+        content_type = "text/plain"
+
+        async def read(self):
+            nonlocal read
+            read = True
+            return b"must not be read"
+
+    async def active_epoch(_person_id):
+        return 8
+
+    async def unexpected(*_args, **_kwargs):
+        raise AssertionError("a stale reservation must have no side effects")
+
+    monkeypatch.setattr(career_main, "authorize_person", _noop_authorize)
+    monkeypatch.setattr(
+        "memory.semantic.person_identity_epoch",
+        active_epoch,
+    )
+    monkeypatch.setattr(cache, "set_resume_job", unexpected)
+
+    from fastapi import BackgroundTasks
+
+    with pytest.raises(career_main.HTTPException) as error:
+        await career_main.upload_resume_file(
+            BackgroundTasks(),
+            person_id="person-1",
+            file=UnreadUpload(),
+            upload_order=3,
+            identity_epoch=7,
+        )
+
+    assert error.value.status_code == 409
+    assert read is False
+
+
+@pytest.mark.asyncio
+async def test_upload_requires_reservation_epoch_before_file_read(monkeypatch):
+    read = False
+
+    class UnreadUpload:
+        filename = "resume.txt"
+        content_type = "text/plain"
+
+        async def read(self):
+            nonlocal read
+            read = True
+            return b"must not be read"
+
+    async def active_epoch(_person_id):
+        return 0
+
+    monkeypatch.setattr(career_main, "authorize_person", _noop_authorize)
+    monkeypatch.setattr(
+        "memory.semantic.person_identity_epoch",
+        active_epoch,
+    )
+
+    from fastapi import BackgroundTasks
+
+    with pytest.raises(career_main.HTTPException) as error:
+        await career_main.upload_resume_file(
+            BackgroundTasks(),
+            person_id="person-1",
+            file=UnreadUpload(),
+            upload_order=1,
+            identity_epoch=None,
+        )
+
+    assert error.value.status_code == 409
+    assert read is False
+
+
+@pytest.mark.asyncio
+async def test_unreserved_upload_captures_epoch_before_file_read(monkeypatch):
+    events: list[str] = []
+
+    class TrackingUpload:
+        filename = "resume.txt"
+        content_type = "text/plain"
+
+        async def read(self):
+            events.append("file-read")
+            return (
+                b"Platform Engineer with extensive experience building reliable "
+                b"distributed systems, observability, APIs, and data platforms."
+            )
+
+    async def active_epoch(_person_id):
+        events.append("identity-epoch")
+        return 5
+
+    async def reserve(_person_id, *, expected_identity_epoch=None):
+        assert expected_identity_epoch == 5
+        events.append("reserve")
+        return 1
+
+    async def set_job(_person_id, data):
+        assert data["identity_epoch"] == 5
+        events.append("job")
+        return True
+
+    monkeypatch.setattr(career_main, "authorize_person", _noop_authorize)
+    monkeypatch.setattr(
+        "memory.semantic.person_identity_epoch",
+        active_epoch,
+    )
+    monkeypatch.setattr(career_main, "reserve_resume_upload_order", reserve)
+    monkeypatch.setattr(cache, "set_resume_job", set_job)
+
+    from fastapi import BackgroundTasks
+
+    response = await career_main.upload_resume_file(
+        BackgroundTasks(),
+        person_id="person-1",
+        file=TrackingUpload(),
+        upload_order=None,
+        identity_epoch=None,
+    )
+
+    assert response.status_code == 202
+    assert events == ["identity-epoch", "reserve", "file-read", "job"]
+
+
+@pytest.mark.asyncio
 async def test_text_ingest_skips_cache_and_embeddings_when_superseded(monkeypatch):
     side_effects = []
 
-    async def reserve(_person_id):
+    async def identity_epoch(_person_id):
+        return 0
+
+    async def reserve(_person_id, *, expected_identity_epoch=None):
+        assert expected_identity_epoch == 0
         return 1
 
-    async def ingest(*, person_id, resume_text, upload_order):
+    async def ingest(
+        *,
+        person_id,
+        resume_text,
+        upload_order,
+        expected_identity_epoch,
+    ):
         assert resume_text == "Older resume text"
         assert upload_order == 1
+        assert expected_identity_epoch == 0
         return _superseded_result(person_id)
 
     async def unexpected(*_args, **_kwargs):
@@ -43,6 +210,11 @@ async def test_text_ingest_skips_cache_and_embeddings_when_superseded(monkeypatc
 
     monkeypatch.setattr(career_main, "reserve_resume_upload_order", reserve)
     monkeypatch.setattr(career_main, "ingest_resume", ingest)
+    monkeypatch.setattr(
+        career_main.semantic_memory,
+        "person_identity_epoch",
+        identity_epoch,
+    )
     monkeypatch.setattr(cache, "invalidate_person", unexpected)
     monkeypatch.setattr(career_main, "_generate_embeddings", unexpected)
 
@@ -59,19 +231,77 @@ async def test_text_ingest_skips_cache_and_embeddings_when_superseded(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_text_ingest_rejects_delete_reactivate_before_return(monkeypatch):
+    epochs = iter((7, 8))
+
+    async def identity_epoch(_person_id):
+        return next(epochs)
+
+    async def reserve(_person_id, *, expected_identity_epoch=None):
+        assert expected_identity_epoch == 7
+        return 1
+
+    async def ingest(**kwargs):
+        assert kwargs["expected_identity_epoch"] == 7
+        return {
+            "status": "ok",
+            "person_id": kwargs["person_id"],
+            "resume_fingerprint": "same-fingerprint",
+            "upload_order": 1,
+        }
+
+    async def invalidate(_person_id, *, expected_identity_epoch=None, **_kwargs):
+        assert expected_identity_epoch == 7
+
+    async def embed(_person_id, **kwargs):
+        assert kwargs["expected_identity_epoch"] == 7
+        return {"status": "failed"}
+
+    monkeypatch.setattr(
+        career_main.semantic_memory,
+        "person_identity_epoch",
+        identity_epoch,
+    )
+    monkeypatch.setattr(career_main, "reserve_resume_upload_order", reserve)
+    monkeypatch.setattr(career_main, "ingest_resume", ingest)
+    monkeypatch.setattr(cache, "invalidate_person", invalidate)
+    monkeypatch.setattr(career_main, "_generate_embeddings", embed)
+
+    with pytest.raises(career_main.HTTPException) as error:
+        await career_main.ingest_resume_endpoint(
+            career_main.ResumeIngestRequest(
+                person_id="reactivated-person",
+                resume_text="Old identity resume",
+            )
+        )
+
+    assert error.value.status_code == 410
+
+
+@pytest.mark.asyncio
 async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatch):
     side_effects = []
 
-    async def ingest(*, person_id, resume_text, upload_order):
+    async def ingest(
+        *, person_id, resume_text, upload_order, expected_identity_epoch
+    ):
         assert len(resume_text) >= 100
         assert upload_order == 2
+        assert expected_identity_epoch == 0
         return _superseded_result(person_id)
+
+    async def identity_epoch(_person_id):
+        return 0
 
     async def unexpected(*_args, **_kwargs):
         side_effects.append("called")
         raise AssertionError("superseded uploads must skip post-ingestion work")
 
     monkeypatch.setattr(career_main, "ingest_resume", ingest)
+    monkeypatch.setattr(
+        "memory.semantic.person_identity_epoch",
+        identity_epoch,
+    )
     monkeypatch.setattr(cache, "invalidate_person", unexpected)
     monkeypatch.setattr(career_main, "_generate_embeddings", unexpected)
 
@@ -90,6 +320,7 @@ async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatc
 
     async def record(_person_id, data):
         jobs.append(data)
+        return True
 
     monkeypatch.setattr(cache, "set_resume_job", record)
 
@@ -99,6 +330,7 @@ async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatc
         person_id="api-person",
         file=upload,
         upload_order=2,
+        identity_epoch=0,
     )
     # The upload is answered before the ingest runs, so the outcome arrives on
     # the job rather than in this response.
@@ -110,6 +342,35 @@ async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatc
     assert finished["filename"] == "older-resume.txt"
     assert finished["format"] == "txt"
     assert side_effects == []
+
+
+@pytest.mark.asyncio
+async def test_background_resume_failure_always_writes_a_terminal_job(monkeypatch):
+    """The worker has no request to report through, so its error job is final."""
+    jobs: list[dict] = []
+
+    async def fail_ingest(**_kwargs):
+        raise RuntimeError("provider disappeared")
+
+    async def record(person_id, data):
+        jobs.append({"person_id": person_id, **data})
+
+    monkeypatch.setattr(career_main, "ingest_resume", fail_ingest)
+    monkeypatch.setattr(cache, "set_resume_job", record)
+
+    await career_main._process_resume_upload(
+        person_id="failure-person",
+        resume_text="A" * 120,
+        upload_order=3,
+        identity_epoch=0,
+        filename="resume.txt",
+        fmt="txt",
+    )
+
+    assert jobs[-1]["status"] == "error"
+    assert jobs[-1]["reason"] == "resume_processing_failed"
+    assert jobs[-1]["error_type"] == "RuntimeError"
+    assert jobs[-1]["upload_order"] == 3
 
 
 # -- Reading back the resume on file -------------------------------------------
@@ -224,7 +485,9 @@ async def _drive_rebuild(monkeypatch, ingest, *, re_extract=False):
     monkeypatch.setattr(resume_pipeline, "_load_resume_snapshot", _snapshot)
     monkeypatch.setattr(resume_pipeline, "ingest_resume", ingest)
     return await resume_pipeline.rebuild_profile_from_snapshot(
-        "person-1", re_extract=re_extract,
+        "person-1",
+        re_extract=re_extract,
+        expected_identity_epoch=0,
     )
 
 

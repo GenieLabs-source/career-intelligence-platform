@@ -1038,6 +1038,23 @@ async def test_payment_activation_is_concurrent_and_historical_replay_safe(monke
                 currency TEXT NOT NULL,
                 activated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+            CREATE TABLE "{schema}".payment_refunds (
+                id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+                razorpay_refund_id TEXT NOT NULL UNIQUE,
+                razorpay_payment_id TEXT NOT NULL,
+                razorpay_order_id TEXT,
+                subject_id_hash TEXT NOT NULL,
+                plan TEXT NOT NULL,
+                amount_paid_paise INTEGER NOT NULL,
+                amount_refunded_paise INTEGER NOT NULL,
+                refund_amount_paise INTEGER NOT NULL,
+                full_refund BOOLEAN NOT NULL,
+                access_revoked BOOLEAN NOT NULL,
+                refund_status TEXT NOT NULL,
+                lifecycle_observed BOOLEAN NOT NULL,
+                processed_at TIMESTAMPTZ,
+                recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
             """
         )
 
@@ -1046,7 +1063,11 @@ async def test_payment_activation_is_concurrent_and_historical_replay_safe(monke
             await connection.execute(f'SET search_path TO "{schema}", public')
             return connection
 
+        async def person_is_active(_connection, _person_id):
+            return True
+
         monkeypatch.setattr(store, "connect", connect)
+        monkeypatch.setattr(store, "person_write_allowed", person_is_active)
         payment = {
             "person_id": "person-concurrent",
             "plan": "starter",
@@ -1170,6 +1191,10 @@ async def test_account_deletion_delegates_to_canonical_cross_store_erasure(monke
 
 @pytest.mark.asyncio
 async def test_redis_erasure_removes_only_the_requested_person(monkeypatch):
+    from brain_api.cache.redis_cache import person_cache_keys
+
+    profile_cache_key = person_cache_keys("person-1")[1]
+
     class FakeRedis:
         def __init__(self):
             self.data = {
@@ -1185,6 +1210,7 @@ async def test_redis_erasure_removes_only_the_requested_person(monkeypatch):
                 "voice_finalization:session-4": json.dumps(
                     {"person_id": "person-2"}
                 ),
+                profile_cache_key: json.dumps({"old": "private narrative"}),
                 "unrelated": "person-1",
             }
 
@@ -1215,6 +1241,7 @@ async def test_redis_erasure_removes_only_the_requested_person(monkeypatch):
     removed = await usage.erase_person_data("person-1")
 
     assert removed == 4
+    assert profile_cache_key not in redis.data
     assert set(redis.data) == {
         usage._erasure_key("person-1"),
         "usage:person-10:chat_daily:2026-07-25",
@@ -1223,6 +1250,153 @@ async def test_redis_erasure_removes_only_the_requested_person(monkeypatch):
         "voice_finalization:session-4",
         "unrelated",
     }
+
+
+@pytest.mark.asyncio
+async def test_redis_reactivation_clears_old_state_before_the_marker(monkeypatch):
+    from brain_api.cache.redis_cache import person_cache_keys
+
+    person_id = "returning-person"
+    marker = usage._erasure_key(person_id)
+    profile_key = person_cache_keys(person_id)[1]
+
+    class FakeRedis:
+        def __init__(self):
+            self.data = {
+                marker: "1",
+                f"usage:{person_id}:chat_daily:2026-09-09": "2",
+                profile_key: json.dumps({"old": "private narrative"}),
+                "unrelated": "keep",
+            }
+            self.deleted: list[str] = []
+
+        async def scan_iter(self, *, match, count):
+            del count
+            for key in list(self.data):
+                if fnmatch.fnmatch(key, match):
+                    yield key
+
+        async def get(self, key):
+            return self.data.get(key)
+
+        async def set(self, key, value):
+            self.data[key] = value
+            return True
+
+        async def delete(self, key):
+            self.deleted.append(key)
+            existed = key in self.data
+            self.data.pop(key, None)
+            return int(existed)
+
+        async def aclose(self):
+            return None
+
+    redis = FakeRedis()
+    monkeypatch.setattr(usage, "_redis", lambda: redis)
+
+    removed = await usage.reactivate_person_data(person_id)
+
+    assert removed == 1
+    assert marker not in redis.data
+    assert profile_key not in redis.data
+    assert redis.data == {"unrelated": "keep"}
+    assert redis.deleted[-1] == marker
+
+
+@pytest.mark.asyncio
+async def test_redis_reactivation_prepare_keeps_marker_when_cleanup_fails(monkeypatch):
+    person_id = "returning-person"
+    marker = usage._erasure_key(person_id)
+    usage_key = f"usage:{person_id}:chat_daily:2026-09-09"
+
+    class FakeRedis:
+        def __init__(self):
+            self.data = {usage_key: "2"}
+
+        async def scan_iter(self, *, match, count):
+            del count
+            for key in list(self.data):
+                if fnmatch.fnmatch(key, match):
+                    yield key
+
+        async def get(self, key):
+            return self.data.get(key)
+
+        async def set(self, key, value):
+            self.data[key] = value
+            return True
+
+        async def delete(self, key):
+            if key == usage_key:
+                raise RuntimeError("cleanup unavailable")
+            self.data.pop(key, None)
+            return 1
+
+        async def aclose(self):
+            return None
+
+    redis = FakeRedis()
+    monkeypatch.setattr(usage, "_redis", lambda: redis)
+
+    with pytest.raises(RuntimeError, match="cleanup unavailable"):
+        await usage.prepare_person_reactivation(person_id)
+
+    assert redis.data[marker] == "1"
+
+
+@pytest.mark.asyncio
+async def test_redis_reactivation_finalize_failure_stays_blocked_and_retries(
+    monkeypatch,
+):
+    person_id = "returning-person"
+    marker = usage._erasure_key(person_id)
+    late_usage_key = f"usage:{person_id}:chat_daily:2026-09-09"
+
+    class FakeRedis:
+        def __init__(self):
+            self.data = {marker: "1", late_usage_key: "2"}
+            self.fail_marker_delete = True
+
+        async def scan_iter(self, *, match, count):
+            del count
+            for key in list(self.data):
+                if fnmatch.fnmatch(key, match):
+                    yield key
+
+        async def get(self, key):
+            return self.data.get(key)
+
+        async def set(self, key, value):
+            self.data[key] = value
+            return True
+
+        async def delete(self, key):
+            if key == marker and self.fail_marker_delete:
+                self.fail_marker_delete = False
+                raise RuntimeError("marker delete unavailable")
+            existed = key in self.data
+            self.data.pop(key, None)
+            return int(existed)
+
+        async def aclose(self):
+            return None
+
+    redis = FakeRedis()
+    monkeypatch.setattr(usage, "_redis", lambda: redis)
+
+    with pytest.raises(RuntimeError, match="marker delete unavailable"):
+        await usage.finalize_person_reactivation(person_id)
+
+    assert redis.data[marker] == "1"
+    assert late_usage_key not in redis.data
+
+    retry_usage_key = f"usage:{person_id}:chat_daily:2026-09-10"
+    redis.data[retry_usage_key] = "1"
+    await usage.finalize_person_reactivation(person_id)
+
+    assert marker not in redis.data
+    assert retry_usage_key not in redis.data
 
 
 @pytest.mark.asyncio

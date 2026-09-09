@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import hmac
 import logging
 import os
@@ -24,7 +25,13 @@ from authn import (
 )
 from settings import settings as app_settings
 
-from .privacy_erasure import person_is_erased, person_write_allowed
+from .privacy_erasure import (
+    PersonIdentitySupersededError,
+    person_erasure_hash,
+    person_identity_epoch,
+    person_is_erased,
+    person_write_allowed,
+)
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -74,6 +81,43 @@ _EXISTING_PERSON_BY_EMAIL_SQL = """
     WHERE lower(email) = lower($1) AND deactivated_at IS NULL
     ORDER BY created_at ASC
     LIMIT 1
+"""
+
+_AUTH_ACCOUNT_DEACTIVATED_SQL = """
+    SELECT deactivated_at IS NOT NULL
+      FROM auth_accounts
+     WHERE person_id = $1
+"""
+
+_DELETION_RETRY_ALLOWED_SQL = """
+    SELECT
+      EXISTS (
+        SELECT 1
+          FROM privacy_erasure_tombstones
+         WHERE subject_id_hash = $1
+      )
+      AND EXISTS (
+        SELECT 1
+          FROM auth_accounts
+         WHERE person_id = $2
+           AND deactivated_at IS NULL
+      )
+"""
+
+_REACTIVATE_AUTH_ACCOUNT_SQL = """
+    UPDATE auth_accounts
+       SET deactivated_at = NULL,
+           updated_at = clock_timestamp()
+     WHERE person_id = $1
+       AND deactivated_at IS NOT NULL
+    RETURNING person_id
+"""
+
+_SET_REACTIVATION_BEARER_CUTOFF_SQL = """
+    UPDATE privacy_identity_epochs
+       SET updated_at = clock_timestamp()
+     WHERE subject_id_hash = $1
+    RETURNING subject_id_hash
 """
 
 _UPSERT_AUTH_ACCOUNT_SQL = """
@@ -130,6 +174,90 @@ def google_auth_configured() -> bool:
             and session_config.secure_cookie
         )
     return configured
+
+
+def _account_reactivation_enabled() -> bool:
+    """Rollout gate for lifting deletion barriers.
+
+    Identity epochs only protect writes made by workers that understand them.
+    Keep reactivation disabled by default while a release rolls, then enable it
+    in a follow-up task-definition deployment after all old workers drain.
+    """
+    return os.environ.get("ACCOUNT_REACTIVATION_ENABLED", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+async def session_identity_is_current(user: AuthenticatedUser) -> bool:
+    """Reject a signed browser session from an earlier account lifetime."""
+    try:
+        current_epoch = await person_identity_epoch(user.person_id)
+    except PersonIdentitySupersededError:
+        return False
+    return current_epoch == user.identity_epoch
+
+
+@asynccontextmanager
+async def account_lifecycle_guard(person_id: str):
+    """Serialize cross-service deletion and reactivation for one identity."""
+    connection = await asyncpg.connect(_asyncpg_dsn())
+    locked = False
+    try:
+        await connection.execute(
+            "SELECT pg_advisory_lock("
+            "hashtextextended('account-lifecycle:' || $1, 0))",
+            person_id,
+        )
+        locked = True
+        yield
+    finally:
+        try:
+            if locked:
+                await connection.execute(
+                    "SELECT pg_advisory_unlock("
+                    "hashtextextended('account-lifecycle:' || $1, 0))",
+                    person_id,
+                )
+        finally:
+            await connection.close()
+
+
+async def deletion_retry_session_is_allowed(
+    request: Request,
+    user: AuthenticatedUser,
+) -> bool:
+    """Let an invalidated cookie finish only its own in-progress deletion.
+
+    Career establishes the tombstone and advances the epoch before Brain erases
+    every remaining store. If a later component fails, the browser must be able
+    to retry the same DELETE even though its cookie now belongs to the prior
+    epoch. The durable tombstone distinguishes that case from a stale cookie
+    replayed after the account has been reactivated.
+    """
+    if request.method != "DELETE":
+        return False
+    prefix = "/user/"
+    path = request.url.path
+    if not path.startswith(prefix):
+        return False
+    requested_person_id = path.removeprefix(prefix)
+    if not requested_person_id or "/" in requested_person_id:
+        return False
+    if not hmac.compare_digest(requested_person_id, user.person_id):
+        return False
+    connection = await asyncpg.connect(_asyncpg_dsn())
+    try:
+        allowed = await connection.fetchval(
+            _DELETION_RETRY_ALLOWED_SQL,
+            person_erasure_hash(user.person_id),
+            user.person_id,
+        )
+        return allowed is True
+    finally:
+        await connection.close()
 
 
 def _verify_google_token_sync(credential: str) -> dict[str, Any]:
@@ -223,14 +351,30 @@ async def _person_id_for_login(
     return _proposed_person_id(subject, provider)
 
 
-async def _ensure_login_allowed(person_id: str) -> None:
-    """Let a deleted account back in, because deletion is a soft delete now.
+async def _auth_account_deactivated(person_id: str) -> bool:
+    """Whether the retained identity proves account deletion completed."""
+    connection = await asyncpg.connect(_asyncpg_dsn())
+    try:
+        value = await connection.fetchval(
+            _AUTH_ACCOUNT_DEACTIVATED_SQL,
+            person_id,
+        )
+        return value is True
+    finally:
+        await connection.close()
 
-    The lift has to happen HERE, before the refusal. It used to run in
-    google_login after upsert_auth_account returned - but upsert_auth_account
-    calls this function first, so the 410 was raised before the lift could ever
-    execute and every deleted account stayed permanently locked out. The soft
-    delete was unreachable for exactly the people it was written for.
+
+async def _ensure_login_allowed(
+    person_id: str,
+    *,
+    allow_reactivation: bool = False,
+) -> None:
+    """Refuse erased identities, or explicitly reactivate a completed deletion.
+
+    A valid cookie or bearer token is not a request to recreate an account.
+    Only the fresh Google credential flow opts into reactivation.  The retained
+    auth row is the durable completion signal: it is marked deactivated only
+    after object, Redis, Postgres and Career DNA deletion all succeed.
 
     Nothing is restored: the Career DNA and uploaded files were deleted when
     the account was. Signing in is the deliberate act that clears the barrier
@@ -243,14 +387,110 @@ async def _ensure_login_allowed(person_id: str) -> None:
             status_code=503,
             detail="Account privacy status is temporarily unavailable.",
         ) from exc
-    if not erased:
+    if not allow_reactivation:
+        if erased:
+            raise HTTPException(
+                status_code=410,
+                detail="This account was erased. Sign in again to start over.",
+            )
+        try:
+            deactivated = await _auth_account_deactivated(person_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Account privacy status is temporarily unavailable.",
+            ) from exc
+        if deactivated:
+            raise HTTPException(
+                status_code=410,
+                detail="This account was erased. Sign in again to start over.",
+            )
         return
 
     try:
         from .career_dna_client import reactivate_person
+        from .entitlements.usage import (
+            finalize_person_reactivation,
+            prepare_person_reactivation,
+        )
 
-        await reactivate_person(person_id)
-        erased = await person_is_erased(person_id)
+        async with account_lifecycle_guard(person_id):
+            # Re-read under the same orchestration lock held by account DELETE.
+            # This closes the middleware-check/use window where a deletion
+            # retry and a fresh credential could otherwise cross lifetimes.
+            erased = await person_is_erased(person_id)
+            deactivated = await _auth_account_deactivated(person_id)
+            if not deactivated:
+                if not erased:
+                    return
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "Account deletion has not completed. Retry deletion or "
+                        "contact support before signing in again."
+                    ),
+                )
+            if not _account_reactivation_enabled():
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "Account reactivation is temporarily unavailable while "
+                        "a privacy-safety update completes. Please retry later."
+                    ),
+                )
+
+            # A prior login attempt may have lifted the Postgres barrier before
+            # it crashed, so the retained deactivation flag intentionally
+            # triggers this entire idempotent repair even when person_is_erased
+            # is false. Brain's marker remains set throughout Career cleanup.
+            await prepare_person_reactivation(person_id)
+            await reactivate_person(person_id)
+            await finalize_person_reactivation(person_id)
+            # Clear the retained completion flag only after both services have
+            # removed their barriers, and while deletion is still excluded by
+            # the same lifecycle lock.  A later unconditional clear in the
+            # login handler could otherwise race a DELETE and resurrect its
+            # auth row after deletion completed.
+            auth_clear_attempted = False
+            try:
+                auth_clear_attempted = True
+                if not await reactivate_auth_account(person_id):
+                    raise RuntimeError(
+                        "deactivated auth account was not reactivated"
+                    )
+                erased = await person_is_erased(person_id)
+                deactivated = await _auth_account_deactivated(person_id)
+                if erased or deactivated:
+                    raise RuntimeError(
+                        "reactivation did not durably clear every privacy barrier"
+                    )
+            except BaseException:
+                # Finalizing Brain removed its write-blocking marker. Restore
+                # that marker before restoring the retained auth signal, and
+                # do both while the lifecycle lock still excludes deletion and
+                # another reactivation attempt. Each compensation is isolated
+                # so one failure cannot prevent the other from being attempted;
+                # the original reactivation failure is re-raised below.
+                try:
+                    await prepare_person_reactivation(person_id)
+                except BaseException as compensation_exc:  # noqa: BLE001
+                    logging.getLogger("brain_api.auth").error(
+                        "reactivation_brain_barrier_compensation_failed "
+                        "person_id=%s error_type=%s",
+                        person_id,
+                        type(compensation_exc).__name__,
+                    )
+                if auth_clear_attempted:
+                    try:
+                        await deactivate_auth_account(person_id)
+                    except BaseException as compensation_exc:  # noqa: BLE001
+                        logging.getLogger("brain_api.auth").error(
+                            "reactivation_auth_compensation_failed "
+                            "person_id=%s error_type=%s",
+                            person_id,
+                            type(compensation_exc).__name__,
+                        )
+                raise
     except HTTPException:
         raise
     except Exception as exc:
@@ -275,20 +515,43 @@ async def upsert_auth_account(
     claims: dict[str, Any],
     *,
     provider: str = "google",
+    reactivate_erased: bool = False,
 ) -> str:
     subject = str(claims["sub"])
     email = str(claims["email"]).strip().lower()
-    await _ensure_login_allowed(_proposed_person_id(subject, provider))
 
+    # Resolve the retained mapping before deciding which privacy barrier to
+    # lift. Legacy/imported provider rows are allowed to use a person_id that
+    # differs from today's deterministic proposal; checking only the proposal
+    # strands exactly those deleted accounts on fresh sign-in.
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
         async with connection.transaction():
             await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
             await connection.execute(_CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL)
-            proposed_person_id = await _person_id_for_login(
+            resolved_person_id = await _person_id_for_login(
                 connection, provider=provider, subject=subject, email=email,
             )
-            if not await person_write_allowed(connection, proposed_person_id):
+    finally:
+        await connection.close()
+
+    await _ensure_login_allowed(
+        resolved_person_id,
+        allow_reactivation=reactivate_erased,
+    )
+
+    connection = await asyncpg.connect(_asyncpg_dsn())
+    try:
+        async with connection.transaction():
+            current_person_id = await _person_id_for_login(
+                connection, provider=provider, subject=subject, email=email,
+            )
+            if current_person_id != resolved_person_id:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Account mapping changed during sign-in. Please retry.",
+                )
+            if not await person_write_allowed(connection, resolved_person_id):
                 raise HTTPException(
                     status_code=410,
                     detail="This account was erased and cannot be reactivated.",
@@ -296,7 +559,7 @@ async def upsert_auth_account(
             row = await connection.fetchrow(
                 _UPSERT_AUTH_ACCOUNT_SQL,
                 subject,
-                proposed_person_id,
+                resolved_person_id,
                 email,
                 str(claims.get("name") or claims["email"]).strip()[:200],
                 str(claims.get("picture") or "")[:2048],
@@ -308,7 +571,8 @@ async def upsert_auth_account(
     if row is None or not str(row["person_id"]).strip():
         raise RuntimeError("Sign-in account mapping did not return a person_id")
     person_id = str(row["person_id"])
-    await _ensure_login_allowed(person_id)
+    if not reactivate_erased:
+        await _ensure_login_allowed(person_id)
     return person_id
 
 
@@ -343,13 +607,26 @@ async def reactivate_auth_account(person_id: str) -> bool:
     """
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
-        row = await connection.fetchval(
-            "UPDATE auth_accounts SET deactivated_at = NULL, updated_at = now() "
-            "WHERE person_id = $1 AND deactivated_at IS NOT NULL "
-            "RETURNING person_id",
-            person_id,
-        )
-        return row is not None
+        async with connection.transaction():
+            row = await connection.fetchval(
+                _REACTIVATE_AUTH_ACCOUNT_SQL,
+                person_id,
+            )
+            if row is None:
+                return False
+            cutoff = await connection.fetchval(
+                _SET_REACTIVATION_BEARER_CUTOFF_SQL,
+                person_erasure_hash(person_id),
+            )
+            if cutoff is None:
+                # Clearing deactivated_at without a retained epoch would make
+                # every previously issued bearer indistinguishable from the
+                # new account lifetime. Raising inside the transaction rolls
+                # the auth update back and keeps the identity fail-closed.
+                raise RuntimeError(
+                    "reactivation identity epoch is missing"
+                )
+        return True
     finally:
         await connection.close()
 
@@ -415,7 +692,7 @@ async def google_login(
         raise HTTPException(status_code=403, detail="Login CSRF validation failed.")
     claims = await verify_google_credential(payload.credential)
     try:
-        person_id = await upsert_auth_account(claims)
+        person_id = await upsert_auth_account(claims, reactivate_erased=True)
     except HTTPException:
         raise
     except Exception as exc:
@@ -424,17 +701,24 @@ async def google_login(
             detail="Account storage is unavailable. Try again shortly.",
         ) from exc
 
-    # The erasure barrier is lifted in _ensure_login_allowed, which runs inside
-    # upsert_auth_account before it can refuse. This clears the deactivation
-    # flag on the sign-in row, which that path does not touch.
+    # _ensure_login_allowed performs cleanup, clears the retained auth flag,
+    # and verifies the durable state while holding the lifecycle lock. Do not
+    # clear the flag here: an ordinary active login can overlap DELETE.
     try:
-        await reactivate_auth_account(person_id)
-    except Exception as exc:  # a failed flag clear must not block signing in
+        await _ensure_login_allowed(person_id)
+        identity_epoch = await person_identity_epoch(person_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
         logging.getLogger("brain_api.auth").warning(
             "reactivation_failed person_id=%s error_type=%s",
             person_id,
             type(exc).__name__,
         )
+        raise HTTPException(
+            status_code=503,
+            detail="Your account could not be restored just now. Please retry.",
+        ) from exc
 
     user = AuthenticatedUser(
         subject=str(claims["sub"]),
@@ -443,6 +727,7 @@ async def google_login(
         name=str(claims.get("name") or claims["email"]).strip()[:200],
         picture=str(claims.get("picture") or "")[:1024],
         hosted_domain=str(claims.get("hd") or "").strip().lower()[:255],
+        identity_epoch=identity_epoch,
     )
     try:
         token, session_user = create_session_token(user, session_config)
@@ -510,6 +795,20 @@ async def auth_me(request: Request) -> dict[str, Any]:
             "auth_type": "oidc" if AUTH_ENABLED else "development",
             "roles": sorted(principal.roles),
         }
+    try:
+        session_current = await session_identity_is_current(user)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication privacy status is temporarily unavailable.",
+        ) from exc
+    if not session_current:
+        response = JSONResponse(
+            status_code=401,
+            content={"detail": "Authentication session is no longer valid."},
+        )
+        clear_session_cookie(response, session_config)
+        return response
     await _ensure_login_allowed(user.person_id)
     return {
         "authenticated": True,

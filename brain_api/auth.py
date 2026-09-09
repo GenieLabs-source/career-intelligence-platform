@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import math
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -15,6 +16,8 @@ from authn import (
     oidc_person_id,
 )
 from settings import settings as app_settings
+
+from .privacy_erasure import person_erasure_hash
 
 # Provider-neutral OIDC configuration. A complete configuration verifies the
 # JWT signature, issuer, and audience before deriving person_id from `sub`.
@@ -31,6 +34,32 @@ SESSION_CONFIG = SessionConfig.from_settings(app_settings)
 _jwk_client = None
 
 
+_BEARER_IDENTITY_CUTOFF_SQL = """
+    SELECT
+      COALESCE((
+        SELECT identity_epoch
+          FROM privacy_identity_epochs
+         WHERE subject_id_hash = $1
+      ), 0) AS identity_epoch,
+      EXTRACT(EPOCH FROM (
+        SELECT updated_at
+          FROM privacy_identity_epochs
+         WHERE subject_id_hash = $1
+      )) AS identity_updated_at,
+      EXISTS (
+        SELECT 1
+          FROM privacy_erasure_tombstones
+         WHERE subject_id_hash = $1
+      ) AS erased,
+      EXISTS (
+        SELECT 1
+          FROM auth_accounts AS account
+         WHERE account.person_id = $2
+           AND (to_jsonb(account)->>'deactivated_at') IS NOT NULL
+      ) AS deactivated
+"""
+
+
 @dataclass(frozen=True)
 class Principal:
     subject: str
@@ -38,6 +67,116 @@ class Principal:
     internal: bool = False
     email: str = ""
     name: str = ""
+
+
+async def _require_current_bearer_identity(
+    person_id: str,
+    issued_at: Any,
+    authenticated_at: Any = None,
+    *,
+    allow_deletion_retry: bool = False,
+) -> None:
+    """Reject bearer credentials from an earlier account lifetime.
+
+    Epoch zero preserves pre-rollout providers that omitted ``iat``. Once a
+    deletion advances the retained epoch, both the bearer and its upstream
+    login must be strictly newer than the transition. Checking ``auth_time``
+    prevents a pre-deletion refresh grant or provider SSO session from minting
+    a superficially new access token. The strict boundary deliberately rejects
+    an ambiguous same-second credential rather than admitting an old identity.
+    """
+    from .coaching.db import connect
+
+    connection = None
+    try:
+        connection = await connect()
+        row = await connection.fetchrow(
+            _BEARER_IDENTITY_CUTOFF_SQL,
+            person_erasure_hash(person_id),
+            person_id,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Account identity status is temporarily unavailable.",
+        ) from exc
+    finally:
+        if connection is not None:
+            await connection.close()
+
+    if row is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Account identity status is temporarily unavailable.",
+        )
+    erased = row["erased"]
+    deactivated = row["deactivated"]
+    if type(erased) is not bool or type(deactivated) is not bool:
+        raise HTTPException(
+            status_code=503,
+            detail="Account identity status is temporarily unavailable.",
+        )
+    if erased:
+        # A deletion advances the epoch before all stores are swept. The old
+        # bearer may finish only that same destructive operation while the
+        # tombstone remains and no completed Google deletion signal exists.
+        # The caller computes this opt-in from the exact self-DELETE route.
+        if allow_deletion_retry and not deactivated:
+            return
+        raise HTTPException(
+            status_code=401,
+            detail="Bearer token is no longer valid for this account identity.",
+        )
+    if deactivated:
+        raise HTTPException(
+            status_code=401,
+            detail="Bearer token is no longer valid for this account identity.",
+        )
+
+    identity_epoch = row["identity_epoch"]
+    if type(identity_epoch) is not int or identity_epoch < 0:
+        raise HTTPException(
+            status_code=503,
+            detail="Account identity status is temporarily unavailable.",
+        )
+    if identity_epoch == 0:
+        return
+
+    cutoff = row["identity_updated_at"]
+    try:
+        cutoff_number = float(cutoff)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Account identity status is temporarily unavailable.",
+        ) from exc
+    if isinstance(cutoff, bool) or not math.isfinite(cutoff_number):
+        raise HTTPException(
+            status_code=503,
+            detail="Account identity status is temporarily unavailable.",
+        )
+    timestamps = (issued_at, authenticated_at)
+    if any(
+        isinstance(timestamp, bool)
+        or not isinstance(timestamp, (int, float))
+        or not math.isfinite(float(timestamp))
+        or float(timestamp) <= cutoff_number
+        for timestamp in timestamps
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Bearer token is no longer valid for this account identity.",
+        )
+
+
+def _is_exact_self_deletion_request(request: Request, person_id: str) -> bool:
+    """Identify only the canonical destructive retry route for this subject."""
+    if request.method != "DELETE":
+        return False
+    if request.scope.get("path") != f"/user/{person_id}":
+        return False
+    path_person_id = request.path_params.get("person_id")
+    return path_person_id is None or path_person_id == person_id
 
 
 def _public_identity_claim(
@@ -187,6 +326,15 @@ async def current_principal(request: Request) -> Principal | None:
             person_id = oidc_person_id(claims)
         except ValueError:
             raise HTTPException(status_code=401, detail="token has no subject")
+        await _require_current_bearer_identity(
+            person_id,
+            claims.get("iat"),
+            claims.get("auth_time"),
+            allow_deletion_retry=_is_exact_self_deletion_request(
+                request,
+                person_id,
+            ),
+        )
         email = _public_identity_claim(claims, "email", max_length=320).lower()
         if "@" not in email:
             email = ""

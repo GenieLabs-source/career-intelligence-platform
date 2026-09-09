@@ -158,12 +158,17 @@ def _capture_job(monkeypatch):
 
     async def record(_person_id, data):
         jobs.append(data)
+        return True
 
     monkeypatch.setattr(cache, "set_resume_job", record)
     return jobs
 
 
 async def _upload_and_drain(monkeypatch, *, person_id="api-person"):
+    async def identity_epoch(_person_id):
+        return 0
+
+    monkeypatch.setattr("memory.semantic.person_identity_epoch", identity_epoch)
     background = BackgroundTasks()
     upload = UploadFile(
         file=BytesIO(RESUME_TEXT.encode()),
@@ -175,6 +180,7 @@ async def _upload_and_drain(monkeypatch, *, person_id="api-person"):
         person_id=person_id,
         file=upload,
         upload_order=1,
+        identity_epoch=0,
     )
     await background()
     return response
@@ -197,7 +203,10 @@ async def test_file_upload_reports_ingestion_failures_on_the_job(
     monkeypatch,
     reason,
 ):
-    async def ingest(*, person_id, resume_text, upload_order):
+    async def ingest(
+        *, person_id, resume_text, upload_order, expected_identity_epoch
+    ):
+        assert expected_identity_epoch == 0
         return _error_result(reason)
 
     monkeypatch.setattr(career_main, "ingest_resume", ingest)
@@ -230,14 +239,30 @@ async def test_text_ingest_maps_ingestion_failures_to_the_right_status(
     reason,
     expected_status,
 ):
-    async def reserve(_person_id):
+    async def identity_epoch(_person_id):
+        return 0
+
+    async def reserve(_person_id, *, expected_identity_epoch=None):
+        assert expected_identity_epoch == 0
         return 1
 
-    async def ingest(*, person_id, resume_text, upload_order):
+    async def ingest(
+        *,
+        person_id,
+        resume_text,
+        upload_order,
+        expected_identity_epoch,
+    ):
+        assert expected_identity_epoch == 0
         return _error_result(reason)
 
     monkeypatch.setattr(career_main, "reserve_resume_upload_order", reserve)
     monkeypatch.setattr(career_main, "ingest_resume", ingest)
+    monkeypatch.setattr(
+        career_main.semantic_memory,
+        "person_identity_epoch",
+        identity_epoch,
+    )
     _reject_post_ingestion(monkeypatch)
 
     with pytest.raises(HTTPException) as failure:
@@ -253,7 +278,7 @@ async def test_text_ingest_maps_ingestion_failures_to_the_right_status(
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume():
+async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume(monkeypatch):
     """`detect_format` recognises .doc but no extractor handles it.
 
     It used to pass the 415 check, reach extraction, and surface as a 422 that
@@ -265,6 +290,14 @@ async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume():
         headers=Headers({"content-type": "application/msword"}),
     )
 
+    async def identity_epoch(_person_id):
+        return 0
+
+    monkeypatch.setattr(
+        "memory.semantic.person_identity_epoch",
+        identity_epoch,
+    )
+
     # A format we cannot open is known before any work starts, so it still
     # fails the upload itself. Only what happens after the file is accepted
     # moves to the job.
@@ -274,6 +307,7 @@ async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume():
             person_id="api-person",
             file=upload,
             upload_order=1,
+            identity_epoch=0,
         )
 
     assert failure.value.status_code == 415

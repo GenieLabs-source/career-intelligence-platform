@@ -28,23 +28,47 @@ class _Connection:
     SQL - enough to drive the branches in coupons.py and record what was written.
     """
 
-    def __init__(self, row=None, already_redeemed_hash=None, paid_paise=None):
+    def __init__(
+        self, row=None, already_redeemed_hash=None, paid_paise=None,
+        other_reservation=False, bound_row=None, redemption_succeeds=True,
+        legacy_paid_paise=None,
+    ):
         self.row = row
         self.already_redeemed_hash = already_redeemed_hash
         self.paid_paise = paid_paise
+        self.other_reservation = other_reservation
+        self.bound_row = bound_row
+        self.redemption_succeeds = redemption_succeeds
+        self.legacy_paid_paise = legacy_paid_paise
         self.executions: list[tuple[str, tuple]] = []
+        self.queries: list[tuple[str, tuple]] = []
 
     @asynccontextmanager
     async def transaction(self):
         yield
 
     async def fetchrow(self, sql, *args):
-        if "FOR UPDATE" in sql:
-            return self.row
+        self.queries.append((sql, args))
+        if "SELECT code, reserved_person_hash" in sql:
+            return self.bound_row
+        if "SET state = 'redeemed'" in sql:
+            self.executions.append((sql, args))
+            return {"code": args[0]} if self.redemption_succeeds else None
+        if "reserved_plan = $4" in sql:
+            return (
+                {"paid_paise": self.legacy_paid_paise}
+                if self.legacy_paid_paise is not None else None
+            )
+        if "SET razorpay_order_id = $3" in sql:
+            return {"code": args[0]}
+        if "code <> $2" in sql:
+            return {"one": 1} if self.other_reservation else None
         if "SELECT 1 FROM coupons" in sql:
             return {"one": 1} if args[0] == self.already_redeemed_hash else None
         if "SELECT paid_paise" in sql:
             return None if self.paid_paise is None else {"paid_paise": self.paid_paise}
+        if "FOR UPDATE" in sql:
+            return self.row
         raise AssertionError(f"unexpected query: {sql}")
 
     async def execute(self, sql, *args):
@@ -174,7 +198,297 @@ async def test_holding_reserves_the_code_and_prices_it():
     assert reserved is not None
     assert reserved[0] == "STAR7K2MQX4P"
     assert reserved[1] == coupons._person_hash("person-1")
-    assert reserved[-1] == 119920
+    assert reserved[4] == 119920
+    assert reserved[5] == "premium"
+
+
+@pytest.mark.asyncio
+async def test_the_same_customer_cannot_overwrite_an_active_checkout():
+    """The person exception used to let a second order replace the amount held
+    for the first order. Every live reservation must now block re-holding."""
+    connection = _Connection(row=_row(state="reserved", held=True))
+
+    with pytest.raises(coupons.CouponError) as failure:
+        await coupons.hold(
+            connection, code="STAR-7K2MQX4P", plan="premium",
+            person_id="person-1", list_paise=149900,
+        )
+
+    reservation_query = next(
+        sql for sql, _ in connection.queries if "AS held" in sql
+    )
+    assert "reserved_person_hash IS DISTINCT FROM" not in reservation_query
+    assert "being used right now" in str(failure.value)
+    assert connection.written("state = 'reserved'") is None
+
+
+@pytest.mark.asyncio
+async def test_a_bound_order_never_expires_into_a_second_discounted_checkout():
+    """The pre-order hold has a TTL; the issued Razorpay order does not. Its
+    coupon/person/amount binding must therefore remain immutable."""
+    connection = _Connection(row=_row(state="reserved", held=True))
+
+    with pytest.raises(coupons.CouponError):
+        await coupons.hold(
+            connection, code="STAR-7K2MQX4P", plan="pro",
+            person_id="person-1", list_paise=299900,
+        )
+
+    reservation_query = next(
+        sql for sql, _ in connection.queries if "FOR UPDATE" in sql
+    )
+    assert "razorpay_order_id IS NOT NULL" in reservation_query
+    assert connection.written("state = 'reserved'") is None
+
+
+@pytest.mark.asyncio
+async def test_legacy_unbound_hold_never_expires_during_rolling_deploy():
+    """A NULL-plan hold was written by an old task which may already have
+    returned a payable order. Its lack of order id is not proof of abandonment."""
+    connection = _Connection(row=_row(state="reserved", held=True))
+
+    with pytest.raises(coupons.CouponError):
+        await coupons.hold(
+            connection, code="STAR-7K2MQX4P", plan="premium",
+            person_id="person-1", list_paise=149900,
+        )
+
+    reservation_query = next(
+        sql for sql, _ in connection.queries if "AS held" in sql
+    )
+    assert "reserved_plan IS NULL" in reservation_query
+    cleanup_queries = [
+        sql for sql, _args in connection.executions if "reserved_at <=" in sql
+    ]
+    assert cleanup_queries
+    assert all("reserved_plan IS NOT NULL" in sql for sql in cleanup_queries)
+
+
+@pytest.mark.asyncio
+async def test_retry_uses_the_bound_price_after_the_catalogue_price_changes():
+    connection = _Connection(bound_row={
+        "code": "STAR7K2MQX4P",
+        "reserved_person_hash": coupons._person_hash("person-1"),
+        "reserved_plan": "premium",
+        "razorpay_order_id": "order-existing",
+        "list_paise": 149900,
+        "discount_paise": 29980,
+        "paid_paise": 119920,
+    })
+
+    claim = await coupons.hold(
+        connection, code="STAR-7K2MQX4P", plan="premium",
+        person_id="person-1", list_paise=159900,
+    )
+
+    assert claim == coupons.Claim(
+        code="STAR7K2MQX4P", list_paise=149900,
+        discount_paise=29980, paid_paise=119920,
+        order_id="order-existing",
+    )
+    assert connection.written("state = 'reserved'") is None
+
+
+@pytest.mark.asyncio
+async def test_one_customer_cannot_hold_two_different_coupon_codes():
+    connection = _Connection(
+        row=_row(code="STARSECOND22"), other_reservation=True,
+    )
+
+    with pytest.raises(coupons.CouponError) as failure:
+        await coupons.hold(
+            connection, code="STAR-SECOND22", plan="premium",
+            person_id="person-1", list_paise=149900,
+        )
+
+    lock = next(
+        args[0]
+        for sql, args in connection.executions
+        if "pg_advisory_xact_lock" in sql
+    )
+    assert lock == f"coupon:person:{coupons._person_hash('person-1')}"
+    cleanup = next(
+        sql for sql, _args in connection.executions if "reserved_at <=" in sql
+    )
+    assert "state='reserved'" in cleanup
+    assert "razorpay_order_id IS NULL" in cleanup
+    assert "reserved_plan IS NOT NULL" in cleanup
+    assert "already in progress" in str(failure.value)
+    assert connection.written("state = 'reserved'") is None
+
+
+@pytest.mark.asyncio
+async def test_stale_unbound_target_is_released_before_it_is_reassigned():
+    """The rollout trigger rejects reserved-to-reserved refreshes. Current code
+    deliberately normalizes a stale target through available first."""
+    connection = _Connection(row=_row(state="reserved", held=False))
+
+    claim = await coupons.hold(
+        connection, code="STAR-7K2MQX4P", plan="premium",
+        person_id="person-2", list_paise=149900,
+    )
+
+    assert claim.paid_paise == 119920
+    cleanup_sql, cleanup_args = next(
+        (sql, args)
+        for sql, args in connection.executions
+        if "WHERE code = $1" in sql and "reserved_at <=" in sql
+    )
+    assert "razorpay_order_id IS NULL" in cleanup_sql
+    assert cleanup_args == ("STAR7K2MQX4P", coupons.RESERVATION_MINUTES)
+
+
+@pytest.mark.asyncio
+async def test_a_reservation_is_bound_to_one_razorpay_order():
+    connection = _Connection()
+
+    await coupons.bind_order(
+        connection,
+        code="star-7k2m-qx4p",
+        person_id="person-1",
+        order_id="order-1",
+    )
+
+    sql, args = next(
+        (sql, args)
+        for sql, args in connection.queries
+        if "SET razorpay_order_id = $3" in sql
+    )
+    assert "razorpay_order_id IS NULL" in sql
+    assert args[:3] == (
+        "STAR7K2MQX4P", coupons._person_hash("person-1"), "order-1",
+    )
+
+
+@pytest.mark.asyncio
+async def test_price_and_redemption_require_the_bound_order():
+    connection = _Connection(paid_paise=119920)
+
+    assert await coupons.charged_amount(
+        connection,
+        code="STAR7K2MQX4P",
+        person_id="person-1",
+        order_id="order-1",
+    ) == 119920
+    await coupons.redeem(
+        connection,
+        code="STAR7K2MQX4P",
+        person_id="person-1",
+        order_id="order-1",
+        payment_id="payment-1",
+    )
+
+    price_sql, price_args = next(
+        (sql, args)
+        for sql, args in connection.queries
+        if "SELECT paid_paise" in sql
+    )
+    redemption_sql, redemption_args = next(
+        (sql, args)
+        for sql, args in connection.executions
+        if "state = 'redeemed'" in sql
+    )
+    assert "razorpay_order_id = $3" in price_sql
+    assert price_args[2] == "order-1"
+    assert "razorpay_order_id = $3" in redemption_sql
+    assert redemption_args[2] == "order-1"
+
+
+@pytest.mark.asyncio
+async def test_old_release_reservation_is_bound_from_exact_trusted_order():
+    """The rolling-deploy bridge repairs only migration-016 rows written by an
+    old task, and makes the recovered order binding permanent."""
+    connection = _Connection(legacy_paid_paise=119920)
+
+    amount = await coupons.charged_amount(
+        connection,
+        code="STAR7K2MQX4P",
+        person_id="person-1",
+        order_id="order-old-task",
+        legacy_plan="premium",
+        legacy_list_paise=149900,
+        trusted_order_amount_paise=119920,
+    )
+
+    assert amount == 119920
+    sql, args = next(
+        (sql, args)
+        for sql, args in connection.queries
+        if "reserved_plan = $4" in sql
+    )
+    assert "razorpay_order_id IS NULL" in sql
+    assert "reserved_plan IS NULL" in sql
+    assert "paid_paise = $5" in sql
+    assert "list_paise = $6" in sql
+    assert args == (
+        "STAR7K2MQX4P",
+        coupons._person_hash("person-1"),
+        "order-old-task",
+        "premium",
+        119920,
+        149900,
+    )
+
+
+@pytest.mark.asyncio
+async def test_strict_lookup_does_not_lazy_bind_without_trusted_metadata():
+    connection = _Connection(legacy_paid_paise=119920)
+
+    amount = await coupons.charged_amount(
+        connection,
+        code="STAR7K2MQX4P",
+        person_id="person-1",
+        order_id="order-untrusted",
+    )
+
+    assert amount is None
+    assert not any("reserved_plan = $4" in sql for sql, _ in connection.queries)
+
+
+@pytest.mark.asyncio
+async def test_mismatched_redemption_cannot_commit_without_attribution():
+    connection = _Connection(
+        redemption_succeeds=False,
+        row={
+            "state": "reserved",
+            "reserved_person_hash": coupons._person_hash("person-1"),
+            "redeemed_person_hash": None,
+            "razorpay_order_id": "order-other",
+            "razorpay_payment_id": None,
+        },
+    )
+
+    with pytest.raises(coupons.CouponError, match="does not match"):
+        await coupons.redeem(
+            connection,
+            code="STAR7K2MQX4P",
+            person_id="person-1",
+            order_id="order-1",
+            payment_id="payment-1",
+        )
+
+
+@pytest.mark.asyncio
+async def test_exact_redemption_replay_is_the_only_allowed_noop():
+    person_hash = coupons._person_hash("person-1")
+    connection = _Connection(
+        redemption_succeeds=False,
+        row={
+            "state": "redeemed",
+            "reserved_person_hash": person_hash,
+            "redeemed_person_hash": person_hash,
+            "razorpay_order_id": "order-1",
+            "razorpay_payment_id": "payment-1",
+        },
+    )
+
+    assert await coupons.redeem(
+        connection,
+        code="STAR7K2MQX4P",
+        person_id="person-1",
+        order_id="order-1",
+        payment_id="payment-1",
+    ) is False
 
 
 @pytest.mark.asyncio

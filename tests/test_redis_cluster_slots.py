@@ -21,17 +21,31 @@ time. These tests keep the rest of the file in step with it.
 
 from __future__ import annotations
 
+import ast
 import inspect
 
 from career_dna_service import cache
 from career_dna_service.ingestion import discovery_pipeline
 
 
-def test_no_multi_key_eval_survives():
-    """EVAL requires every key it touches to live in one slot."""
+def test_every_eval_is_explicitly_single_key():
+    """A one-key status CAS is cluster-safe; cross-slot Lua is not."""
     source = inspect.getsource(cache)
+    tree = ast.parse(source)
+    eval_calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "eval"
+    ]
 
-    assert ".eval(" not in source
+    assert eval_calls
+    assert all(
+        len(call.args) >= 2
+        and isinstance(call.args[1], ast.Constant)
+        and call.args[1].value == 1
+        for call in eval_calls
+    )
 
 
 def test_no_multi_key_mget_survives():

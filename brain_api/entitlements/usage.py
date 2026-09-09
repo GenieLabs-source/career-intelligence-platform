@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timezone
 
 from ..billing.store import get_status
-from .limits import PLAN_LIMITS, METERED, limit_for, model_for_plan
+from .limits import METERED, PLAN_LIMITS, limit_for, model_for_plan
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 
@@ -216,18 +216,29 @@ async def release_consumption(
     replay_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
     replay_key = _usage_request_key(person_id, metric, replay_hash)
     script = """
-    if redis.call('EXISTS', KEYS[1]) == 0 then
+    if redis.call('EXISTS', KEYS[1]) == 1 then
+      return -1
+    end
+    if redis.call('EXISTS', KEYS[2]) == 0 then
       return 0
     end
-    redis.call('DEL', KEYS[1])
-    local used = redis.call('DECRBY', KEYS[2], ARGV[1])
+    redis.call('DEL', KEYS[2])
+    local used = redis.call('DECRBY', KEYS[3], ARGV[1])
     if used <= 0 then
-      redis.call('DEL', KEYS[2])
+      redis.call('DEL', KEYS[3])
     end
     return 1
     """
     try:
-        return bool(await r.eval(script, 2, replay_key, usage_key, amount))
+        released = int(await r.eval(
+            script,
+            3,
+            _erasure_key(person_id),
+            replay_key,
+            usage_key,
+            amount,
+        ))
+        return released > 0
     except Exception as exc:
         raise UsageStoreUnavailable("usage release unavailable") from exc
     finally:
@@ -361,60 +372,140 @@ async def get_usage(person_id: str) -> dict:
     return {"plan": plan, "usage": out, "whatsapp": bool(PLAN_LIMITS.get(plan, {}).get("whatsapp"))}
 
 
+async def _person_usage_keys(r, person_id: str) -> set[str]:
+    """Discover every Redis usage record owned by one person."""
+    keys: set[str] = set()
+    legacy_usage_prefix = f"usage:{person_id}:"
+    usage_prefix = f"usage:{_person_slot_tag(person_id)}:{person_id}:"
+    async for key in r.scan_iter(match="usage:*", count=100):
+        if str(key).startswith((legacy_usage_prefix, usage_prefix)):
+            keys.add(str(key))
+    replay_patterns = (
+        f"usage_request:{person_id}:*",
+        f"usage_request:{_person_slot_tag(person_id)}:{person_id}:*",
+    )
+    for replay_pattern in replay_patterns:
+        async for key in r.scan_iter(match=replay_pattern, count=100):
+            keys.add(str(key))
+
+    for pattern in (
+        "voice_finalized:*",
+        "voice_session:*",
+        "voice_finalization:*",
+    ):
+        async for key in r.scan_iter(match=pattern, count=100):
+            value = await r.get(key)
+            if pattern == "voice_finalized:*":
+                owned = value == person_id
+            else:
+                try:
+                    payload = json.loads(value) if value else {}
+                except (TypeError, ValueError):
+                    payload = {}
+                owned = (
+                    isinstance(payload, dict)
+                    and str(payload.get("person_id") or "") == person_id
+                )
+            if owned:
+                keys.add(str(key))
+    return keys
+
+
+def _person_data_redis():
+    r = _redis()
+    if r is None and _redis_required():
+        raise RuntimeError("Redis is required for account privacy state")
+    return r
+
+
 async def erase_person_data(person_id: str) -> int:
     """Delete all person-scoped usage and voice-accounting records from Redis."""
     if not person_id:
         return 0
-    r = _redis()
+    r = _person_data_redis()
     if r is None:
-        if os.environ.get("BRAIN_ENV", "development").strip().lower() in {
-            "staging",
-            "production",
-        }:
-            raise RuntimeError("Redis is required for complete account erasure")
         return 0
 
-    keys: set[str] = set()
     try:
+        from ..cache import person_cache_keys
+
         await r.set(_erasure_key(person_id), "1")
-        legacy_usage_prefix = f"usage:{person_id}:"
-        usage_prefix = f"usage:{_person_slot_tag(person_id)}:{person_id}:"
-        async for key in r.scan_iter(match="usage:*", count=100):
-            if str(key).startswith((legacy_usage_prefix, usage_prefix)):
-                keys.add(str(key))
-        replay_patterns = (
-            f"usage_request:{person_id}:*",
-            f"usage_request:{_person_slot_tag(person_id)}:{person_id}:*",
-        )
-        for replay_pattern in replay_patterns:
-            async for key in r.scan_iter(match=replay_pattern, count=100):
-                keys.add(str(key))
-
-        for pattern in ("voice_finalized:*", "voice_session:*", "voice_finalization:*"):
-            async for key in r.scan_iter(match=pattern, count=100):
-                value = await r.get(key)
-                if pattern == "voice_finalized:*":
-                    owned = value == person_id
-                else:
-                    try:
-                        payload = json.loads(value) if value else {}
-                    except (TypeError, ValueError):
-                        payload = {}
-                    owned = (
-                        isinstance(payload, dict)
-                        and str(payload.get("person_id") or "") == person_id
-                    )
-                if owned:
-                    keys.add(str(key))
-
+        keys = await _person_usage_keys(r, person_id)
         # Redis Cluster rejects a multi-key DEL when the collected legacy and
         # tagged records span slots. Account erasure is rare and correctness is
         # more important than saving these few round trips.
-        for key in sorted(keys):
+        # Profile narratives are Redis person data too.  Sweep their
+        # predictable keys without changing this function's historical return
+        # value, which counts usage/voice records.
+        all_keys = keys | set(person_cache_keys(person_id))
+        for key in sorted(all_keys):
             await r.delete(key)
         return len(keys)
     finally:
         await r.aclose()
+
+
+async def _clear_person_data(r, person_id: str) -> int:
+    """Clear Brain-owned person data using an already-owned Redis client."""
+    from ..cache import person_cache_keys
+
+    keys = await _person_usage_keys(r, person_id)
+    all_keys = keys | set(person_cache_keys(person_id))
+    for key in sorted(all_keys):
+        await r.delete(key)
+    return len(keys)
+
+
+async def prepare_person_reactivation(person_id: str) -> int:
+    """Establish the Brain barrier and clear stale state before Career cleanup.
+
+    The marker deliberately remains set.  This is phase one of reactivation:
+    callers must only invoke :func:`finalize_person_reactivation` after the
+    Career service has completed its own defensive cleanup successfully.
+    """
+    if not person_id:
+        return 0
+    r = _person_data_redis()
+    if r is None:
+        return 0
+
+    try:
+        await r.set(_erasure_key(person_id), "1")
+        return await _clear_person_data(r, person_id)
+    finally:
+        await r.aclose()
+
+
+async def finalize_person_reactivation(person_id: str) -> int:
+    """Re-sweep Brain state and remove its barrier as the final Redis write.
+
+    Re-establishing the marker makes this operation independently retryable,
+    including recovery from older deployments that lifted it prematurely.
+    Any cleanup or final-delete failure leaves (or restores) the barrier.
+    """
+    if not person_id:
+        return 0
+    r = _person_data_redis()
+    if r is None:
+        return 0
+
+    try:
+        marker = _erasure_key(person_id)
+        await r.set(marker, "1")
+        removed = await _clear_person_data(r, person_id)
+        # This must remain the last Redis mutation: usage writers test the
+        # marker atomically, so no write can land between the sweep and lift.
+        await r.delete(marker)
+        return removed
+    finally:
+        await r.aclose()
+
+
+async def reactivate_person_data(person_id: str) -> int:
+    """Compatibility wrapper for an all-Brain two-phase reactivation."""
+    removed = await prepare_person_reactivation(person_id)
+    removed += await finalize_person_reactivation(person_id)
+    return removed
 
 
 # ── Ported from Updated-Starity-Merged ──

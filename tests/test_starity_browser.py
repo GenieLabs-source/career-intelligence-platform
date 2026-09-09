@@ -59,7 +59,10 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
                   : options.body ? JSON.parse(options.body) : null;
                 calls.push({url: String(url), body: parsedBody});
                 if (String(url).endsWith('/career-dna/ingest/resume/reserve')) {
-                  return {ok: true, json: async () => ({upload_order: 7})};
+                  return {
+                    ok: true,
+                    json: async () => ({upload_order: 7, identity_epoch: 3})
+                  };
                 }
                 if (String(url).endsWith('/career-dna/ingest/resume/upload')) {
                   return {ok: true, json: async () => ({status: 'success'})};
@@ -185,11 +188,12 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
         if call["url"].endswith("/career-dna/discovery/start")
     )
     assert upload["body"]["upload_order"] == "7"
+    assert upload["body"]["identity_epoch"] == "3"
     assert discovery["body"]["career_dna_summary"] == "Canonical graph narrative"
-    assert discovery["body"]["onboarding_answers"] == {
-        "risk_tolerance": 8,
-        "custom_answer": {"work_mode": "remote-first"},
-    }
+    # Only the explicit onboarding allowlist may leave browser storage. Arbitrary
+    # cached keys can contain unrelated or sensitive UI state.
+    assert discovery["body"]["onboarding_answers"] == {"risk_tolerance": 8}
+    assert "custom_answer" not in discovery["body"]["onboarding_answers"]
     assert result["bullets"] == [
         {
             "role": "Staff Engineer @ Acme",
@@ -233,6 +237,56 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
     assert "Grounded first question" in result["messages"]
 
 
+def test_signup_rejects_resume_reservation_without_identity_epoch():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let uploadCalls = 0;
+              window.fetch = async (url) => {
+                const target = String(url);
+                if (target.endsWith('/career-dna/ingest/resume/reserve')) {
+                  return {ok: true, json: async () => ({upload_order: 7})};
+                }
+                if (target.endsWith('/career-dna/ingest/resume/upload')) {
+                  uploadCalls += 1;
+                  return {ok: true, json: async () => ({status: 'success'})};
+                }
+                throw new Error(`Unexpected fetch ${url}`);
+              };
+              personId = 'missing-epoch-person';
+              localStorage.setItem('starity_person_id', personId);
+              currentFile = new File(
+                ['A sufficiently long resume body for reservation validation.'],
+                'resume.docx',
+                {type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+              );
+
+              const outcome = await beginResumeUpload(1);
+              return {outcome, uploadCalls, ready: resumeReady};
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "outcome": {
+            "ok": False,
+            "message": "Resume upload reservation returned an invalid identity",
+        },
+        "uploadCalls": 0,
+        "ready": False,
+    }
+
+
 def test_signup_google_login_installs_session_csrf_before_resume_reserve():
     sync_api = _require_browser_tests()
 
@@ -273,11 +327,17 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
                     })
                   };
                 }
+                if (call.url.endsWith('/career-dna/discovery/active/authenticated-person')) {
+                  return {ok: true, json: async () => ({active: false})};
+                }
                 if (call.url.endsWith('/brain/profile/authenticated-person')) {
                   return {ok: true, json: async () => ({profile: null, summary: null})};
                 }
                 if (call.url.endsWith('/career-dna/ingest/resume/reserve')) {
-                  return {ok: true, json: async () => ({upload_order: 1})};
+                  return {
+                    ok: true,
+                    json: async () => ({upload_order: 1, identity_epoch: 0})
+                  };
                 }
                 if (call.url.endsWith('/career-dna/ingest/resume/upload')) {
                   return {ok: true, json: async () => ({status: 'success'})};
@@ -313,6 +373,14 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
             {
                 "url": "http://localhost:8000/auth/google",
                 "method": "POST",
+                "csrf": "",
+            },
+            {
+                "url": (
+                    "http://localhost:8001/career-dna/discovery/active/"
+                    "authenticated-person"
+                ),
+                "method": "GET",
                 "csrf": "",
             },
             {
@@ -430,11 +498,17 @@ def test_signup_returning_session_installs_csrf_before_resume_reserve():
                     })
                   };
                 }
+                if (call.url.endsWith('/career-dna/discovery/active/returning-person')) {
+                  return {ok: true, json: async () => ({active: false})};
+                }
                 if (call.url.endsWith('/brain/profile/returning-person')) {
                   return {ok: true, json: async () => ({profile: null, summary: null})};
                 }
                 if (call.url.endsWith('/career-dna/ingest/resume/reserve')) {
-                  return {ok: true, json: async () => ({upload_order: 2})};
+                  return {
+                    ok: true,
+                    json: async () => ({upload_order: 2, identity_epoch: 0})
+                  };
                 }
                 if (call.url.endsWith('/career-dna/ingest/resume/upload')) {
                   return {ok: true, json: async () => ({status: 'success'})};
@@ -464,6 +538,14 @@ def test_signup_returning_session_installs_csrf_before_resume_reserve():
         "calls": [
             {
                 "url": "http://localhost:8000/auth/me",
+                "method": "GET",
+                "csrf": "",
+            },
+            {
+                "url": (
+                    "http://localhost:8001/career-dna/discovery/active/"
+                    "returning-person"
+                ),
                 "method": "GET",
                 "csrf": "",
             },
@@ -617,6 +699,7 @@ def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
             """
             async () => {
               let graphAttempts = 0;
+              const graphAnswerKeys = [];
               let brainAttempts = 0;
               window.fetch = async (url, options = {}) => {
                 const path = String(url);
@@ -626,6 +709,7 @@ def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
                 }
                 if (path.endsWith('/career-dna/ingest/phase1')) {
                   graphAttempts++;
+                  graphAnswerKeys.push(JSON.parse(options.body).answer_key);
                   if (graphAttempts === 1) {
                     return {
                       ok: false,
@@ -671,6 +755,7 @@ def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
               return {
                 failed,
                 graphAttempts,
+                graphAnswerKeys,
                 brainAttempts,
                 step: caStep,
                 phase1Visible: getComputedStyle(document.getElementById('phase1')).display !== 'none',
@@ -694,8 +779,9 @@ def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
             "buttonDisabled": False,
             "cachedProfile": None,
         },
-        "graphAttempts": 2,
-        "brainAttempts": 2,
+        "graphAttempts": 3,
+        "graphAnswerKeys": ["locations", "locations", "completed"],
+        "brainAttempts": 1,
         "step": 7,
         "phase1Visible": False,
         "introVisible": True,
@@ -717,6 +803,7 @@ def test_signup_phase1_retry_stays_locked_until_both_writes_settle():
             """
             async () => {
               let releaseBrain;
+              let graphAttempts = 0;
               window.fetch = async (url) => {
                 const path = String(url);
                 if (path.endsWith('/brain/profile')) {
@@ -729,6 +816,14 @@ def test_signup_phase1_retry_stays_locked_until_both_writes_settle():
                   });
                 }
                 if (path.endsWith('/career-dna/ingest/phase1')) {
+                  graphAttempts++;
+                  if (graphAttempts === 1) {
+                    return {
+                      ok: true,
+                      status: 200,
+                      json: async () => ({stored: true})
+                    };
+                  }
                   return {
                     ok: false,
                     status: 503,
@@ -824,7 +919,10 @@ def test_signup_failed_resume_upload_blocks_interview_start(
               window.fetch = async (url) => {
                 const path = String(url);
                 if (path.endsWith('/career-dna/ingest/resume/reserve')) {
-                  return {ok: true, json: async () => ({upload_order: 1})};
+                  return {
+                    ok: true,
+                    json: async () => ({upload_order: 1, identity_epoch: 0})
+                  };
                 }
                 if (path.endsWith('/career-dna/ingest/resume/upload')) {
                   return {
@@ -1709,34 +1807,62 @@ def test_standalone_page_restores_session_before_request(method, expected_csrf):
 
 def test_coach_plan_renders_ai_fields_as_text():
     sync_api = _require_browser_tests()
+    malicious_plan = {
+        "title": '<img src=x onerror="window.coachXssExecuted=true">',
+        "horizon": "90 days",
+        "summary": '<svg onload="window.coachXssExecuted=true"></svg>',
+        "action_points": [{
+            "title": "<script>window.coachXssExecuted=true</script>",
+            "why": '<img src=x onerror="window.coachXssExecuted=true">',
+            "due_date": '<svg onload="window.coachXssExecuted=true"></svg>',
+        }],
+    }
+
+    def handle_brain(route):
+        path = urlparse(route.request.url).path
+        if path.endswith("/auth/me"):
+            route.fulfill(
+                status=401,
+                json={"detail": "authenticated principal is required"},
+            )
+            return
+        if path.endswith("/brain/sessions/security-test-person"):
+            route.fulfill(json={
+                "sessions": [{
+                    "session_id": "security-session",
+                    "title": "Security test",
+                    "started_at": "2026-01-01T00:00:00Z",
+                }]
+            })
+            return
+        if path.endswith("/brain/plan/generate"):
+            route.fulfill(json={"plan": malicious_plan})
+            return
+        if "/brain/history/security-test-person" in path:
+            route.fulfill(json={"turns": []})
+            return
+        route.fulfill(json={})
 
     with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         page = browser.new_page()
+        page.route("http://localhost:8000/**", handle_brain)
+        page.route(
+            "http://localhost:8001/**",
+            lambda route: route.fulfill(json={}),
+        )
         page.goto(
             f"{base_url}/coach.html?user=security-test-person",
             wait_until="domcontentloaded",
+        )
+        page.wait_for_url("**/product/coach.html?user=security-test-person")
+        page.wait_for_function(
+            "currentSessionId === 'security-session'"
         )
         result = page.evaluate(
             """
             async () => {
               window.coachXssExecuted = false;
-              window.fetch = async () => ({
-                ok: true,
-                status: 200,
-                json: async () => ({
-                  plan: {
-                    title: '<img src=x onerror="window.coachXssExecuted=true">',
-                    horizon: '90 days',
-                    summary: '<svg onload="window.coachXssExecuted=true"></svg>',
-                    action_points: [{
-                      title: '<script>window.coachXssExecuted=true</script>',
-                      why: '<img src=x onerror="window.coachXssExecuted=true">',
-                      due_date: '<svg onload="window.coachXssExecuted=true"></svg>'
-                    }]
-                  }
-                })
-              });
               document.getElementById('buildPlan').click();
               await new Promise(resolve => setTimeout(resolve, 50));
               const plan = document.getElementById('planOut');

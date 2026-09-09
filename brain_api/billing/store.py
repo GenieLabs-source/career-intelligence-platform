@@ -47,6 +47,10 @@ async def activate_plan(*, person_id: str, plan: str, order_id: str, payment_id:
                         coupon_code: str | None = None) -> bool:
     """Activate a verified payment once; exact replays leave expiry unchanged.
 
+    Returns False both for an exact replay and when a processed full refund won
+    the race before capture. In the latter case the immutable payment record is
+    still written, but no subscription access is granted.
+
     `amount_paise` is what was actually charged, which is below the list price
     when a coupon was used - this is the commercial record, so it has to be the
     real figure rather than what the plan costs.
@@ -101,6 +105,28 @@ async def activate_plan(*, person_id: str, plan: str, order_id: str, payment_id:
                     return False
                 raise ValueError("payment or order has already been used")
 
+            # A processed full refund can race ahead of payment.captured. Both
+            # paths hold the same subscription identity locks, so this check is
+            # stable until commit. Claim the payment ids below, but never turn
+            # on access for money Razorpay has already returned.
+            processed_refund = await conn.fetchrow(
+                """
+                SELECT amount_refunded_paise
+                  FROM payment_refunds
+                 WHERE razorpay_payment_id = $1
+                   AND refund_status = 'processed'
+                 ORDER BY amount_refunded_paise DESC
+                 LIMIT 1
+                """,
+                payment_id,
+            )
+            already_fully_refunded = (
+                processed_refund is not None
+                and int(processed_refund["amount_refunded_paise"] or 0)
+                >= int(amount_paise)
+                and int(amount_paise) > 0
+            )
+
             await conn.execute(
                 """
                 INSERT INTO payment_activations
@@ -115,6 +141,26 @@ async def activate_plan(*, person_id: str, plan: str, order_id: str, payment_id:
                 amount_paise,
                 currency,
             )
+            if already_fully_refunded:
+                if coupon_code:
+                    from .coupons import redeem
+                    await redeem(
+                        conn,
+                        code=coupon_code,
+                        person_id=person_id,
+                        order_id=order_id,
+                        payment_id=payment_id,
+                    )
+                    await conn.execute(
+                        """
+                        UPDATE coupons
+                           SET refunded_at = now()
+                         WHERE razorpay_payment_id = $1
+                           AND refunded_at IS NULL
+                        """,
+                        payment_id,
+                    )
+                return False
             await conn.execute(
                 """
                 INSERT INTO subscriptions
@@ -145,6 +191,21 @@ async def activate_plan(*, person_id: str, plan: str, order_id: str, payment_id:
                     order_id=order_id,
                     payment_id=payment_id,
                 )
+                # A processed partial refund may have arrived before capture.
+                # It does not block access, but the redeemed sale must still be
+                # excluded from partner payout. This also closes the rolling-
+                # deploy case where the old task returned an unbound order, so
+                # refund handling could not yet locate the coupon by order id.
+                if processed_refund is not None:
+                    await conn.execute(
+                        """
+                        UPDATE coupons
+                           SET refunded_at = now()
+                         WHERE razorpay_payment_id = $1
+                           AND refunded_at IS NULL
+                        """,
+                        payment_id,
+                    )
             return True
     finally:
         await conn.close()

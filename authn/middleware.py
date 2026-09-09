@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hmac
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 
 from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -30,12 +30,18 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
         public_paths: Iterable[str] = (),
         public_prefixes: Iterable[str] = (),
         session_allowed: Callable[[], bool] | None = None,
+        session_validator: Callable[[AuthenticatedUser], Awaitable[bool]] | None = None,
+        deletion_retry_validator: (
+            Callable[[Request, AuthenticatedUser], Awaitable[bool]] | None
+        ) = None,
     ):
         super().__init__(app)
         self.config = config
         self.public_paths = frozenset(public_paths)
         self.public_prefixes = tuple(public_prefixes)
         self.session_allowed = session_allowed or (lambda: True)
+        self.session_validator = session_validator
+        self.deletion_retry_validator = deletion_retry_validator
 
     def _is_public(self, path: str) -> bool:
         return path in self.public_paths or any(
@@ -130,6 +136,39 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Authentication is required."},
+            )
+        if user is not None and self.session_validator is not None:
+            try:
+                identity_current = await self.session_validator(user)
+            except Exception:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": "Authentication session status is unavailable."},
+                )
+            deletion_retry_allowed = False
+            if not identity_current and self.deletion_retry_validator is not None:
+                try:
+                    deletion_retry_allowed = await self.deletion_retry_validator(
+                        request,
+                        user,
+                    )
+                except Exception:
+                    return JSONResponse(
+                        status_code=503,
+                        content={
+                            "detail": "Authentication session status is unavailable."
+                        },
+                    )
+            if not identity_current and not deletion_retry_allowed:
+                response = JSONResponse(
+                    status_code=401,
+                    content={"detail": "Authentication session is no longer valid."},
+                )
+                clear_session_cookie(response, self.config)
+                return response
+            request.state.auth_session_identity_validated = identity_current
+            request.state.auth_session_deletion_retry_allowed = (
+                deletion_retry_allowed
             )
         if user is not None:
             request.state.auth_user = user

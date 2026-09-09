@@ -25,7 +25,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from ai_gateway import EmbeddingGateway, gateway
-from authn import SessionAuthMiddleware, SessionConfig, clear_session_cookie
+from authn import (
+    AuthenticatedUser,
+    SessionAuthMiddleware,
+    SessionConfig,
+    clear_session_cookie,
+)
 from settings import settings as app_settings
 
 from .graph.neo4j_client import close_driver, get_driver, initialize_schema, reset_driver
@@ -71,12 +76,16 @@ from .privacy.auth import (
     canonical_person_id,
     ensure_person_not_erased,
     google_session_configured,
+    require_authenticated,
     require_internal,
     require_privileged,
     require_recruiter,
 )
 from memory import episodic as episodic_memory
 from memory import semantic as semantic_memory
+
+
+logger = logging.getLogger(__name__)
 
 
 _legacy_erasure_reconciliation_complete = False
@@ -187,6 +196,15 @@ logging.basicConfig(
 )
 logging.getLogger().setLevel(_LOG_LEVEL)
 
+async def _session_identity_is_current(user: AuthenticatedUser) -> bool:
+    """Reject a Google session issued before this identity was deleted."""
+    try:
+        current_epoch = await semantic_memory.person_identity_epoch(user.person_id)
+    except semantic_memory.PersonErasedError:
+        return False
+    return current_epoch == user.identity_epoch
+
+
 app = FastAPI(title="Career DNA Service", version="1.0.0", lifespan=_lifespan)
 auth_session_config = SessionConfig.from_settings(app_settings)
 _cors_origins = [
@@ -201,6 +219,7 @@ app.add_middleware(
     SessionAuthMiddleware,
     config=auth_session_config,
     session_allowed=google_session_configured,
+    session_validator=_session_identity_is_current,
     public_paths={"/health", "/ready", "/openapi.json"},
     public_prefixes={"/docs", "/redoc"},
 )
@@ -246,6 +265,28 @@ _CREATE_ERASURE_TOMBSTONES_SQL = """
         erased_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
 """
+
+_CREATE_IDENTITY_EPOCHS_SQL = """
+    CREATE TABLE IF NOT EXISTS privacy_identity_epochs (
+        subject_id_hash TEXT PRIMARY KEY,
+        identity_epoch BIGINT NOT NULL DEFAULT 0 CHECK (identity_epoch >= 0),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+"""
+
+_ADVANCE_IDENTITY_EPOCH_SQL = """
+    INSERT INTO privacy_identity_epochs (
+        subject_id_hash,
+        identity_epoch,
+        updated_at
+    )
+    VALUES ($1, 1, now())
+    ON CONFLICT (subject_id_hash) DO UPDATE
+    SET identity_epoch = privacy_identity_epochs.identity_epoch + 1,
+        updated_at = now()
+"""
+
+_PRIVACY_REACTIVATION_PROTOCOL = "identity-epoch-v1"
 
 _ACQUIRE_PERSON_ERASURE_LOCKS_SQL = """
     WITH primary_lock AS MATERIALIZED (
@@ -394,6 +435,25 @@ async def _require_readable_person(person_id: str) -> None:
     await _require_active_person(person_id, require_identity=True)
 
 
+async def _active_identity_epoch(person_id: str) -> int:
+    """Return the durable generation or translate privacy rejection to HTTP."""
+    try:
+        return await semantic_memory.person_identity_epoch(person_id)
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="This identity was erased and is no longer available",
+        ) from exc
+
+
+async def _require_identity_epoch(person_id: str, expected_epoch: int) -> None:
+    if await _active_identity_epoch(person_id) != expected_epoch:
+        raise HTTPException(
+            status_code=410,
+            detail="This identity changed while data was being prepared.",
+        )
+
+
 @asynccontextmanager
 async def _person_read_guard(
     person_id: str,
@@ -431,18 +491,47 @@ def _postgres_identifier(identifier: str) -> str:
     return '"' + identifier.replace('"', '""') + '"'
 
 
+_RETAINED_POSTGRES_PERSON_TABLE_NAMES = frozenset({
+    # Soft deletion keeps the provider identity so a deliberate future sign-in
+    # maps to the same person rather than creating an unrelated account.
+    "auth_accounts",
+    # Commercial and immutable audit records have independent retention
+    # obligations.  They are deactivated/anonymised by their owning service,
+    # not swept as Career DNA profile data.
+    "subscriptions",
+    "subscription_payment_conflicts",
+    "event_log",
+})
+
+
+def _retained_postgres_person_tables(schema: str) -> frozenset[tuple[str, str]]:
+    """Fully qualified tables owned by the application's active schema."""
+    return frozenset(
+        (schema, table)
+        for table in _RETAINED_POSTGRES_PERSON_TABLE_NAMES
+    )
+
+
 async def _purge_postgres_person_data(person_id: str) -> list[str]:
-    """Delete a person's rows from every user table scoped by person_id."""
+    """Delete person-scoped product data while retaining account ledgers."""
     import asyncpg
 
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
         await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
+        await connection.execute(_CREATE_IDENTITY_EPOCHS_SQL)
         async with connection.transaction():
             await connection.execute(
                 _ACQUIRE_PERSON_ERASURE_LOCKS_SQL,
                 _person_erasure_lock_id(person_id),
                 person_id,
+            )
+            # This watermark is retained after reactivation.  Advancing it
+            # before the tombstone makes every operation admitted before this
+            # deletion permanently distinguishable from the fresh identity.
+            await connection.execute(
+                _ADVANCE_IDENTITY_EPOCH_SQL,
+                _person_erasure_hash(person_id),
             )
             await connection.execute(
                 """
@@ -461,6 +550,9 @@ async def _purge_postgres_person_data(person_id: str) -> list[str]:
                 _person_erasure_lock_id(person_id),
                 person_id,
             )
+            active_schema = await connection.fetchval("SELECT current_schema()")
+            if not isinstance(active_schema, str) or not active_schema:
+                raise RuntimeError("Postgres active schema could not be resolved")
             rows = await connection.fetch(
                 """
                 SELECT DISTINCT c.table_schema, c.table_name
@@ -471,7 +563,9 @@ async def _purge_postgres_person_data(person_id: str) -> list[str]:
                 WHERE c.column_name = 'person_id'
                   AND t.table_type = 'BASE TABLE'
                   AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
-                  AND c.table_schema NOT LIKE '_timescaledb_%'
+                  AND c.table_schema NOT LIKE 'pg_toast%'
+                  AND c.table_schema NOT LIKE 'pg_temp_%'
+                  AND c.table_schema NOT LIKE '_timescaledb%'
                 ORDER BY c.table_schema, c.table_name
                 """
             )
@@ -479,6 +573,10 @@ async def _purge_postgres_person_data(person_id: str) -> list[str]:
             for row in rows:
                 schema = str(row["table_schema"])
                 table = str(row["table_name"])
+                if (schema, table) in _retained_postgres_person_tables(
+                    active_schema
+                ):
+                    continue
                 qualified_table = (
                     f"{_postgres_identifier(schema)}.{_postgres_identifier(table)}"
                 )
@@ -499,11 +597,16 @@ async def _establish_postgres_erasure_barrier(person_id: str) -> None:
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
         await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
+        await connection.execute(_CREATE_IDENTITY_EPOCHS_SQL)
         async with connection.transaction():
             await connection.execute(
                 _ACQUIRE_PERSON_ERASURE_LOCKS_SQL,
                 _person_erasure_lock_id(person_id),
                 person_id,
+            )
+            await connection.execute(
+                _ADVANCE_IDENTITY_EPOCH_SQL,
+                _person_erasure_hash(person_id),
             )
             await connection.execute(
                 """
@@ -533,10 +636,48 @@ async def _lift_postgres_erasure_barrier(person_id: str) -> None:
     connection = await asyncpg.connect(_asyncpg_dsn())
     try:
         await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
-        await connection.execute(
-            "DELETE FROM privacy_erasure_tombstones WHERE subject_id_hash = $1",
-            _person_erasure_hash(person_id),
-        )
+        async with connection.transaction():
+            await connection.execute(
+                _ACQUIRE_PERSON_ERASURE_LOCKS_SQL,
+                _person_erasure_lock_id(person_id),
+                person_id,
+            )
+            deletion_complete = await connection.fetchval(
+                """
+                SELECT
+                  EXISTS (
+                    SELECT 1
+                    FROM privacy_erasure_tombstones
+                    WHERE subject_id_hash = $1
+                  )
+                  AND EXISTS (
+                    SELECT 1
+                    FROM auth_accounts
+                    WHERE person_id = $2
+                      AND deactivated_at IS NOT NULL
+                  )
+                """,
+                _person_erasure_hash(person_id),
+                person_id,
+            )
+            if deletion_complete is not True:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Account deletion is incomplete; the reactivation "
+                        "barrier remains in place."
+                    ),
+                )
+            await connection.execute(
+                "SELECT set_config("
+                "'starity.privacy_reactivation_protocol', $1, true)",
+                _PRIVACY_REACTIVATION_PROTOCOL,
+            )
+            await connection.execute(
+                "DELETE FROM privacy_erasure_tombstones "
+                "WHERE subject_id_hash = $1",
+                _person_erasure_hash(person_id),
+            )
     finally:
         await connection.close()
 
@@ -546,6 +687,7 @@ async def reactivate_person(
     person_id: str,
     request: Request = None,
     x_brain_internal_secret: str = Header(default=""),
+    x_privacy_reactivation_protocol: str = Header(default=""),
 ) -> dict[str, Any]:
     """Lift a deletion so the same identity can start again, empty.
 
@@ -557,7 +699,15 @@ async def reactivate_person(
     Nothing is restored. The Career DNA and the uploaded resume are gone for
     good; this only clears the barrier so a fresh profile can be built.
     """
+    from . import cache
+    from .ingestion.discovery_pipeline import erase_person_sessions
+
     person_id = canonical_person_id(person_id)
+    if x_privacy_reactivation_protocol != _PRIVACY_REACTIVATION_PROTOCOL:
+        raise HTTPException(
+            status_code=409,
+            detail="privacy reactivation protocol is not supported",
+        )
     if request is None and x_brain_internal_secret:
         import hmac
 
@@ -570,23 +720,30 @@ async def reactivate_person(
     else:
         await require_internal(request)
 
-    await _lift_postgres_erasure_barrier(person_id)
-    # Imported here because the module-level import does not carry run_write,
-    # and this function referenced it anyway: reactivating an account raised
-    # NameError before it could clear the tombstone, so signing back in after a
-    # delete failed with a 500 and the account stayed unusable.
-    from .graph.neo4j_client import run_write
+    from .graph.neo4j_client import run_write, run_write_batch
 
-    # Delete the tombstone node rather than clearing its properties, so the
-    # next ingest MERGEs a genuinely new Person.
+    # Reactivation is a retry of the wipe, not merely removal of its markers.
+    # A previously interrupted delete can have left private relational rows,
+    # graph children or a discovery session behind.  Re-establish/advance the
+    # durable barrier and repeat every cleanup before admitting writes.
+    await _purge_postgres_person_data(person_id)
+    await run_write(_TOMBSTONE_PERSON_QUERY, {"person_id": person_id})
+    await run_write_batch([
+        (query, {"person_id": person_id})
+        for query in _PERSON_GRAPH_CLEANUP_QUERIES
+    ])
+    await erase_person_sessions(person_id)
     await run_write(
-        """
-        MATCH (p:Person {id: $person_id})
-        WHERE p.deleted_at IS NOT NULL
-        DETACH DELETE p
-        """,
+        _DELETE_PERSON_TOMBSTONE_QUERY,
         {"person_id": person_id},
     )
+    # Redis stays blocked until every old Career DNA cache entry is gone.  If
+    # this fails, the durable Postgres barrier is intentionally left in place
+    # and the next sign-in retries the whole operation.
+    await cache.reactivate_person(person_id)
+    # This is the commit point.  Graph and cache state are empty before writes
+    # are admitted again, so a partial reactivation cannot resurrect old data.
+    await _lift_postgres_erasure_barrier(person_id)
     return {"status": "reactivated", "person_id": person_id}
 
 
@@ -785,11 +942,17 @@ async def get_career_dna_profile(
 
     await authorize_person(request, person_id, allow_privileged=True)
     await _require_readable_person(person_id)
+    identity_epoch = await _active_identity_epoch(person_id)
 
     # Cached profile payloads are safe only while the graph identity is active.
     cached = await cache.get_career_dna(person_id)
     if cached:
         await _require_readable_person(person_id)
+        try:
+            await _require_identity_epoch(person_id, identity_epoch)
+        except HTTPException:
+            await cache.invalidate_person(person_id, strict=True)
+            raise
         return cached
 
     try:
@@ -835,8 +998,9 @@ async def get_career_dna_profile(
                        ])
                      )
                    ) THEN {
-                     skill_id:    s.canonical_id,
-                     name:        s.name,
+                     skill_id:    coalesce(s.id, s.canonical_id),
+                     taxonomy_id: coalesce(s.taxonomy_id, s.canonical_id),
+                     name:        coalesce(s.name, s.display_name),
                      proficiency: hs.proficiency,
                      is_primary:  hs.is_primary,
                      years:       hs.years_of_use
@@ -861,7 +1025,17 @@ async def get_career_dna_profile(
         "skills": [s for s in row["skills"] if s.get("skill_id")],
     }
     await _require_readable_person(person_id)
-    await cache.set_career_dna(person_id, result)
+    try:
+        await cache.set_career_dna(
+            person_id,
+            result,
+            identity_epoch=identity_epoch,
+        )
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="This identity changed while the profile was being read.",
+        ) from exc
     return result
 
 
@@ -876,9 +1050,14 @@ class TrajectoryRequest(BaseModel):
 
 
 @app.post("/career-dna/trajectory")
-async def get_trajectory(req: TrajectoryRequest) -> dict[str, Any]:
+async def get_trajectory(
+    req: TrajectoryRequest,
+    request: Request = None,
+) -> dict[str, Any]:
     from . import cache
 
+    if request is not None:
+        await require_authenticated(request)
     cached = await cache.get_trajectory(
         req.current_role, req.target_role, req.current_seniority, req.max_years
     )
@@ -913,9 +1092,15 @@ async def get_skill_gap(
 
     await authorize_person(request, candidate_id, allow_privileged=True)
     await _require_readable_person(candidate_id)
+    identity_epoch = await _active_identity_epoch(candidate_id)
     cached = await cache.get_skill_gap(candidate_id, target_role)
     if cached:
         await _require_readable_person(candidate_id)
+        try:
+            await _require_identity_epoch(candidate_id, identity_epoch)
+        except HTTPException:
+            await cache.invalidate_person(candidate_id, strict=True)
+            raise
         return {"candidate_id": candidate_id, "target_role": target_role, "gaps": cached}
 
     try:
@@ -923,7 +1108,18 @@ async def get_skill_gap(
     except Exception as exc:
         raise _graph_unavailable(exc) from exc
     await _require_readable_person(candidate_id)
-    await cache.set_skill_gap(candidate_id, target_role, gaps)
+    try:
+        await cache.set_skill_gap(
+            candidate_id,
+            target_role,
+            gaps,
+            identity_epoch=identity_epoch,
+        )
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="This identity changed while the skill gap was being read.",
+        ) from exc
     return {"candidate_id": candidate_id, "target_role": target_role, "gaps": gaps}
 
 
@@ -966,17 +1162,25 @@ async def reserve_resume_upload(
     req: ResumeUploadReservationRequest,
     request: Request = None,
 ) -> dict[str, Any]:
-    from memory.semantic import PersonErasedError
+    from memory.semantic import PersonErasedError, person_identity_epoch
 
     await authorize_person(request, req.person_id)
     try:
-        upload_order = await reserve_resume_upload_order(req.person_id)
+        identity_epoch = await person_identity_epoch(req.person_id)
+        upload_order = await reserve_resume_upload_order(
+            req.person_id,
+            expected_identity_epoch=identity_epoch,
+        )
     except PersonErasedError as exc:
         raise HTTPException(
             status_code=410,
             detail="Resume ingestion is disabled because this identity was erased.",
         ) from exc
-    return {"person_id": req.person_id, "upload_order": upload_order}
+    return {
+        "person_id": req.person_id,
+        "upload_order": upload_order,
+        "identity_epoch": identity_epoch,
+    }
 
 
 @app.post("/career-dna/profile/{person_id}/rebuild")
@@ -1002,15 +1206,31 @@ async def rebuild_profile_endpoint(
     from . import cache
 
     await authorize_person(request, person_id)
-    result = await rebuild_profile_from_snapshot(person_id, re_extract=re_extract)
+    identity_epoch = await _active_identity_epoch(person_id)
+    result = await rebuild_profile_from_snapshot(
+        person_id,
+        re_extract=re_extract,
+        expected_identity_epoch=identity_epoch,
+    )
     _raise_for_resume_ingest_error(result)
 
-    await cache.invalidate_person(person_id)
+    try:
+        await cache.invalidate_person(
+            person_id,
+            expected_identity_epoch=identity_epoch,
+        )
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="This identity changed while the profile was rebuilt.",
+        ) from exc
     embedding_usage = await _generate_embeddings(
         person_id,
         expected_resume_fingerprint=result.get("resume_fingerprint"),
         expected_upload_order=result.get("upload_order"),
+        expected_identity_epoch=identity_epoch,
     )
+    await _require_identity_epoch(person_id, identity_epoch)
     enriched = _include_embedding_usage(result, embedding_usage)
     _log_resume_ingest_spend(enriched, source="rebuild")
     return enriched
@@ -1026,7 +1246,11 @@ async def ingest_resume_endpoint(
 
     await authorize_person(request, req.person_id)
     try:
-        upload_order = await reserve_resume_upload_order(req.person_id)
+        identity_epoch = await semantic_memory.person_identity_epoch(req.person_id)
+        upload_order = await reserve_resume_upload_order(
+            req.person_id,
+            expected_identity_epoch=identity_epoch,
+        )
     except PersonErasedError as exc:
         raise HTTPException(
             status_code=410,
@@ -1036,6 +1260,7 @@ async def ingest_resume_endpoint(
         person_id=req.person_id,
         resume_text=req.resume_text,
         upload_order=upload_order,
+        expected_identity_epoch=identity_epoch,
     )
     _raise_for_resume_ingest_error(result)
 
@@ -1043,13 +1268,24 @@ async def ingest_resume_endpoint(
         return result
 
     # Bust person's cache after ingest
-    await cache.invalidate_person(req.person_id)
+    try:
+        await cache.invalidate_person(
+            req.person_id,
+            expected_identity_epoch=identity_epoch,
+        )
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="This identity changed while the resume was processed.",
+        ) from exc
 
     embedding_usage = await _generate_embeddings(
         req.person_id,
         expected_resume_fingerprint=result.get("resume_fingerprint"),
         expected_upload_order=result.get("upload_order"),
+        expected_identity_epoch=identity_epoch,
     )
+    await _require_identity_epoch(req.person_id, identity_epoch)
     enriched = _include_embedding_usage(result, embedding_usage)
     _log_resume_ingest_spend(enriched, source="text")
     return enriched
@@ -1061,6 +1297,7 @@ async def upload_resume_file(
     person_id: str = Form(...),
     file: UploadFile = File(...),
     upload_order: int | None = Form(None, ge=0),
+    identity_epoch: int | None = Form(None, ge=0),
     request: Request = None,
 ):
     """
@@ -1068,17 +1305,41 @@ async def upload_resume_file(
     Extracts text, then passes to the same ingest_resume pipeline as text paste.
     """
     from . import cache
-    from memory.semantic import PersonErasedError
+    from memory.semantic import PersonErasedError, person_identity_epoch
 
     await authorize_person(request, person_id)
-    if upload_order is None:
-        try:
-            upload_order = await reserve_resume_upload_order(person_id)
-        except PersonErasedError as exc:
+    # Bind admission to the generation returned by /reserve before reading the
+    # uploaded bytes. An order reserved by identity N must never be relabelled
+    # as identity N+1 after delete/reactivate.
+    try:
+        active_identity_epoch = await person_identity_epoch(person_id)
+        if upload_order is None:
+            upload_order = await reserve_resume_upload_order(
+                person_id,
+                expected_identity_epoch=active_identity_epoch,
+            )
+            identity_epoch = active_identity_epoch
+        elif type(identity_epoch) is not int:
             raise HTTPException(
-                status_code=410,
-                detail="Resume ingestion is disabled because this identity was erased.",
-            ) from exc
+                status_code=409,
+                detail=(
+                    "The resume reservation identity is missing. Reserve a new "
+                    "upload and retry."
+                ),
+            )
+        elif identity_epoch != active_identity_epoch:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This resume reservation belongs to an older account "
+                    "identity. Reserve a new upload and retry."
+                ),
+            )
+    except PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Resume ingestion is disabled because this identity was erased.",
+        ) from exc
 
     # Size guard
     data = await file.read()
@@ -1130,19 +1391,29 @@ async def upload_resume_file(
     # failed while the ingest carried on behind it and finished. The file is
     # accepted, the work is handed off, and the outcome is collected from
     # /career-dna/ingest/resume/status.
-    await cache.set_resume_job(person_id, {
+    job_accepted = await cache.set_resume_job(person_id, {
         "status": "processing",
         "filename": file.filename,
         "format": fmt,
         "extracted_chars": len(resume_text),
         "upload_order": upload_order,
+        "identity_epoch": identity_epoch,
         "started_at": _utc_now_iso(),
     })
+    if not job_accepted:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This resume upload is no longer current or the identity is "
+                "being deleted. Reserve a new upload and retry."
+            ),
+        )
     background.add_task(
         _process_resume_upload,
         person_id=person_id,
         resume_text=resume_text,
         upload_order=upload_order,
+        identity_epoch=identity_epoch,
         filename=file.filename or "",
         fmt=fmt,
     )
@@ -1155,6 +1426,7 @@ async def upload_resume_file(
             "format": fmt,
             "extracted_chars": len(resume_text),
             "upload_order": upload_order,
+            "identity_epoch": identity_epoch,
             "poll": f"/career-dna/ingest/resume/status/{person_id}",
         },
     )
@@ -1173,6 +1445,7 @@ async def _process_resume_upload(
     upload_order: int | None,
     filename: str,
     fmt: str,
+    identity_epoch: int,
 ) -> None:
     """Run the ingest after the upload has already been answered.
 
@@ -1181,18 +1454,24 @@ async def _process_resume_upload(
     page can collect it and say something true.
     """
     from . import cache
+    from memory import semantic as semantic_memory
 
     trailer = {
         "filename": filename,
         "format": fmt,
         "extracted_chars": len(resume_text),
+        "upload_order": upload_order,
+        "identity_epoch": identity_epoch,
     }
     try:
-        result = await ingest_resume(
-            person_id=person_id,
-            resume_text=resume_text,
-            upload_order=upload_order,
-        )
+        ingest_kwargs: dict[str, Any] = {
+            "person_id": person_id,
+            "resume_text": resume_text,
+            "upload_order": upload_order,
+        }
+        if identity_epoch is not None:
+            ingest_kwargs["expected_identity_epoch"] = identity_epoch
+        result = await ingest_resume(**ingest_kwargs)
         if result.get("status") in {"error", "superseded"}:
             await cache.set_resume_job(person_id, {
                 **result, **trailer, "finished_at": _utc_now_iso(),
@@ -1200,11 +1479,15 @@ async def _process_resume_upload(
             _log_resume_ingest_spend({**result, **trailer}, source="upload")
             return
 
-        await cache.invalidate_person(person_id)
+        await cache.invalidate_person(
+            person_id,
+            expected_identity_epoch=identity_epoch,
+        )
         embedding_usage = await _generate_embeddings(
             person_id,
             expected_resume_fingerprint=result.get("resume_fingerprint"),
             expected_upload_order=result.get("upload_order"),
+            expected_identity_epoch=identity_epoch,
         )
         enriched = {
             **_include_embedding_usage(result, embedding_usage),
@@ -1213,20 +1496,38 @@ async def _process_resume_upload(
         }
         _log_resume_ingest_spend(enriched, source="upload")
         await cache.set_resume_job(person_id, enriched)
+    except semantic_memory.PersonErasedError:
+        # Deletion/reactivation won after this upload was accepted. The old
+        # generation must leave no status record in the fresh identity.
+        logger.info(
+            "resume_upload_abandoned_stale_identity person_id=%s "
+            "identity_epoch=%s",
+            person_id,
+            identity_epoch,
+        )
+        return
     except Exception as exc:  # noqa: BLE001 - the job is the only place to report
         logger.exception("resume_upload_processing_failed person_id=%s", person_id)
-        await cache.set_resume_job(person_id, {
-            "status": "error",
-            "reason": "resume_processing_failed",
-            "message": (
-                "Your resume was uploaded but could not be processed. "
-                "Please try uploading it again."
-            ),
-            "retryable": True,
-            "error_type": type(exc).__name__,
-            **trailer,
-            "finished_at": _utc_now_iso(),
-        })
+        try:
+            await cache.set_resume_job(person_id, {
+                "status": "error",
+                "reason": "resume_processing_failed",
+                "message": (
+                    "Your resume was uploaded but could not be processed. "
+                    "Please try uploading it again."
+                ),
+                "retryable": True,
+                "error_type": type(exc).__name__,
+                **trailer,
+                "finished_at": _utc_now_iso(),
+            })
+        except semantic_memory.PersonErasedError:
+            logger.info(
+                "resume_upload_error_not_recorded_stale_identity "
+                "person_id=%s identity_epoch=%s",
+                person_id,
+                identity_epoch,
+            )
 
 
 @app.get("/career-dna/ingest/resume/status/{person_id}")
@@ -1254,12 +1555,17 @@ async def _generate_embeddings(
     *,
     expected_resume_fingerprint: str | None = None,
     expected_upload_order: int | None = None,
+    expected_identity_epoch: int | None = None,
 ) -> dict[str, Any]:
     """Generate profile embeddings and return complete, serializable usage."""
     try:
         from .embeddings import embed_profile_batch
         from .graph.queries.profile import get_career_narrative, get_full_profile
 
+        if expected_identity_epoch is None:
+            expected_identity_epoch = await semantic_memory.person_identity_epoch(
+                person_id
+            )
         summary = await get_career_narrative(person_id)
         profile = await get_full_profile(person_id)
         return await embed_profile_batch(
@@ -1269,6 +1575,7 @@ async def _generate_embeddings(
             skills=profile.get("skills", []),
             expected_resume_fingerprint=expected_resume_fingerprint,
             expected_upload_order=expected_upload_order,
+            expected_identity_epoch=expected_identity_epoch,
         )
     except Exception as exc:
         logger.warning(
@@ -1583,8 +1890,10 @@ async def get_rejections(
 
 
 @app.get("/career-dna/outcomes/types")
-async def list_outcome_types() -> dict[str, Any]:
+async def list_outcome_types(request: Request = None) -> dict[str, Any]:
     """Return all valid outcome types."""
+    if request is not None:
+        await require_authenticated(request)
     return {"outcome_types": sorted(VALID_OUTCOME_TYPES)}
 
 
@@ -2454,7 +2763,12 @@ async def create_company(
 
 
 @app.get("/company/{company_id}")
-async def get_company_endpoint(company_id: str) -> dict[str, Any]:
+async def get_company_endpoint(
+    company_id: str,
+    request: Request = None,
+) -> dict[str, Any]:
+    if request is not None:
+        await require_authenticated(request)
     from .graph.queries.company import get_company
     try:
         c = await get_company(company_id)
@@ -2468,7 +2782,12 @@ async def get_company_endpoint(company_id: str) -> dict[str, Any]:
 
 
 @app.get("/companies")
-async def list_companies_endpoint(limit: int = 50) -> dict[str, Any]:
+async def list_companies_endpoint(
+    limit: int = 50,
+    request: Request = None,
+) -> dict[str, Any]:
+    if request is not None:
+        await require_authenticated(request)
     from .graph.queries.company import list_companies
     try:
         return {"companies": await list_companies(limit)}
@@ -2737,7 +3056,12 @@ async def tombstone_person(
     from .ingestion.discovery_pipeline import erase_person_sessions
     from . import cache
 
-    await authorize_person(request, person_id, allow_erased=True)
+    # Account deletion is orchestrated by Brain, which holds the cross-service
+    # lifecycle lock while it retries every persistence layer. Allowing a
+    # bearer to invoke this storage endpoint directly creates a check/use race
+    # with reactivation, so network callers here must be the trusted Brain
+    # service rather than a second user-facing deletion orchestrator.
+    await require_internal(request)
     persistence = {
         "neo4j_tombstone": "pending",
         "neo4j_person_data": "pending",

@@ -39,6 +39,14 @@ _CREATE_ERASURE_TOMBSTONES_SQL = """
     )
 """
 
+_CREATE_IDENTITY_EPOCHS_SQL = """
+    CREATE TABLE IF NOT EXISTS privacy_identity_epochs (
+        subject_id_hash TEXT PRIMARY KEY,
+        identity_epoch BIGINT NOT NULL DEFAULT 0 CHECK (identity_epoch >= 0),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+"""
+
 _SEMANTIC_ERASURE_LOCK_SQL = """
     SELECT pg_advisory_xact_lock(
         hashtextextended('privacy-erasure-semantic:' || $1, 0)
@@ -48,6 +56,10 @@ _SEMANTIC_ERASURE_LOCK_SQL = """
 
 class PersonErasedError(RuntimeError):
     """A durable privacy tombstone forbids new writes for this identity."""
+
+
+class PersonIdentitySupersededError(PersonErasedError):
+    """The operation belongs to an identity epoch that has been deleted."""
 
 
 def person_erasure_hash(person_id: str) -> str:
@@ -63,6 +75,7 @@ async def _conn() -> asyncpg.Connection:
     connection = await asyncpg.connect(_DSN)
     try:
         await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
+        await connection.execute(_CREATE_IDENTITY_EPOCHS_SQL)
     except BaseException:
         await connection.close()
         raise
@@ -70,8 +83,17 @@ async def _conn() -> asyncpg.Connection:
 
 
 @asynccontextmanager
-async def person_ingestion_guard(person_id: str):
-    """Serialize cross-store ingestion and reject identities already erased."""
+async def person_ingestion_guard(
+    person_id: str,
+    *,
+    expected_identity_epoch: int | None = None,
+):
+    """Serialize ingestion and bind it to one durable identity generation.
+
+    The tombstone blocks work while deletion is in progress.  The retained
+    epoch also blocks work that began before deletion but did not reach this
+    commit guard until after an explicit reactivation removed the tombstone.
+    """
 
     connection = await _conn()
     try:
@@ -92,9 +114,31 @@ async def person_ingestion_guard(person_id: str):
             )
             if erased:
                 raise PersonErasedError("person has a durable erasure tombstone")
-            yield
+            current_epoch = await connection.fetchval(
+                """
+                SELECT identity_epoch
+                FROM privacy_identity_epochs
+                WHERE subject_id_hash = $1
+                """,
+                person_erasure_hash(person_id),
+            )
+            current_epoch = current_epoch if type(current_epoch) is int else 0
+            if (
+                expected_identity_epoch is not None
+                and current_epoch != expected_identity_epoch
+            ):
+                raise PersonIdentitySupersededError(
+                    "person identity changed while the operation was in flight"
+                )
+            yield current_epoch
     finally:
         await connection.close()
+
+
+async def person_identity_epoch(person_id: str) -> int:
+    """Return the active identity's durable generation under the write lock."""
+    async with person_ingestion_guard(person_id) as identity_epoch:
+        return identity_epoch
 
 
 _UPSERT_FACT_SQL = """

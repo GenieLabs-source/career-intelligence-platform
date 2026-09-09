@@ -76,6 +76,10 @@ async def test_legacy_graph_erasure_reconciliation_builds_postgres_barriers_once
             assert "information_schema.columns" in query
             return [{"table_schema": "public", "table_name": "episodic_memory"}]
 
+        async def fetchval(self, query):
+            assert query == "SELECT current_schema()"
+            return "public"
+
         async def close(self):
             return None
 

@@ -27,6 +27,10 @@ EPISODIC_COLUMNS = {
 }
 
 
+def test_readiness_requires_the_identity_epoch_migration():
+    assert "privacy_identity_epochs" in brain_main._REQUIRED_POSTGRES_TABLES
+
+
 def test_core_memory_tables_have_a_forward_only_production_migration():
     migration = (
         ROOT
@@ -63,8 +67,11 @@ class _ReadinessConnection:
         self.schema_checks += 1
         assert "information_schema.tables" in query
         assert "information_schema.columns" in query
-        assert set(args[0]) == CORE_MEMORY_TABLES
-        assert args[1] == len(CORE_MEMORY_TABLES)
+        assert "privacy_tombstone_reactivation_protocol" in query
+        assert "require_privacy_reactivation_protocol" in query
+        readiness_tables = CORE_MEMORY_TABLES | {"privacy_identity_epochs"}
+        assert set(args[0]) == readiness_tables
+        assert args[1] == len(readiness_tables)
         assert set(args[2]) == EPISODIC_COLUMNS
         assert args[3] == len(EPISODIC_COLUMNS)
         return self.schema_ready

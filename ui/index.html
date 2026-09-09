@@ -2123,10 +2123,18 @@ async function _reserveResumeUploadOrder(personId, sessionId=_resumeUploadSessio
     if(!Number.isSafeInteger(uploadOrder) || uploadOrder < 1) {
       throw new Error('Resume upload reservation returned an invalid order.');
     }
+    const rawIdentityEpoch = result?.identity_epoch;
+    const identityEpoch = Number(rawIdentityEpoch);
+    if(
+      rawIdentityEpoch === null || rawIdentityEpoch === undefined
+      || !Number.isSafeInteger(identityEpoch) || identityEpoch < 0
+    ) {
+      throw new Error('Resume upload reservation returned an invalid identity.');
+    }
     if(sessionId !== _resumeUploadSessionId || personId !== _personId()) {
       throw new Error('Resume upload session changed.');
     }
-    return uploadOrder;
+    return {uploadOrder, identityEpoch};
   } finally {
     clearTimeout(timeoutId);
     _activeResumeUploadControllers.delete(controller);
@@ -2474,9 +2482,9 @@ function setResumeFile(f) {
   setResumePageStatus('loading', `Selected ${f.name}. Uploading and refreshing resume analysis...`);
   const previousUpload = _resumeUploadPromise;
   _resumeUploadPromise = (async () => {
-    let uploadOrder;
+    let reservation;
     try {
-      uploadOrder = await uploadOrderPromise;
+      reservation = await uploadOrderPromise;
     } catch(error) {
       if(
         sessionId === _resumeUploadSessionId
@@ -2503,7 +2511,7 @@ function setResumeFile(f) {
       selectionId,
       personId,
       sessionId,
-      uploadOrder,
+      reservation,
     );
   })();
 }
@@ -2533,13 +2541,15 @@ async function _uploadResumeBackground(
   selectionId=null,
   personId=_personId(),
   sessionId=_resumeUploadSessionId,
-  uploadOrder=null,
+  reservation=null,
 ) {
   if (!_user || !personId) return {status:'cancelled', reason:'no_active_user'};
-  const resolvedUploadOrder = uploadOrder ?? await _reserveResumeUploadOrder(
+  const resolvedReservation = reservation ?? await _reserveResumeUploadOrder(
     personId,
     sessionId,
   );
+  const resolvedUploadOrder = resolvedReservation.uploadOrder;
+  const resolvedIdentityEpoch = resolvedReservation.identityEpoch;
   const isSessionCurrent = () => (
     sessionId === _resumeUploadSessionId && personId === _personId()
   );
@@ -2556,6 +2566,7 @@ async function _uploadResumeBackground(
     fd.append('person_id', personId);
     fd.append('file', file);
     fd.append('upload_order', String(resolvedUploadOrder));
+    fd.append('identity_epoch', String(resolvedIdentityEpoch));
     const res = await StarityAPI.request(`${DAPI}/career-dna/ingest/resume/upload`, { method:'POST', body:fd, signal:ctrl.signal });
     if (res.ok) {
       let result = {};

@@ -8,6 +8,7 @@ from starlette.requests import Request
 
 from authn import AuthenticatedUser, SessionConfig, create_session_token
 from brain_api import auth as brain_auth
+from career_dna_service import main as career_main
 from career_dna_service.privacy import auth as career_auth
 
 
@@ -97,6 +98,24 @@ async def test_career_dna_google_session_enforces_owner_scope(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await career_auth.authorize_person(request, "another-person-id")
     assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_career_session_epoch_rejects_a_pre_deletion_cookie(monkeypatch):
+    user = AuthenticatedUser(
+        subject="google-provider-subject",
+        person_id="mapped-person-id",
+        email="candidate@example.com",
+        name="Candidate",
+        identity_epoch=3,
+    )
+    monkeypatch.setattr(
+        career_main.semantic_memory,
+        "person_identity_epoch",
+        lambda _person_id: _async_value(4),
+    )
+
+    assert await career_main._session_identity_is_current(user) is False
 
 
 @pytest.mark.asyncio

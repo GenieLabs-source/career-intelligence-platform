@@ -838,6 +838,18 @@ def test_resume_upload_order_validation(upload_order, state, expected):
     ) == expected
 
 
+def test_resume_reservation_is_bound_to_the_identity_epoch():
+    assert resume_pipeline._resume_upload_conflict_reason(
+        upload_order=1,
+        resume_fingerprint="requested",
+        identity_epoch=2,
+        state={
+            "latest_resume_upload_order": 1,
+            "latest_resume_identity_epoch": 1,
+        },
+    ) == "resume_identity_epoch_conflict"
+
+
 @pytest.mark.asyncio
 async def test_server_reservations_are_monotonic_per_person(monkeypatch):
     state = {

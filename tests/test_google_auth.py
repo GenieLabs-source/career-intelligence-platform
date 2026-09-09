@@ -1,17 +1,35 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 
-from authn import SessionConfig, oidc_person_id
+from authn import (
+    AuthenticatedUser,
+    SessionConfig,
+    create_session_token,
+    oidc_person_id,
+)
 from brain_api import google_auth as auth
 
 
 CLIENT_ID = "test-client.apps.googleusercontent.com"
 SESSION_SECRET = "google-auth-test-secret-" + ("s" * 48)
+
+
+@pytest.fixture(autouse=True)
+def _use_in_process_lifecycle_guard(monkeypatch):
+    """Unit tests must not acquire a live Postgres advisory lock."""
+
+    @asynccontextmanager
+    async def unlocked(_person_id):
+        yield
+
+    monkeypatch.setattr(auth, "account_lifecycle_guard", unlocked)
 
 
 def _settings(
@@ -139,6 +157,75 @@ def test_production_google_auth_rejects_insecure_session_policy(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_stale_session_deletion_retry_requires_same_path_and_tombstone(
+    monkeypatch,
+):
+    user = AuthenticatedUser(
+        subject="google-subject-123",
+        person_id="person-1",
+        email="person@example.com",
+        name="Test Person",
+        identity_epoch=0,
+    )
+    tombstone_exists = True
+    auth_deactivated = False
+    database_reads: list[tuple[str, tuple[str, str]]] = []
+
+    class Connection:
+        async def fetchval(self, statement, *args):
+            database_reads.append((statement, args))
+            return tombstone_exists and not auth_deactivated
+
+        async def close(self):
+            return None
+
+    async def connect(_dsn):
+        return Connection()
+
+    def request(method: str, path: str) -> Request:
+        return Request({
+            "type": "http",
+            "method": method,
+            "scheme": "https",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "headers": [],
+            "client": ("127.0.0.1", 1),
+            "server": ("testserver", 443),
+        })
+
+    monkeypatch.setattr(auth.asyncpg, "connect", connect)
+    monkeypatch.setattr(auth, "_asyncpg_dsn", lambda: "postgresql://test")
+
+    assert await auth.deletion_retry_session_is_allowed(
+        request("DELETE", "/user/person-1"),
+        user,
+    ) is True
+    assert await auth.deletion_retry_session_is_allowed(
+        request("GET", "/user/person-1"),
+        user,
+    ) is False
+    assert await auth.deletion_retry_session_is_allowed(
+        request("DELETE", "/user/person-2"),
+        user,
+    ) is False
+
+    # Completed deletion sets deactivated_at, so the invalidated cookie cannot
+    # initiate a second account lifecycle after the first DELETE succeeded.
+    auth_deactivated = True
+    assert await auth.deletion_retry_session_is_allowed(
+        request("DELETE", "/user/person-1"),
+        user,
+    ) is False
+    assert len(database_reads) == 2
+    statement, args = database_reads[0]
+    assert "privacy_erasure_tombstones" in statement
+    assert "deactivated_at IS NULL" in statement
+    assert args == (auth.person_erasure_hash("person-1"), "person-1")
+
+
+@pytest.mark.asyncio
 async def test_auth_account_upsert_holds_erasure_lock_through_write(monkeypatch):
     events: list[str] = []
 
@@ -178,6 +265,11 @@ async def test_auth_account_upsert_holds_erasure_lock_through_write(monkeypatch)
 
     monkeypatch.setattr(auth, "person_is_erased", lambda _person_id: _async_value(False))
     monkeypatch.setattr(auth, "person_write_allowed", write_allowed)
+    monkeypatch.setattr(
+        auth,
+        "_auth_account_deactivated",
+        lambda _person_id: _async_value(False),
+    )
     monkeypatch.setattr(auth.asyncpg, "connect", connect)
     monkeypatch.setattr(auth, "_asyncpg_dsn", lambda: "postgresql://test")
 
@@ -189,7 +281,15 @@ async def test_auth_account_upsert_holds_erasure_lock_through_write(monkeypatch)
     # decide which profile this sign-in belongs to and change nothing.
     assert events.index("lookup") < events.index("erasure-lock")
     assert events.index("erasure-lock") < events.index("upsert")
-    assert events.index("upsert") < events.index("transaction-exit")
+    upsert_index = events.index("upsert")
+    assert max(
+        index for index, event in enumerate(events[:upsert_index])
+        if event == "transaction-enter"
+    ) < upsert_index
+    assert min(
+        index for index, event in enumerate(events[upsert_index:], upsert_index)
+        if event == "transaction-exit"
+    ) > upsert_index
 
 
 @pytest.mark.asyncio
@@ -241,12 +341,24 @@ async def test_google_login_session_restore_and_logout_integration(monkeypatch):
     monkeypatch.setattr(
         auth,
         "upsert_auth_account",
-        lambda _claims: _async_value("server-person-id"),
+        lambda _claims, **_kwargs: _async_value("server-person-id"),
+    )
+    monkeypatch.setattr(
+        auth,
+        "reactivate_auth_account",
+        lambda _person_id: (_ for _ in ()).throw(
+            AssertionError("Google login must not clear auth outside lifecycle lock")
+        ),
     )
     monkeypatch.setattr(
         auth,
         "_ensure_login_allowed",
         lambda _person_id: _async_value(None),
+    )
+    monkeypatch.setattr(
+        auth,
+        "person_identity_epoch",
+        lambda _person_id: _async_value(0),
     )
 
     app = FastAPI()
@@ -297,13 +409,76 @@ async def test_google_login_session_restore_and_logout_integration(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_auth_me_rejects_a_session_from_before_reactivation(monkeypatch):
+    config = SessionConfig(
+        secret=SESSION_SECRET,
+        cookie_name="auth_test_session",
+        ttl_seconds=3600,
+        required=True,
+    )
+    token, _issued = create_session_token(
+        AuthenticatedUser(
+            subject="google-subject-1",
+            person_id="server-person-id",
+            email="person@example.com",
+            name="Test Person",
+            identity_epoch=1,
+        ),
+        config,
+    )
+    monkeypatch.setattr(auth, "session_config", config)
+    monkeypatch.setattr(auth, "google_auth_configured", lambda: True)
+    monkeypatch.setattr(
+        auth,
+        "person_identity_epoch",
+        lambda _person_id: _async_value(2),
+    )
+
+    app = FastAPI()
+    app.include_router(auth.router)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        cookies={config.cookie_name: token},
+    ) as client:
+        response = await client.get("/auth/me")
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Authentication session is no longer valid."
+    assert "Max-Age=0" in response.headers["set-cookie"]
+
+
+@pytest.mark.asyncio
 async def test_erased_google_subject_cannot_recreate_an_auth_account(monkeypatch):
-    connected = False
+    connection_count = 0
+
+    class Transaction:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class Connection:
+        def transaction(self):
+            return Transaction()
+
+        async def execute(self, _statement, *_args):
+            return None
+
+        async def fetchrow(self, statement, *_args):
+            if "SELECT person_id" in statement:
+                return None
+            raise AssertionError("database upsert must not run for an erased identity")
+
+        async def close(self):
+            return None
 
     async def connect(_dsn):
-        nonlocal connected
-        connected = True
-        raise AssertionError("database upsert must not run for an erased identity")
+        nonlocal connection_count
+        connection_count += 1
+        return Connection()
 
     monkeypatch.setattr(
         auth,
@@ -311,21 +486,543 @@ async def test_erased_google_subject_cannot_recreate_an_auth_account(monkeypatch
         lambda _person_id: _async_value(True),
     )
     monkeypatch.setattr(auth.asyncpg, "connect", connect)
-    # Deletion is a soft delete, so sign-in attempts to lift the barrier first.
-    # Here the lift runs and the barrier survives it - an identity that is still
-    # erased afterwards is refused, and no account is recreated for it.
-    import brain_api.career_dna_client as career_dna_client
+    monkeypatch.setattr(auth, "_asyncpg_dsn", lambda: "postgresql://test")
+    # A generic upsert is not a fresh credential flow and must not lift anything.
+    from brain_api import career_dna_client
+    from brain_api.entitlements import usage
 
     async def lift(_person_id):
         return None
 
+    monkeypatch.setattr(usage, "reactivate_person_data", lift)
     monkeypatch.setattr(career_dna_client, "reactivate_person", lift)
 
     with pytest.raises(HTTPException) as error:
         await auth.upsert_auth_account(_claims())
 
     assert error.value.status_code == 410
-    assert connected is False
+    assert connection_count == 1
+
+
+@pytest.mark.asyncio
+async def test_fresh_login_reactivates_the_retained_non_derived_person_id(monkeypatch):
+    ensured: list[tuple[str, bool]] = []
+    legacy_person_id = "imported-person-42"
+
+    class Transaction:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class Connection:
+        def transaction(self):
+            return Transaction()
+
+        async def execute(self, _statement, *_args):
+            return None
+
+        async def fetchrow(self, statement, *args):
+            if "INSERT INTO auth_accounts" in statement:
+                return {"person_id": args[1]}
+            return {"person_id": legacy_person_id}
+
+        async def close(self):
+            return None
+
+    async def connect(_dsn):
+        return Connection()
+
+    async def ensure(person_id, *, allow_reactivation=False):
+        ensured.append((person_id, allow_reactivation))
+
+    monkeypatch.setattr(auth.asyncpg, "connect", connect)
+    monkeypatch.setattr(auth, "_asyncpg_dsn", lambda: "postgresql://test")
+    monkeypatch.setattr(auth, "_ensure_login_allowed", ensure)
+    monkeypatch.setattr(
+        auth,
+        "person_write_allowed",
+        lambda _connection, _person_id: _async_value(True),
+    )
+
+    person_id = await auth.upsert_auth_account(
+        _claims(),
+        reactivate_erased=True,
+    )
+
+    assert person_id == legacy_person_id
+    assert ensured == [(legacy_person_id, True)]
+
+
+@pytest.mark.asyncio
+async def test_login_reactivation_keeps_brain_blocked_until_career_finishes(
+    monkeypatch,
+):
+    from brain_api import career_dna_client
+    from brain_api.entitlements import usage
+
+    events: list[str] = []
+    state = {"erased": True, "deactivated": True}
+
+    async def erased(_person_id):
+        return state["erased"]
+
+    async def deactivated(_person_id):
+        return state["deactivated"]
+
+    async def prepare_brain(_person_id):
+        events.append("brain-prepare")
+        return 0
+
+    async def clear_career(_person_id):
+        events.append("career-finalize")
+        state["erased"] = False
+
+    async def finalize_brain(_person_id):
+        events.append("brain-finalize")
+        return 0
+
+    async def clear_auth(_person_id):
+        events.append("auth-finalize")
+        state["deactivated"] = False
+        return True
+
+    monkeypatch.setenv("ACCOUNT_REACTIVATION_ENABLED", "true")
+    monkeypatch.setattr(auth, "person_is_erased", erased)
+    monkeypatch.setattr(auth, "_auth_account_deactivated", deactivated)
+    monkeypatch.setattr(auth, "reactivate_auth_account", clear_auth)
+    monkeypatch.setattr(usage, "prepare_person_reactivation", prepare_brain)
+    monkeypatch.setattr(usage, "finalize_person_reactivation", finalize_brain)
+    monkeypatch.setattr(career_dna_client, "reactivate_person", clear_career)
+
+    await auth._ensure_login_allowed(
+        "returning-person",
+        allow_reactivation=True,
+    )
+
+    assert events == [
+        "brain-prepare",
+        "career-finalize",
+        "brain-finalize",
+        "auth-finalize",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_failed_reactivation_verification_restores_deactivated_flag(
+    monkeypatch,
+):
+    from brain_api import career_dna_client
+    from brain_api.entitlements import usage
+
+    state = {"erased": True, "deactivated": True, "brain_marker": False}
+    events: list[str] = []
+
+    async def prepare_brain(_person_id):
+        events.append("brain-prepare")
+        state["brain_marker"] = True
+        return 0
+
+    async def finalize_brain(_person_id):
+        events.append("brain-finalize")
+        state["brain_marker"] = False
+        return 0
+
+    async def clear_auth(_person_id):
+        events.append("auth-cleared")
+        state["deactivated"] = False
+        return True
+
+    async def restore_auth(_person_id):
+        events.append("auth-deactivated")
+        state["deactivated"] = True
+
+    monkeypatch.setenv("ACCOUNT_REACTIVATION_ENABLED", "true")
+    # Simulate Career reporting a tombstone even after its cleanup returned.
+    monkeypatch.setattr(
+        auth,
+        "person_is_erased",
+        lambda _person_id: _async_value(state["erased"]),
+    )
+    monkeypatch.setattr(
+        auth,
+        "_auth_account_deactivated",
+        lambda _person_id: _async_value(state["deactivated"]),
+    )
+    monkeypatch.setattr(auth, "reactivate_auth_account", clear_auth)
+    monkeypatch.setattr(auth, "deactivate_auth_account", restore_auth)
+    monkeypatch.setattr(usage, "prepare_person_reactivation", prepare_brain)
+    monkeypatch.setattr(usage, "finalize_person_reactivation", finalize_brain)
+    monkeypatch.setattr(
+        career_dna_client,
+        "reactivate_person",
+        lambda _person_id: _async_value(None),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await auth._ensure_login_allowed(
+            "returning-person",
+            allow_reactivation=True,
+        )
+
+    assert error.value.status_code == 503
+    assert events == [
+        "brain-prepare",
+        "brain-finalize",
+        "auth-cleared",
+        "brain-prepare",
+        "auth-deactivated",
+    ]
+    assert state["brain_marker"] is True
+    assert state["deactivated"] is True
+
+
+@pytest.mark.asyncio
+async def test_reactivation_reports_both_compensation_failures(
+    monkeypatch,
+    caplog,
+):
+    from brain_api import career_dna_client
+    from brain_api.entitlements import usage
+
+    prepare_calls = 0
+    events: list[str] = []
+
+    async def prepare_brain(_person_id):
+        nonlocal prepare_calls
+        prepare_calls += 1
+        events.append(f"brain-prepare-{prepare_calls}")
+        if prepare_calls == 2:
+            raise RuntimeError("brain marker restore unavailable")
+        return 0
+
+    async def clear_auth(_person_id):
+        events.append("auth-cleared")
+        return True
+
+    async def fail_auth_restore(_person_id):
+        events.append("auth-restore-failed")
+        raise RuntimeError("auth deactivation unavailable")
+
+    monkeypatch.setenv("ACCOUNT_REACTIVATION_ENABLED", "true")
+    monkeypatch.setattr(
+        auth,
+        "person_is_erased",
+        lambda _person_id: _async_value(True),
+    )
+    monkeypatch.setattr(
+        auth,
+        "_auth_account_deactivated",
+        lambda _person_id: _async_value(True),
+    )
+    monkeypatch.setattr(auth, "reactivate_auth_account", clear_auth)
+    monkeypatch.setattr(auth, "deactivate_auth_account", fail_auth_restore)
+    monkeypatch.setattr(usage, "prepare_person_reactivation", prepare_brain)
+    monkeypatch.setattr(
+        usage,
+        "finalize_person_reactivation",
+        lambda _person_id: _async_value(0),
+    )
+    monkeypatch.setattr(
+        career_dna_client,
+        "reactivate_person",
+        lambda _person_id: _async_value(None),
+    )
+
+    with (
+        caplog.at_level("ERROR", logger="brain_api.auth"),
+        pytest.raises(HTTPException) as error,
+    ):
+        await auth._ensure_login_allowed(
+            "returning-person",
+            allow_reactivation=True,
+        )
+
+    assert error.value.status_code == 503
+    assert isinstance(error.value.__cause__, RuntimeError)
+    assert events == [
+        "brain-prepare-1",
+        "auth-cleared",
+        "brain-prepare-2",
+        "auth-restore-failed",
+    ]
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "reactivation_brain_barrier_compensation_failed" in message
+        for message in messages
+    )
+    assert any(
+        "reactivation_auth_compensation_failed" in message
+        for message in messages
+    )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_reactivation_waiter_rechecks_active_state_under_lock(
+    monkeypatch,
+):
+    from brain_api import career_dna_client
+    from brain_api.entitlements import usage
+
+    lifecycle_lock = asyncio.Lock()
+    career_entered = asyncio.Event()
+    second_checked_initial_state = asyncio.Event()
+    release_career = asyncio.Event()
+    state = {"erased": True, "deactivated": True}
+    events: list[str] = []
+
+    @asynccontextmanager
+    async def serialized(_person_id):
+        async with lifecycle_lock:
+            yield
+
+    async def erased(_person_id):
+        if asyncio.current_task().get_name() == "second-reactivation":
+            second_checked_initial_state.set()
+        return state["erased"]
+
+    async def deactivated(_person_id):
+        return state["deactivated"]
+
+    async def prepare(_person_id):
+        events.append("prepare")
+        return 0
+
+    async def clear_career(_person_id):
+        events.append("career")
+        career_entered.set()
+        await release_career.wait()
+        state["erased"] = False
+
+    async def finalize(_person_id):
+        events.append("finalize")
+        return 0
+
+    async def clear_auth(_person_id):
+        events.append("auth")
+        state["deactivated"] = False
+        return True
+
+    monkeypatch.setenv("ACCOUNT_REACTIVATION_ENABLED", "true")
+    monkeypatch.setattr(auth, "account_lifecycle_guard", serialized)
+    monkeypatch.setattr(auth, "person_is_erased", erased)
+    monkeypatch.setattr(auth, "_auth_account_deactivated", deactivated)
+    monkeypatch.setattr(auth, "reactivate_auth_account", clear_auth)
+    monkeypatch.setattr(usage, "prepare_person_reactivation", prepare)
+    monkeypatch.setattr(usage, "finalize_person_reactivation", finalize)
+    monkeypatch.setattr(career_dna_client, "reactivate_person", clear_career)
+
+    first = asyncio.create_task(
+        auth._ensure_login_allowed(
+            "returning-person",
+            allow_reactivation=True,
+        ),
+        name="first-reactivation",
+    )
+    await career_entered.wait()
+    second = asyncio.create_task(
+        auth._ensure_login_allowed(
+            "returning-person",
+            allow_reactivation=True,
+        ),
+        name="second-reactivation",
+    )
+    await second_checked_initial_state.wait()
+    release_career.set()
+    await asyncio.gather(first, second)
+
+    assert events == ["prepare", "career", "finalize", "auth"]
+    assert state == {"erased": False, "deactivated": False}
+
+
+@pytest.mark.asyncio
+async def test_career_reactivation_failure_does_not_finalize_brain_marker(
+    monkeypatch,
+):
+    from brain_api import career_dna_client
+    from brain_api.entitlements import usage
+
+    events: list[str] = []
+    marker_present = False
+
+    async def prepare_brain(_person_id):
+        nonlocal marker_present
+        events.append("brain-prepare")
+        marker_present = True
+        return 0
+
+    async def fail_career(_person_id):
+        events.append("career-failed")
+        raise RuntimeError("career cleanup unavailable")
+
+    async def finalize_brain(_person_id):
+        nonlocal marker_present
+        events.append("brain-finalize")
+        marker_present = False
+        return 0
+
+    async def clear_auth(_person_id):
+        events.append("auth-finalize")
+        return True
+
+    monkeypatch.setenv("ACCOUNT_REACTIVATION_ENABLED", "true")
+    monkeypatch.setattr(
+        auth,
+        "person_is_erased",
+        lambda _person_id: _async_value(True),
+    )
+    monkeypatch.setattr(
+        auth,
+        "_auth_account_deactivated",
+        lambda _person_id: _async_value(True),
+    )
+    monkeypatch.setattr(usage, "prepare_person_reactivation", prepare_brain)
+    monkeypatch.setattr(usage, "finalize_person_reactivation", finalize_brain)
+    monkeypatch.setattr(career_dna_client, "reactivate_person", fail_career)
+    monkeypatch.setattr(auth, "reactivate_auth_account", clear_auth)
+
+    with pytest.raises(HTTPException) as error:
+        await auth._ensure_login_allowed(
+            "returning-person",
+            allow_reactivation=True,
+        )
+
+    assert error.value.status_code == 503
+    assert events == ["brain-prepare", "career-failed"]
+    assert marker_present is True
+
+
+@pytest.mark.asyncio
+async def test_reactivation_feature_gate_fails_closed_before_cleanup(monkeypatch):
+    from brain_api import career_dna_client
+    from brain_api.entitlements import usage
+
+    events: list[str] = []
+
+    async def record_cleanup(_person_id):
+        events.append("cleanup")
+        return 0
+
+    monkeypatch.delenv("ACCOUNT_REACTIVATION_ENABLED", raising=False)
+    monkeypatch.setattr(
+        auth,
+        "person_is_erased",
+        lambda _person_id: _async_value(True),
+    )
+    monkeypatch.setattr(
+        auth,
+        "_auth_account_deactivated",
+        lambda _person_id: _async_value(True),
+    )
+    monkeypatch.setattr(usage, "prepare_person_reactivation", record_cleanup)
+    monkeypatch.setattr(usage, "finalize_person_reactivation", record_cleanup)
+    monkeypatch.setattr(career_dna_client, "reactivate_person", record_cleanup)
+
+    with pytest.raises(HTTPException) as error:
+        await auth._ensure_login_allowed(
+            "returning-person",
+            allow_reactivation=True,
+        )
+
+    assert error.value.status_code == 503
+    assert events == []
+
+
+@pytest.mark.asyncio
+async def test_incomplete_deletion_cannot_be_reactivated(monkeypatch):
+    cleanup_called = False
+
+    monkeypatch.setattr(
+        auth,
+        "person_is_erased",
+        lambda _person_id: _async_value(True),
+    )
+    monkeypatch.setattr(
+        auth,
+        "_auth_account_deactivated",
+        lambda _person_id: _async_value(False),
+    )
+
+    from brain_api.entitlements import usage
+
+    async def cleanup(_person_id):
+        nonlocal cleanup_called
+        cleanup_called = True
+
+    monkeypatch.setattr(usage, "prepare_person_reactivation", cleanup)
+
+    with pytest.raises(HTTPException) as error:
+        await auth._ensure_login_allowed(
+            "partly-deleted-person",
+            allow_reactivation=True,
+        )
+
+    assert error.value.status_code == 503
+    assert cleanup_called is False
+
+
+@pytest.mark.asyncio
+async def test_deactivated_account_without_pg_tombstone_is_repaired_on_fresh_login(
+    monkeypatch,
+):
+    from brain_api import career_dna_client
+    from brain_api.entitlements import usage
+
+    events: list[str] = []
+    deactivated = True
+
+    async def prepare_brain(_person_id):
+        events.append("brain-prepare")
+        return 0
+
+    async def clear_career(_person_id):
+        events.append("career-finalize")
+
+    async def finalize_brain(_person_id):
+        events.append("brain-finalize")
+        return 0
+
+    async def is_deactivated(_person_id):
+        return deactivated
+
+    async def clear_auth(_person_id):
+        nonlocal deactivated
+        events.append("auth-finalize")
+        deactivated = False
+        return True
+
+    monkeypatch.setenv("ACCOUNT_REACTIVATION_ENABLED", "true")
+    monkeypatch.setattr(
+        auth,
+        "person_is_erased",
+        lambda _person_id: _async_value(False),
+    )
+    monkeypatch.setattr(auth, "_auth_account_deactivated", is_deactivated)
+    monkeypatch.setattr(auth, "reactivate_auth_account", clear_auth)
+    monkeypatch.setattr(usage, "prepare_person_reactivation", prepare_brain)
+    monkeypatch.setattr(usage, "finalize_person_reactivation", finalize_brain)
+    monkeypatch.setattr(career_dna_client, "reactivate_person", clear_career)
+
+    with pytest.raises(HTTPException) as error:
+        await auth._ensure_login_allowed("returning-person")
+
+    assert error.value.status_code == 410
+    # Only the verified Google credential flow supplies this opt-in. A legacy
+    # failed attempt may have removed the Postgres tombstone while leaving the
+    # retained auth row deactivated and Career data blocked, so it must run the
+    # complete idempotent repair instead of treating no tombstone as active.
+    await auth._ensure_login_allowed(
+        "returning-person",
+        allow_reactivation=True,
+    )
+
+    assert events == [
+        "brain-prepare",
+        "career-finalize",
+        "brain-finalize",
+        "auth-finalize",
+    ]
 
 
 @pytest.mark.asyncio

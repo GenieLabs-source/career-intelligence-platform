@@ -85,14 +85,15 @@ def harness(monkeypatch):
                 "current_resume_upload_order": 3,
                 "current_resume_fingerprint": fingerprint,
                 "latest_resume_upload_order": 3,
+                "latest_resume_identity_epoch": 0,
             }]
         if "HAS_RESUME_SOURCE" in query and "extraction_json" in query:
             return [snapshot]
         return []
 
     @asynccontextmanager
-    async def allow_ingestion(_person_id):
-        yield
+    async def allow_ingestion(_person_id, **_kwargs):
+        yield 0
 
     async def noop(*args, **kwargs):
         return None
@@ -176,6 +177,11 @@ async def test_a_person_with_no_resume_is_told_so(monkeypatch):
         return []
 
     monkeypatch.setattr(resume_pipeline, "run_query", no_rows)
+    monkeypatch.setattr(
+        resume_pipeline.semantic_memory,
+        "person_identity_epoch",
+        lambda _person_id: _async_value(0),
+    )
 
     result = await resume_pipeline.rebuild_profile_from_snapshot(PERSON)
 
@@ -195,12 +201,21 @@ async def test_an_unreadable_snapshot_asks_for_a_re_upload(monkeypatch):
         return []
 
     monkeypatch.setattr(resume_pipeline, "run_query", rows)
+    monkeypatch.setattr(
+        resume_pipeline.semantic_memory,
+        "person_identity_epoch",
+        lambda _person_id: _async_value(0),
+    )
 
     result = await resume_pipeline.rebuild_profile_from_snapshot(PERSON)
 
     assert result["status"] == "error"
     assert result["reason"] == "resume_snapshot_unavailable"
     assert not result["retryable"]
+
+
+async def _async_value(value):
+    return value
 
 
 def test_malformed_stored_extraction_is_not_rebuilt_from():
@@ -227,4 +242,5 @@ def test_the_endpoint_is_reachable_and_authorised():
     # A rebuild rewrites someone's profile; it must not be open.
     assert "await authorize_person(request, person_id)" in rebuild
     # ...and the read-side cache must not keep serving the old shape.
-    assert "await cache.invalidate_person(person_id)" in rebuild
+    assert "await cache.invalidate_person(" in rebuild
+    assert "expected_identity_epoch=identity_epoch" in rebuild

@@ -124,7 +124,10 @@ def test_resume_upload_browser_flow_renders_dynamic_career_dna_from_profile_adap
                   localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
 
                   const file = new File(['resume text'], 'resume.txt', {type: 'text/plain'});
-                  await _uploadResumeBackground(file, null, _personId(), _resumeUploadSessionId, 1);
+                  await _uploadResumeBackground(
+                    file, null, _personId(), _resumeUploadSessionId,
+                    {uploadOrder: 1, identityEpoch: 0}
+                  );
                   showPage('page-app');
                   navTo('resume');
                   await renderResumeStatus();
@@ -287,18 +290,22 @@ def test_resume_selections_upload_serially_in_selection_order():
                 """
                 () => {
                   window.__resumeQueueTest = {
-                    uploadOrder: [], uploadOrderValues: [], releases: [],
+                    uploadOrder: [], uploadOrderValues: [], identityEpochValues: [], releases: [],
                     activeUploads: 0, maxActiveUploads: 0, reservationOrder: 0
                   };
                   window.fetch = async (url, options = {}) => {
                     if(String(url).includes('/career-dna/ingest/resume/reserve')) {
                       __resumeQueueTest.reservationOrder += 1;
-                      return {ok: true, json: async () => ({upload_order: __resumeQueueTest.reservationOrder})};
+                      return {ok: true, json: async () => ({
+                        upload_order: __resumeQueueTest.reservationOrder,
+                        identity_epoch: 0
+                      })};
                     }
                     if(String(url).includes('/career-dna/ingest/resume/upload')) {
                       const file = options.body.get('file');
                       __resumeQueueTest.uploadOrder.push(file.name);
                       __resumeQueueTest.uploadOrderValues.push(Number(options.body.get('upload_order')));
+                      __resumeQueueTest.identityEpochValues.push(Number(options.body.get('identity_epoch')));
                       __resumeQueueTest.activeUploads += 1;
                       __resumeQueueTest.maxActiveUploads = Math.max(
                         __resumeQueueTest.maxActiveUploads,
@@ -350,6 +357,7 @@ def test_resume_selections_upload_serially_in_selection_order():
                   beforeFirstRelease,
                   uploadOrder: __resumeQueueTest.uploadOrder,
                   uploadOrderValues: __resumeQueueTest.uploadOrderValues,
+                  identityEpochValues: __resumeQueueTest.identityEpochValues,
                   maxActiveUploads: __resumeQueueTest.maxActiveUploads,
                   prefs: JSON.parse(localStorage.getItem('jg_prefs') || '{}')
                 })
@@ -361,6 +369,7 @@ def test_resume_selections_upload_serially_in_selection_order():
     assert result["beforeFirstRelease"] == ["first-resume.pdf"]
     assert result["uploadOrder"] == ["first-resume.pdf", "second-resume.pdf"]
     assert result["uploadOrderValues"][0] < result["uploadOrderValues"][1]
+    assert result["identityEpochValues"] == [0, 0]
     assert result["maxActiveUploads"] == 1
     assert result["prefs"]["currentTitle"] == "Principal Product Manager"
 
@@ -389,7 +398,8 @@ def test_committed_upload_refreshes_profile_when_newer_selection_fails():
                       return {
                         ok:true,
                         json:async () => ({
-                          upload_order:__commitThenFailure.reservationOrder
+                          upload_order:__commitThenFailure.reservationOrder,
+                          identity_epoch:0
                         })
                       };
                     }
@@ -506,7 +516,7 @@ def test_older_reservation_failure_cannot_replace_newer_selection_status():
                         if(call === 1) __reservationRace.rejectFirst = reject;
                         else __reservationRace.resolveSecond = () => resolve({
                           ok:true,
-                          json:async () => ({upload_order:2})
+                          json:async () => ({upload_order:2, identity_epoch:0})
                         });
                       });
                     }
@@ -587,7 +597,10 @@ def test_sign_out_invalidates_active_and_queued_resume_uploads():
                   window.fetch = async (url, options = {}) => {
                     if(String(url).includes('/career-dna/ingest/resume/reserve')) {
                       __accountUploadTest.reservationOrder += 1;
-                      return {ok: true, json: async () => ({upload_order: __accountUploadTest.reservationOrder})};
+                      return {ok: true, json: async () => ({
+                        upload_order: __accountUploadTest.reservationOrder,
+                        identity_epoch: 0
+                      })};
                     }
                     if(String(url).includes('/career-dna/ingest/resume/upload')) {
                       __accountUploadTest.uploads.push({
@@ -670,7 +683,10 @@ def test_hanging_profile_refresh_does_not_block_next_resume_upload():
                   window.fetch = async (url, options = {}) => {
                     if(String(url).includes('/career-dna/ingest/resume/reserve')) {
                       reservationOrder += 1;
-                      return {ok: true, json: async () => ({upload_order: reservationOrder})};
+                      return {ok: true, json: async () => ({
+                        upload_order: reservationOrder,
+                        identity_epoch: 0
+                      })};
                     }
                     if(String(url).includes('/career-dna/ingest/resume/upload')) {
                       uploads.push(options.body.get('file').name);
@@ -730,7 +746,7 @@ def test_resume_upload_order_is_shared_across_browser_tabs():
                     body=(
                         '{"person_id":"shared-person","upload_order":'
                         f'{reservation["value"]}'
-                        '}'
+                        ',"identity_epoch":0}'
                     ),
                 )
 
@@ -831,8 +847,10 @@ def test_resume_upload_order_is_shared_across_browser_tabs():
     assert [label for label, _body in uploads] == ["first", "second"]
     assert b'filename="first.pdf"' in uploads[0][1]
     assert b'name="upload_order"\r\n\r\n1' in uploads[0][1]
+    assert b'name="identity_epoch"\r\n\r\n0' in uploads[0][1]
     assert b'filename="second.pdf"' in uploads[1][1]
     assert b'name="upload_order"\r\n\r\n2' in uploads[1][1]
+    assert b'name="identity_epoch"\r\n\r\n0' in uploads[1][1]
     assert profile_calls == {"first": 2, "second": 1}
     assert "resume uploaded" in first_status.lower()
     assert "resume uploaded" in second_status.lower()
@@ -859,7 +877,7 @@ def test_delayed_lower_order_response_cannot_regress_cross_tab_filename():
                   window.fetch = (url, options = {}) => {
                     const target = String(url);
                     if(target.includes('/career-dna/ingest/resume/reserve')) {
-                      return Promise.resolve({ok:true, json:async () => ({upload_order:1})});
+                      return Promise.resolve({ok:true, json:async () => ({upload_order:1, identity_epoch:0})});
                     }
                     if(target.includes('/career-dna/ingest/resume/upload')) {
                       return new Promise(resolve => {
@@ -900,7 +918,7 @@ def test_delayed_lower_order_response_cannot_regress_cross_tab_filename():
                   window.fetch = (url, options = {}) => {
                     const target = String(url);
                     if(target.includes('/career-dna/ingest/resume/reserve')) {
-                      return Promise.resolve({ok:true, json:async () => ({upload_order:2})});
+                      return Promise.resolve({ok:true, json:async () => ({upload_order:2, identity_epoch:0})});
                     }
                     if(target.includes('/career-dna/ingest/resume/upload')) {
                       return Promise.resolve({
@@ -996,7 +1014,10 @@ def test_resume_upload_keeps_experience_unknown_when_role_dates_are_incomplete()
                   _user = {name: 'Undated User', email: 'undated@example.test', role: 'seeker'};
                   _prefs = {};
                   const file = new File(['resume text'], 'undated.txt', {type: 'text/plain'});
-                  await _uploadResumeBackground(file, null, _personId(), _resumeUploadSessionId, 1);
+                  await _uploadResumeBackground(
+                    file, null, _personId(), _resumeUploadSessionId,
+                    {uploadOrder: 1, identityEpoch: 0}
+                  );
                   showPage('page-app');
                   navTo('resume');
                   await renderResumeStatus();
@@ -1045,7 +1066,10 @@ def test_resume_upload_browser_flow_hides_provider_configuration_details():
                   localStorage.setItem('jg_prefs', JSON.stringify(_prefs));
 
                   const file = new File(['resume text'], 'resume.txt', {type: 'text/plain'});
-                  await _uploadResumeBackground(file, null, _personId(), _resumeUploadSessionId, 1);
+                  await _uploadResumeBackground(
+                    file, null, _personId(), _resumeUploadSessionId,
+                    {uploadOrder: 1, identityEpoch: 0}
+                  );
                   return {
                     status: document.getElementById('resume-upload-status')?.textContent || '',
                     prefs: JSON.parse(localStorage.getItem('jg_prefs') || '{}')
@@ -1786,7 +1810,7 @@ def test_successful_upload_invalidates_insights_started_during_upload():
                     if(target.includes('/career-dna/ingest/resume/reserve')) {
                       return Promise.resolve({
                         ok:true,
-                        json:async () => ({upload_order:1})
+                        json:async () => ({upload_order:1, identity_epoch:0})
                       });
                     }
                     if(target.includes('/career-dna/ingest/resume/upload')) {

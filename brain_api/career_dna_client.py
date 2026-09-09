@@ -7,6 +7,9 @@ from urllib.parse import quote
 import httpx
 
 
+_PRIVACY_REACTIVATION_PROTOCOL = "identity-epoch-v1"
+
+
 def _base_url() -> str:
     return os.environ.get(
         "CAREER_DNA_SERVICE_URL",
@@ -105,8 +108,12 @@ async def reactivate_person(person_id: str) -> None:
     tombstone that would otherwise make the account permanently unusable.
     """
     url = f"{_base_url()}/career-dna/{quote(person_id, safe='')}/reactivate"
+    headers = {
+        **internal_headers(),
+        "X-Privacy-Reactivation-Protocol": _PRIVACY_REACTIVATION_PROTOCOL,
+    }
     async with httpx.AsyncClient(timeout=15.0) as client:
-        response = await client.post(url, headers=internal_headers())
+        response = await client.post(url, headers=headers)
     response.raise_for_status()
 
 

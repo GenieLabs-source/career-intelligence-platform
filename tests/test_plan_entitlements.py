@@ -244,8 +244,8 @@ def test_every_plan_change_clears_the_cached_plan():
 
     activations = source.count("await activate_plan(")
     assert activations == 2, "checkout and webhook - a new one needs a push too"
-    assert source.count("await _publish_plan_change(") == activations + 1, (
-        "every activation, plus the refund that takes access back"
+    assert source.count("await _publish_plan_change(") == activations + 2, (
+        "every activation, plus refund revocation and legacy-failure restoration"
     )
 
 

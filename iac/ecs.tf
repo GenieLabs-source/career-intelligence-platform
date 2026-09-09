@@ -287,6 +287,10 @@ locals {
   service_environment = {
     brain-api = concat(local.common_environment, [
       {
+        name  = "ACCOUNT_REACTIVATION_ENABLED"
+        value = tostring(var.account_reactivation_enabled)
+      },
+      {
         name  = "CAREER_DNA_SERVICE_URL"
         value = "http://career-dna.${aws_service_discovery_private_dns_namespace.internal.name}:8001"
       },

@@ -88,6 +88,10 @@ class AuthenticatedUser:
     csrf_token: str = ""
     issued_at: int = 0
     expires_at: int = 0
+    # Durable account-lifetime generation. Legacy v1 cookies omit the claim and
+    # decode as epoch 0, so active pre-rollout sessions remain valid while a
+    # delete/reactivate transition (epoch > 0) invalidates every older cookie.
+    identity_epoch: int = 0
 
     def with_session(
         self,
@@ -122,6 +126,8 @@ def create_session_token(
         raise SessionError(
             "AUTH_SESSION_SECRET must contain at least 32 bytes"
         )
+    if type(user.identity_epoch) is not int or user.identity_epoch < 0:
+        raise SessionError("Session identity epoch is invalid")
     issued_at = int(time.time() if now is None else now)
     session_user = user.with_session(
         issued_at=issued_at,
@@ -141,6 +147,7 @@ def create_session_token(
         "csrf": session_user.csrf_token,
         "iat": session_user.issued_at,
         "exp": session_user.expires_at,
+        "identity_epoch": session_user.identity_epoch,
     }
     encoded_payload = _b64encode(
         json.dumps(
@@ -201,6 +208,10 @@ def decode_session_token(
     if expires_at - issued_at > 604_800:
         raise SessionError("Session lifetime is invalid")
 
+    identity_epoch = payload.get("identity_epoch", 0)
+    if type(identity_epoch) is not int or identity_epoch < 0:
+        raise SessionError("Session identity epoch is invalid")
+
     csrf_token = _nonempty_string(payload, "csrf", max_length=200)
     if len(csrf_token) < 32:
         raise SessionError("Session CSRF token is invalid")
@@ -217,6 +228,7 @@ def decode_session_token(
         csrf_token=csrf_token,
         issued_at=issued_at,
         expires_at=expires_at,
+        identity_epoch=identity_epoch,
     )
 
 

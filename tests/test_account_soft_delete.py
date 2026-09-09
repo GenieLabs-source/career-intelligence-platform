@@ -20,10 +20,14 @@ lockout for a resurrection race. Signing in lifts it instead.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import inspect
 import pathlib
 
 import pytest
+from fastapi import HTTPException, Request
+
+from authn import AuthenticatedUser
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -95,8 +99,8 @@ def test_reactivation_removes_the_tombstone_node_entirely():
     endpoint = source[source.index("async def reactivate_person"):]
     endpoint = endpoint[:endpoint.index('@app.get("/health")')]
 
-    assert "WHERE p.deleted_at IS NOT NULL" in endpoint
-    assert "DETACH DELETE p" in endpoint
+    assert "_DELETE_PERSON_TOMBSTONE_QUERY" in endpoint
+    assert "_PERSON_GRAPH_CLEANUP_QUERIES" in endpoint
 
 
 def test_reactivation_is_internal_only():
@@ -109,6 +113,51 @@ def test_reactivation_is_internal_only():
     assert "require_internal" in endpoint
 
 
+def test_reactivation_has_a_rolling_deploy_protocol_barrier():
+    migration = (
+        ROOT
+        / "infra"
+        / "postgres"
+        / "migrations"
+        / "017_privacy_identity_epochs.sql"
+    ).read_text(encoding="utf-8")
+    client = (ROOT / "brain_api" / "career_dna_client.py").read_text(
+        encoding="utf-8"
+    )
+    service = (ROOT / "career_dna_service" / "main.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "privacy_tombstone_reactivation_protocol" in migration
+    assert "current_setting(" in migration
+    assert "identity-epoch-v1" in migration
+    assert "X-Privacy-Reactivation-Protocol" in client
+    assert "set_config(" in service
+
+
+@pytest.mark.asyncio
+async def test_career_reactivation_rejects_old_protocol_before_cleanup(monkeypatch):
+    from career_dna_service import main
+
+    cleanup_called = False
+
+    async def unexpected(*_args, **_kwargs):
+        nonlocal cleanup_called
+        cleanup_called = True
+
+    monkeypatch.setattr(main, "require_internal", unexpected)
+
+    with pytest.raises(HTTPException) as error:
+        await main.reactivate_person(
+            "person-1",
+            request=object(),
+            x_privacy_reactivation_protocol="",
+        )
+
+    assert error.value.status_code == 409
+    assert cleanup_called is False
+
+
 def test_signing_in_lifts_the_deletion():
     from brain_api import google_auth
 
@@ -119,17 +168,14 @@ def test_signing_in_lifts_the_deletion():
     assert "reactivate_person(person_id)" in source
 
 
-def test_a_failed_flag_clear_does_not_block_sign_in():
-    """Clearing deactivated_at is bookkeeping. Failing it must not lock someone
-    out - unlike failing to lift the erasure barrier, which must, because an
-    account admitted with the barrier still up is signed in and unable to
-    ingest: the exact broken state this work exists to remove."""
+def test_a_failed_flag_clear_blocks_session_issuance():
+    """The retained deletion-complete flag must agree before a session exists."""
     source = (ROOT / "brain_api" / "google_auth.py").read_text(encoding="utf-8")
     block = source[source.index("await reactivate_auth_account(person_id)"):]
     block = block[:block.index("user = AuthenticatedUser(")]
 
     assert "except Exception" in block
-    assert "warning" in block
+    assert "status_code=503" in block
 
 
 def test_the_barrier_is_still_written_during_deletion():
@@ -140,6 +186,72 @@ def test_the_barrier_is_still_written_during_deletion():
     endpoint = endpoint[:endpoint.index("\n@app.")]
 
     assert "begin_erasure" in endpoint
+
+
+@pytest.mark.asyncio
+async def test_waiting_delete_rejects_completed_deletion_after_lock(monkeypatch):
+    """A cookie that was current in middleware can become stale while waiting."""
+    from brain_api import main
+
+    events: list[str] = []
+
+    @asynccontextmanager
+    async def lifecycle_guard(_person_id):
+        events.append("lock-acquired")
+        try:
+            yield
+        finally:
+            events.append("lock-released")
+
+    async def identity_current(_user):
+        events.append("epoch-rechecked")
+        return False
+
+    async def completed_deletion(_request, _user):
+        events.append("partial-delete-rechecked")
+        return False
+
+    request = Request({
+        "type": "http",
+        "method": "DELETE",
+        "scheme": "https",
+        "path": "/user/person-1",
+        "raw_path": b"/user/person-1",
+        "query_string": b"",
+        "headers": [],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 443),
+    })
+    request.state.auth_user = AuthenticatedUser(
+        subject="google-subject-1",
+        person_id="person-1",
+        email="person@example.com",
+        name="Test Person",
+        identity_epoch=0,
+    )
+    # Middleware considered the cookie current. The dependency must not trust
+    # that cached answer after it waits for another account lifecycle.
+    request.state.auth_session_deletion_retry_allowed = False
+
+    monkeypatch.setattr(main, "account_lifecycle_guard", lifecycle_guard)
+    monkeypatch.setattr(main, "session_identity_is_current", identity_current)
+    monkeypatch.setattr(
+        main,
+        "deletion_retry_session_is_allowed",
+        completed_deletion,
+    )
+
+    dependency = main._account_deletion_lifecycle_guard("person-1", request)
+    with pytest.raises(HTTPException) as error:
+        await anext(dependency)
+
+    assert error.value.status_code == 401
+    assert events == [
+        "lock-acquired",
+        "epoch-rechecked",
+        "partial-delete-rechecked",
+        "lock-released",
+    ]
 
 
 # -- What the user is told -----------------------------------------------------
@@ -171,9 +283,8 @@ def test_the_endpoint_reports_what_it_did():
 
 
 def test_sign_in_does_no_schema_work():
-    """reactivate_auth_account runs on every login. CREATE TABLE / ALTER TABLE
-    there would take locks on the hot path for nothing - initialize_auth_schema
-    has already run at startup."""
+    """Reactivation is a sign-in path. CREATE TABLE / ALTER TABLE there would
+    take locks on the hot path for nothing; startup already initialized it."""
     import inspect
     from brain_api import google_auth
 
@@ -181,6 +292,111 @@ def test_sign_in_does_no_schema_work():
 
     assert "connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)" not in body
     assert "connection.execute(_ADD_DEACTIVATED_AT_SQL)" not in body
+
+
+@pytest.mark.asyncio
+async def test_reactivation_commits_auth_clear_and_bearer_cutoff_together(
+    monkeypatch,
+):
+    from brain_api import google_auth
+
+    events: list[tuple[str, object]] = []
+
+    class Transaction:
+        async def __aenter__(self):
+            events.append(("transaction-enter", None))
+            return self
+
+        async def __aexit__(self, exc_type, _exc, _traceback):
+            events.append(("transaction-exit", exc_type))
+            return False
+
+    class Connection:
+        def transaction(self):
+            return Transaction()
+
+        async def fetchval(self, statement, argument):
+            normalized = " ".join(statement.split())
+            events.append((normalized, argument))
+            if statement == google_auth._REACTIVATE_AUTH_ACCOUNT_SQL:
+                return "person-1"
+            if statement == google_auth._SET_REACTIVATION_BEARER_CUTOFF_SQL:
+                return argument
+            raise AssertionError("unexpected reactivation statement")
+
+        async def close(self):
+            events.append(("connection-close", None))
+
+    async def connect(_dsn):
+        return Connection()
+
+    monkeypatch.setattr(google_auth.asyncpg, "connect", connect)
+    monkeypatch.setattr(
+        google_auth,
+        "_asyncpg_dsn",
+        lambda: "postgresql://test",
+    )
+
+    assert await google_auth.reactivate_auth_account("person-1") is True
+
+    auth_update_index = next(
+        index for index, (statement, _argument) in enumerate(events)
+        if statement.startswith("UPDATE auth_accounts")
+    )
+    cutoff_index = next(
+        index for index, (statement, _argument) in enumerate(events)
+        if statement.startswith("UPDATE privacy_identity_epochs")
+    )
+    assert auth_update_index < cutoff_index
+    assert "clock_timestamp()" in events[cutoff_index][0]
+    assert events[cutoff_index][1] == google_auth.person_erasure_hash("person-1")
+    assert ("transaction-exit", None) in events
+    assert events[-1] == ("connection-close", None)
+
+
+@pytest.mark.asyncio
+async def test_reactivation_rolls_back_when_retained_epoch_is_missing(monkeypatch):
+    from brain_api import google_auth
+
+    transaction_exit_type = None
+
+    class Transaction:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, _exc, _traceback):
+            nonlocal transaction_exit_type
+            transaction_exit_type = exc_type
+            return False
+
+    class Connection:
+        def transaction(self):
+            return Transaction()
+
+        async def fetchval(self, statement, _argument):
+            if statement == google_auth._REACTIVATE_AUTH_ACCOUNT_SQL:
+                return "person-1"
+            if statement == google_auth._SET_REACTIVATION_BEARER_CUTOFF_SQL:
+                return None
+            raise AssertionError("unexpected reactivation statement")
+
+        async def close(self):
+            return None
+
+    async def connect(_dsn):
+        return Connection()
+
+    monkeypatch.setattr(google_auth.asyncpg, "connect", connect)
+    monkeypatch.setattr(
+        google_auth,
+        "_asyncpg_dsn",
+        lambda: "postgresql://test",
+    )
+
+    with pytest.raises(RuntimeError, match="identity epoch is missing"):
+        await google_auth.reactivate_auth_account("person-1")
+
+    assert transaction_exit_type is RuntimeError
 
 
 def test_deactivation_still_self_heals_the_schema():
@@ -234,3 +450,201 @@ def test_a_failed_lift_does_not_silently_admit_the_account():
     body = inspect.getsource(google_auth._ensure_login_allowed)
     assert "status_code=503" in body
     assert "warning" in body
+
+
+@pytest.mark.asyncio
+async def test_career_reactivation_clears_postgres_barrier_last(monkeypatch):
+    from career_dna_service import cache
+    from career_dna_service import main
+    from career_dna_service.graph import neo4j_client
+
+    events: list[str] = []
+
+    async def authorize(_request):
+        events.append("authorize")
+
+    async def clear_graph(_query, _params):
+        events.append("graph")
+        return []
+
+    async def clear_cache(_person_id):
+        events.append("cache")
+        return 1
+
+    async def lift_postgres(_person_id):
+        events.append("postgres")
+
+    async def purge_postgres(_person_id):
+        events.append("postgres-purge")
+        return []
+
+    async def clear_sessions(_person_id):
+        events.append("sessions")
+        return 0
+
+    async def clear_graph_batch(_statements):
+        events.append("graph-batch")
+        return []
+
+    monkeypatch.setattr(main, "require_internal", authorize)
+    monkeypatch.setattr(neo4j_client, "run_write", clear_graph)
+    monkeypatch.setattr(neo4j_client, "run_write_batch", clear_graph_batch)
+    monkeypatch.setattr(main, "_purge_postgres_person_data", purge_postgres)
+    monkeypatch.setattr(
+        "career_dna_service.ingestion.discovery_pipeline.erase_person_sessions",
+        clear_sessions,
+    )
+    monkeypatch.setattr(cache, "reactivate_person", clear_cache)
+    monkeypatch.setattr(main, "_lift_postgres_erasure_barrier", lift_postgres)
+
+    result = await main.reactivate_person(
+        "person-1",
+        request=object(),
+        x_privacy_reactivation_protocol=main._PRIVACY_REACTIVATION_PROTOCOL,
+    )
+
+    assert result["status"] == "reactivated"
+    assert events == [
+        "authorize",
+        "postgres-purge",
+        "graph",
+        "graph-batch",
+        "sessions",
+        "graph",
+        "cache",
+        "postgres",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_career_reactivation_failure_leaves_postgres_blocked(monkeypatch):
+    from career_dna_service import cache
+    from career_dna_service import main
+    from career_dna_service.graph import neo4j_client
+
+    postgres_lifted = False
+
+    async def noop(*_args, **_kwargs):
+        return []
+
+    async def fail_cache(_person_id):
+        raise ConnectionError("redis unavailable")
+
+    async def lift_postgres(_person_id):
+        nonlocal postgres_lifted
+        postgres_lifted = True
+
+    async def purge_postgres(_person_id):
+        return []
+
+    monkeypatch.setattr(main, "require_internal", noop)
+    monkeypatch.setattr(neo4j_client, "run_write", noop)
+    monkeypatch.setattr(neo4j_client, "run_write_batch", noop)
+    monkeypatch.setattr(main, "_purge_postgres_person_data", purge_postgres)
+    monkeypatch.setattr(
+        "career_dna_service.ingestion.discovery_pipeline.erase_person_sessions",
+        noop,
+    )
+    monkeypatch.setattr(cache, "reactivate_person", fail_cache)
+    monkeypatch.setattr(main, "_lift_postgres_erasure_barrier", lift_postgres)
+
+    with pytest.raises(ConnectionError, match="redis unavailable"):
+        await main.reactivate_person(
+            "person-1",
+            request=object(),
+            x_privacy_reactivation_protocol=main._PRIVACY_REACTIVATION_PROTOCOL,
+        )
+
+    assert postgres_lifted is False
+
+
+@pytest.mark.asyncio
+async def test_postgres_barrier_cannot_lift_before_deletion_completed(monkeypatch):
+    import asyncpg
+    from career_dna_service import main
+
+    statements: list[str] = []
+
+    class Transaction:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, _exc_type, _exc, _traceback):
+            return False
+
+    class Connection:
+        def transaction(self):
+            return Transaction()
+
+        async def execute(self, sql, *_args):
+            statements.append(" ".join(sql.split()))
+
+        async def fetchval(self, sql, *_args):
+            assert "deactivated_at IS NOT NULL" in sql
+            return False
+
+        async def close(self):
+            return None
+
+    async def connect(_dsn):
+        return Connection()
+
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    monkeypatch.setattr(main, "_asyncpg_dsn", lambda: "postgresql://test")
+
+    with pytest.raises(HTTPException) as error:
+        await main._lift_postgres_erasure_barrier("partly-deleted")
+
+    assert getattr(error.value, "status_code", None) == 409
+    assert not any(
+        statement.startswith("DELETE FROM privacy_erasure_tombstones")
+        for statement in statements
+    )
+
+
+@pytest.mark.asyncio
+async def test_postgres_barrier_sets_protocol_in_delete_transaction(monkeypatch):
+    import asyncpg
+    from career_dna_service import main
+
+    statements: list[tuple[str, tuple]] = []
+
+    class Transaction:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, _exc_type, _exc, _traceback):
+            return False
+
+    class Connection:
+        def transaction(self):
+            return Transaction()
+
+        async def execute(self, sql, *args):
+            statements.append((" ".join(sql.split()), args))
+
+        async def fetchval(self, sql, *_args):
+            assert "deactivated_at IS NOT NULL" in sql
+            return True
+
+        async def close(self):
+            return None
+
+    async def connect(_dsn):
+        return Connection()
+
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    monkeypatch.setattr(main, "_asyncpg_dsn", lambda: "postgresql://test")
+
+    await main._lift_postgres_erasure_barrier("deleted-person")
+
+    set_index = next(
+        index for index, (sql, _args) in enumerate(statements)
+        if "set_config(" in sql
+    )
+    delete_index = next(
+        index for index, (sql, _args) in enumerate(statements)
+        if sql.startswith("DELETE FROM privacy_erasure_tombstones")
+    )
+    assert set_index < delete_index
+    assert statements[set_index][1] == (main._PRIVACY_REACTIVATION_PROTOCOL,)

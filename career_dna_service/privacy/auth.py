@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import hashlib
+import math
 import os
 from dataclasses import dataclass
 from typing import Any, Iterable
@@ -25,6 +26,116 @@ class Principal:
     subject: str
     roles: frozenset[str]
     internal: bool = False
+    bearer: bool = False
+    bearer_issued_at: Any = None
+    bearer_authenticated_at: Any = None
+
+
+_BEARER_IDENTITY_CUTOFF_SQL = """
+    SELECT
+      COALESCE((
+        SELECT identity_epoch
+          FROM privacy_identity_epochs
+         WHERE subject_id_hash = $1
+      ), 0) AS identity_epoch,
+      EXTRACT(EPOCH FROM (
+        SELECT updated_at
+          FROM privacy_identity_epochs
+         WHERE subject_id_hash = $1
+      )) AS identity_updated_at,
+      EXISTS (
+        SELECT 1
+          FROM privacy_erasure_tombstones
+         WHERE subject_id_hash = $1
+      ) AS erased,
+      EXISTS (
+        SELECT 1
+          FROM auth_accounts AS account
+         WHERE account.person_id = $2
+           AND (to_jsonb(account)->>'deactivated_at') IS NOT NULL
+      ) AS deactivated
+"""
+
+
+async def _require_current_bearer_identity(principal: Principal) -> None:
+    """Reject an OIDC bearer from an earlier account lifetime."""
+    if not principal.bearer:
+        return
+
+    connection = None
+    try:
+        import asyncpg
+
+        connection = await asyncpg.connect(_asyncpg_dsn())
+        row = await connection.fetchrow(
+            _BEARER_IDENTITY_CUTOFF_SQL,
+            _person_erasure_hash(principal.subject),
+            principal.subject,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Career DNA identity status is unavailable",
+        ) from exc
+    finally:
+        if connection is not None:
+            await connection.close()
+
+    if row is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Career DNA identity status is unavailable",
+        )
+    erased = row["erased"]
+    deactivated = row["deactivated"]
+    if type(erased) is not bool or type(deactivated) is not bool:
+        raise HTTPException(
+            status_code=503,
+            detail="Career DNA identity status is unavailable",
+        )
+    if erased or deactivated:
+        raise HTTPException(
+            status_code=401,
+            detail="Bearer token is no longer valid for this account identity.",
+        )
+
+    identity_epoch = row["identity_epoch"]
+    if type(identity_epoch) is not int or identity_epoch < 0:
+        raise HTTPException(
+            status_code=503,
+            detail="Career DNA identity status is unavailable",
+        )
+    if identity_epoch == 0:
+        return
+
+    cutoff = row["identity_updated_at"]
+    try:
+        cutoff_number = float(cutoff)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Career DNA identity status is unavailable",
+        ) from exc
+    if isinstance(cutoff, bool) or not math.isfinite(cutoff_number):
+        raise HTTPException(
+            status_code=503,
+            detail="Career DNA identity status is unavailable",
+        )
+    timestamps = (
+        principal.bearer_issued_at,
+        principal.bearer_authenticated_at,
+    )
+    if any(
+        isinstance(timestamp, bool)
+        or not isinstance(timestamp, (int, float))
+        or not math.isfinite(float(timestamp))
+        or float(timestamp) <= cutoff_number
+        for timestamp in timestamps
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Bearer token is no longer valid for this account identity.",
+        )
 
 
 def _environment() -> str:
@@ -189,7 +300,13 @@ def _oidc_principal(request: Request) -> Principal:
         subject = oidc_person_id(claims)
     except ValueError:
         raise HTTPException(status_code=401, detail="token has no subject")
-    return Principal(subject=subject, roles=_claim_roles(claims))
+    return Principal(
+        subject=subject,
+        roles=_claim_roles(claims),
+        bearer=True,
+        bearer_issued_at=claims.get("iat"),
+        bearer_authenticated_at=claims.get("auth_time"),
+    )
 
 
 def _development_principal(
@@ -354,6 +471,7 @@ async def authorize_person(
     """Authorize an owner, trusted internal caller, or explicit privileged role."""
     normalized = canonical_person_id(person_id)
     principal = _principal(request, normalized)
+    await _require_current_bearer_identity(principal)
     authorized = principal.internal or principal.subject == normalized
     authorized = authorized or (
         allow_privileged
@@ -370,9 +488,17 @@ async def authorize_person(
     return principal
 
 
+async def require_authenticated(request: Request | None) -> Principal:
+    """Require any trusted caller and apply the bearer lifetime cutoff."""
+    principal = _principal(request, "system")
+    await _require_current_bearer_identity(principal)
+    return principal
+
+
 async def require_privileged(request: Request | None) -> Principal:
     """Authorize internal services or configured recruiter/admin OIDC roles."""
     principal = _principal(request, "system")
+    await _require_current_bearer_identity(principal)
     if (
         principal.internal
         or "development" in principal.roles
@@ -385,6 +511,7 @@ async def require_privileged(request: Request | None) -> Principal:
 async def require_recruiter(request: Request | None) -> Principal:
     """Require an internal caller or configured recruiter/admin principal."""
     principal = _principal(request, "recruiter")
+    await _require_current_bearer_identity(principal)
     if principal.internal or principal.roles.intersection(_privileged_roles()):
         return principal
     raise HTTPException(status_code=403, detail="recruiter role required")

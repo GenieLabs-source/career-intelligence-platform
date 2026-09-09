@@ -120,7 +120,10 @@ Google candidate-only deployment or `oidc` to require bearer OIDC exclusively.
 Configure `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_AUDIENCE`, and
 `AUTH_JWT_ALGORITHMS` when bearer OIDC is enabled. Person-scoped endpoints derive
 ownership from the verified session or bearer and fail closed if authentication
-is missing or incomplete. Configure
+is missing or incomplete. After an identity has been deleted, bearer access for
+its next account lifetime also requires provider-signed numeric `iat` and
+`auth_time` claims that are both newer than the reactivation cutoff; configure
+the provider to force a fresh login and emit `auth_time` for that flow. Configure
 `CAREER_DNA_PRIVILEGED_ROLES` and `BRAIN_PRIVILEGED_ROLES` with the trusted
 recruiter/admin token roles. Also set distinct random values for
 `BRAIN_INTERNAL_SHARED_SECRET`, `VOICE_SESSION_SHARED_SECRET`, and

@@ -43,6 +43,31 @@ class _Connection:
 
 
 @pytest.mark.asyncio
+async def test_ingestion_guard_rejects_a_superseded_identity_epoch(monkeypatch):
+    connection = _Connection()
+    values = iter((False, 4))
+
+    async def fetchval(_sql, *_args):
+        return next(values)
+
+    connection.fetchval = fetchval
+
+    async def connect():
+        return connection
+
+    monkeypatch.setattr(semantic, "_conn", connect)
+
+    with pytest.raises(semantic.PersonIdentitySupersededError):
+        async with semantic.person_ingestion_guard(
+            "person-1",
+            expected_identity_epoch=3,
+        ):
+            raise AssertionError("superseded operation must not enter the guard")
+
+    assert connection.events == ["begin", "rollback", "close"]
+
+
+@pytest.mark.asyncio
 async def test_upsert_many_replaces_one_source_in_a_single_transaction(monkeypatch):
     connection = _Connection()
 

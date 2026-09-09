@@ -91,10 +91,51 @@ def _require_paid_provider():
         pytest.skip("The selected AI provider is not configured")
 
 
+@pytest.mark.asyncio
+async def test_pre_delete_discovery_session_cannot_write_after_reactivation(
+    monkeypatch,
+):
+    session_id = "stale-identity-session"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "identity_epoch": 0,
+        "messages": [
+            {"role": "user", "content": "start"},
+            {"role": "assistant", "content": "question"},
+        ],
+        "turn_count": 1,
+        "status": "active",
+        "extraction_ready": False,
+        "ai_usage": [],
+    }
+
+    @asynccontextmanager
+    async def reject_old_epoch(_person_id, *, expected_identity_epoch=None):
+        assert expected_identity_epoch == 0
+        raise discovery_pipeline.semantic_memory.PersonIdentitySupersededError(
+            "identity advanced"
+        )
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(
+        discovery_pipeline.semantic_memory,
+        "person_ingestion_guard",
+        reject_old_epoch,
+    )
+
+    try:
+        with pytest.raises(
+            discovery_pipeline.semantic_memory.PersonIdentitySupersededError
+        ):
+            await send_message(session_id, "delayed old answer")
+    finally:
+        _sessions.pop(session_id, None)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_discovery_erasure_guard(monkeypatch):
     @asynccontextmanager
-    async def allow_active_test_person(_person_id):
+    async def allow_active_test_person(_person_id, **_kwargs):
         yield
 
     monkeypatch.setattr(
@@ -737,7 +778,7 @@ async def test_redo_durable_erasure_guard_preserves_session(monkeypatch):
     }
 
     @asynccontextmanager
-    async def reject_erased_person(person_id):
+    async def reject_erased_person(person_id, **_kwargs):
         assert person_id == PERSON_ID
         raise discovery_pipeline.semantic_memory.PersonErasedError("durably erased")
         yield  # pragma: no cover - required for an async context manager
@@ -2202,7 +2243,7 @@ async def test_recovery_keeps_request_pending_until_acceptance_marker_is_durable
             )
 
     @asynccontextmanager
-    async def person_guard(_person_id):
+    async def person_guard(_person_id, **_kwargs):
         yield
 
     monkeypatch.setattr(discovery_pipeline, "gateway", gateway)

@@ -263,7 +263,8 @@ async def get_shortlist(jd_id: str) -> list[dict]:
     rows = await run_query("""
         MATCH (jd:JobDescription {id: $jd_id})-[sl:SHORTLISTED]->(p:Person)
         OPTIONAL MATCH (p)-[hs:HAS_SKILL]->(s:Skill)
-        WITH p, sl, COLLECT(DISTINCT s.display_name)[0..5] AS top_skills
+        WITH p, sl, COLLECT(DISTINCT coalesce(s.name, s.display_name))[0..5]
+          AS top_skills
         RETURN p.id AS person_id,
                'Candidate #' + toString(id(p)) AS display_name,
                sl.match_score AS match_score,

@@ -18,6 +18,10 @@ _TTL_PERSON_KEY_INDEX = max(_TTL_SKILL_GAP, _TTL_CAREER_DNA) * 2
 _pool: aioredis.Redis | None = None
 
 
+class PersonCachePrivacyError(RuntimeError):
+    """A compensating cache deletion could not be proven complete."""
+
+
 def _get_redis() -> aioredis.Redis:
     global _pool
     if _pool is None:
@@ -80,6 +84,8 @@ async def _set_person_cache(
     cache_key: str,
     ttl: int,
     data: dict | list,
+    *,
+    identity_epoch: int | None = None,
 ) -> bool:
     """Cache one value for a person, unless their record has been erased.
 
@@ -92,28 +98,64 @@ async def _set_person_cache(
     this and works around it one key at a time; the read and write paths never
     got the same treatment.
 
-    The barrier is still honoured, now by checking it either side of the write.
-    Erasure sets the barrier and then deletes what it finds, so the only way a
-    value survives is a write that read the barrier before it was set and
-    landed after the sweep had passed. The check afterwards removes exactly
-    that value. It is a compensation rather than a transaction, and it holds
-    because the barrier is permanent: once set, it is never unset by anything
-    here, so the second read cannot miss it.
+    The barrier is still checked on both sides of the write. Reactivation now
+    removes that marker, so callers preparing personal data also pass the
+    retained identity epoch captured before their source read. The Postgres
+    guard then prevents delete/reactivate ABA while this Redis write commits.
     """
-    r = _get_redis()
-    if await r.get(_person_erasure_key(person_id)):
-        return False
+    async def compensate(r, index_key: str) -> None:
+        try:
+            await r.delete(cache_key)
+            await r.srem(index_key, cache_key)
+        except Exception as exc:
+            raise PersonCachePrivacyError(
+                "person cache privacy compensation failed"
+            ) from exc
 
-    index_key = _person_key_index(person_id)
-    await r.setex(cache_key, ttl, json.dumps(data, default=str))
-    await r.sadd(index_key, cache_key)
-    await r.expire(index_key, _TTL_PERSON_KEY_INDEX)
+    async def write() -> bool:
+        r = _get_redis()
+        if await r.get(_person_erasure_key(person_id)):
+            return False
 
-    if await r.get(_person_erasure_key(person_id)):
-        await r.delete(cache_key)
-        await r.srem(index_key, cache_key)
-        return False
-    return True
+        index_key = _person_key_index(person_id)
+        try:
+            await r.setex(cache_key, ttl, json.dumps(data, default=str))
+            await r.sadd(index_key, cache_key)
+            await r.expire(index_key, _TTL_PERSON_KEY_INDEX)
+        except Exception:
+            # A value without its ownership index could survive reactivation.
+            # Remove it before allowing ordinary cache failure handling to
+            # continue; failure of this compensating delete is privacy-critical.
+            await compensate(r, index_key)
+            raise
+
+        try:
+            erased_after_write = await r.get(_person_erasure_key(person_id))
+        except Exception as exc:
+            # Once the value exists, an unavailable privacy check is not a
+            # cache miss: its state is indeterminate. Remove the value and
+            # surface the failed proof instead of swallowing it as ordinary
+            # cache unavailability.
+            await compensate(r, index_key)
+            raise PersonCachePrivacyError(
+                "person cache post-write privacy check failed"
+            ) from exc
+        if erased_after_write:
+            # This is privacy compensation, so failures deliberately propagate.
+            await compensate(r, index_key)
+            return False
+        return True
+
+    if identity_epoch is None:
+        return await write()
+
+    from memory import semantic as semantic_memory
+
+    async with semantic_memory.person_ingestion_guard(
+        person_id,
+        expected_identity_epoch=identity_epoch,
+    ):
+        return await write()
 
 
 async def _delete_person_cache_keys(person_id: str) -> int:
@@ -121,6 +163,8 @@ async def _delete_person_cache_keys(person_id: str) -> int:
     index_key = _person_key_index(person_id)
     keys = {
         _key("career_dna", pid=person_id),
+        _key("entitlements", pid=person_id),
+        _resume_job_key(person_id),
         index_key,
     }
     keys.update(await r.smembers(index_key))
@@ -214,16 +258,27 @@ async def get_skill_gap(candidate_id: str, target_role: str) -> list | None:
         return None
 
 
-async def set_skill_gap(candidate_id: str, target_role: str, data: list) -> None:
+async def set_skill_gap(
+    candidate_id: str,
+    target_role: str,
+    data: list,
+    *,
+    identity_epoch: int | None = None,
+) -> None:
     try:
         await _set_person_cache(
             candidate_id,
             _skill_gap_key(candidate_id, target_role),
             _TTL_SKILL_GAP,
             data,
+            identity_epoch=identity_epoch,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        from memory.semantic import PersonErasedError
+
+        if isinstance(exc, (PersonErasedError, PersonCachePrivacyError)):
+            raise
+        return
 
 
 # Short: a plan change should take effect within about a minute, and this sits
@@ -244,16 +299,25 @@ async def get_entitlements(person_id: str) -> dict | None:
         return None
 
 
-async def set_entitlements(person_id: str, data: dict) -> None:
+async def set_entitlements(
+    person_id: str,
+    data: dict,
+    *,
+    identity_epoch: int | None = None,
+) -> None:
     try:
         await _set_person_cache(
             person_id,
             _key("entitlements", pid=person_id),
             _TTL_ENTITLEMENTS,
             data,
+            identity_epoch=identity_epoch,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        from memory.semantic import PersonErasedError
+
+        if isinstance(exc, (PersonErasedError, PersonCachePrivacyError)):
+            raise
 
 
 async def forget_entitlements(person_id: str) -> None:
@@ -280,29 +344,142 @@ async def forget_entitlements(person_id: str) -> None:
 # is where the outcome waits to be collected.
 _TTL_RESUME_JOB = 3600
 
+_SET_RESUME_JOB_IF_CURRENT_SCRIPT = """
+local current = redis.call('GET', KEYS[1])
+if current then
+  local decoded_ok, decoded = pcall(cjson.decode, current)
+  if decoded_ok and type(decoded) == 'table' then
+    local current_order = tonumber(decoded['upload_order'])
+    local incoming_order = tonumber(ARGV[3])
+    local current_epoch = tonumber(decoded['identity_epoch']) or 0
+    local incoming_epoch = tonumber(ARGV[5])
+    if current_epoch > incoming_epoch then
+      return 0
+    end
+    if current_epoch < incoming_epoch then
+      current_order = nil
+    end
+    if current_order and current_order > incoming_order then
+      return 0
+    end
+    if current_order and current_order == incoming_order then
+      local current_status = tostring(decoded['status'] or '')
+      local incoming_status = tostring(ARGV[4] or '')
+      local function rank(status)
+        if status == 'processing' then return 0 end
+        if status == 'error' or status == 'superseded' then return 1 end
+        return 2
+      end
+      if rank(current_status) > rank(incoming_status) then
+        return 0
+      end
+    end
+  end
+end
+redis.call('SETEX', KEYS[1], ARGV[1], ARGV[2])
+return 1
+"""
+
+
+def _resume_job_status_rank(status: str) -> int:
+    if status == "processing":
+        return 0
+    if status in {"error", "superseded"}:
+        return 1
+    return 2
+
 
 def _resume_job_key(person_id: str) -> str:
     return f"brain:resume_job:{_person_token(person_id)}"
 
 
-async def set_resume_job(person_id: str, data: dict) -> None:
-    """Record where an ingest has got to. Never raises: losing the status must
-    not lose the ingest."""
-    try:
-        r = _get_redis()
-        await r.setex(
-            _resume_job_key(person_id),
+async def _set_resume_job_if_current(r, key: str, data: dict) -> bool:
+    """Atomically keep the newest upload's state in the one Redis key."""
+    upload_order = data.get("upload_order")
+    if type(upload_order) is not int or upload_order < 1:
+        return False
+    payload = json.dumps(data, default=str)
+    if hasattr(r, "eval"):
+        written = await r.eval(
+            _SET_RESUME_JOB_IF_CURRENT_SCRIPT,
+            1,
+            key,
             _TTL_RESUME_JOB,
-            json.dumps(data, default=str),
+            payload,
+            upload_order,
+            str(data.get("status") or ""),
+            data["identity_epoch"],
         )
-    except Exception:
-        pass
+        return written == 1
+
+    # Lightweight Redis doubles used in unit tests need not implement Lua.
+    # Production redis-py always takes the atomic path above.
+    existing_raw = await r.get(key)
+    if existing_raw:
+        try:
+            existing = json.loads(existing_raw)
+        except (TypeError, json.JSONDecodeError):
+            existing = {}
+        existing_order = existing.get("upload_order")
+        existing_epoch = existing.get("identity_epoch")
+        incoming_epoch = data["identity_epoch"]
+        if type(existing_epoch) is not int:
+            existing_epoch = 0
+        if existing_epoch > incoming_epoch:
+            return False
+        same_epoch = existing_epoch == incoming_epoch
+        if same_epoch and type(existing_order) is int and existing_order > upload_order:
+            return False
+        if same_epoch and type(existing_order) is int and existing_order == upload_order:
+            if _resume_job_status_rank(
+                str(existing.get("status") or "")
+            ) > _resume_job_status_rank(str(data.get("status") or "")):
+                return False
+    await r.setex(key, _TTL_RESUME_JOB, payload)
+    return True
+
+
+async def set_resume_job(person_id: str, data: dict) -> bool:
+    """Record only the current upload's state while honoring erasure.
+
+    The marker checks bracket the atomic, upload-ordered write.  If erasure
+    lands between them, compensating deletion is strict: failure propagates so
+    privacy cleanup is never reported as complete on an assumption.
+    """
+    identity_epoch = data.get("identity_epoch")
+    if type(identity_epoch) is not int or identity_epoch < 0:
+        return False
+
+    from memory import semantic as semantic_memory
+
+    async with semantic_memory.person_ingestion_guard(
+        person_id,
+        expected_identity_epoch=identity_epoch,
+    ):
+        r = _get_redis()
+        marker_key = _person_erasure_key(person_id)
+        if await r.get(marker_key):
+            return False
+        job_key = _resume_job_key(person_id)
+        written = await _set_resume_job_if_current(r, job_key, data)
+        if not written:
+            return False
+        if await r.get(marker_key):
+            await r.delete(job_key)
+            return False
+        return True
 
 
 async def get_resume_job(person_id: str) -> dict | None:
     try:
         r = _get_redis()
-        value = await r.get(_resume_job_key(person_id))
+        erased, value = await _read_person_keys(
+            r,
+            person_id,
+            _resume_job_key(person_id),
+        )
+        if erased:
+            return None
         return json.loads(value) if value else None
     except Exception:
         return None
@@ -321,28 +498,68 @@ async def get_career_dna(person_id: str) -> dict | None:
         return None
 
 
-async def set_career_dna(person_id: str, data: dict) -> None:
+async def set_career_dna(
+    person_id: str,
+    data: dict,
+    *,
+    identity_epoch: int | None = None,
+) -> None:
     try:
         await _set_person_cache(
             person_id,
             _key("career_dna", pid=person_id),
             _TTL_CAREER_DNA,
             data,
+            identity_epoch=identity_epoch,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        from memory.semantic import PersonErasedError
+
+        if isinstance(exc, (PersonErasedError, PersonCachePrivacyError)):
+            raise
 
 
-async def invalidate_person(person_id: str) -> None:
+async def invalidate_person(
+    person_id: str,
+    *,
+    strict: bool = False,
+    expected_identity_epoch: int | None = None,
+) -> None:
     """Best-effort refresh invalidation used by normal ingestion paths."""
     try:
-        await _delete_person_cache_keys(person_id)
-    except Exception:
-        pass
+        if expected_identity_epoch is None:
+            await _delete_person_cache_keys(person_id)
+        else:
+            from memory import semantic as semantic_memory
+
+            async with semantic_memory.person_ingestion_guard(
+                person_id,
+                expected_identity_epoch=expected_identity_epoch,
+            ):
+                await _delete_person_cache_keys(person_id)
+    except Exception as exc:
+        from memory.semantic import PersonErasedError
+
+        if strict or isinstance(exc, PersonErasedError):
+            raise
 
 
 async def erase_person(person_id: str) -> int:
-    """Strictly invalidate all person cache data and permanently block rewrites."""
+    """Strictly invalidate all person cache data and block rewrites."""
     r = _get_redis()
     await r.set(_person_erasure_key(person_id), "1")
     return await _delete_person_cache_keys(person_id)
+
+
+async def reactivate_person(person_id: str) -> int:
+    """Start a deliberately reactivated identity with an empty cache.
+
+    Keep the erasure marker in place while stale values are removed.  If Redis
+    fails midway, the marker survives and the account remains fail-closed; a
+    retry can safely repeat the sweep.  Removing the marker is deliberately the
+    final operation.
+    """
+    r = _get_redis()
+    deleted = await _delete_person_cache_keys(person_id)
+    deleted += await r.delete(_person_erasure_key(person_id))
+    return deleted

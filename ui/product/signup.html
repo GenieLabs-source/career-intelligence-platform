@@ -1370,12 +1370,17 @@ async function beginResumeUpload(uploadVersion) {
     });
     if (!reserveRes.ok) throw new Error('Resume upload reservation failed');
     var reservation = await reserveRes.json();
+    var identityEpoch = reservation && reservation.identity_epoch;
+    if (!Number.isSafeInteger(identityEpoch) || identityEpoch < 0) {
+      throw new Error('Resume upload reservation returned an invalid identity');
+    }
     var fd = new FormData();
     fd.append('person_id', personId);
     fd.append('file', currentFile);
     if (reservation.upload_order !== undefined && reservation.upload_order !== null) {
       fd.append('upload_order', String(reservation.upload_order));
     }
+    fd.append('identity_epoch', String(identityEpoch));
     var uploadRes = await window.StarityAPI.careerDna('/career-dna/ingest/resume/upload', {
       method: 'POST', body: fd
     });

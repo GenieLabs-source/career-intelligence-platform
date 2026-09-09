@@ -164,6 +164,7 @@ async def embed_profile_batch(
     *,
     expected_resume_fingerprint: str | None = None,
     expected_upload_order: int | None = None,
+    expected_identity_epoch: int | None = None,
 ) -> dict[str, Any]:
     """Embed and store a Career DNA profile with one provider batch call."""
     items = _prepare_profile_embedding_items(
@@ -178,6 +179,16 @@ async def embed_profile_batch(
         for index, item in enumerate(items)
         if item.validation_failure is not None
     }
+
+    def mark_valid_items_failed(failure: dict[str, str]) -> None:
+        for index, item in enumerate(items):
+            if item.validation_failure is None:
+                statuses[index] = _item_status(
+                    item,
+                    success=False,
+                    failure=failure,
+                )
+
     provider, model = _configured_embedding_identity()
     ordered_snapshot = (
         bool(expected_resume_fingerprint)
@@ -201,6 +212,32 @@ async def embed_profile_batch(
             call_count=0,
             statuses=[statuses[index] for index in sorted(statuses)],
         )
+
+    # The resume fingerprint and upload order are reset when a deleted account
+    # is deliberately reactivated, so they cannot distinguish an old worker
+    # from work accepted by the fresh identity.  Check the retained Postgres
+    # generation before paying the provider and again while graph writes land.
+    if expected_identity_epoch is not None:
+        try:
+            async with semantic_memory.person_ingestion_guard(
+                person_id,
+                expected_identity_epoch=expected_identity_epoch,
+            ):
+                pass
+        except semantic_memory.PersonErasedError:
+            mark_valid_items_failed({
+                "stage": "snapshot",
+                "code": "snapshot_superseded",
+            })
+            return _profile_embedding_summary(
+                provider=provider,
+                model=model,
+                input_tokens=0,
+                cost_usd=0.0,
+                usage_source="not_attempted_superseded",
+                call_count=0,
+                statuses=[statuses[index] for index in sorted(statuses)],
+            )
 
     if ordered_snapshot and not await _embedding_snapshot_is_current(
         person_id=person_id,
@@ -294,15 +331,6 @@ async def embed_profile_batch(
             statuses=[statuses[index] for index in sorted(statuses)],
         )
 
-    def mark_valid_items_failed(failure: dict[str, str]) -> None:
-        for index, item in enumerate(items):
-            if item.validation_failure is None:
-                statuses[index] = _item_status(
-                    item,
-                    success=False,
-                    failure=failure,
-                )
-
     async def store_vectors() -> None:
         valid_index = 0
         for index, item in enumerate(items):
@@ -355,10 +383,18 @@ async def embed_profile_batch(
             else:
                 statuses[index] = _item_status(item, success=True, failure=None)
 
-    if ordered_snapshot:
+    if ordered_snapshot or expected_identity_epoch is not None:
         try:
-            async with semantic_memory.person_ingestion_guard(person_id):
-                if await _embedding_snapshot_is_current(
+            guard = (
+                semantic_memory.person_ingestion_guard(person_id)
+                if expected_identity_epoch is None
+                else semantic_memory.person_ingestion_guard(
+                    person_id,
+                    expected_identity_epoch=expected_identity_epoch,
+                )
+            )
+            async with guard:
+                if not ordered_snapshot or await _embedding_snapshot_is_current(
                     person_id=person_id,
                     resume_fingerprint=str(expected_resume_fingerprint),
                     upload_order=int(expected_upload_order),

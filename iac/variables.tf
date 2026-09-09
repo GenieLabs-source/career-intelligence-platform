@@ -44,6 +44,12 @@ variable "enable_voice_service" {
   default     = false
 }
 
+variable "account_reactivation_enabled" {
+  description = "Allow a deleted Google identity to create a fresh account after the epoch-aware backend rollout is fully stable."
+  type        = bool
+  default     = false
+}
+
 variable "ecr_repository_urls" {
   description = "Pre-created ECR repository URLs for each backend service."
   type        = map(string)

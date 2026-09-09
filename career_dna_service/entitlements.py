@@ -52,9 +52,27 @@ async def fetch_features(person_id: str) -> dict[str, Any]:
         raise EntitlementsUnavailable("no person id")
 
     from . import cache
+    from memory import semantic as semantic_memory
+
+    try:
+        identity_epoch = await semantic_memory.person_identity_epoch(person_id)
+    except semantic_memory.PersonErasedError as exc:
+        raise EntitlementsUnavailable("identity is erased") from exc
+    except Exception as exc:
+        raise EntitlementsUnavailable("privacy state is unavailable") from exc
 
     cached = await cache.get_entitlements(person_id)
     if isinstance(cached, dict) and "features" in cached:
+        try:
+            async with semantic_memory.person_ingestion_guard(
+                person_id,
+                expected_identity_epoch=identity_epoch,
+            ):
+                pass
+        except semantic_memory.PersonErasedError as exc:
+            raise EntitlementsUnavailable("identity changed") from exc
+        except Exception as exc:
+            raise EntitlementsUnavailable("privacy state is unavailable") from exc
         return cached
 
     url = f"{_base_url()}/internal/entitlements/{quote(person_id, safe='')}"
@@ -74,7 +92,14 @@ async def fetch_features(person_id: str) -> dict[str, Any]:
     if not isinstance(payload, dict) or not isinstance(payload.get("features"), dict):
         raise EntitlementsUnavailable("malformed entitlements response")
 
-    await cache.set_entitlements(person_id, payload)
+    try:
+        await cache.set_entitlements(
+            person_id,
+            payload,
+            identity_epoch=identity_epoch,
+        )
+    except (semantic_memory.PersonErasedError, cache.PersonCachePrivacyError) as exc:
+        raise EntitlementsUnavailable("identity changed") from exc
     return payload
 
 

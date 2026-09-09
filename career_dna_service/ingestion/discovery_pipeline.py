@@ -523,6 +523,8 @@ def _person_start_index_key(person_id: str) -> str:
 async def _get_start_result(
     person_id: str,
     request_id: str | None,
+    *,
+    expected_identity_epoch: int | None = None,
 ) -> dict[str, Any] | None:
     if not request_id:
         return None
@@ -541,6 +543,11 @@ async def _get_start_result(
     if not session_id:
         return None
     session = await _get_session(str(session_id))
+    if session is not None and expected_identity_epoch is not None:
+        session_epoch = session.get("identity_epoch", 0)
+        session_epoch = session_epoch if type(session_epoch) is int else 0
+        if session_epoch != expected_identity_epoch:
+            return None
     result = session.get("start_result") if session else None
     return result if isinstance(result, dict) else None
 
@@ -778,6 +785,12 @@ def _session_recency(
     )
 
 
+def _session_identity_epoch(session: dict[str, Any]) -> int:
+    """Epoch zero covers sessions created before the watermark was deployed."""
+    value = session.get("identity_epoch", 0)
+    return value if type(value) is int and value >= 0 else 0
+
+
 async def _repair_pending_session_acceptance(
     session_id: str,
     person_id: str,
@@ -794,7 +807,10 @@ async def _repair_pending_session_acceptance(
         ):
             return session
 
-        async with semantic_memory.person_ingestion_guard(person_id):
+        async with semantic_memory.person_ingestion_guard(
+            person_id,
+            expected_identity_epoch=_session_identity_epoch(session),
+        ):
             session = await _get_session(session_id)
             if not session or str(session.get("person_id") or "") != person_id:
                 return session
@@ -949,7 +965,17 @@ async def start_discovery(
     request_id: str | None = None,
 ) -> dict[str, Any]:
     """Start a new discovery session. Returns session_id + first question."""
-    cached = await _get_start_result(person_id, request_id)
+    operation_identity_epoch = await semantic_memory.person_identity_epoch(person_id)
+    operation_identity_epoch = (
+        operation_identity_epoch
+        if type(operation_identity_epoch) is int
+        else 0
+    )
+    cached = await _get_start_result(
+        person_id,
+        request_id,
+        expected_identity_epoch=operation_identity_epoch,
+    )
     if cached is not None:
         return cached
     session_id = str(uuid.uuid4())
@@ -979,8 +1005,16 @@ async def start_discovery(
         )
     system = DISCOVERY_SYSTEM + context
 
-    async with semantic_memory.person_ingestion_guard(person_id):
-        cached = await _get_start_result(person_id, request_id)
+    async with semantic_memory.person_ingestion_guard(
+        person_id,
+        expected_identity_epoch=operation_identity_epoch,
+    ) as identity_epoch:
+        identity_epoch = identity_epoch if type(identity_epoch) is int else 0
+        cached = await _get_start_result(
+            person_id,
+            request_id,
+            expected_identity_epoch=operation_identity_epoch,
+        )
         if cached is not None:
             return cached
         if onboarding_answers:
@@ -1023,6 +1057,7 @@ async def start_discovery(
         }
         await _set_session(session_id, {
             "person_id": person_id,
+            "identity_epoch": identity_epoch,
             "system": system,
             "career_dna_summary": canonical_summary,
             "onboarding_answers": onboarding_answers,
@@ -1109,7 +1144,10 @@ async def _send_message_once(
         if not session:
             raise ValueError(f"Session {session_id} not found or expired")
 
-        async with semantic_memory.person_ingestion_guard(session["person_id"]):
+        async with semantic_memory.person_ingestion_guard(
+            session["person_id"],
+            expected_identity_epoch=_session_identity_epoch(session),
+        ):
             # Another worker may have advanced the session while this worker
             # waited on the durable person lock. Always reload shared state.
             session = await _get_session(session_id)
@@ -1365,7 +1403,10 @@ async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
             )
 
         person_id = session["person_id"]
-        async with semantic_memory.person_ingestion_guard(person_id):
+        async with semantic_memory.person_ingestion_guard(
+            person_id,
+            expected_identity_epoch=_session_identity_epoch(session),
+        ):
             session = await _get_session(session_id)
             if not session:
                 raise ValueError(f"Session {session_id} not found")
@@ -2841,7 +2882,10 @@ async def redo_last_question(
 
         # Redo mutates person-scoped discovery state, so it must obey the same
         # durable erasure barrier as send_message() and complete_discovery().
-        async with semantic_memory.person_ingestion_guard(session["person_id"]):
+        async with semantic_memory.person_ingestion_guard(
+            session["person_id"],
+            expected_identity_epoch=_session_identity_epoch(session),
+        ):
             session = await _get_session(session_id)
             if not session:
                 raise ValueError(f"Session {session_id} not found or expired")

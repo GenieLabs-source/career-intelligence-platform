@@ -23,8 +23,16 @@ async def find_candidates_for_role(
     candidates = await run_query("""
         MATCH (p:Person)-[hs:HAS_SKILL]->(s:Skill)
         WHERE p.deleted_at IS NULL
-          AND (s.canonical_id IN $skills OR s.display_name IN $skills)
-        WITH p, COUNT(DISTINCT s) AS skill_matches, SUM(hs.confidence) AS total_conf
+          AND (
+            coalesce(s.id, s.canonical_id) IN $skills OR
+            coalesce(s.taxonomy_id, s.canonical_id) IN $skills OR
+            coalesce(s.name, s.display_name) IN $skills
+          )
+        WITH p,
+             coalesce(s.taxonomy_id, s.canonical_id, s.id) AS matched_skill,
+             max(hs.confidence) AS skill_confidence
+        WITH p, COUNT(DISTINCT matched_skill) AS skill_matches,
+             SUM(skill_confidence) AS total_conf
         WHERE skill_matches >= 1
         MATCH (p)-[:HELD_ROLE]->(r:Role)
         WHERE r.seniority_band = $seniority OR $seniority = 'any'

@@ -49,6 +49,11 @@ async def test_oidc_session_details_include_verified_email_for_settings(monkeypa
     monkeypatch.setattr(brain_auth, "AUTH_JWKS_URL", claims["iss"] + "/jwks")
     monkeypatch.setattr(brain_auth, "AUTH_AUDIENCE", "starity")
     monkeypatch.setattr(brain_auth, "_client", lambda: KeyClient())
+    monkeypatch.setattr(
+        brain_auth,
+        "_require_current_bearer_identity",
+        lambda *_args, **_kwargs: _async_value(None),
+    )
     monkeypatch.setitem(
         sys.modules,
         "jwt",

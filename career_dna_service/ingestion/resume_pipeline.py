@@ -787,6 +787,7 @@ async def ingest_resume(
     upload_order: int | None = None,
     rebuild_graph: bool = False,
     reuse_extraction: bool = True,
+    expected_identity_epoch: int | None = None,
 ) -> dict[str, Any]:
     """
     Full resume ingestion pipeline.
@@ -827,8 +828,19 @@ async def ingest_resume(
 
     resume_fingerprint = _resume_fingerprint(resume_text)
     existing_snapshot: dict[str, Any] | None = None
+    operation_identity_epoch = expected_identity_epoch
     try:
-        async with semantic_memory.person_ingestion_guard(person_id):
+        initial_guard = (
+            semantic_memory.person_ingestion_guard(person_id)
+            if expected_identity_epoch is None
+            else semantic_memory.person_ingestion_guard(
+                person_id,
+                expected_identity_epoch=expected_identity_epoch,
+            )
+        )
+        async with initial_guard as observed_identity_epoch:
+            if operation_identity_epoch is None:
+                operation_identity_epoch = observed_identity_epoch
             if await _graph_person_is_tombstoned(person_id):
                 raise semantic_memory.PersonErasedError(
                     "person has a graph erasure tombstone"
@@ -838,6 +850,7 @@ async def ingest_resume(
                 upload_order=upload_order,
                 resume_fingerprint=resume_fingerprint,
                 state=upload_state,
+                identity_epoch=operation_identity_epoch,
             )
             if conflict_reason is not None:
                 return _superseded_resume_response(
@@ -1608,6 +1621,7 @@ async def ingest_resume(
             resume_fingerprint=resume_fingerprint,
             upload_order=upload_order,
             rebuild_graph=rebuild_graph,
+            expected_identity_epoch=operation_identity_epoch,
         )
     except ResumeUploadSuperseded as exc:
         return _superseded_resume_response(
@@ -2043,7 +2057,9 @@ async def _current_resume_upload_state(person_id: str) -> dict[str, Any]:
         MATCH (p:Person {id: $person_id})
         RETURN p.current_resume_upload_order AS current_resume_upload_order,
                p.current_resume_fingerprint AS current_resume_fingerprint,
-               p.latest_resume_upload_order AS latest_resume_upload_order
+               p.latest_resume_upload_order AS latest_resume_upload_order,
+               coalesce(p.latest_resume_identity_epoch, 0)
+                 AS latest_resume_identity_epoch
         """,
         {"person_id": person_id},
     )
@@ -2052,6 +2068,7 @@ async def _current_resume_upload_state(person_id: str) -> dict[str, Any]:
             "current_resume_upload_order": None,
             "current_resume_fingerprint": None,
             "latest_resume_upload_order": None,
+            "latest_resume_identity_epoch": None,
         }
     return rows[0]
 
@@ -2061,14 +2078,21 @@ def _resume_upload_conflict_reason(
     upload_order: int | None,
     resume_fingerprint: str,
     state: dict[str, Any],
+    identity_epoch: int | None = None,
 ) -> str | None:
     current_order = state.get("current_resume_upload_order")
     current_fingerprint = state.get("current_resume_fingerprint")
     latest_order = state.get("latest_resume_upload_order")
+    latest_identity_epoch = state.get("latest_resume_identity_epoch")
     if upload_order is None:
         return "missing_resume_upload_order" if type(current_order) is int else None
     if type(upload_order) is not int or upload_order < 1:
         return "invalid_resume_upload_order"
+    if (
+        type(identity_epoch) is int
+        and latest_identity_epoch != identity_epoch
+    ):
+        return "resume_identity_epoch_conflict"
     if type(latest_order) is int and upload_order > latest_order:
         return "unreserved_resume_upload_order"
     if type(current_order) is not int:
@@ -2102,10 +2126,23 @@ def _record_resume_upload_order_statement(
     )
 
 
-async def reserve_resume_upload_order(person_id: str) -> int:
+async def reserve_resume_upload_order(
+    person_id: str,
+    *,
+    expected_identity_epoch: int | None = None,
+) -> int:
     """Issue a person-scoped order before UI extraction starts."""
 
-    async with semantic_memory.person_ingestion_guard(person_id):
+    guard = (
+        semantic_memory.person_ingestion_guard(person_id)
+        if expected_identity_epoch is None
+        else semantic_memory.person_ingestion_guard(
+            person_id,
+            expected_identity_epoch=expected_identity_epoch,
+        )
+    )
+    async with guard as identity_epoch:
+        identity_epoch = identity_epoch if type(identity_epoch) is int else 0
         if await _graph_person_is_tombstoned(person_id):
             raise semantic_memory.PersonErasedError(
                 "person has a graph erasure tombstone"
@@ -2119,10 +2156,11 @@ async def reserve_resume_upload_order(person_id: str) -> int:
                   THEN coalesce(p.latest_resume_upload_order, 0) + 1
                   ELSE coalesce(p.current_resume_upload_order, 0) + 1
                 END,
+                p.latest_resume_identity_epoch = $identity_epoch,
                 p.resume_upload_reserved_at = datetime()
             RETURN p.latest_resume_upload_order AS upload_order
             """,
-            {"person_id": person_id},
+            {"person_id": person_id, "identity_epoch": identity_epoch},
         )
         if not rows or type(rows[0].get("upload_order")) is not int:
             raise RuntimeError("resume upload reservation did not return an order")
@@ -2177,6 +2215,7 @@ async def rebuild_profile_from_snapshot(
     person_id: str,
     *,
     re_extract: bool = False,
+    expected_identity_epoch: int | None = None,
 ) -> dict[str, Any]:
     """Re-run the graph write for the resume already on file.
 
@@ -2185,6 +2224,17 @@ async def rebuild_profile_from_snapshot(
     written would otherwise only ever reach people who happen to upload a
     different file.
     """
+    operation_identity_epoch = expected_identity_epoch
+    if operation_identity_epoch is None:
+        operation_identity_epoch = await semantic_memory.person_identity_epoch(
+            person_id
+        )
+        operation_identity_epoch = (
+            operation_identity_epoch
+            if type(operation_identity_epoch) is int
+            else 0
+        )
+
     state = await _current_resume_upload_state(person_id)
     resume_fingerprint = state.get("current_resume_fingerprint")
     if not resume_fingerprint:
@@ -2214,6 +2264,7 @@ async def rebuild_profile_from_snapshot(
         upload_order=state.get("current_resume_upload_order"),
         rebuild_graph=True,
         reuse_extraction=not re_extract,
+        expected_identity_epoch=operation_identity_epoch,
     )
 
 
@@ -2544,10 +2595,19 @@ async def _commit_resume_snapshot(
     resume_fingerprint: str | None = None,
     upload_order: int | None = None,
     rebuild_graph: bool = False,
+    expected_identity_epoch: int | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     """Commit graph and memory work while deletion is serialized for this person."""
 
-    async with semantic_memory.person_ingestion_guard(person_id):
+    commit_guard = (
+        semantic_memory.person_ingestion_guard(person_id)
+        if expected_identity_epoch is None
+        else semantic_memory.person_ingestion_guard(
+            person_id,
+            expected_identity_epoch=expected_identity_epoch,
+        )
+    )
+    async with commit_guard:
         if await _graph_person_is_tombstoned(person_id):
             raise semantic_memory.PersonErasedError(
                 "person has a graph erasure tombstone"
@@ -2558,6 +2618,7 @@ async def _commit_resume_snapshot(
             upload_order=upload_order,
             resume_fingerprint=resume_fingerprint or "",
             state=upload_state,
+            identity_epoch=expected_identity_epoch,
         )
         if conflict_reason is not None:
             raise ResumeUploadSuperseded(

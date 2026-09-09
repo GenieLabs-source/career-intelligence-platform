@@ -18,6 +18,7 @@ import secrets
 from .coupons import (
     CODE_ALPHABET,
     MINIMUM_CHARGE_PAISE,
+    RESERVATION_MINUTES,
     Coupon,
     apply,
     format_code,
@@ -210,26 +211,48 @@ async def partner_detail(conn, *, reference: str) -> list[dict]:
 
 async def revoke(conn, *, batch_id: str | None = None, code: str | None = None) -> int:
     """Withdraw unredeemed codes. A redeemed code is left alone - it was already
-    honoured, and rewriting that would falsify what a partner is owed."""
+    honoured, and rewriting that would falsify what a partner is owed. An active
+    checkout is left alone too: even an older app task may already have created
+    a payable order before the operator's request arrives."""
     if bool(batch_id) == bool(code):
         raise IssuingError("Revoke either a batch or a single code.")
     if batch_id:
         rows = await conn.fetch(
             """
             UPDATE coupons SET state = 'revoked'
-             WHERE batch_id = $1 AND state IN ('available', 'reserved')
+             WHERE batch_id = $1
+               AND (
+                    state = 'available'
+                    OR (
+                        state = 'reserved'
+                        AND razorpay_order_id IS NULL
+                        AND reserved_plan IS NOT NULL
+                        AND reserved_at <= now() - make_interval(mins => $2)
+                    )
+               )
             RETURNING code
             """,
             batch_id,
+            RESERVATION_MINUTES,
         )
     else:
         from .coupons import normalize
         rows = await conn.fetch(
             """
             UPDATE coupons SET state = 'revoked'
-             WHERE code = $1 AND state IN ('available', 'reserved')
+             WHERE code = $1
+               AND (
+                    state = 'available'
+                    OR (
+                        state = 'reserved'
+                        AND razorpay_order_id IS NULL
+                        AND reserved_plan IS NOT NULL
+                        AND reserved_at <= now() - make_interval(mins => $2)
+                    )
+               )
             RETURNING code
             """,
             normalize(code),
+            RESERVATION_MINUTES,
         )
     return len(rows)

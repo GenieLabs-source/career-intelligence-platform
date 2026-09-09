@@ -343,6 +343,83 @@ async def test_older_embedding_batch_cannot_overwrite_newer_resume_snapshot(
 
 
 @pytest.mark.asyncio
+async def test_embedding_batch_rejects_same_snapshot_from_old_identity_epoch(
+    monkeypatch,
+):
+    """Fingerprint/order reuse after reactivation must not admit an old worker."""
+    current_epoch = 7
+    writes: list[dict] = []
+
+    class ReactivatingGateway:
+        config = SimpleNamespace(
+            embedding_provider="recording",
+            embedding_model="epoch-model",
+        )
+
+        def is_configured(self) -> bool:
+            return True
+
+        async def embed_batch_with_metadata(
+            self,
+            _texts: list[str],
+        ) -> EmbeddingBatchResult:
+            nonlocal current_epoch
+            # Delete and fresh-login reactivation happened while the old
+            # provider request was in flight. The new graph happens to reuse
+            # the same first-upload fingerprint/order tuple.
+            current_epoch = 8
+            return EmbeddingBatchResult(
+                vectors=[[1.0, 1.0]],
+                provider="recording",
+                model="epoch-model",
+                input_tokens=10,
+                cost_usd=0.0001,
+                metadata={"usage_source": "provider", "call_count": 1},
+            )
+
+    @asynccontextmanager
+    async def identity_guard(_person_id, *, expected_identity_epoch=None):
+        if expected_identity_epoch != current_epoch:
+            raise embeddings.semantic_memory.PersonIdentitySupersededError(
+                "identity epoch advanced"
+            )
+        yield current_epoch
+
+    async def same_snapshot(_query: str, _parameters: dict):
+        return [{"is_current": True}]
+
+    async def record_write(_query: str, parameters: dict):
+        writes.append(parameters)
+        return [{"id": parameters["id"]}]
+
+    monkeypatch.setattr(embeddings, "_embedding_gateway", ReactivatingGateway())
+    monkeypatch.setattr(embeddings, "run_query", same_snapshot)
+    monkeypatch.setattr(embeddings, "run_write", record_write)
+    monkeypatch.setattr(
+        embeddings.semantic_memory,
+        "person_ingestion_guard",
+        identity_guard,
+    )
+
+    result = await embeddings.embed_profile_batch(
+        "person-1",
+        "Old career summary",
+        [],
+        [],
+        expected_resume_fingerprint="same-fingerprint",
+        expected_upload_order=1,
+        expected_identity_epoch=7,
+    )
+
+    assert writes == []
+    assert result["status"] == "failed"
+    assert result["items"][0]["failure"] == {
+        "stage": "snapshot",
+        "code": "snapshot_superseded",
+    }
+
+
+@pytest.mark.asyncio
 async def test_live_old_role_embedding_cannot_cross_replacement_commit(monkeypatch):
     if os.environ.get("RUN_NEO4J_INTEGRATION_TESTS") != "1":
         pytest.skip("Set RUN_NEO4J_INTEGRATION_TESTS=1 to run the live lock test")

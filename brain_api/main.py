@@ -10,20 +10,25 @@ import math
 import os
 import time
 import uuid
+from typing import Any
 
 import asyncpg
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from ai_gateway import gateway
-from authn import SessionAuthMiddleware, clear_session_cookie
+from authn import AuthenticatedUser, SessionAuthMiddleware, clear_session_cookie
 from settings import settings as app_settings
 
 from .google_auth import (
+    _account_reactivation_enabled,
+    account_lifecycle_guard,
     deactivate_auth_account,
+    deletion_retry_session_is_allowed,
     google_auth_configured,
     initialize_auth_schema,
     router as google_auth_router,
+    session_identity_is_current,
     session_config as auth_session_config,
 )
 from .models import OrchestratorRequest, OrchestratorResponse, Explanation, AuditReport, TokenUsage
@@ -65,6 +70,8 @@ app.add_middleware(
     SessionAuthMiddleware,
     config=auth_session_config,
     session_allowed=google_auth_configured,
+    session_validator=session_identity_is_current,
+    deletion_retry_validator=deletion_retry_session_is_allowed,
     public_paths={
         "/health",
         "/ready",
@@ -379,6 +386,7 @@ _REQUIRED_POSTGRES_TABLES = (
     "consent_records",
     "episodic_memory",
     "event_log",
+    "privacy_identity_epochs",
     "semantic_memory",
 )
 _REQUIRED_EPISODIC_MEMORY_COLUMNS = (
@@ -434,6 +442,28 @@ async def _runtime_dependency_readiness() -> dict[str, bool]:
                               AND table_name = 'episodic_memory'
                               AND column_name = ANY($3::text[])
                         ) = $4
+                        AND EXISTS (
+                            SELECT 1
+                            FROM pg_catalog.pg_trigger AS trg
+                            JOIN pg_catalog.pg_class AS rel
+                              ON rel.oid = trg.tgrelid
+                            JOIN pg_catalog.pg_namespace AS ns
+                              ON ns.oid = rel.relnamespace
+                            WHERE ns.nspname = 'public'
+                              AND rel.relname = 'privacy_erasure_tombstones'
+                              AND trg.tgname =
+                                'privacy_tombstone_reactivation_protocol'
+                              AND NOT trg.tgisinternal
+                        )
+                        AND EXISTS (
+                            SELECT 1
+                            FROM pg_catalog.pg_proc AS proc
+                            JOIN pg_catalog.pg_namespace AS ns
+                              ON ns.oid = proc.pronamespace
+                            WHERE ns.nspname = 'public'
+                              AND proc.proname =
+                                'require_privacy_reactivation_protocol'
+                        )
                     """,
                     list(_REQUIRED_POSTGRES_TABLES),
                     len(_REQUIRED_POSTGRES_TABLES),
@@ -541,6 +571,7 @@ async def readiness():
         "oidc_authentication_configured": AUTH_ENABLED,
         "google_session_authentication_configured": google_auth_configured(),
         "google_session_authentication_ready": google_session_ready,
+        "account_reactivation_enabled": _account_reactivation_enabled(),
         "internal_auth_configured": internal_auth_ready,
         "object_storage_configured": storage_ready,
         "dependencies": dependencies,
@@ -1070,7 +1101,9 @@ async def _await_episodic_turn_write(**kwargs) -> bool:
 # ── Workspaces ────────────────────────────────────────────────────────────────
 
 @app.get("/brain/workspaces/types")
-async def list_workspace_types():
+async def list_workspace_types(request: Request = None):
+    if request is not None:
+        await _require_authenticated_lookup(request)
     return {
         "workspaces": [
             {"type": k, "title": v["title"], "description": v["description"], "phases": v["phases"]}
@@ -3210,23 +3243,80 @@ async def billing_order(req: OrderRequest, request: _BReq):
     notes = {"person_id": req.user_id, "plan": req.plan}
     if claim is not None:
         notes["coupon"] = claim.code
-    try:
-        order = await rzp.create_order(
-            amount_paise=amount_paise, currency=plan["currency"],
-            receipt=f"{req.user_id[:28]}:{req.plan}"[:40], notes=notes,
-        )
-    except Exception as exc:  # noqa: BLE001
-        # There is no order to pay for, so hand the code straight back instead of
-        # making the next customer wait out a reservation for a checkout that
-        # never happened.
-        if claim is not None:
-            try:
-                await coupon_catalogue.release(coupon_conn, code=claim.code)
-            except Exception:  # noqa: BLE001
-                pass
-        if coupon_conn is not None:
+    if claim is not None and claim.order_id:
+        try:
+            order = await rzp.fetch_order(claim.order_id)
+        except Exception as exc:  # noqa: BLE001
             await _close_quietly(coupon_conn)
-        raise HTTPException(status_code=502, detail=f"razorpay order failed: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail="could not recover the existing Razorpay order",
+            ) from exc
+        reusable = (
+            isinstance(order, dict)
+            and order.get("id") == claim.order_id
+            and int(order.get("amount") or 0) == claim.paid_paise
+            and str(order.get("currency") or "").upper()
+            == str(plan["currency"]).upper()
+            and _order_notes(order) == notes
+            and str(order.get("status") or "") in {"created", "attempted"}
+        )
+        if not reusable:
+            await _close_quietly(coupon_conn)
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "coupon_order_unavailable",
+                    "message": "The existing coupon checkout cannot be reused. "
+                               "Please contact support.",
+                },
+            )
+    else:
+        try:
+            order = await rzp.create_order(
+                amount_paise=amount_paise, currency=plan["currency"],
+                receipt=f"{req.user_id[:28]}:{req.plan}"[:40], notes=notes,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # There is no order to pay for, so hand the code straight back
+            # instead of making the next customer wait out a reservation for a
+            # checkout that never happened.
+            if claim is not None:
+                try:
+                    await coupon_catalogue.release(
+                        coupon_conn, code=claim.code, person_id=req.user_id,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            if coupon_conn is not None:
+                await _close_quietly(coupon_conn)
+            raise HTTPException(
+                status_code=502, detail=f"razorpay order failed: {exc}",
+            )
+        if claim is not None:
+            order_id = (
+                str(order.get("id") or "") if isinstance(order, dict) else ""
+            )
+            if not order_id:
+                await _close_quietly(coupon_conn)
+                raise HTTPException(
+                    status_code=502, detail="Razorpay returned an invalid order",
+                )
+            try:
+                await coupon_catalogue.bind_order(
+                    coupon_conn,
+                    code=claim.code,
+                    person_id=req.user_id,
+                    order_id=order_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                # Do not return an order the coupon store cannot recognize. Keep
+                # the reservation in place: if the database reply was lost after
+                # commit, retry recovers this exact order from the bound row.
+                await _close_quietly(coupon_conn)
+                raise HTTPException(
+                    status_code=503, detail=dict(_COUPON_STORE_UNAVAILABLE),
+                ) from exc
     if coupon_conn is not None:
         await _close_quietly(coupon_conn)
     result = {
@@ -3235,7 +3325,9 @@ async def billing_order(req: OrderRequest, request: _BReq):
         "currency": order["currency"],
         "key_id": rzp.RAZORPAY_KEY_ID,
         "plan": req.plan,
-        "list_amount": plan["amount_paise"],
+        "list_amount": (
+            claim.list_paise if claim is not None else plan["amount_paise"]
+        ),
         "coupon": claim.code if claim is not None else None,
         "discount_paise": claim.discount_paise if claim is not None else 0,
     }
@@ -3293,7 +3385,9 @@ def _order_notes(order: dict) -> dict:
     return notes if isinstance(notes, dict) else {}
 
 
-async def _expected_charge_paise(*, order: dict, person_id: str, plan: dict) -> int:
+async def _expected_charge_paise(
+    *, order: dict, person_id: str, plan_id: str, plan: dict,
+) -> int:
     """What this order was supposed to cost, according to our own records.
 
     Without a coupon that is simply the list price and nothing is read from the
@@ -3301,7 +3395,8 @@ async def _expected_charge_paise(*, order: dict, person_id: str, plan: dict) -> 
     the answer is the amount reserved at checkout, so a coupon revoked or edited
     in the meantime cannot change the price of an order already placed.
     """
-    code = str(_order_notes(order).get("coupon") or "")
+    notes = _order_notes(order)
+    code = str(notes.get("coupon") or "")
     if not code:
         return int(plan["amount_paise"])
 
@@ -3314,8 +3409,36 @@ async def _expected_charge_paise(*, order: dict, person_id: str, plan: dict) -> 
             status_code=503, detail=dict(_COUPON_STORE_UNAVAILABLE),
         ) from exc
     try:
+        # During one rolling release, an old task may have returned a coupon
+        # order without persisting its new exact-order binding. Permit the
+        # coupon layer to repair only that legacy-shaped row, and only when the
+        # complete trusted Razorpay order metadata already agrees. Invalid
+        # metadata gets a read-only strict lookup and therefore fails closed.
+        expected_notes = {
+            "person_id": person_id,
+            "plan": plan_id,
+            "coupon": code,
+        }
+        legacy_metadata_matches = (
+            notes == expected_notes
+            and bool(str(order.get("id") or ""))
+            and int(order.get("amount") or 0) > 0
+            and str(order.get("currency") or "").upper()
+            == str(plan["currency"]).upper()
+        )
         amount = await coupon_catalogue.charged_amount(
-            conn, code=code, person_id=person_id,
+            conn,
+            code=code,
+            person_id=person_id,
+            order_id=str(order.get("id") or ""),
+            legacy_plan=plan_id if legacy_metadata_matches else None,
+            legacy_list_paise=(
+                int(plan["amount_paise"]) if legacy_metadata_matches else None
+            ),
+            trusted_order_amount_paise=(
+                int(order.get("amount") or 0)
+                if legacy_metadata_matches else None
+            ),
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
@@ -3387,7 +3510,7 @@ async def billing_verify(req: VerifyRequest, request: _BReq):
     if not isinstance(order, dict) or not isinstance(payment, dict):
         raise HTTPException(status_code=502, detail="invalid Razorpay verification response")
     expected_amount_paise = await _expected_charge_paise(
-        order=order, person_id=req.user_id, plan=plan,
+        order=order, person_id=req.user_id, plan_id=req.plan, plan=plan,
     )
     if not _payment_matches_plan(
         order=order,
@@ -3449,7 +3572,7 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
 
     payload = _json.loads(raw)
     event = payload.get("event")
-    if event in ("refund.created", "refund.processed"):
+    if event in ("refund.created", "refund.processed", "refund.failed"):
         return await _apply_refund_webhook(payload)
     if event not in ("payment.captured", "order.paid"):
         return {"status": "ignored"}
@@ -3479,7 +3602,7 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
     if not person_id or not plan:
         raise HTTPException(status_code=400, detail="webhook payment metadata does not match a plan")
     expected_amount_paise = await _expected_charge_paise(
-        order=order, person_id=person_id, plan=plan,
+        order=order, person_id=person_id, plan_id=plan_id, plan=plan,
     )
     if not _payment_matches_plan(
         order=order,
@@ -3510,7 +3633,7 @@ async def billing_webhook(request: _BReq, x_razorpay_signature: str = _BHeader(d
 
 
 async def _apply_refund_webhook(payload: dict) -> dict:
-    """Record a refund and, when it settles the whole payment, take access back.
+    """Record refund state and act only on a confirmed processed transition.
 
     The webhook body says which refund happened; how much of the payment is now
     refunded is read back from Razorpay rather than trusted from the body, the
@@ -3551,6 +3674,18 @@ async def _apply_refund_webhook(payload: dict) -> dict:
         # Not one of ours - a refund on a payment we did not take.
         return {"status": "ignored", "reason": "no plan metadata"}
 
+    event = str(payload.get("event") or "")
+    razorpay_status = str(refund.get("status") or "").strip().lower()
+    if event == "refund.processed" and razorpay_status == "processed":
+        refund_status = "processed"
+    elif event == "refund.failed" or razorpay_status == "failed":
+        refund_status = "failed"
+    else:
+        # `refund.created` is notification that work has started, not proof
+        # that money moved. An inconsistent processed event is likewise kept
+        # pending until Razorpay sends the processed state explicitly.
+        refund_status = "pending"
+
     from .billing.refunds import record_refund
     result = await record_refund(
         person_id=person_id,
@@ -3558,9 +3693,13 @@ async def _apply_refund_webhook(payload: dict) -> dict:
         order_id=order_id or None,
         payment_id=payment_id,
         refund_id=refund_id,
+        refund_status=refund_status,
         amount_paid_paise=int(payment.get("amount") or 0),
+        refund_amount_paise=int(refund.get("amount") or 0),
         amount_refunded_paise=int(payment.get("amount_refunded") or 0),
     )
+    if result.get("access_restored"):
+        await _publish_plan_change(person_id)
     if result["applied"]:
         await _publish_plan_change(person_id)
         from .audit_log import record
@@ -3938,11 +4077,44 @@ async def consent_get(person_id: str, request: _BReq):
 
 
 # ── GDPR: delete all data for a person (Row 12) ───────────────────────────────
+async def _account_deletion_lifecycle_guard(
+    person_id: str,
+    request: _BReq,
+):
+    """Hold the account lifecycle lock throughout one deletion attempt."""
+    async with account_lifecycle_guard(person_id):
+        # Always revalidate cookie identity after acquiring the lock. Two
+        # DELETEs can both pass middleware at the old epoch; the second must
+        # observe the first request's completed deletion before it proceeds.
+        # Bearer and internal-service callers do not populate auth_user here and
+        # continue through the endpoint's normal ownership checks.
+        session_user = getattr(request.state, "auth_user", None)
+        if isinstance(session_user, AuthenticatedUser):
+            try:
+                identity_current = await session_identity_is_current(session_user)
+                deletion_retry_allowed = (
+                    not identity_current
+                    and await deletion_retry_session_is_allowed(request, session_user)
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Authentication session status is unavailable.",
+                ) from exc
+            if not identity_current and not deletion_retry_allowed:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Authentication session is no longer valid.",
+                )
+        yield
+
+
 @app.delete("/user/{person_id}")
 async def delete_user(
     person_id: str,
     request: _BReq,
     response: Response = None,
+    _lifecycle_guard: None = Depends(_account_deletion_lifecycle_guard),
 ):
     """Delete the account: wipe the Career DNA and files, keep the identity.
 
@@ -5382,7 +5554,9 @@ async def followup_consent(req: FollowupConsentRequest, request: _BReq):
 
 
 @app.get("/brain/followup/options")
-async def followup_options():
+async def followup_options(request: _BReq = None):
+    if request is not None:
+        await _require_authenticated_lookup(request)
     from .coaching.followup import (
         DEFAULT_CHANNEL,
         DEFAULT_FREQUENCY,
@@ -5862,6 +6036,17 @@ async def market_intelligence(
     return result
 
 
+def _profile_intelligence_source_digest(profile: dict[str, Any]) -> str:
+    """Stable cache version derived from the Career DNA actually narrated."""
+    encoded = json.dumps(
+        profile,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 @app.get("/brain/profile-intelligence/{person_id}")
 async def brain_profile_intelligence(
     person_id: str,
@@ -5884,21 +6069,83 @@ async def brain_profile_intelligence(
     """
     from . import cache
     from .profile_intelligence import build
+    from .privacy_erasure import (
+        PersonIdentitySupersededError,
+        person_identity_epoch,
+        require_person_identity_epoch,
+    )
 
     await _require_person_owner(request, person_id)
+    try:
+        identity_epoch = await person_identity_epoch(person_id)
+    except PersonIdentitySupersededError as exc:
+        raise HTTPException(status_code=410, detail="This account was erased.") from exc
 
-    cached = await cache.get_profile_intelligence(person_id)
+    # Read the source before consulting the expensive prose cache.  Versioning
+    # by the complete source profile means a resume/discovery change cannot
+    # serve the previous narrative even when no cross-service invalidation was
+    # delivered.
+    profile = await _fetch_full_career_dna_profile(person_id)
+    await _finish_person_read(request, person_id)
+    source_digest = _profile_intelligence_source_digest(profile)
+    cached = await cache.get_profile_intelligence(
+        person_id,
+        source_digest=source_digest,
+    )
     if isinstance(cached, dict):
+        await _finish_person_read(request, person_id)
+        try:
+            await require_person_identity_epoch(person_id, identity_epoch)
+        except PersonIdentitySupersededError as exc:
+            await cache.invalidate_person(person_id, strict=True)
+            raise HTTPException(
+                status_code=410,
+                detail="This account changed while the profile was being read.",
+            ) from exc
         return {"person_id": person_id, **cached}
 
-    profile = await _fetch_full_career_dna_profile(person_id)
     result = await build(profile)
+    await _finish_person_read(request, person_id)
     # Only worth keeping once there is something in it: caching an empty read
     # would hold a new account at "no profile yet" for the whole TTL, through
     # the upload that fixes it.
     if any(result.get(key) for key in
            ("executive_summary", "recruiter_pitch", "leadership_summary")):
-        await cache.set_profile_intelligence(person_id, result)
+        try:
+            await cache.set_profile_intelligence(
+                person_id,
+                result,
+                source_digest=source_digest,
+                expected_identity_epoch=identity_epoch,
+            )
+        except PersonIdentitySupersededError as exc:
+            raise HTTPException(
+                status_code=410,
+                detail="This account changed while the profile was being read.",
+            ) from exc
+        try:
+            await _finish_person_read(request, person_id)
+            await require_person_identity_epoch(person_id, identity_epoch)
+        except PersonIdentitySupersededError as exc:
+            await cache.invalidate_person(person_id, strict=True)
+            raise HTTPException(
+                status_code=410,
+                detail="This account changed while the profile was being read.",
+            ) from exc
+        except Exception:  # noqa: BLE001 - compensate before preserving failure
+            # Deletion may have established its barrier after the pre-write
+            # check but before this cache write.  Remove the just-written value
+            # before propagating the privacy failure.
+            await cache.invalidate_person(person_id, strict=True)
+            raise
+    else:
+        try:
+            await require_person_identity_epoch(person_id, identity_epoch)
+        except PersonIdentitySupersededError as exc:
+            raise HTTPException(
+                status_code=410,
+                detail="This account changed while the profile was being read.",
+            ) from exc
     return {"person_id": person_id, **result}
 
 

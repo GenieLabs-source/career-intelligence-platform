@@ -26,6 +26,26 @@ in `terraform.tfvars` and the GitHub repository variable
 the repository variable unset or setting it to any other value skips the voice
 image build and ECS deployment in CI.
 
+Account reactivation has a one-time staged-rollout requirement for migration
+017. First keep `account_reactivation_enabled = false`, apply migration 017 as
+a preparatory database gate, and verify that its
+`privacy_tombstone_reactivation_protocol` trigger exists. The trigger makes old
+Career DNA code fail closed instead of lifting a tombstone. Then roll out the
+updated Brain API and Career DNA images and wait for both ECS services to be
+stable so every pre-epoch worker has stopped. Only then set the variable to
+`true`, apply Terraform to register the updated Brain task definition, and
+deploy that latest Brain task-definition revision. Terraform intentionally does
+not move an existing ECS service between task-definition revisions; CI or an
+explicit ECS service update must perform that final step. Do not roll Career DNA
+back below migration 017 while the staged rollout is in progress: the database
+fence will deliberately keep that old code fail-closed. After any identity has
+been reactivated, do not roll either Brain API or Career DNA below this
+identity-epoch release; roll forward only. Disabling reactivation prevents new
+lifts but does not make a pre-epoch Brain image safe for identities already
+reactivated, because it would accept their still-live pre-deletion sessions. An
+emergency downgrade requires first re-establishing those privacy barriers and
+invalidating their sessions under an explicit incident procedure.
+
 The application storage adapter is named `R2Storage` but also supports AWS S3.
 Terraform grants the Brain ECS task role least-privilege access, opts the adapter
 into boto3's refreshable task-role credential chain, and supplies the AWS signing

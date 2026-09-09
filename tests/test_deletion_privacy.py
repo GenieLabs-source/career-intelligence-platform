@@ -33,16 +33,22 @@ class _PostgresConnection:
     def __init__(self):
         self.events: list[str] = []
         self.executed: list[tuple[str, tuple]] = []
+        self.fetched: list[str] = []
 
     def transaction(self):
         return _Transaction(self)
 
     async def fetch(self, sql):
         assert "information_schema.columns" in sql
+        self.fetched.append(sql)
         return [
             {"table_schema": "private", "table_name": 'quoted"memory'},
-            {"table_schema": "public", "table_name": "semantic_memory"},
+            {"table_schema": "private", "table_name": "semantic_memory"},
         ]
+
+    async def fetchval(self, sql, *_args):
+        assert "current_schema()" in sql
+        return "public"
 
     async def execute(self, sql, *args):
         self.executed.append((sql, args))
@@ -88,27 +94,85 @@ async def test_postgres_purge_discovers_and_quotes_every_person_table(monkeypatc
 
     tables = await main._purge_postgres_person_data("person-1")
 
-    assert tables == ["private.quoted\"memory", "public.semantic_memory"]
+    assert tables == ["private.quoted\"memory", "private.semantic_memory"]
     assert connection.events == ["begin", "commit", "begin", "commit", "close"]
+    discovery_query = connection.fetched[0]
+    assert "c.table_schema = current_schema()" not in discovery_query
+    assert "'pg_catalog'" in discovery_query
     assert "CREATE TABLE IF NOT EXISTS privacy_erasure_tombstones" in connection.executed[0][0]
-    assert "SELECT pg_advisory_xact_lock($1)" in connection.executed[1][0]
-    assert "privacy-erasure-semantic:" in connection.executed[1][0]
-    assert connection.executed[1][1] == (
+    lock = next(
+        item for item in connection.executed
+        if "SELECT pg_advisory_xact_lock($1)" in item[0]
+    )
+    assert "privacy-erasure-semantic:" in lock[0]
+    assert lock[1] == (
         main._person_erasure_lock_id("person-1"),
         "person-1",
     )
-    assert "INSERT INTO privacy_erasure_tombstones" in connection.executed[2][0]
-    assert connection.executed[2][1] == (main._person_erasure_hash("person-1"),)
-    assert connection.executed[3] == connection.executed[1]
-    assert connection.executed[4:] == [
+    marker = next(
+        item for item in connection.executed
+        if "INSERT INTO privacy_erasure_tombstones" in item[0]
+    )
+    assert marker[1] == (main._person_erasure_hash("person-1"),)
+    assert sum("SELECT pg_advisory_xact_lock($1)" in sql
+               for sql, _args in connection.executed) == 2
+    deletes = [
+        item for item in connection.executed
+        if item[0].startswith("DELETE FROM")
+    ]
+    assert deletes == [
         (
             'DELETE FROM "private"."quoted""memory" WHERE person_id = $1',
             ("person-1",),
         ),
         (
-            'DELETE FROM "public"."semantic_memory" WHERE person_id = $1',
+            'DELETE FROM "private"."semantic_memory" WHERE person_id = $1',
             ("person-1",),
         ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_postgres_purge_retains_identity_billing_and_audit_rows(monkeypatch):
+    import asyncpg
+
+    connection = _PostgresConnection()
+
+    async def fetch(_sql):
+        return [
+            {"table_schema": "private", "table_name": "auth_accounts"},
+            {"table_schema": "private", "table_name": "person_data"},
+            {"table_schema": "public", "table_name": "auth_accounts"},
+            {"table_schema": "public", "table_name": "event_log"},
+            {"table_schema": "public", "table_name": "semantic_memory"},
+            {"table_schema": "public", "table_name": "subscriptions"},
+            {
+                "table_schema": "public",
+                "table_name": "subscription_payment_conflicts",
+            },
+        ]
+
+    async def connect(_dsn):
+        return connection
+
+    connection.fetch = fetch
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    monkeypatch.setattr(main, "_asyncpg_dsn", lambda: "postgresql://test")
+
+    tables = await main._purge_postgres_person_data("person-1")
+
+    assert tables == [
+        "private.auth_accounts",
+        "private.person_data",
+        "public.semantic_memory",
+    ]
+    deletes = [
+        sql for sql, _args in connection.executed if sql.startswith("DELETE")
+    ]
+    assert deletes == [
+        'DELETE FROM "private"."auth_accounts" WHERE person_id = $1',
+        'DELETE FROM "private"."person_data" WHERE person_id = $1',
+        'DELETE FROM "public"."semantic_memory" WHERE person_id = $1'
     ]
 
 
@@ -132,7 +196,10 @@ async def test_postgres_write_barrier_commits_before_purge_failure(monkeypatch):
         await main._purge_postgres_person_data("person-1")
 
     assert connection.events == ["begin", "commit", "begin", "rollback", "close"]
-    assert "INSERT INTO privacy_erasure_tombstones" in connection.executed[2][0]
+    assert any(
+        "INSERT INTO privacy_erasure_tombstones" in sql
+        for sql, _args in connection.executed
+    )
 
 
 @pytest.mark.asyncio
@@ -282,9 +349,17 @@ async def test_compact_profile_does_not_release_cache_after_tombstone_race(monke
     async def cached(_person_id):
         return {"person_id": "deleted-person", "roles": [{"title": "Private"}]}
 
+    async def identity_epoch(_person_id):
+        return 0
+
     monkeypatch.setattr(neo4j_client, "run_query", run_query)
     monkeypatch.setattr(career_cache, "get_career_dna", cached)
     monkeypatch.setattr(main, "ensure_person_not_erased", not_erased)
+    monkeypatch.setattr(
+        main,
+        "_active_identity_epoch",
+        identity_epoch,
+    )
 
     with pytest.raises(HTTPException) as error:
         await main.get_career_dna_profile("deleted-person")
@@ -355,6 +430,7 @@ async def test_live_deletion_erases_private_data_and_preserves_shared_data(monke
     person_id = f"deletion-person-{suffix}"
     other_person_id = f"deletion-other-{suffix}"
     custom_table = f"deletion_scope_{suffix}"
+    private_schema = f"deletion_private_{suffix}"
 
     neo4j_uri = _setting("NEO4J_URI", "bolt://127.0.0.1:7687")
     if "neo4j:7687" in neo4j_uri:
@@ -484,6 +560,11 @@ async def test_live_deletion_erases_private_data_and_preserves_shared_data(monke
         await postgres.execute(
             f'CREATE TABLE "{custom_table}" (person_id TEXT NOT NULL, payload TEXT)'
         )
+        await postgres.execute(f'CREATE SCHEMA "{private_schema}"')
+        await postgres.execute(
+            f'CREATE TABLE "{private_schema}"."person_data" '
+            "(person_id TEXT NOT NULL, payload TEXT)"
+        )
         await postgres.execute(
             """
             INSERT INTO event_log
@@ -548,6 +629,18 @@ async def test_live_deletion_erases_private_data_and_preserves_shared_data(monke
             other_person_id,
             "retained",
         )
+        await postgres.execute(
+            f'INSERT INTO "{private_schema}"."person_data" '
+            "(person_id, payload) VALUES ($1, $2)",
+            person_id,
+            "private-cross-schema",
+        )
+        await postgres.execute(
+            f'INSERT INTO "{private_schema}"."person_data" '
+            "(person_id, payload) VALUES ($1, $2)",
+            other_person_id,
+            "retained-cross-schema",
+        )
 
         before = await main.get_career_dna_profile(person_id)
         assert before["person_id"] == person_id
@@ -607,8 +700,12 @@ async def test_live_deletion_erases_private_data_and_preserves_shared_data(monke
         )
         assert shared[0]["count"] == 1
 
+        assert await postgres.fetchval(
+            "SELECT count(*) FROM event_log WHERE person_id = $1",
+            person_id,
+        ) == 1
+
         for table in (
-            "event_log",
             "episodic_memory",
             "semantic_memory",
             "behavioral_memory",
@@ -626,6 +723,16 @@ async def test_live_deletion_erases_private_data_and_preserves_shared_data(monke
         ) == 1
         assert await postgres.fetchval(
             f'SELECT count(*) FROM "{custom_table}" WHERE person_id = $1',
+            other_person_id,
+        ) == 1
+        assert await postgres.fetchval(
+            f'SELECT count(*) FROM "{private_schema}"."person_data" '
+            "WHERE person_id = $1",
+            person_id,
+        ) == 0
+        assert await postgres.fetchval(
+            f'SELECT count(*) FROM "{private_schema}"."person_data" '
+            "WHERE person_id = $1",
             other_person_id,
         ) == 1
     finally:
@@ -670,4 +777,5 @@ async def test_live_deletion_erases_private_data_and_preserves_shared_data(monke
                     scoped_id,
                 )
         await postgres.execute(f'DROP TABLE IF EXISTS "{custom_table}"')
+        await postgres.execute(f'DROP SCHEMA IF EXISTS "{private_schema}" CASCADE')
         await postgres.close()
