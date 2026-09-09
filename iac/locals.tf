@@ -78,6 +78,14 @@ locals {
       "RAZORPAY_KEY_ID",
       "RAZORPAY_KEY_SECRET",
       "RAZORPAY_WEBHOOK_SECRET",
+      # The inbound WhatsApp webhook reads these from the environment. Holding
+      # them in the application secret is not enough on its own: only the keys
+      # listed here are injected, so without this the verification handshake
+      # compared Meta's token against an empty string and answered 403.
+      "WHATSAPP_PHONE_NUMBER_ID",
+      "WHATSAPP_ACCESS_TOKEN",
+      "WHATSAPP_VERIFY_TOKEN",
+      "WHATSAPP_APP_SECRET",
     ]
     career-dna = [
       "LLM_API_KEY",

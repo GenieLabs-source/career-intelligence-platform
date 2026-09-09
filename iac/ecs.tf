@@ -291,6 +291,16 @@ locals {
         value = tostring(var.account_reactivation_enabled)
       },
       {
+        name  = "WHATSAPP_PROVIDER"
+        value = "meta_whatsapp"
+      },
+      {
+        # The adapter's own fallback is v21.0; pin the version the webhook and
+        # the send path were built against rather than drifting with it.
+        name  = "WHATSAPP_API_VERSION"
+        value = "v25.0"
+      },
+      {
         name  = "CAREER_DNA_SERVICE_URL"
         value = "http://career-dna.${aws_service_discovery_private_dns_namespace.internal.name}:8001"
       },
