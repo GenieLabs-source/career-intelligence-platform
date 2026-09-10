@@ -2600,7 +2600,11 @@ async def test_discovery_parse_failure_returns_billed_usage(monkeypatch):
     }
 
     class MalformedGateway:
+        def __init__(self):
+            self.calls = []
+
         async def generate(self, **kwargs):
+            self.calls.append(kwargs)
             return AIResponse(
                 text='{"goals": {"target_role": "truncated"}',
                 provider="test-provider",
@@ -2610,17 +2614,25 @@ async def test_discovery_parse_failure_returns_billed_usage(monkeypatch):
                 metadata={"estimated_cost_usd": 0.0031, "usage_source": "provider"},
             )
 
-    monkeypatch.setattr(discovery_pipeline, "gateway", MalformedGateway())
+    malformed = MalformedGateway()
+    monkeypatch.setattr(discovery_pipeline, "gateway", malformed)
 
     try:
         result = await discovery_pipeline.complete_discovery(session_id)
     finally:
         _sessions.pop(session_id, None)
 
+    # A reply cut off before it was valid JSON is usually a reply that ran out
+    # of room, so it is retried once with more room before the session is
+    # failed. Both attempts are billed, and a genuinely malformed provider
+    # response still fails.
+    assert len(malformed.calls) == 2
+    assert malformed.calls[1]["max_tokens"] > malformed.calls[0]["max_tokens"]
+    assert "cut off" in malformed.calls[1]["user"]
     assert result["status"] == "error"
     assert result["reason"] == "extraction_parse_failed"
-    assert result["tokens_used"] == 49
-    assert result["estimated_cost_usd"] == 0.0031
+    assert result["tokens_used"] == 98
+    assert result["estimated_cost_usd"] == 0.0062
     assert result["ai_usage"]["extraction"]["provider"] == "test-provider"
 
 
@@ -3614,3 +3626,20 @@ async def test_plan_falls_back_to_caller_supplied_resume_sections(monkeypatch):
         discovery_pipeline._WARM_UP_TURNS
         + 2 * discovery_pipeline._QUESTIONS_PER_ROLE
     )
+
+
+def test_extraction_budget_grows_with_the_interview():
+    """A resume-shaped interview must not be summarised into a truncated reply."""
+    short = discovery_pipeline._extraction_token_budget({str(i): {} for i in range(7)})
+    long_ = discovery_pipeline._extraction_token_budget({str(i): {} for i in range(23)})
+    retry = discovery_pipeline._extraction_token_budget(
+        {str(i): {} for i in range(23)}, attempt=1
+    )
+
+    assert long_ > short > 0
+    # The flat 2048 that shipped was set for a twelve-turn interview and cut a
+    # twenty-four-turn extraction off mid-JSON.
+    assert long_ > 2048
+    assert retry > long_
+    assert retry <= discovery_pipeline._EXTRACTION_TOKENS_CEILING
+    assert discovery_pipeline._extraction_token_budget(None) >= 2048

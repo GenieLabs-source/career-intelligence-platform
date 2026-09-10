@@ -46,6 +46,15 @@ MIN_TURNS = 8
 # aimed at a Career DNA field that is still empty, so the interview goes where
 # the data is missing instead of following a fixed script.
 MAX_PLANNED_TURNS = 25  # ceiling on one onboarding interview
+
+# Every populated fact needs a matching evidence entry carrying a verbatim
+# quote, so the extraction reply grows with the length of the conversation. A
+# flat 2048 was set when an interview was twelve turns. A resume-shaped one runs
+# to twenty-five, and the reply was being cut off mid-JSON and failing to parse,
+# which reached the person as a Career DNA that could not be built at all.
+_EXTRACTION_TOKENS_BASE = 2048
+_EXTRACTION_TOKENS_PER_INTERACTION = 320
+_EXTRACTION_TOKENS_CEILING = 16384
 _QUESTIONS_PER_ROLE = 3
 _QUESTIONS_PER_SECTION = 3
 _WARM_UP_TURNS = 3  # one opening question, then two warm-ups
@@ -251,6 +260,20 @@ Schema:
 
 The evidence object must contain exactly one entry for every populated career
 fact path and no entries for absent, null, or empty facts."""
+
+
+def _extraction_token_budget(
+    accepted_interactions: dict[str, Any] | None,
+    *,
+    attempt: int = 0,
+) -> int:
+    """Size the extraction reply to the interview it has to summarise."""
+    turns = len(accepted_interactions) if isinstance(accepted_interactions, dict) else 0
+    budget = _EXTRACTION_TOKENS_BASE + turns * _EXTRACTION_TOKENS_PER_INTERACTION
+    if attempt > 0:
+        # A first attempt that was cut off needs more room, not the same room.
+        budget *= 2
+    return max(_EXTRACTION_TOKENS_BASE, min(_EXTRACTION_TOKENS_CEILING, budget))
 
 
 def _plan_role_label(role: Any) -> str:
@@ -1875,9 +1898,19 @@ async def _complete_discovery_guarded(
             "ACCEPTED discovery transcript (the only eligible evidence):\n\n"
             f"{transcript}"
         )
+        truncated_first_attempt = False
         for attempt in range(2):
             attempt_prompt = extraction_prompt
-            if attempt == 1:
+            if attempt == 1 and truncated_first_attempt:
+                # Nothing was wrong with the facts; the reply simply did not fit.
+                attempt_prompt += (
+                    "\n\nRE-EXTRACTION REQUIREMENT: The previous reply was cut "
+                    "off before it was valid JSON. Return the same extraction "
+                    "again as ONE complete JSON object, and keep every evidence "
+                    "quote to the shortest substring that still supports its "
+                    "fact. Do not add commentary before or after the JSON."
+                )
+            elif attempt == 1:
                 # This retry used to demand exactly ONE fact, which turned a
                 # citation problem into a near-empty Career DNA every time it
                 # ran. The extraction was never the thing at fault; its evidence
@@ -1900,7 +1933,10 @@ async def _complete_discovery_guarded(
                 )
             extraction_response = await gateway.generate(
                 task="extraction",
-                max_tokens=2048,
+                max_tokens=_extraction_token_budget(
+                    accepted_interactions,
+                    attempt=attempt,
+                ),
                 system=EXTRACTION_SYSTEM,
                 user=attempt_prompt,
             )
@@ -1920,6 +1956,13 @@ async def _complete_discovery_guarded(
                         "Discovery extraction must be a JSON object"
                     )
             except ProviderResponseError:
+                if attempt == 0:
+                    # Retry before giving up. The common cause is a reply that
+                    # ran past its token budget, which the next attempt gets
+                    # more room for; a genuinely malformed provider response
+                    # fails the same way on the second pass.
+                    truncated_first_attempt = True
+                    continue
                 result = _extraction_error_result(
                     session_id=session_id,
                     raw=raw,
