@@ -1818,8 +1818,14 @@ async def test_completion_reextracts_once_when_first_attempt_has_no_supported_fa
     assert result["ai_usage"]["total"]["calls"] == 2
     assert len(graph_batches) == 1
     assert len(prompts) == 2
-    assert "RE-EXTRACTION REQUIREMENT" not in prompts[0]
-    assert "RE-EXTRACTION REQUIREMENT" in prompts[1]
+    assert "MINIMAL RE-EXTRACTION REQUIREMENT" not in prompts[0]
+    assert "MINIMAL RE-EXTRACTION REQUIREMENT" in prompts[1]
+    assert "exactly ONE populated string career fact" in prompts[1]
+    assert "exactly ONE matching evidence entry" in prompts[1]
+    assert "Prefer goals.target_role" in prompts[1]
+    assert "fact text and evidence.quote must be the same exact substring" in (
+        prompts[1]
+    )
     assert json.dumps(unusable_payload) not in prompts[1]
 
 

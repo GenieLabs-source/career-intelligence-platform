@@ -1561,11 +1561,16 @@ async def _complete_discovery_guarded(
             attempt_prompt = extraction_prompt
             if attempt == 1:
                 attempt_prompt += (
-                    "\n\nRE-EXTRACTION REQUIREMENT: Return at least one career fact "
-                    "only when its evidence cites an exact accepted interaction "
-                    "ID, uses a verbatim quote from that answer, and directly "
-                    "supports the value. Omit every fact that cannot meet all "
-                    "three requirements."
+                    "\n\nMINIMAL RE-EXTRACTION REQUIREMENT: Return exactly ONE "
+                    "populated string career fact and exactly ONE matching "
+                    "evidence entry. Omit every other career fact, schema object, "
+                    "and confidence. Prefer goals.target_role when the user "
+                    "explicitly states a target role. Otherwise use defining_story "
+                    "only when an accepted user answer contains a verbatim passage "
+                    "describing an experience. The fact text and evidence.quote "
+                    "must be the same exact substring copied from one USER_ANSWER, "
+                    "and source_interaction_id must be that answer's exact accepted "
+                    "interaction ID."
                 )
             extraction_response = await gateway.generate(
                 task="extraction",
