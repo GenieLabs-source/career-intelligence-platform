@@ -149,14 +149,20 @@ text, an unknown interaction, or a paraphrase. For list values, cite every item
 separately using its zero-based path. Confidence is model metadata and does not
 need evidence.
 
-The fact value must also be directly recoverable from its quote. Copy string and
-list values from the user's wording; enum values may only normalize underscores,
-punctuation, whitespace, and letter case (for example, "small team" supports
-"small_team"). An integer's digits must be explicitly present. A boolean may be
-used only when its quote contains an unambiguous literal yes/true for true or
-no/false for false. Emit booleans as the unquoted JSON literals true or false,
-never as strings. Omit any fact that would require a synonym, interpretation,
-conversion, or other semantic inference that the server cannot verify.
+The fact value must also be recoverable from its quote. Copy string and list
+values from the user's wording. An integer's digits must be explicitly present.
+A boolean may be used only when its quote contains an unambiguous literal
+yes/true for true or no/false for false. Emit booleans as the unquoted JSON
+literals true or false, never as strings.
+
+Enum values are chosen, not copied: pick the option the user's own phrasing
+stands for, and quote that phrasing (for example "a fair amount of ambiguity"
+supports "ambiguous", and "small team" supports "small_team").
+
+hidden_strengths and defining_story are summaries, and are the only facts you
+may put in your own words. Quote the passage of the user's answer your summary
+is drawn from. Every other fact must be omitted when it would require a synonym,
+conversion, or other inference the server cannot verify.
 
 When you do not have a fact, omit its key entirely rather than sending a
 placeholder. Apart from the two integer-or-null fields, a key that is present
@@ -1648,17 +1654,25 @@ async def _complete_discovery_guarded(
         for attempt in range(2):
             attempt_prompt = extraction_prompt
             if attempt == 1:
+                # This retry used to demand exactly ONE fact, which turned a
+                # citation problem into a near-empty Career DNA every time it
+                # ran. The extraction was never the thing at fault; its evidence
+                # was. Ask for the same breadth again, cited properly.
                 attempt_prompt += (
-                    "\n\nMINIMAL RE-EXTRACTION REQUIREMENT: Return exactly ONE "
-                    "populated string career fact and exactly ONE matching "
-                    "evidence entry. Omit every other career fact, schema object, "
-                    "and confidence. Prefer goals.target_role when the user "
-                    "explicitly states a target role. Otherwise use defining_story "
-                    "only when an accepted user answer contains a verbatim passage "
-                    "describing an experience. The fact text and evidence.quote "
-                    "must be the same exact substring copied from one USER_ANSWER, "
-                    "and source_interaction_id must be that answer's exact accepted "
-                    "interaction ID."
+                    "\n\nRE-EXTRACTION REQUIREMENT: The previous attempt was "
+                    "rejected because its evidence did not support its facts. "
+                    "Extract the SAME full set of career facts again - do not "
+                    "reduce or narrow the extraction - and this time make every "
+                    "evidence quote an exact, case-sensitive substring copied "
+                    "from one USER_ANSWER, with source_interaction_id set to "
+                    "that answer's exact accepted interaction ID. For a copied "
+                    "fact (target role, industry, company, location, motivator) "
+                    "the quote must contain that fact's own wording. For an enum "
+                    "fact the quote must contain the user's phrasing that the "
+                    "enum stands for. For hidden_strengths and defining_story "
+                    "the quote must be the passage of the user's answer your "
+                    "summary is drawn from. Omit only the facts you genuinely "
+                    "cannot cite."
                 )
             extraction_response = await gateway.generate(
                 task="extraction",
@@ -2564,6 +2578,174 @@ def _evidence_quote_supports_value(value: Any, quote: str) -> bool:
     return False
 
 
+# ── Evidence sufficiency ──────────────────────────────────────────────────────
+#
+# Two different guarantees were being enforced as one, and that is what emptied
+# the Career DNA:
+#
+#   provenance       the quote is genuinely something the user said
+#   literal recovery the value appears verbatim inside that quote
+#
+# Provenance is the property that actually stops fabrication, and it stays
+# mandatory for every fact. Literal recovery only makes sense for facts the
+# model is asked to COPY. Two fields in this schema are syntheses by definition
+# - hidden_strengths is "things not on resume", defining_story is a summarising
+# narrative - so they can never satisfy it, and demanding it silently deleted
+# them from every extraction. Enum facts are mapped from natural language
+# ("a fair amount of ambiguity" -> "ambiguous"), so they are checked against a
+# vocabulary the server owns: the mapping stays something this module decides,
+# never something the model may assert for itself.
+
+_DISCOVERY_SYNTHESIZED_FACT_FIELDS = frozenset({
+    "hidden_strengths",
+    "defining_story",
+})
+
+# Phrases that license one enum value. A quote must contain one of them (or the
+# enum's own wording) before that value is accepted.
+_DISCOVERY_ENUM_VOCABULARY: dict[str, dict[str, tuple[str, ...]]] = {
+    "motivators.growth_vs_stability": {
+        "growth": (
+            "growth", "grow", "growing", "learning", "learn", "stretch",
+            "progression", "advancement", "levelling up", "leveling up",
+        ),
+        "stability": (
+            "stability", "stable", "secure", "security", "steady",
+            "predictable", "consistency",
+        ),
+        "balanced": ("balanced", "balance", "both", "mix", "mixture", "middle"),
+    },
+    "work_style.collaboration": {
+        "solo": (
+            "solo", "alone", "by myself", "on my own", "independently",
+            "individually", "own my own work",
+        ),
+        "small_team": (
+            "small team", "small group", "small squad", "tight knit team",
+            "tight team", "handful of people", "few people",
+        ),
+        "large_team": (
+            "large team", "big team", "large group", "big group",
+            "large organisation", "large organization",
+        ),
+        "mixed": ("mixed", "mix", "both", "depends", "varies"),
+    },
+    "work_style.structure": {
+        "high_structure": (
+            "structure", "structured", "clear process", "clear processes",
+            "well defined", "defined process", "clear direction",
+            "process driven", "clear expectations",
+        ),
+        "ambiguous": (
+            "ambiguous", "ambiguity", "unstructured", "undefined", "vague",
+            "figure it out", "open ended", "uncertainty", "no roadmap",
+            "blank slate",
+        ),
+        "mixed": ("mixed", "mix", "both", "depends", "varies"),
+    },
+    "work_style.pace": {
+        "fast": (
+            "fast", "fast moving", "fast paced", "quick", "quickly", "rapid",
+            "high speed", "intense", "high tempo",
+        ),
+        "steady": (
+            "steady", "measured", "calm", "consistent", "sustainable", "even",
+            "methodical",
+        ),
+        "flexible": ("flexible", "depends", "varies", "either"),
+    },
+    "work_style.leadership_appetite": {
+        "ic": (
+            "individual contributor", "ic", "hands on", "stay technical",
+            "technical track", "not manage", "without managing",
+            "keep coding", "stay hands on",
+        ),
+        "manager": (
+            "manager", "managing", "management", "lead a team",
+            "leading a team", "engineering manager", "team lead",
+            "people leadership", "engineering leadership", "manage a team",
+        ),
+        "executive": (
+            "executive", "vp", "vice president", "cto", "director",
+            "c level", "head of", "chief",
+        ),
+        "flexible": ("flexible", "open to either", "either", "depends"),
+    },
+    "work_style.remote_preference": {
+        "remote": (
+            "remote", "work from home", "from home", "wfh", "distributed",
+            "fully remote",
+        ),
+        "hybrid": (
+            "hybrid", "two days", "three days", "some days", "few days",
+            "in office", "split",
+        ),
+        "onsite": (
+            "onsite", "on site", "in the office", "office based",
+            "full time in office", "every day in office",
+        ),
+        "flexible": ("flexible", "depends", "either", "open"),
+    },
+    "risk_tolerance": {
+        "low": (
+            "low risk", "cautious", "risk averse", "play it safe", "safe",
+            "conservative", "secure", "stability",
+        ),
+        "medium": (
+            "medium", "moderate", "balanced", "some risk", "calculated risk",
+            "measured risk",
+        ),
+        "high": (
+            "high risk", "aggressive", "big risk", "comfortable with risk",
+            "take risks", "taking risks", "risky", "bet on", "all in",
+        ),
+    },
+}
+
+
+def _discovery_fact_schema(path: str) -> tuple[str, set[str] | None]:
+    """Resolve a fact path such as ``goals.target_industries[0]`` to its kind."""
+    base = path.split("[", 1)[0]
+    if "." in base:
+        object_name, _, field_name = base.partition(".")
+        schema = _DISCOVERY_OBJECT_SCHEMAS.get(object_name)
+        if schema and field_name in schema:
+            return schema[field_name]
+        return ("string", None)
+    if base == "risk_tolerance":
+        return ("enum", {"low", "medium", "high"})
+    if base == "hidden_strengths":
+        return ("string_list", None)
+    return ("string", None)
+
+
+def _evidence_supports_fact_value(path: str, value: Any, quote: str) -> bool:
+    """Decide whether this quote licenses this fact, given the kind of fact.
+
+    The caller has already proved provenance - that ``quote`` appears verbatim
+    in an accepted user answer - and that requirement is never relaxed here.
+    """
+    base_field = path.split("[", 1)[0]
+    if base_field in _DISCOVERY_SYNTHESIZED_FACT_FIELDS:
+        # Summaries by definition: there is no verbatim form to look for, and
+        # the quote they cite has already been proved to be the user's own words.
+        return isinstance(value, str) and bool(value.strip())
+    kind, _choices = _discovery_fact_schema(path)
+    if kind == "enum" and isinstance(value, str):
+        if _evidence_quote_supports_value(value, quote):
+            return True
+        quote_tokens = _normalized_evidence_tokens(quote)
+        vocabulary = _DISCOVERY_ENUM_VOCABULARY.get(base_field, {})
+        return any(
+            _contains_token_sequence(
+                quote_tokens,
+                _normalized_evidence_tokens(phrase),
+            )
+            for phrase in vocabulary.get(value, ())
+        )
+    return _evidence_quote_supports_value(value, quote)
+
+
 # Distinguishes an absent key from a key explicitly set to null.
 _PRESENT = object()
 
@@ -2764,7 +2946,7 @@ def _admit_supported_discovery_facts_for_completion(
         return (
             isinstance(answer, str)
             and quote in answer
-            and _evidence_quote_supports_value(value, quote)
+            and _evidence_supports_fact_value(path, value, quote)
         )
 
     def discard_unsupported_field(
@@ -2855,7 +3037,7 @@ def _validate_grounded_discovery_extraction(
             raise ProviderResponseError(
                 f"evidence.{path}.quote is not verbatim in the accepted answer"
             )
-        if not _evidence_quote_supports_value(fact_values[path], quote):
+        if not _evidence_supports_fact_value(path, fact_values[path], quote):
             raise ProviderResponseError(
                 f"evidence.{path}.quote does not contain the extracted value"
             )
