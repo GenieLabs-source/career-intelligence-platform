@@ -158,6 +158,10 @@ no/false for false. Emit booleans as the unquoted JSON literals true or false,
 never as strings. Omit any fact that would require a synonym, interpretation,
 conversion, or other semantic inference that the server cannot verify.
 
+When you do not have a fact, omit its key entirely rather than sending a
+placeholder. Apart from the two integer-or-null fields, a key that is present
+must carry a real value of its declared type.
+
 Schema:
 {
   "goals": {
@@ -2560,12 +2564,88 @@ def _evidence_quote_supports_value(value: Any, quote: str) -> bool:
     return False
 
 
+# Distinguishes an absent key from a key explicitly set to null.
+_PRESENT = object()
+
+
 _DISCOVERY_BOOLEAN_LITERALS = {
     "yes": True,
     "true": True,
     "no": False,
     "false": False,
 }
+
+
+# Only this schema kind treats an explicit null as a real, storable value.
+_DISCOVERY_NULLABLE_KINDS = {"nonnegative_integer_or_null"}
+
+
+def _drop_null_optional_facts(data: dict[str, Any]) -> dict[str, Any]:
+    """Treat an explicit JSON null as an omitted fact before strict validation.
+
+    The extraction prompt offers null as a way to say "I do not have this fact",
+    and the rest of the pipeline already agrees with that reading: a null needs
+    no evidence and projects no node. Only the type gate disagreed, so a single
+    nulled optional field failed an otherwise well-grounded extraction. Dropping
+    a null can add nothing to the graph, so the field and its matching evidence
+    entry are removed together, exactly as a malformed boolean already is. Three
+    things are deliberately left for the normal validators to reject: a null
+    nested inside a list, which is a malformed list rather than an absent fact;
+    a null in the one schema kind that stores null; and a null ``evidence``
+    object, which must keep failing with its own message.
+    """
+    def is_null_fact(container: Any, field_name: str, kind: str | None) -> bool:
+        return (
+            isinstance(container, dict)
+            and container.get(field_name, _PRESENT) is None
+            and kind not in _DISCOVERY_NULLABLE_KINDS
+        )
+
+    null_objects = [
+        object_name
+        for object_name in _DISCOVERY_OBJECT_SCHEMAS
+        if data.get(object_name, _PRESENT) is None
+    ]
+    null_fields = [
+        (object_name, field_name)
+        for object_name, schema in _DISCOVERY_OBJECT_SCHEMAS.items()
+        for field_name, (kind, _choices) in schema.items()
+        if is_null_fact(data.get(object_name), field_name, kind)
+    ]
+    null_top_level = [
+        field_name
+        for field_name in ("risk_tolerance", "hidden_strengths", "defining_story")
+        if is_null_fact(data, field_name, None)
+    ]
+    if not (null_objects or null_fields or null_top_level):
+        return data
+
+    normalized = copy.deepcopy(data)
+    evidence = normalized.get("evidence")
+
+    def discard_evidence(*, exact: str | None = None, prefix: str | None = None) -> None:
+        if not isinstance(evidence, dict):
+            return
+        for path in [
+            path
+            for path in evidence
+            if (exact is not None and path == exact)
+            or (prefix is not None and isinstance(path, str) and path.startswith(prefix))
+        ]:
+            evidence.pop(path)
+
+    for object_name in null_objects:
+        normalized.pop(object_name)
+        # A null object cannot leave a supported fact behind, so every evidence
+        # entry beneath it goes too.
+        discard_evidence(prefix=f"{object_name}.")
+    for object_name, field_name in null_fields:
+        normalized[object_name].pop(field_name)
+        discard_evidence(exact=f"{object_name}.{field_name}")
+    for field_name in null_top_level:
+        normalized.pop(field_name)
+        discard_evidence(exact=field_name)
+    return normalized
 
 
 def _normalize_grounded_boolean_literals(
@@ -2663,7 +2743,7 @@ def _admit_supported_discovery_facts_for_completion(
     extraction with no supported facts likewise continue to fail validation.
     """
     normalized = _normalize_grounded_boolean_literals(
-        data,
+        _drop_null_optional_facts(data),
         accepted_interactions,
     )
     validated = _validate_discovery_extraction(normalized)
@@ -2736,7 +2816,10 @@ def _validate_grounded_discovery_extraction(
     accepted_interactions: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Require exact evidence for every projected discovery fact."""
-    data = _normalize_grounded_boolean_literals(data, accepted_interactions)
+    data = _normalize_grounded_boolean_literals(
+        _drop_null_optional_facts(data),
+        accepted_interactions,
+    )
     validated = _validate_discovery_extraction(data)
     fact_values = _discovery_fact_evidence_values(validated)
     expected_paths = set(fact_values)

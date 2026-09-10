@@ -12,6 +12,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import os
+import re
 import uuid
 import pytest
 
@@ -3322,3 +3323,159 @@ class TestDiscoveryE2E:
         # Session should now be completed
         status = await get_session_status(sid)
         assert status["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_completion_treats_null_optional_facts_as_omitted(monkeypatch):
+    """A nulled optional fact must not fail an otherwise grounded extraction.
+
+    The extraction prompt offers null as a way to say "this fact is absent", so
+    a provider that nulls the facts it did not find must still complete on the
+    facts it did find.
+    """
+    extraction_payload = {
+        "goals": {
+            "target_role": "Staff Engineer",
+            "target_industries": None,
+            "target_companies": None,
+        },
+        "work_style": None,
+        "risk_tolerance": None,
+        "hidden_strengths": None,
+        "defining_story": "I learned to lead through a difficult migration.",
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+            "defining_story": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "I learned to lead through a difficult migration.",
+            },
+        },
+        "confidence": 0.72,
+    }
+
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        extraction_payload,
+    )
+
+    assert result["status"] == "completed"
+    assert result["extracted"]["goals"]["target_role"] == "Staff Engineer"
+    assert (
+        result["extracted"]["defining_story"]
+        == "I learned to lead through a difficult migration."
+    )
+    # A null is an absent fact, never a stored one.
+    assert "target_industries" not in result["extracted"]["goals"]
+    assert "target_companies" not in result["extracted"]["goals"]
+    assert "work_style" not in result["extracted"]
+    assert "risk_tolerance" not in result["extracted"]
+    assert "hidden_strengths" not in result["extracted"]
+
+    writes = [
+        (query, params or {})
+        for statements in graph_batches
+        for query, params in statements
+    ]
+    by_label = {
+        label: params["properties"]
+        for query, params in writes
+        for label in ("Goal", "WorkStyle", "DefiningStory")
+        if f":{label}" in query
+    }
+    assert by_label["Goal"]["target_role"] == "Staff Engineer"
+    assert "target_industries" not in by_label["Goal"]
+    assert "WorkStyle" not in by_label
+
+
+def test_null_object_discards_its_orphaned_evidence():
+    """Evidence under a nulled object cannot survive as an unmatched path."""
+    accepted = _accepted_interactions()
+    candidate = {
+        "goals": None,
+        "defining_story": "I learned to lead through a difficult migration.",
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+            "defining_story": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "I learned to lead through a difficult migration.",
+            },
+        },
+    }
+
+    validated, has_supported_facts = (
+        discovery_pipeline._admit_supported_discovery_facts_for_completion(
+            candidate,
+            accepted,
+        )
+    )
+
+    assert has_supported_facts is True
+    assert "goals" not in validated
+    assert set(validated["evidence"]) == {"defining_story"}
+    # The graph boundary revalidates independently and must agree.
+    assert discovery_pipeline._validate_grounded_discovery_extraction(
+        validated,
+        accepted,
+    ) == validated
+
+
+@pytest.mark.parametrize(
+    "candidate,expected_error",
+    [
+        pytest.param(
+            {"goals": {"target_industries": ["fintech", None]}, "evidence": {}},
+            "goals.target_industries must contain only non-empty strings",
+            id="null_inside_a_list_is_a_malformed_list",
+        ),
+        pytest.param(
+            {"defining_story": "a story", "evidence": None},
+            "evidence must be a JSON object",
+            id="null_evidence_keeps_its_own_message",
+        ),
+        pytest.param(
+            {"goals": {"target_role": None}, "risk_tolerance": None},
+            "Discovery extraction must contain at least one career "
+            "intelligence field",
+            id="an_all_null_extraction_still_fails",
+        ),
+    ],
+)
+def test_null_handling_does_not_weaken_strict_validation(candidate, expected_error):
+    with pytest.raises(
+        discovery_pipeline.ProviderResponseError,
+        match=re.escape(expected_error),
+    ):
+        discovery_pipeline._admit_supported_discovery_facts_for_completion(
+            candidate,
+            _accepted_interactions(),
+        )
+
+
+def test_null_drop_preserves_the_nullable_integer_kind():
+    """``integer or null`` stores null, so it must not be dropped as absent."""
+    accepted = _accepted_interactions()
+    candidate = {
+        "goals": {"target_role": "Staff Engineer", "salary_floor_inr": None},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+        },
+    }
+
+    validated, has_supported_facts = (
+        discovery_pipeline._admit_supported_discovery_facts_for_completion(
+            candidate,
+            accepted,
+        )
+    )
+
+    assert has_supported_facts is True
+    assert validated["goals"]["salary_floor_inr"] is None
