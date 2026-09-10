@@ -311,6 +311,37 @@ def test_coach_has_one_backend_writer_and_retries_only_ui_owned_voice_turns():
     assert "Your message is saved, but I couldn't reply" in source
 
 
+def test_voice_pages_use_authenticated_sessions_and_explicit_workflow_modes():
+    signup = _page("signup.html")
+    coach = _page("coach.html")
+    legacy_coach = (ROOT / "ui" / "coach.html").read_text(encoding="utf-8")
+
+    signup_bridge = signup[
+        signup.index("async function _voiceBrainPost"):
+        signup.index("function loadInterviewVoiceClient")
+    ]
+    signup_provider = signup[
+        signup.index("async function startInterviewVoice"):
+        signup.index("window.addEventListener('pagehide'")
+    ]
+
+    assert "window.StarityAPI.brain(path" in signup_bridge
+    assert "'/voice/session/start'" in signup_provider
+    assert "'/voice/session/end'" in signup
+    assert "signedUrl: session.connection_url" in signup_provider
+    assert signup_provider.count("mode: 'discovery'") == 2
+    assert "customLlmExtraBody" in signup_provider
+    assert "dynamicVariables" in signup_provider
+    assert "/career-dna/discovery/" in signup_provider
+    assert "/status'" in signup_provider
+    assert "completeInterview({ alreadyCompleted: true })" in signup
+    assert "SpeechRecognition" not in signup
+    assert "speechSynthesis" not in signup
+
+    assert coach.count('mode:isDiscoveryMode?"discovery":"coaching"') == 2
+    assert legacy_coach.count('mode:"coaching"') == 2
+
+
 def test_legacy_coach_redirects_to_canonical_product_page_without_losing_state():
     source = (ROOT / "ui" / "coach.html").read_text(encoding="utf-8")
     redirect = source[

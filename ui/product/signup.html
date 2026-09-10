@@ -4,7 +4,7 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 <title>Sign in or sign up · Starity</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://accounts.google.com https://*.googleusercontent.com; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 http://localhost:8002 http://127.0.0.1:8002 https://*.ngrok-free.app https://accounts.google.com; frame-src blob: https://accounts.google.com; object-src blob: 'self';"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://accounts.google.com https://*.googleusercontent.com; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 http://localhost:8001 http://127.0.0.1:8001 http://localhost:8002 http://127.0.0.1:8002 https://*.ngrok-free.app https://accounts.google.com https://api.elevenlabs.io wss://api.elevenlabs.io wss://*.elevenlabs.io; frame-src blob: https://accounts.google.com; media-src 'self' blob: https://api.elevenlabs.io; object-src blob: 'self';"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/>
@@ -182,6 +182,7 @@ textarea{resize:vertical;min-height:80px}
 .ca-multiselect-search:focus{border-color:var(--r)}
 .ca-multiselect-options{max-height:220px;overflow-y:auto;padding:0 8px 8px}
 .ca-multiselect-option{width:100%;padding:10px 12px;border:0;border-radius:9px;background:transparent;color:var(--ink);display:flex;align-items:center;gap:10px;text-align:left;font:14px var(--font);cursor:pointer}
+.ca-multiselect-option[hidden]{display:none}
 .ca-multiselect-option:hover,.ca-multiselect-option:focus-visible{background:var(--r50);outline:none}
 .ca-multiselect-option[aria-selected="true"]{color:var(--r);font-weight:600;background:var(--r50)}
 .ca-multiselect-check{width:18px;height:18px;border:1.5px solid var(--line);border-radius:5px;display:grid;place-items:center;flex-shrink:0;color:transparent;font-size:12px}
@@ -500,7 +501,6 @@ textarea{resize:vertical;min-height:80px}
 // ones, and why resume upload and the quick profile never reached the backend.
 const API = window.StarityAPI.base('brain');
 const DNA_API = window.StarityAPI.base('careerDna');
-const VOICE_API = window.StarityAPI.base('voice');
 
 var currentFile = null;
 var currentFileText = null;
@@ -1900,134 +1900,322 @@ var sampleBullets = [
   { role: 'Previous Role', text: 'Managed team performance and stakeholder relationships' },
 ];
 
-var ivRecognition = null;
-var ivSynth = window.speechSynthesis || null;
-var ivTTSEnabled = false;
+var IV_MIC_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
+var ivVoiceConversation = null;
+var ivVoiceSessionToken = null;
+var ivVoiceSessionPersonId = null;
+var ivVoiceGeneration = 0;
+var ivVoiceStarting = false;
+var ivVoiceTeardownPromise = null;
+var ivVoiceBackendTurnStarted = false;
+var ivVoicePendingUserText = '';
+
+function _paintVoiceState(state, message) {
+  var button = document.getElementById('iv-mic');
+  if (!button) return;
+  var active = state === 'listening' || state === 'speaking';
+  button.classList.toggle('recording', active);
+  button.disabled = state === 'connecting' || ivIsProcessing || ivSessionStarting;
+  button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  button.setAttribute('aria-label', active ? 'End voice conversation' : 'Start voice conversation');
+  button.title = message || (active ? 'End voice conversation' : 'Start voice conversation');
+  button.innerHTML = IV_MIC_SVG;
+}
 
 function setMode(mode) {
-  ivMode = mode;
+  ivMode = mode === 'voice' ? 'voice' : 'text';
   var btns = document.querySelectorAll('.iv-mode-btn');
   for (var i = 0; i < btns.length; i++) {
     btns[i].classList.remove('active');
     btns[i].setAttribute('aria-pressed', 'false');
   }
-  if (mode === 'text') {
+  if (ivMode === 'text') {
     btns[0].classList.add('active');
     btns[0].setAttribute('aria-pressed', 'true');
     document.getElementById('iv-input').style.display = '';
     document.getElementById('iv-send').style.display = '';
     document.getElementById('iv-mic').style.display = 'none';
-    ivTTSEnabled = false;
-    if (ivRecognition) try { ivRecognition.abort(); } catch(e) {}
-  } else {
-    btns[1].classList.add('active');
-    btns[1].setAttribute('aria-pressed', 'true');
-    document.getElementById('iv-input').style.display = 'none';
-    document.getElementById('iv-send').style.display = 'none';
-    var mic = document.getElementById('iv-mic');
-    mic.style.display = '';
-    mic.style.flex = '1';
-    mic.style.width = '100%';
-    ivTTSEnabled = true;
-    initSpeechRecognition();
-  }
-}
-
-function initSpeechRecognition() {
-  if (ivRecognition) return;
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    alert('Voice input is not supported in this browser. Please use Chrome or Edge.');
-    setMode('text');
+    void stopInterviewVoice(true);
     return;
   }
-  ivRecognition = new SR();
-  ivRecognition.continuous = false;
-  ivRecognition.interimResults = true;
-  ivRecognition.lang = 'en-IN';
+  btns[1].classList.add('active');
+  btns[1].setAttribute('aria-pressed', 'true');
+  document.getElementById('iv-input').style.display = 'none';
+  document.getElementById('iv-send').style.display = 'none';
+  var mic = document.getElementById('iv-mic');
+  mic.style.display = '';
+  mic.style.flex = '1';
+  mic.style.width = '100%';
+  _paintVoiceState(ivVoiceConversation ? 'listening' : 'idle');
+}
 
-  ivRecognition.onresult = function(e) {
-    var transcript = '';
-    for (var i = 0; i < e.results.length; i++) {
-      transcript += e.results[i][0].transcript;
-    }
-    document.getElementById('iv-input').value = transcript;
-    if (e.results[e.results.length - 1].isFinal) {
-      ivMicWant = false;
-      _micIdle();
-      if (transcript.trim()) {
-        document.getElementById('iv-input').style.display = '';
-        document.getElementById('iv-input').value = transcript.trim();
-        sendMessage();
-        if (ivMode === 'voice') {
-          document.getElementById('iv-input').style.display = 'none';
-        }
+async function _voiceBrainPost(path, payload, keepalive) {
+  var response = await window.StarityAPI.brain(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+    keepalive: keepalive === true
+  });
+  var body = await response.json().catch(function() { return {}; });
+  if (response.ok) return body;
+  var detail = body && body.detail;
+  var structured = detail && typeof detail === 'object' ? detail : body;
+  var message = typeof detail === 'string'
+    ? detail
+    : (structured && structured.message) || body.reason || 'Voice request failed';
+  var error = new Error(message);
+  error.status = response.status;
+  error.voiceState = structured;
+  throw error;
+}
+
+function loadInterviewVoiceClient() {
+  return import('https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.15.0/+esm');
+}
+
+function _voiceFailureState(error) {
+  var candidates = [
+    error,
+    error && error.voiceState,
+    error && error.error,
+    error && error.detail,
+    error && error.cause
+  ];
+  var message = error && typeof error.message === 'string' ? error.message.trim() : '';
+  if (message.startsWith('{')) {
+    try { candidates.push(JSON.parse(message)); } catch (parseError) {}
+  }
+  for (var i = 0; i < candidates.length; i++) {
+    var candidate = candidates[i];
+    if (!candidate || typeof candidate !== 'object') continue;
+    var nested = candidate.error && typeof candidate.error === 'object'
+      ? candidate.error : candidate;
+    if (
+      typeof nested.interaction_stored === 'boolean' ||
+      typeof nested.request_id === 'string'
+    ) return nested;
+  }
+  return null;
+}
+
+async function _finalizeInterviewVoice(token, ownerId) {
+  if (!token || !ownerId) return;
+  for (var attempt = 0; attempt < 3; attempt++) {
+    try {
+      await _voiceBrainPost(
+        '/voice/session/end',
+        { user_id: ownerId, session_token: token },
+        true
+      );
+      return;
+    } catch (error) {
+      if ((error.status && error.status < 500) || attempt === 2) {
+        console.error('Voice session finalization failed', error);
+        return;
       }
+      await new Promise(function(resolve) {
+        setTimeout(resolve, 250 * (attempt + 1));
+      });
     }
-  };
+  }
+}
 
-  ivRecognition.onerror = function(e) {
-    console.warn('Speech recognition error:', e.error);
-    ivMicWant = false;
-    _micIdle();
-    if (e.error === 'not-allowed') {
-      alert('Microphone access denied. Please allow microphone permission and try again.');
+async function stopInterviewVoice(endProvider) {
+  if (ivVoiceTeardownPromise) return ivVoiceTeardownPromise;
+  var generation = ++ivVoiceGeneration;
+  var conversation = ivVoiceConversation;
+  var token = ivVoiceSessionToken;
+  var ownerId = ivVoiceSessionPersonId;
+  ivVoiceConversation = null;
+  ivVoiceSessionToken = null;
+  ivVoiceSessionPersonId = null;
+  ivVoiceStarting = false;
+  ivVoiceBackendTurnStarted = false;
+  ivVoicePendingUserText = '';
+  _paintVoiceState('idle');
+
+  var teardown = (async function() {
+    var tasks = [];
+    if (endProvider && conversation && typeof conversation.endSession === 'function') {
+      tasks.push(Promise.resolve().then(function() { return conversation.endSession(); }));
     }
-  };
+    if (token && ownerId) tasks.push(_finalizeInterviewVoice(token, ownerId));
+    await Promise.allSettled(tasks);
+  })();
+  ivVoiceTeardownPromise = teardown;
+  try {
+    await teardown;
+  } finally {
+    if (generation === ivVoiceGeneration) ivVoiceTeardownPromise = null;
+  }
+}
 
-  ivRecognition.onend = function() {
-    // stop() delivers its onend asynchronously, so after a stop-then-restart
-    // the previous session's onend lands while the new one is already
-    // listening. Unguarded it cleared _listening on the live session, sent the
-    // retry loop fighting an engine that was already running, and gave up with
-    // the mic on but the button dark. We reconciled synchronously in toggleMic
-    // and _micStart drives its own retry, so this event carries nothing new.
-    if (ivMicEndExpected) {
-      ivMicEndExpected = false;
+function _retryVoiceDiscoveryTurn(state) {
+  var requestId = state && typeof state.request_id === 'string'
+    ? state.request_id.trim() : '';
+  var text = ivVoicePendingUserText.trim();
+  if (requestId.length < 8 || requestId.length > 100 || !text) {
+    void startInterviewVoice();
+    return;
+  }
+  setMode('text');
+  ivPendingAnswer = {
+    id: requestId,
+    text: text,
+    interactionStored: state.interaction_stored === true
+  };
+  storeDiscoveryPending(ivPendingAnswer.interactionStored);
+  document.getElementById('iv-input').value = text;
+  sendMessage();
+}
+
+async function _syncVoiceDiscoveryState(generation) {
+  if (generation !== ivVoiceGeneration || !ivSessionId) return;
+  try {
+    var response = await window.StarityAPI.careerDna(
+      '/career-dna/discovery/' + encodeURIComponent(ivSessionId) + '/status'
+    );
+    var status = await response.json().catch(function() { return {}; });
+    if (!response.ok) throw new Error('Discovery status is unavailable');
+    if (generation !== ivVoiceGeneration) return;
+    var turn = Number(status.turn || status.turn_count || 1);
+    if (Number.isFinite(turn)) ivQCount = Math.max(ivQCount, Math.max(0, turn - 1));
+    updateDnaProgress();
+    if (status.status === 'completed') {
+      await stopInterviewVoice(true);
+      await completeInterview({ alreadyCompleted: true });
+    } else if (status.extraction_ready || status.status === 'ready_to_complete') {
+      await stopInterviewVoice(true);
+      await completeInterview();
+    }
+  } catch (error) {
+    console.warn('Voice discovery status check failed:', error);
+  }
+}
+
+async function _handleInterviewVoiceError(generation, error) {
+  if (generation !== ivVoiceGeneration) return;
+  console.error('Voice interview failed:', error);
+  var state = _voiceFailureState(error);
+  var pendingText = ivVoicePendingUserText;
+  await stopInterviewVoice(true);
+  ivVoicePendingUserText = pendingText;
+  if (ivMode !== 'voice') return;
+  _paintVoiceState('error', (state && state.message) || 'Voice connection ended');
+  addRetryAction(
+    state && state.interaction_stored === true
+      ? 'Your spoken answer is saved, but the interview needs a safe retry.'
+      : 'Voice disconnected. Retry to continue the interview.',
+    function() { _retryVoiceDiscoveryTurn(state); }
+  );
+}
+
+async function startInterviewVoice() {
+  if (ivMode !== 'voice' || ivVoiceStarting || ivIsProcessing) return;
+  if (ivVoiceConversation) {
+    await stopInterviewVoice(true);
+    return;
+  }
+  if (ivVoiceTeardownPromise) await ivVoiceTeardownPromise;
+
+  var generation = ++ivVoiceGeneration;
+  ivVoiceStarting = true;
+  ivVoiceBackendTurnStarted = false;
+  ivVoicePendingUserText = '';
+  clearRetryAction();
+  _paintVoiceState('connecting', 'Connecting to Starity voice');
+  try {
+    if (ivSessionStarting && ivStartPromise) await ivStartPromise;
+    if (!ivSessionId) await startDiscoverySession();
+    if (!ivSessionId) throw new Error('Career discovery is not connected');
+    var ownerId = discoveryOwnerId();
+    if (!ownerId) throw new Error('Your authenticated profile is unavailable');
+
+    var session = await _voiceBrainPost('/voice/session/start', { user_id: ownerId });
+    if (generation !== ivVoiceGeneration) {
+      await _finalizeInterviewVoice(session.session_token, ownerId);
       return;
     }
-    _micIdle();
-  };
-}
-
-function speakText(text) {
-  if (!ivSynth) return;
-  ivSynth.cancel();
-  var clean = text.replace(/\*\*/g, '').replace(/\*/g, '');
-  var utter = new SpeechSynthesisUtterance(clean);
-  utter.rate = 1.0;
-  utter.pitch = 1.0;
-  utter.lang = 'en-IN';
-  var voices = ivSynth.getVoices();
-  var preferred = voices.find(function(v) { return v.lang.startsWith('en') && v.name.toLowerCase().includes('female'); })
-    || voices.find(function(v) { return v.lang.startsWith('en-'); })
-    || voices[0];
-  if (preferred) utter.voice = preferred;
-  return utter;
-}
-
-function speakAndListen(text) {
-  if (!ivTTSEnabled || !ivSynth) return;
-  var utter = speakText(text);
-  if (!utter) return;
-  utter.onend = function() {
-    if (ivMode === 'voice' && ivTTSEnabled) {
-      setTimeout(function() {
-        initSpeechRecognition();
-        if (ivRecognition && !ivRecognition._listening) {
-          try {
-            ivRecognition.start();
-            ivRecognition._listening = true;
-            var btn = document.getElementById('iv-mic');
-            btn.classList.add('recording');
-            btn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
-          } catch(e) {}
-        }
-      }, 500);
+    if (!session.session_token) throw new Error('Voice session did not return a token');
+    ivVoiceSessionToken = session.session_token;
+    ivVoiceSessionPersonId = ownerId;
+    if (!session.connection_url) {
+      throw new Error(session.provider_note || 'Voice is not available right now');
     }
-  };
-  ivSynth.speak(utter);
+
+    var transcript = Array.from(
+      document.querySelectorAll('#iv-messages .iv-msg')
+    ).slice(-10).map(function(item) {
+      return (item.classList.contains('user') ? 'User: ' : 'Coach: ') + item.textContent;
+    }).join('\n');
+    var client = await loadInterviewVoiceClient();
+    var providerConversation = await client.Conversation.startSession({
+      signedUrl: session.connection_url,
+      dynamicVariables: {
+        session_token: session.session_token,
+        career_dna_summary: session.career_dna_summary || '',
+        conversation_context: transcript || session.conversation_context || '',
+        mode: 'discovery'
+      },
+      customLlmExtraBody: {
+        session_token: session.session_token,
+        career_dna_summary: session.career_dna_summary || '',
+        conversation_context: transcript || session.conversation_context || '',
+        mode: 'discovery'
+      },
+      onModeChange: function(event) {
+        if (generation !== ivVoiceGeneration) return;
+        var speaking = event && event.mode === 'speaking';
+        _paintVoiceState(
+          speaking ? 'speaking' : 'listening',
+          speaking ? 'Starity is speaking' : 'Listening'
+        );
+      },
+      onMessage: function(event) {
+        if (generation !== ivVoiceGeneration || !event || !event.message) return;
+        if (event.source === 'user') {
+          ivVoiceBackendTurnStarted = true;
+          ivVoicePendingUserText = String(event.message);
+          addUserMessage(String(event.message));
+          return;
+        }
+        if (!ivVoiceBackendTurnStarted) return;
+        addAiMessage(String(event.message));
+        void _syncVoiceDiscoveryState(generation);
+      },
+      onError: function(error) {
+        void _handleInterviewVoiceError(generation, error);
+      },
+      onDisconnect: function() {
+        if (generation === ivVoiceGeneration) void stopInterviewVoice(false);
+      }
+    });
+    if (generation !== ivVoiceGeneration) {
+      try { await providerConversation.endSession(); } catch (error) {}
+      return;
+    }
+    ivVoiceConversation = providerConversation;
+    ivVoiceStarting = false;
+    _paintVoiceState('listening', 'Listening');
+  } catch (error) {
+    ivVoiceStarting = false;
+    if (generation === ivVoiceGeneration) {
+      await _handleInterviewVoiceError(generation, error);
+    }
+  }
 }
+
+function toggleMic() {
+  if (ivVoiceConversation || ivVoiceStarting) {
+    void stopInterviewVoice(true);
+    return;
+  }
+  void startInterviewVoice();
+}
+
+window.addEventListener('pagehide', function() {
+  void stopInterviewVoice(false);
+});
 
 // Poll the ingest job until it settles. Bounded, and every ending is one the
 // caller can act on: this drives an onboarding step that must not sit forever.
@@ -2468,7 +2656,7 @@ function hydrateDiscoveryBullets(profile) {
 function setInterviewInputEnabled(enabled) {
   document.getElementById('iv-input').disabled = !enabled;
   document.getElementById('iv-send').disabled = !enabled;
-  document.getElementById('iv-mic').disabled = !enabled;
+  document.getElementById('iv-mic').disabled = !enabled || ivVoiceStarting;
 }
 
 async function fetchActiveDiscoverySession(pid) {
@@ -2725,7 +2913,6 @@ function addAiMessage(text) {
   div.textContent = clean;
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
-  if (ivTTSEnabled) speakAndListen(clean);
 }
 
 function addUserMessage(text) {
@@ -2907,7 +3094,11 @@ function updateDnaProgress(completed) {
   document.getElementById('dna-progress').setAttribute('aria-valuenow', String(ivDnaPct));
 }
 
-async function completeInterview() {
+async function completeInterview(options) {
+  var completionOptions = options || {};
+  if (ivVoiceConversation || ivVoiceStarting || ivVoiceSessionToken) {
+    await stopInterviewVoice(true);
+  }
   ivIsProcessing = true;
   setInterviewInputEnabled(false);
   clearRetryAction();
@@ -2921,20 +3112,22 @@ async function completeInterview() {
     return;
   }
   try {
-    var completionRes = await window.StarityAPI.careerDna(
-      '/career-dna/discovery/' + ivSessionId + '/complete',
-      { method: 'POST' }
-    );
-    var completionData = await completionRes.json().catch(function() { return {}; });
-    if (!completionRes.ok || completionData.status !== 'completed') {
-      var completionError = completionData || {};
-      var completionDetail = completionError.detail;
-      var completionMessage = typeof completionDetail === 'string'
-        ? completionDetail
-        : (completionDetail && typeof completionDetail.message === 'string'
-          ? completionDetail.message
-          : '');
-      throw new Error(completionMessage || completionError.reason || 'Discovery completion failed');
+    if (completionOptions.alreadyCompleted !== true) {
+      var completionRes = await window.StarityAPI.careerDna(
+        '/career-dna/discovery/' + ivSessionId + '/complete',
+        { method: 'POST' }
+      );
+      var completionData = await completionRes.json().catch(function() { return {}; });
+      if (!completionRes.ok || completionData.status !== 'completed') {
+        var completionError = completionData || {};
+        var completionDetail = completionError.detail;
+        var completionMessage = typeof completionDetail === 'string'
+          ? completionDetail
+          : (completionDetail && typeof completionDetail.message === 'string'
+            ? completionDetail.message
+            : '');
+        throw new Error(completionMessage || completionError.reason || 'Discovery completion failed');
+      }
     }
     clearDiscoveryStorage();
     updateDnaProgress(true);
@@ -3018,102 +3211,6 @@ async function completeInterview() {
     clearTimeout(backstop);
     leave();
   }, 2000);
-}
-
-var IV_MIC_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
-
-// Mic clicks were unreliable because the button's CSS class was the source of
-// truth while the speech engine kept its own state, and the two drifted apart:
-//   - start() throws InvalidStateError while a previous session is still
-//     winding down, and stop()/abort() are asynchronous, so a stop-then-start
-//     landed in that window and the click did nothing;
-//   - recognition also ends by itself on silence, leaving the button lit.
-// The fix records what the user asked for and reconciles towards it, so a click
-// is never dropped -- if the engine is busy, the request is honoured on onend.
-var ivMicWant = false;      // the state the user last asked for
-var ivMicRetries = 0;       // bounded, so a wedged engine cannot spin
-var ivMicEndExpected = false; // an onend we caused ourselves, see toggleMic
-
-function _micPaint(on) {
-  var btn = document.getElementById('iv-mic');
-  if (!btn) return;
-  if (on) btn.classList.add('recording');
-  else btn.classList.remove('recording');
-  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-  btn.setAttribute('aria-label', on ? 'Stop voice input' : 'Start voice input');
-  btn.title = on ? 'Stop voice input' : 'Start voice input';
-  btn.innerHTML = IV_MIC_SVG;
-}
-
-// Called whenever the engine has stopped, from onend/onerror/onresult.
-function _micIdle() {
-  if (ivRecognition) ivRecognition._listening = false;
-  if (ivMicWant && ivMicRetries < 3) {
-    // The user asked to listen again while the engine was still stopping.
-    ivMicRetries++;
-    setTimeout(_micStart, 0);
-    return;
-  }
-  ivMicWant = false;
-  ivMicRetries = 0;
-  _micPaint(false);
-}
-
-function _micStart() {
-  if (!ivMicWant || !ivRecognition || ivRecognition._listening) return;
-  try {
-    ivRecognition.start();
-    ivRecognition._listening = true;
-    ivMicRetries = 0;
-    _micPaint(true);
-  } catch (e) {
-    // Engine still winding down. Usually onend fires next and _micIdle retries,
-    // but if start() failed without the engine running there is no onend to
-    // wait for -- so drive a bounded retry here too, and give up visibly rather
-    // than leaving the button lit over a mic that is not listening.
-    console.warn('Recognition start deferred:', e && e.name);
-    if (ivMicWant && ivMicRetries < 3) {
-      ivMicRetries++;
-      setTimeout(_micStart, 200);
-    } else {
-      ivMicWant = false;
-      ivMicRetries = 0;
-      _micPaint(false);
-    }
-  }
-}
-
-function toggleMic() {
-  if (!ivRecognition) initSpeechRecognition();
-  if (!ivRecognition) return;
-
-  if (ivMicWant || ivRecognition._listening) {
-    ivMicWant = false;
-    ivMicRetries = 0;
-    // Clear this now rather than waiting for onend: the engine keeps running
-    // for a moment after stop(), and a restart click in that window would
-    // otherwise read as a second stop and be swallowed.
-    if (ivRecognition._listening) {
-      ivMicEndExpected = true;
-      // If the end never arrives the engine was already dead; do not let the
-      // flag linger and swallow a later genuine one.
-      setTimeout(function () { ivMicEndExpected = false; }, 1000);
-    }
-    ivRecognition._listening = false;
-    _micPaint(false);
-    try { ivRecognition.stop(); } catch (e) {
-      try { ivRecognition.abort(); } catch (e2) {}
-    }
-    return;
-  }
-
-  // Stop the coach talking first, so the mic does not record the synthesised
-  // voice back into the transcript.
-  try { if (ivSynth) ivSynth.cancel(); } catch (e) {}
-  ivMicWant = true;
-  ivMicRetries = 0;
-  _micPaint(true);
-  _micStart();
 }
 
 // -- Synthesis progress --

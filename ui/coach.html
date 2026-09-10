@@ -453,8 +453,8 @@ $("#mic").onclick=async()=>{
     const { Conversation } = await import("https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.15.0/+esm");
     convo=await Conversation.startSession({
       signedUrl:s.connection_url,
-      dynamicVariables:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext},
-      customLlmExtraBody:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext},
+      dynamicVariables:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:"coaching"},
+      customLlmExtraBody:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:"coaching"},
       onModeChange:({mode})=>{ const sp=mode==="speaking"; $("#vstate").textContent=sp?"Speaking":"Listening"; },
       onMessage:({message,source})=>{ if(!message) return; const role=source==="user"?"user":"assistant"; addTurn(role,message,"voice"); if(!voiceHasFirstMsg){ voiceHasFirstMsg=true; loadSessions(); } },
       onError:e=>{ console.error("Voice error:",e); },

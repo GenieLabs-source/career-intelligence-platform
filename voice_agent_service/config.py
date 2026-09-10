@@ -78,7 +78,10 @@ class Config:
     # (fast + low latency). When false, fall back to the full /brain/invoke
     # pipeline (auditor + synthesis) — higher quality, much higher latency.
     VOICE_FAST_PATH = os.environ.get("VOICE_FAST_PATH", "true").lower() == "true"
-    BRAIN_CONVERSE_STREAM_PATH = "/brain/converse/stream"
+    # Voice reasoning is exposed by Brain at its chat-completions route.  Keep
+    # the provider-facing bridge in this service; this is the private upstream
+    # route used after the opaque voice session has been resolved.
+    BRAIN_CHAT_COMPLETIONS_PATH = "/v1/chat/completions"
 
     # Fallback candidate the voice call maps to when the caller (ElevenLabs) doesn't
     # pass a person id. For multi-user prod, pass a real person_id per session

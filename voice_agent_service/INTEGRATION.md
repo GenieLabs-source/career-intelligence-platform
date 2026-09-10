@@ -13,7 +13,7 @@ Browser
   -> opaque Redis-backed session token + provider connection URL
   -> ElevenLabs browser session
   -> voice_agent_service /v1/chat/completions
-  -> brain_api /brain/converse/stream
+  -> brain_api /v1/chat/completions
   -> governed shared ai_gateway
   -> canonical Career DNA narrative
 ```
@@ -142,6 +142,11 @@ Endpoints:
 - `POST /voice/session/end`: durable usage finalization.
 - `GET /voice/session/verify`: bearer-header session verification.
 - `POST /v1/chat/completions`: provider-compatible Brain bridge.
+
+The voice bridge calls Brain's private `POST /v1/chat/completions` route after
+resolving the opaque session token. Through the public application proxy the
+same Brain route is `/api/brain/v1/chat/completions`. The legacy internal
+`/brain/converse/stream` route remains available during migration.
 
 ## Scaling
 

@@ -207,6 +207,11 @@ def _career_dna_url(path: str) -> str:
     return urljoin(base, path.lstrip("/"))
 
 
+def _brain_url(path: str) -> str:
+    base = config.BRAIN_API_URL.rstrip("/") + "/"
+    return urljoin(base, path.lstrip("/"))
+
+
 # ── Extraction helpers ────────────────────────────────────────────────────────
 
 def _split_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, str]]]:
@@ -294,8 +299,8 @@ async def _stream_brain_fast(
     mode: str | None,
 ):
     """
-    Low-latency path: stream the mentor's spoken reply from the brain's
-    /brain/converse/stream endpoint, yielding text deltas as they arrive.
+    Low-latency path: stream the mentor's spoken reply from Brain's
+    /v1/chat/completions endpoint, yielding text deltas as they arrive.
     """
     request_id = _voice_turn_request_id(
         person_id=person_id,
@@ -315,7 +320,7 @@ async def _stream_brain_fast(
         "mode": mode,
         "request_id": request_id,
     }
-    url = f"{config.BRAIN_API_URL}{config.BRAIN_CONVERSE_STREAM_PATH}"
+    url = _brain_url(config.BRAIN_CHAT_COMPLETIONS_PATH)
     async with httpx.AsyncClient(timeout=120) as client:
         async with client.stream(
             "POST",

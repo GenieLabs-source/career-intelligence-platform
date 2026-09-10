@@ -1245,6 +1245,39 @@ def test_signup_persists_each_answer_before_advancing_to_the_next_card():
     assert len(result["requestBody"]["request_id"]) >= 8
 
 
+def test_signup_city_search_only_displays_matching_options():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        page.evaluate(
+            """
+            () => {
+              caStep = caQuestions.length - 1;
+              renderCard(caQuestions[caStep], caStep);
+            }
+            """
+        )
+        page.locator("#ca-city-toggle").click()
+        page.locator("#ca-city-search").fill("Nashi")
+        matching_cities = page.locator(
+            "#ca-city-options .ca-multiselect-option:visible span:last-child"
+        ).all_text_contents()
+        page.locator("#ca-city-search").fill("not-a-city")
+        no_match_display = page.locator("#ca-city-empty").evaluate(
+            "element => getComputedStyle(element).display"
+        )
+        browser.close()
+
+    assert [city.strip() for city in matching_cities] == ["Nashik"]
+    assert no_match_display == "block"
+
+
 def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
     sync_api = _require_browser_tests()
 

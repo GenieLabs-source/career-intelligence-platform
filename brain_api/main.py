@@ -4512,7 +4512,8 @@ class PlanGenerateRequest(ConverseRequest):
     request_id: str = _Field(min_length=8, max_length=100)
 
 
-@app.post("/brain/converse/stream")
+@app.post("/brain/converse/stream", deprecated=True)
+@app.post("/v1/chat/completions")
 async def converse_stream(req: ConverseRequest, request: _BReq):
     """
     Voice coach turn through the governed, audited AI gateway. The current

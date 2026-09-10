@@ -100,13 +100,21 @@ async def test_fast_voice_bridge_forwards_mode_and_stable_request_id(monkeypatch
     second_body = requests[1][2]["json"]
     assert requests[0][:2] == (
         "POST",
-        f"{brain_bridge.config.BRAIN_API_URL}/brain/converse/stream",
+        f"{brain_bridge.config.BRAIN_API_URL}/v1/chat/completions",
     )
     assert first_body["user_id"] == "person-from-token"
     assert first_body["session_id"] == "voice-session-1"
     assert first_body["mode"] == "onboarding"
     assert first_body["career_dna_summary"] == "No Career DNA available yet."
     assert first_body["request_id"] == second_body["request_id"]
+
+
+def test_brain_exposes_voice_chat_completions_route():
+    from brain_api.main import app as brain_app
+
+    paths = brain_app.openapi()["paths"]
+    assert "post" in paths["/v1/chat/completions"]
+    assert paths["/brain/converse/stream"]["post"]["deprecated"] is True
 
 
 @pytest.mark.asyncio
