@@ -320,8 +320,10 @@ def test_voice_pages_use_authenticated_sessions_and_explicit_workflow_modes():
         signup.index("async function _voiceBrainPost"):
         signup.index("function loadInterviewVoiceClient")
     ]
+    # The discovery status poll lives in _syncVoiceDiscoveryState, which sits
+    # just above startInterviewVoice, so the provider block starts there.
     signup_provider = signup[
-        signup.index("async function startInterviewVoice"):
+        signup.index("async function _syncVoiceDiscoveryState"):
         signup.index("window.addEventListener('pagehide'")
     ]
 
