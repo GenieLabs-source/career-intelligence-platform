@@ -1589,6 +1589,10 @@ async def _complete_discovery_guarded(
             return result
 
         try:
+            extracted = _discard_discovery_facts_without_evidence_for_completion(
+                extracted,
+                accepted_interactions,
+            )
             extracted = _validate_grounded_discovery_extraction(
                 extracted,
                 accepted_interactions,
@@ -2516,6 +2520,62 @@ def _normalize_grounded_boolean_literals(
                 object_value.pop(field_name)
                 normalized_evidence.pop(path, None)
     return normalized
+
+
+def _discard_discovery_facts_without_evidence_for_completion(
+    data: dict[str, Any],
+    accepted_interactions: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Drop unsupported optional facts from a provider completion candidate.
+
+    The grounding validator remains strict. This completion-only admission step
+    makes a provider omission lossy instead of fatal: a scalar with no evidence
+    is discarded, and a list is discarded as a whole if any member lacks
+    evidence. Evidence is removed only for real members of a discarded list, so
+    unknown or otherwise unmatched evidence still reaches the strict validator
+    and fails. Invalid evidence shapes and an extraction with no surviving facts
+    likewise continue to fail validation.
+    """
+    normalized = _normalize_grounded_boolean_literals(
+        data,
+        accepted_interactions,
+    )
+    validated = _validate_discovery_extraction(normalized)
+    evidence = validated.get("evidence")
+    if not isinstance(evidence, dict):
+        return validated
+
+    supplied_paths = set(evidence)
+
+    def discard_missing_field(
+        container: dict[str, Any],
+        field_name: str,
+        path: str,
+    ) -> None:
+        if field_name not in container:
+            return
+        fact_paths = set(_fact_evidence_values(path, container[field_name]))
+        if not fact_paths or fact_paths.issubset(supplied_paths):
+            return
+        container.pop(field_name)
+        for fact_path in fact_paths:
+            evidence.pop(fact_path, None)
+
+    for object_name, schema in _DISCOVERY_OBJECT_SCHEMAS.items():
+        object_value = validated.get(object_name)
+        if not isinstance(object_value, dict):
+            continue
+        for field_name in schema:
+            discard_missing_field(
+                object_value,
+                field_name,
+                f"{object_name}.{field_name}",
+            )
+
+    for field_name in ("risk_tolerance", "hidden_strengths", "defining_story"):
+        discard_missing_field(validated, field_name, field_name)
+
+    return validated
 
 
 def _validate_grounded_discovery_extraction(

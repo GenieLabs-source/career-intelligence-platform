@@ -84,6 +84,85 @@ def _accepted_interactions(
     }
 
 
+async def _complete_with_extraction_payload(
+    monkeypatch,
+    extraction_payload,
+    *,
+    raw_answer=TEST_SOURCE_ANSWER,
+):
+    session_id = f"completion-payload-{uuid.uuid4()}"
+    raw_content = {
+        "question": "What matters in your next role?",
+        "message": raw_answer,
+        "turn_index": 2,
+        "profile_eligible": False,
+        "resume_eligible": False,
+    }
+    ledger_events = [
+        {
+            "id": TEST_SOURCE_INTERACTION_ID,
+            "turn_type": "discovery_answer",
+            "source": "user",
+            "content": raw_content,
+        },
+        {
+            "id": f"accepted-{session_id}",
+            "turn_type": "discovery_answer_accepted",
+            "source": "user",
+            "content": {
+                **raw_content,
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "coaching_eligible": True,
+            },
+        },
+    ]
+
+    async def load_ledger(_person_id, seen_session_id, *, limit):
+        assert seen_session_id == session_id
+        assert limit == 100
+        return ledger_events
+
+    class PayloadGateway:
+        async def generate(self, **_kwargs):
+            return AIResponse(
+                text=json.dumps(extraction_payload),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    graph_batches = []
+
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(
+        discovery_pipeline.episodic_memory,
+        "get_session_events",
+        load_ledger,
+    )
+    monkeypatch.setattr(discovery_pipeline, "gateway", PayloadGateway())
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        capture_graph_write,
+    )
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": raw_answer}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    try:
+        result = await discovery_pipeline.complete_discovery(session_id)
+    finally:
+        _sessions.pop(session_id, None)
+    return result, graph_batches
+
+
 def _require_paid_provider():
     if os.environ.get("RUN_PAID_AI_TESTS") != "1":
         pytest.skip("Set RUN_PAID_AI_TESTS=1 to allow paid provider calls")
@@ -1572,6 +1651,173 @@ def test_discarded_boolean_does_not_hide_unmatched_evidence_or_empty_extraction(
                 answer="Staff Engineer; maybe",
             ),
         )
+
+
+def test_strict_grounding_validator_still_rejects_missing_evidence():
+    payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "risk_tolerance": "high",
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+        },
+    }
+
+    with pytest.raises(
+        discovery_pipeline.ProviderResponseError,
+        match="evidence is missing for: risk_tolerance",
+    ):
+        discovery_pipeline._validate_grounded_discovery_extraction(
+            payload,
+            _accepted_interactions(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_completion_discards_optional_facts_without_evidence(monkeypatch):
+    payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "motivators": {
+            "mission_driven": True,
+            "growth_vs_stability": "growth",
+        },
+        "work_style": {
+            "structure": "high_structure",
+            "remote_preference": "hybrid",
+        },
+        "constraints": {"location_locked": False},
+        "risk_tolerance": "high",
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+        },
+        "confidence": 0.87,
+    }
+
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        payload,
+    )
+
+    assert result["status"] == "completed"
+    assert result["extracted"]["goals"] == {"target_role": "Staff Engineer"}
+    assert result["extracted"]["motivators"] == {}
+    assert result["extracted"]["work_style"] == {}
+    assert result["extracted"]["constraints"] == {}
+    assert "risk_tolerance" not in result["extracted"]
+    assert set(result["extracted"]["evidence"]) == {"goals.target_role"}
+    assert len(graph_batches) == 1
+    assert any("MERGE (g:Goal" in query for query, _params in graph_batches[0])
+    assert not any(
+        "MERGE (m:Motivator" in query
+        or "MERGE (ws:WorkStyle" in query
+        or "MERGE (c:Constraint" in query
+        for query, _params in graph_batches[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_completion_does_not_hide_unmatched_evidence(monkeypatch):
+    payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+            "constraints.location_locked": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "no",
+            },
+        },
+    }
+
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        payload,
+    )
+
+    assert result["status"] == "error"
+    assert result["reason"] == "extraction_validation_failed"
+    assert "evidence has no matching fact" in result["detail"]
+    assert graph_batches == []
+
+
+@pytest.mark.asyncio
+async def test_completion_does_not_hide_invalid_evidence(monkeypatch):
+    payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+            },
+        },
+    }
+
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        payload,
+    )
+
+    assert result["status"] == "error"
+    assert result["reason"] == "extraction_validation_failed"
+    assert "must contain exactly source_interaction_id and quote" in result["detail"]
+    assert graph_batches == []
+
+
+@pytest.mark.asyncio
+async def test_completion_rejects_when_every_fact_lacks_evidence(monkeypatch):
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        {
+            "risk_tolerance": "high",
+            "evidence": {},
+            "confidence": 0.51,
+        },
+    )
+
+    assert result["status"] == "error"
+    assert result["reason"] == "extraction_validation_failed"
+    assert "must contain at least one career intelligence field" in result["detail"]
+    assert graph_batches == []
+
+
+@pytest.mark.asyncio
+async def test_completion_discards_whole_list_when_one_item_lacks_evidence(
+    monkeypatch,
+):
+    payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "hidden_strengths": ["Systems thinking", "technical autonomy"],
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+            "hidden_strengths[0]": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Systems thinking",
+            },
+        },
+    }
+
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        payload,
+    )
+
+    assert result["status"] == "completed"
+    assert "hidden_strengths" not in result["extracted"]
+    assert set(result["extracted"]["evidence"]) == {"goals.target_role"}
+    assert len(graph_batches) == 1
+    assert not any(
+        "MERGE (hs:HiddenStrength" in query
+        for query, _params in graph_batches[0]
+    )
 
 
 @pytest.mark.asyncio
