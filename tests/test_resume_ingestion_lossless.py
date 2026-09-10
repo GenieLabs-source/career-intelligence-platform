@@ -429,6 +429,14 @@ async def test_resume_ingestion_preserves_declared_fields_and_is_idempotent(monk
     assert second["tokens_used"] == 0
     assert second["estimated_cost_usd"] == 0.0
     assert len(second_writes) == 11
+    assert any(
+        "NOT evidence.id IN $written_evidence_ids" in query
+        for query, _params in first_writes
+    )
+    assert not any(
+        "NOT evidence.id IN $written_evidence_ids" in query
+        for query, _params in second_writes
+    )
     assert all(
         "MERGE (" not in query and "CREATE (" not in query
         for query, _ in second_writes

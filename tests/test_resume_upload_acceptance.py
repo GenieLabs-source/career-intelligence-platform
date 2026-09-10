@@ -23,9 +23,15 @@ import pytest
 from career_dna_service.ingestion.resume_pipeline import (
     RUNTIME_EXTRACTION_CONTRACT,
     _normalize_extraction,
+    _preserve_uncovered_source,
+    _recover_named_resume_sections,
+    _uncovered_source_lines,
     validate_extraction_contract,
 )
-from career_dna_service.validation.cv_correlation import correlate_extraction_to_cv
+from career_dna_service.validation.cv_correlation import (
+    correlate_extraction_to_cv,
+    quote_found_in_source,
+)
 
 
 # The completeness gate scores whole-document coverage, so an abridged copy would
@@ -35,6 +41,12 @@ RESUME = (
     pathlib.Path(__file__).resolve().parents[1]
     / "test-resumes"
     / "06-qa-engineer-production-rejection.txt"
+).read_text(encoding="utf-8")
+
+BACKEND_RESUME = (
+    pathlib.Path(__file__).resolve().parents[1]
+    / "test-resumes"
+    / "01-senior-backend-engineer.txt"
 ).read_text(encoding="utf-8")
 
 ROLE_1 = (
@@ -240,6 +252,183 @@ def test_a_real_resume_clears_every_gate():
     assert contract["passed"], contract["errors"]
     assert provenance["completeness"]["passed"], provenance["completeness"]
     assert provenance["passed"], provenance["unsupported_claims"]
+
+
+def test_known_summary_category_alias_is_not_collapsed_to_other():
+    normalized = _normalize_extraction(_extraction(), RESUME)
+
+    summary = next(
+        item
+        for item in normalized["additional_evidence"]
+        if item["text"] == SUMMARY
+    )
+    assert summary["category"] == "summary"
+
+
+def test_explicit_summary_and_interests_sections_survive_model_omission():
+    extraction = {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        "work_history": [],
+        "education": [],
+        "skills": [],
+        "achievements": [],
+        "certifications": [],
+        # This is the shape observed in production: the model preserved bare
+        # headings as miscellaneous facts and omitted both section bodies.
+        "additional_evidence": [
+            {
+                "category": "other",
+                "text": heading,
+                "details": {},
+                "source_evidence": [heading],
+            }
+            for heading in ("SUMMARY", "SKILLS", "EDUCATION", "CERTIFICATIONS")
+        ] + [{
+            "category": "summary",
+            "text": "Senior Backend Engineer with 7 years",
+            "details": {"seniority": "Senior"},
+            "source_evidence": ["Senior Backend Engineer with 7 years"],
+        }, {
+            "category": "interest",
+            "text": "Platform Engineer",
+            "details": {},
+            "source_evidence": ["Platform Engineer"],
+        }],
+    }
+
+    recovered = _recover_named_resume_sections(
+        _normalize_extraction(extraction, BACKEND_RESUME),
+        BACKEND_RESUME,
+    )
+    correlation = correlate_extraction_to_cv(
+        BACKEND_RESUME,
+        recovered,
+        allow_legacy_import=False,
+    )
+    recovered, final_correlation, _ = _preserve_uncovered_source(
+        BACKEND_RESUME,
+        recovered,
+        correlation,
+        _uncovered_source_lines(BACKEND_RESUME, correlation),
+    )
+    evidence = recovered["additional_evidence"]
+    summaries = [item for item in evidence if item["category"] == "summary"]
+    assert len(summaries) == 1
+    summary = summaries[0]
+    interests = next(item for item in evidence if item["category"] == "interest")
+
+    assert summary["text"].startswith("Senior Backend Engineer with 7 years")
+    assert summary["details"] == {}
+    assert "Platform Engineer" in interests["text"]
+    assert any(
+        item.get("category") == "interest"
+        and item.get("text") == "Platform Engineer"
+        for item in evidence
+    )
+    assert quote_found_in_source(BACKEND_RESUME, summary["text"])
+    assert quote_found_in_source(BACKEND_RESUME, interests["text"])
+    assert final_correlation["passed"], final_correlation
+    assert not {
+        str(item.get("text") or "").strip().casefold()
+        for item in evidence
+        if isinstance(item, dict)
+    }.intersection({"summary", "skills", "education", "certifications"})
+
+
+def test_structural_headings_are_not_candidate_facts_or_salvage_units():
+    resume = (
+        "Jane Doe\n"
+        "SUMMARY\n"
+        "Reliable engineer who builds production APIs.\n"
+        "SKILLS:\n"
+        "Python\n"
+    )
+    extraction = {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        "work_history": [],
+        "education": [],
+        "skills": [{
+            "skill_raw": "Python",
+            "source_evidence": ["Python"],
+        }],
+        "achievements": [],
+        "certifications": [],
+        "additional_evidence": [{
+            "category": "summary",
+            "text": "Reliable engineer who builds production APIs.",
+            "details": {},
+            "source_evidence": [
+                "Reliable engineer who builds production APIs."
+            ],
+        }],
+    }
+
+    correlation = correlate_extraction_to_cv(
+        resume,
+        extraction,
+        allow_legacy_import=False,
+    )
+    completeness = correlation["completeness"]
+
+    assert completeness["source_units"] == 3
+    assert not {"SUMMARY", "SKILLS:"}.intersection(
+        completeness["uncovered_units"]
+    )
+    assert not {"SUMMARY", "SKILLS:"}.intersection(
+        _uncovered_source_lines(resume, correlation)
+    )
+
+
+def test_heading_artifacts_are_cleaned_without_a_summary_or_interests_section():
+    resume = (
+        "EXPERIENCE\nBuilt reliable APIs.\n"
+        "PORTFOLIO AND COMMUNITY EVIDENCE\nMaintains an API toolkit.\n"
+        "TOOLS AND SKILLS\nPython\n"
+    )
+    extraction = {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        "work_history": [],
+        "education": [],
+        "skills": [],
+        "achievements": [],
+        "certifications": [],
+        "additional_evidence": [
+            {
+                "category": "other",
+                "text": heading,
+                "details": {},
+                "source_evidence": [heading],
+            }
+            for heading in (
+                "EXPERIENCE",
+                "PORTFOLIO AND COMMUNITY EVIDENCE",
+                "TOOLS AND SKILLS",
+            )
+        ],
+    }
+
+    recovered = _recover_named_resume_sections(extraction, resume)
+
+    assert recovered["additional_evidence"] == []
+
+
+def test_named_section_recovery_does_not_invent_absent_sections():
+    extraction = {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        "work_history": [],
+        "education": [],
+        "skills": [],
+        "achievements": [],
+        "certifications": [],
+        "additional_evidence": [],
+    }
+
+    recovered = _recover_named_resume_sections(
+        extraction,
+        "Ananya Rao\nSenior Backend Engineer\nBuilt reliable APIs.",
+    )
+
+    assert recovered == extraction
 
 
 def test_an_employer_named_outside_the_quoted_evidence_is_still_grounded():

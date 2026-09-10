@@ -113,15 +113,17 @@ def test_an_explicit_null_on_an_optional_field_means_absent():
     assert agile["name"] == "Certified Agile Tester Fundamentals"
 
 
-def test_a_category_the_enum_never_listed_falls_back_to_other():
+def test_a_known_summary_alias_keeps_its_meaning():
     normalized = _normalize_extraction(_production_extraction())
     categories = [item["category"] for item in normalized["additional_evidence"]]
 
     # `portfolio` and `contact` are now first-class; the prompt names them.
     assert categories[0] == "contact"
     assert categories[1] == "portfolio"
-    # Anything still unrecognised degrades instead of rejecting the resume.
-    assert categories[2] == "other"
+    # The provider used this label in the production incident. It has an exact
+    # contract equivalent, so degrading it to "other" made the resume summary
+    # disappear from the Professional Summary panel even though it was stored.
+    assert categories[2] == "summary"
 
 
 def test_the_substance_of_a_coerced_item_is_never_altered():
@@ -146,8 +148,10 @@ def test_an_invented_category_of_any_shape_is_absorbed():
                 "source_evidence": _evidence("something unusual"),
             }
         ]
-        result = validate_extraction_contract(_normalize_extraction(extraction))
+        normalized = _normalize_extraction(extraction)
+        result = validate_extraction_contract(normalized)
         assert result["passed"], (invented, result["errors"])
+        assert normalized["additional_evidence"][0]["category"] == "other"
 
 
 def test_a_missing_required_field_is_still_rejected():

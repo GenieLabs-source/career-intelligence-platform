@@ -2210,10 +2210,11 @@ def test_signup_page_uses_the_session_identity_and_the_csrf_aware_client():
     for base in ("DNA_API", "VOICE_API"):
         assert f"fetch({base} + " not in page
     assert "fetch(API + " not in page
+    compact_page = "".join(page.split())
     for call in (
         "window.StarityAPI.careerDna('/career-dna/ingest/resume/reserve'",
         "window.StarityAPI.careerDna('/career-dna/ingest/resume/upload'",
         "window.StarityAPI.careerDna('/career-dna/discovery/start'",
         "window.StarityAPI.brain('/brain/profile'",
     ):
-        assert call in page
+        assert "".join(call.split()) in compact_page

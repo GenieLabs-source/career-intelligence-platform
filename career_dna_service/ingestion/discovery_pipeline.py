@@ -154,7 +154,8 @@ list values from the user's wording; enum values may only normalize underscores,
 punctuation, whitespace, and letter case (for example, "small team" supports
 "small_team"). An integer's digits must be explicitly present. A boolean may be
 used only when its quote contains an unambiguous literal yes/true for true or
-no/false for false. Omit any fact that would require a synonym, interpretation,
+no/false for false. Emit booleans as the unquoted JSON literals true or false,
+never as strings. Omit any fact that would require a synonym, interpretation,
 conversion, or other semantic inference that the server cannot verify.
 
 Schema:
@@ -2429,11 +2430,100 @@ def _evidence_quote_supports_value(value: Any, quote: str) -> bool:
     return False
 
 
+_DISCOVERY_BOOLEAN_LITERALS = {
+    "yes": True,
+    "true": True,
+    "no": False,
+    "false": False,
+}
+
+
+def _normalize_grounded_boolean_literals(
+    data: dict[str, Any],
+    accepted_interactions: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Repair or discard malformed optional booleans before strict validation.
+
+    Providers occasionally serialize a schema boolean as ``"yes"`` or
+    ``"false"``. Converting an arbitrary string would turn model interpretation
+    into a stored fact, so this repair is deliberately narrower: the value must
+    be one exact boolean literal and its evidence must be a verbatim substring of
+    the referenced accepted answer that unambiguously supports the same boolean.
+    Any other malformed optional boolean and only its matching evidence entry are
+    discarded, allowing unrelated grounded facts to complete. Unknown fields,
+    unmatched evidence, and an extraction with no surviving facts still fail in
+    the normal shape and grounding validators afterward.
+    """
+    evidence = data.get("evidence")
+    if not isinstance(evidence, dict):
+        return data
+
+    normalized = copy.deepcopy(data)
+    normalized_evidence = normalized["evidence"]
+    for object_name, schema in _DISCOVERY_OBJECT_SCHEMAS.items():
+        object_value = normalized.get(object_name)
+        if not isinstance(object_value, dict):
+            continue
+        for field_name, (kind, _choices) in schema.items():
+            if kind != "boolean" or field_name not in object_value:
+                continue
+            raw_value = object_value[field_name]
+            if type(raw_value) is bool:
+                continue
+            boolean_value = (
+                _DISCOVERY_BOOLEAN_LITERALS.get(
+                    unicodedata.normalize("NFKC", raw_value).strip().casefold()
+                )
+                if isinstance(raw_value, str)
+                else None
+            )
+
+            path = f"{object_name}.{field_name}"
+            evidence_record = normalized_evidence.get(path)
+            evidence_supports_value = False
+            if boolean_value is not None and isinstance(evidence_record, dict):
+                source_id = evidence_record.get("source_interaction_id")
+                quote = evidence_record.get("quote")
+                accepted = (
+                    accepted_interactions.get(source_id)
+                    if isinstance(source_id, str)
+                    else None
+                )
+                answer = (
+                    accepted.get("message")
+                    if isinstance(accepted, dict)
+                    else None
+                )
+                evidence_supports_value = (
+                    set(evidence_record) == _DISCOVERY_EVIDENCE_FIELDS
+                    and isinstance(source_id, str)
+                    and bool(source_id.strip())
+                    and source_id == source_id.strip()
+                    and len(source_id) <= 200
+                    and isinstance(quote, str)
+                    and bool(quote.strip())
+                    and isinstance(answer, str)
+                    and quote in answer
+                    and _contains_token_sequence(
+                        _normalized_evidence_tokens(answer),
+                        _normalized_evidence_tokens(quote),
+                    )
+                    and _evidence_quote_supports_value(boolean_value, quote)
+                )
+            if evidence_supports_value:
+                object_value[field_name] = boolean_value
+            else:
+                object_value.pop(field_name)
+                normalized_evidence.pop(path, None)
+    return normalized
+
+
 def _validate_grounded_discovery_extraction(
     data: dict[str, Any],
     accepted_interactions: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Require exact evidence for every projected discovery fact."""
+    data = _normalize_grounded_boolean_literals(data, accepted_interactions)
     validated = _validate_discovery_extraction(data)
     fact_values = _discovery_fact_evidence_values(validated)
     expected_paths = set(fact_values)

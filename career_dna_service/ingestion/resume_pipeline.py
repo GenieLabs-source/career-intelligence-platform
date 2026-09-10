@@ -20,6 +20,7 @@ from memory import semantic as semantic_memory
 
 from ..graph.neo4j_client import run_query, run_write, run_write_batch
 from ..validation.cv_correlation import (
+    RESUME_STRUCTURAL_HEADINGS,
     RUNTIME_EXTRACTION_CONTRACT,
     correlate_extraction_to_cv,
     number_anchors,
@@ -959,6 +960,7 @@ async def ingest_resume(
             }
 
     extraction = _normalize_extraction(extraction, resume_text)
+    extraction = _recover_named_resume_sections(extraction, resume_text)
     contract_validation = validate_extraction_contract(
         extraction,
         allow_legacy_import=False,
@@ -1072,6 +1074,7 @@ async def ingest_resume(
     written_role_ids: list[str] = []
     written_certification_ids: list[str] = []
     written_achievement_ids: list[str] = []
+    written_evidence_ids: list[str] = []
     graph_statements: list[tuple[str, dict[str, Any] | None]] = []
     role_identity_counts: dict[tuple[str, ...], int] = {}
     achievement_identity_counts: dict[tuple[str, ...], int] = {}
@@ -1478,6 +1481,7 @@ async def ingest_resume(
         evidence_id = _stable_id(
             "additional-evidence", person_id, data_hash
         )
+        written_evidence_ids.append(evidence_id)
         graph_statements.append((
             """
             MERGE (p:Person {id: $person_id})
@@ -1609,6 +1613,7 @@ async def ingest_resume(
             written_role_ids=written_role_ids,
             written_certification_ids=written_certification_ids,
             written_achievement_ids=written_achievement_ids,
+            written_evidence_ids=written_evidence_ids,
         )
     )
     try:
@@ -1735,8 +1740,11 @@ def _same_resume_prune_statements(
     entries that way, and four certifications for two.
 
     So the current reading also says which records it wrote, and anything else
-    this resume owns goes. Empty lists prune nothing: a run that wrote no roles
-    has not established that the person holds none.
+    this resume owns goes. Empty role/achievement/certification lists prune
+    nothing: a run that wrote no roles has not established that the person
+    holds none. Additional evidence is the exception because the accepted
+    extraction is authoritative for that catch-all, including an empty list;
+    otherwise a rebuild can never remove old heading-only or partial records.
     """
     statements: list[tuple[str, dict[str, Any]]] = []
     if params.get("written_role_ids"):
@@ -1780,6 +1788,19 @@ def _same_resume_prune_statements(
             """,
             params,
         ))
+    if "written_evidence_ids" in params:
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[rel:HAS_ADDITIONAL_EVIDENCE]
+                  ->(evidence:AdditionalEvidence)
+            WHERE coalesce(evidence.resume_fingerprint, rel.resume_fingerprint, '')
+                    = $resume_fingerprint
+              AND NOT evidence.id IN $written_evidence_ids
+            WITH collect(DISTINCT evidence) AS stale_evidence
+            FOREACH (node IN stale_evidence | DETACH DELETE node)
+            """,
+            params,
+        ))
     return statements
 
 
@@ -1806,6 +1827,7 @@ def _resume_graph_prune_statements(
     written_role_ids: list[str] | None = None,
     written_certification_ids: list[str] | None = None,
     written_achievement_ids: list[str] | None = None,
+    written_evidence_ids: list[str] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """Delete stale person-owned resume facts after current upserts succeed."""
 
@@ -1819,6 +1841,11 @@ def _resume_graph_prune_statements(
         "written_certification_ids": list(written_certification_ids or []),
         "written_achievement_ids": list(written_achievement_ids or []),
     }
+    # None means this caller did not produce an authoritative extraction (the
+    # same-file snapshot-reuse path, for example). An explicit empty list means
+    # it did, and that no AdditionalEvidence belongs to this resume anymore.
+    if written_evidence_ids is not None:
+        params["written_evidence_ids"] = list(written_evidence_ids)
     return _same_resume_prune_statements(params) + [
         (
             """
@@ -2130,8 +2157,16 @@ async def reserve_resume_upload_order(
     person_id: str,
     *,
     expected_identity_epoch: int | None = None,
+    idempotency_key: str | None = None,
 ) -> int:
-    """Issue a person-scoped order before UI extraction starts."""
+    """Issue a person-scoped order before UI extraction starts.
+
+    A client-generated key makes the reservation safe to replay when its first
+    response is lost. The key is scoped by both person and identity epoch; old
+    clients that omit it retain the original allocate-on-every-call behavior.
+    """
+
+    idempotency_key = str(idempotency_key or "").strip() or None
 
     guard = (
         semantic_memory.person_ingestion_guard(person_id)
@@ -2151,16 +2186,27 @@ async def reserve_resume_upload_order(
             """
             MERGE (p:Person {id: $person_id})
             SET p.latest_resume_upload_order = CASE
+                  WHEN $idempotency_key IS NOT NULL
+                       AND p.latest_resume_reservation_key = $idempotency_key
+                       AND coalesce(p.latest_resume_identity_epoch, 0)
+                           = $identity_epoch
+                       AND p.latest_resume_upload_order IS NOT NULL
+                  THEN p.latest_resume_upload_order
                   WHEN coalesce(p.latest_resume_upload_order, 0)
                        >= coalesce(p.current_resume_upload_order, 0)
                   THEN coalesce(p.latest_resume_upload_order, 0) + 1
                   ELSE coalesce(p.current_resume_upload_order, 0) + 1
                 END,
                 p.latest_resume_identity_epoch = $identity_epoch,
+                p.latest_resume_reservation_key = $idempotency_key,
                 p.resume_upload_reserved_at = datetime()
             RETURN p.latest_resume_upload_order AS upload_order
             """,
-            {"person_id": person_id, "identity_epoch": identity_epoch},
+            {
+                "person_id": person_id,
+                "identity_epoch": identity_epoch,
+                "idempotency_key": idempotency_key,
+            },
         )
         if not rows or type(rows[0].get("upload_order")) is not int:
             raise RuntimeError("resume upload reservation did not return an order")
@@ -3186,6 +3232,146 @@ def _drop_unverifiable_evidence(item: dict[str, Any], resume_text: str) -> bool:
     return True
 
 
+_ADDITIONAL_EVIDENCE_CATEGORY_ALIASES = {
+    "career_interest": "interest",
+    "career_interests": "interest",
+    "executive_summary": "summary",
+    "professional_summary": "summary",
+}
+
+_NAMED_RESUME_SECTION_CATEGORIES = {
+    "career interests": "interest",
+    "career interest": "interest",
+    "executive summary": "summary",
+    "interests": "interest",
+    "professional profile": "summary",
+    "professional summary": "summary",
+    "profile": "summary",
+    "summary": "summary",
+}
+
+# These are boundaries, not extraction targets. A recovered summary must stop
+# before EXPERIENCE, and recovered interests must stop before EDUCATION, even
+# when the model failed to represent either heading as a record. Exact heading
+# matches keep ordinary prose from being mistaken for document structure.
+_RESUME_SECTION_BOUNDARIES = RESUME_STRUCTURAL_HEADINGS
+
+
+def _resume_section_heading(value: Any) -> str:
+    """Normalize one whole line for exact section-heading comparison."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.strip().removesuffix(":").split()).casefold()
+
+
+def _named_resume_section_blocks(
+    resume_text: str,
+) -> tuple[list[tuple[str, str]], set[str]]:
+    """Return source-verbatim blocks for summary and interest headings.
+
+    This is deliberately a tiny line parser rather than a fuzzy classifier.
+    Only an entire line matching a known heading opens or closes a section, so
+    a sentence containing the word "summary" cannot manufacture a field.
+    """
+    blocks: list[tuple[str, str]] = []
+    seen_headings: set[str] = set()
+    active_category = ""
+    active_lines: list[str] = []
+
+    def finish_active() -> None:
+        nonlocal active_category, active_lines
+        text = "\n".join(active_lines).strip()
+        if active_category and text:
+            blocks.append((active_category, text))
+        active_category = ""
+        active_lines = []
+
+    for raw_line in str(resume_text or "").splitlines():
+        heading = _resume_section_heading(raw_line)
+        if heading in _RESUME_SECTION_BOUNDARIES:
+            finish_active()
+            seen_headings.add(heading)
+            active_category = _NAMED_RESUME_SECTION_CATEGORIES.get(
+                heading,
+                "",
+            )
+            continue
+        if active_category and raw_line.strip():
+            active_lines.append(raw_line.strip())
+    finish_active()
+    return blocks, seen_headings
+
+
+def _recover_named_resume_sections(
+    extraction: dict[str, Any],
+    resume_text: str,
+) -> dict[str, Any]:
+    """Recover explicit summary/interests blocks the model left unstructured.
+
+    The provenance gate measures whether claims are grounded, but a paragraph
+    can appear "covered" because its words recur in roles and skills. That let
+    a model omit the actual SUMMARY field while still passing the upload. When
+    the source has an unambiguous standalone heading, copy its block verbatim
+    into the contract's designated catch-all category.
+    """
+    if not isinstance(extraction, dict) or not resume_text:
+        return extraction
+    blocks, source_headings = _named_resume_section_blocks(resume_text)
+    if not blocks and not source_headings:
+        return extraction
+
+    records = extraction.get("additional_evidence")
+    evidence = list(records) if isinstance(records, list) else []
+    repaired: list[Any] = []
+    for record in evidence:
+        if not isinstance(record, dict):
+            repaired.append(record)
+            continue
+        heading = _resume_section_heading(record.get("text"))
+        category = str(record.get("category") or "other").strip().casefold()
+        # A bare source heading is navigation, not candidate evidence. Keep the
+        # substantive block below and stop showing headings such as "Skills"
+        # in Additional Resume Details as though they were facts.
+        if category == "other" and heading in source_headings:
+            continue
+        repaired.append(record)
+
+    for category, text in blocks:
+        normalized_text = " ".join(text.split()).casefold()
+        without_partial_category: list[Any] = []
+        for record in repaired:
+            if not isinstance(record, dict):
+                without_partial_category.append(record)
+                continue
+            record_category = str(
+                record.get("category") or ""
+            ).strip().casefold()
+            existing_text = " ".join(
+                str(record.get("text") or "").split()
+            ).casefold()
+            # A summary is a single document field, so replace a partial model
+            # copy with the complete source block. Interests may legitimately
+            # appear as several independent records; keep those and add the
+            # explicit CAREER INTERESTS block without losing information.
+            if record_category == category and category == "summary":
+                continue
+            if existing_text == normalized_text:
+                continue
+            without_partial_category.append(record)
+        repaired = without_partial_category
+        repaired.append({
+            "category": category,
+            "text": text,
+            # The deterministic record asserts only what was copied from the
+            # block. Model details from a partial record can contain unrelated
+            # claims and must not inherit the new block's evidence.
+            "details": {},
+            "source_evidence": [text],
+        })
+
+    return {**extraction, "additional_evidence": repaired}
+
+
 def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
     """Make a well-meant extraction contract-clean without discarding substance.
 
@@ -3223,11 +3409,15 @@ def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
                 continue
             clean = dict(item)
             if section == "additional_evidence":
-                if (
-                    isinstance(clean.get("category"), str)
-                    and clean["category"] not in category_values
-                ):
-                    clean["category"] = "other"
+                if isinstance(clean.get("category"), str):
+                    category = clean["category"].strip().casefold()
+                    category_key = category.replace("-", "_").replace(" ", "_")
+                    clean["category"] = _ADDITIONAL_EVIDENCE_CATEGORY_ALIASES.get(
+                        category_key,
+                        category,
+                    )
+                    if clean["category"] not in category_values:
+                        clean["category"] = "other"
                 if resume_text and isinstance(clean.get("details"), dict):
                     stripped = _strip_ungrounded_details(
                         clean["details"], resume_text

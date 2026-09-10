@@ -31,12 +31,18 @@ FINGERPRINT = "fp-rebuild"
 def _extraction():
     from test_resume_ingestion_lossless import _v2_with_exact_evidence
 
-    return _v2_with_exact_evidence({
+    extraction, resume_text = _v2_with_exact_evidence({
         "skills": [
             {"skill_raw": "Selenium WebDriver"},
             {"skill_raw": "Java"},
         ],
     })
+    return (
+        extraction,
+        resume_text
+        + "\nSUMMARY\n"
+        + "Quality engineer who builds reliable browser automation.\n",
+    )
 
 
 @pytest.fixture
@@ -47,6 +53,7 @@ def harness(monkeypatch):
     state = {
         "writes": [],
         "generate_calls": 0,
+        "evidence_ids": {"old-summary-heading", "old-partial-summary"},
         "extraction": extraction,
         "resume_text": resume_text,
         "fingerprint": fingerprint,
@@ -71,7 +78,15 @@ def harness(monkeypatch):
             raise AssertionError("a rebuild must not call the model")
 
     async def fake_run_write_batch(statements):
-        state["writes"].extend((query, params or {}) for query, params in statements)
+        for query, raw_params in statements:
+            params = raw_params or {}
+            state["writes"].append((query, params))
+            if "MERGE (ae:AdditionalEvidence" in query:
+                state["evidence_ids"].add(params["evidence_id"])
+            if "NOT evidence.id IN $written_evidence_ids" in query:
+                state["evidence_ids"].intersection_update(
+                    params["written_evidence_ids"]
+                )
 
     async def fake_canonicalize_batch(names):
         return [
@@ -151,6 +166,27 @@ async def test_a_rebuild_costs_no_extraction(harness):
     assert harness["generate_calls"] == 0
     assert result["tokens_used"] == 0
     assert result["ai_usage"]["extraction"]["usage_source"] == "snapshot_reuse"
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_repairs_a_missing_summary_without_an_ai_call(harness):
+    await resume_pipeline.rebuild_profile_from_snapshot(PERSON)
+
+    summary_writes = [
+        params
+        for query, params in harness["writes"]
+        if "MERGE (ae:AdditionalEvidence" in query
+        and params.get("category") == "summary"
+    ]
+    assert harness["generate_calls"] == 0
+    assert [params["text"] for params in summary_writes] == [
+        "Quality engineer who builds reliable browser automation."
+    ]
+    assert "old-summary-heading" not in harness["evidence_ids"]
+    assert "old-partial-summary" not in harness["evidence_ids"]
+    assert {params["evidence_id"] for params in summary_writes} <= harness[
+        "evidence_ids"
+    ]
 
 
 @pytest.mark.asyncio

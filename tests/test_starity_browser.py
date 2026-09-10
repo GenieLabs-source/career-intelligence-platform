@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import http.server
 import os
 import socketserver
@@ -65,7 +66,7 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
                   };
                 }
                 if (String(url).endsWith('/career-dna/ingest/resume/upload')) {
-                  return {ok: true, json: async () => ({status: 'success'})};
+                  return {ok: true, json: async () => ({status: 'ok'})};
                 }
                 if (String(url).includes('/career-dna/profile/')) {
                   return {
@@ -145,7 +146,8 @@ def test_signup_upload_grounds_discovery_in_committed_career_dna():
                 risk_tolerance: 8,
                 custom_answer: {work_mode: 'remote-first'}
               }));
-              await startCareerAnalysis();
+              startCareerAnalysis();
+              await resumePromise;
               loadBullets();
               startDiscoverySession();
               await new Promise(resolve => setTimeout(resolve, 50));
@@ -258,7 +260,7 @@ def test_signup_rejects_resume_reservation_without_identity_epoch():
                 }
                 if (target.endsWith('/career-dna/ingest/resume/upload')) {
                   uploadCalls += 1;
-                  return {ok: true, json: async () => ({status: 'success'})};
+                  return {ok: true, json: async () => ({status: 'ok'})};
                 }
                 throw new Error(`Unexpected fetch ${url}`);
               };
@@ -285,6 +287,564 @@ def test_signup_rejects_resume_reservation_without_identity_epoch():
         "uploadCalls": 0,
         "ready": False,
     }
+
+
+def test_signup_resume_polling_recovers_transient_gaps_and_bounds_missing_jobs():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              const originalFetch = window.fetch;
+
+              async function run(sequence, overrides = {}) {
+                let calls = 0;
+                let elapsed = 0;
+                window.fetch = async () => {
+                  const entry = sequence[Math.min(calls, sequence.length - 1)];
+                  calls += 1;
+                  if (entry.kind === 'network') {
+                    throw new TypeError('temporary network failure');
+                  }
+                  if (entry.kind === 'invalid-json') {
+                    return {
+                      ok: true,
+                      status: 200,
+                      json: async () => { throw new SyntaxError('invalid JSON'); }
+                    };
+                  }
+                  if (entry.kind === 'http') {
+                    return {
+                      ok: false,
+                      status: entry.status,
+                      json: async () => ({})
+                    };
+                  }
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => entry.body
+                  };
+                };
+
+                const options = Object.assign({
+                  timeoutMs: 50,
+                  initialDelayMs: 1,
+                  maxDelayMs: 1,
+                  maxNoJobResponses: 2,
+                  noJobGraceMs: 20,
+                  now: () => elapsed,
+                  sleep: async ms => { elapsed += ms; }
+                }, overrides);
+                try {
+                  const job = await _awaitResumeIngest('poll-person', options);
+                  return {outcome: 'resolved', job, calls, elapsed};
+                } catch (error) {
+                  return {
+                    outcome: 'rejected',
+                    message: error && error.message,
+                    calls,
+                    elapsed
+                  };
+                }
+              }
+
+              try {
+                const recovered = await run([
+                  {kind: 'network'},
+                  {kind: 'http', status: 503},
+                  {kind: 'invalid-json'},
+                  {body: {status: 'no_job'}},
+                  {body: {status: 'processing'}},
+                  {body: {status: 'no_job'}},
+                  {body: {status: 'ok', work_history: [{title: 'Engineer'}]}}
+                ], {maxNoJobResponses: 1});
+                const missingByCount = await run(
+                  [{body: {status: 'no_job'}}],
+                  {maxNoJobResponses: 2, noJobGraceMs: 100}
+                );
+                const missingByTime = await run(
+                  [{body: {status: 'no_job'}}],
+                  {maxNoJobResponses: 10, noJobGraceMs: 2}
+                );
+                const networkOutage = await run(
+                  [{kind: 'network'}],
+                  {timeoutMs: 3, maxNoJobResponses: 10}
+                );
+                const processingFailure = await run([
+                  {
+                    body: {
+                      status: 'error',
+                      message: 'The resume text could not be extracted.'
+                    }
+                  }
+                ]);
+                const unknownTerminal = await run([
+                  {body: {status: 'failed'}}
+                ]);
+                const rejectedStatusCheck = await run([
+                  {kind: 'http', status: 404}
+                ]);
+                const identityConflict = await run([
+                  {kind: 'http', status: 409}
+                ]);
+                return {
+                  recovered,
+                  missingByCount,
+                  missingByTime,
+                  networkOutage,
+                  processingFailure,
+                  unknownTerminal,
+                  rejectedStatusCheck,
+                  identityConflict
+                };
+              } finally {
+                window.fetch = originalFetch;
+              }
+            }
+            """
+        )
+        browser.close()
+
+    assert result["recovered"] == {
+        "outcome": "resolved",
+        "job": {"status": "ok", "work_history": [{"title": "Engineer"}]},
+        "calls": 7,
+        "elapsed": 7,
+    }
+    assert result["missingByCount"]["outcome"] == "rejected"
+    assert result["missingByCount"]["calls"] == 3
+    assert "lost track" in result["missingByCount"]["message"]
+    assert result["missingByTime"]["outcome"] == "rejected"
+    assert result["missingByTime"]["calls"] == 3
+    assert "lost track" in result["missingByTime"]["message"]
+    assert result["networkOutage"]["outcome"] == "rejected"
+    assert result["networkOutage"]["calls"] == 3
+    assert "status checks kept failing" in result["networkOutage"]["message"]
+    assert result["processingFailure"] == {
+        "outcome": "resolved",
+        "job": {
+            "status": "error",
+            "message": "The resume text could not be extracted.",
+        },
+        "calls": 1,
+        "elapsed": 1,
+    }
+    assert result["unknownTerminal"] == {
+        "outcome": "resolved",
+        "job": {"status": "failed"},
+        "calls": 1,
+        "elapsed": 1,
+    }
+    assert result["rejectedStatusCheck"]["outcome"] == "rejected"
+    assert result["rejectedStatusCheck"]["calls"] == 1
+    assert "HTTP 404" in result["rejectedStatusCheck"]["message"]
+    assert result["identityConflict"]["outcome"] == "rejected"
+    assert result["identityConflict"]["calls"] == 1
+    assert "HTTP 409" in result["identityConflict"]["message"]
+
+
+def test_signup_resume_retry_reuses_the_same_server_reservation():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let reserveCalls = 0;
+              const uploads = [];
+              window.fetch = async (url, options = {}) => {
+                const target = String(url);
+                if (target.includes('/career-dna/ingest/resume/reserve')) {
+                  reserveCalls += 1;
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({upload_order: 7, identity_epoch: 3})
+                  };
+                }
+                if (target.includes('/career-dna/ingest/resume/upload')) {
+                  uploads.push({
+                    uploadOrder: options.body.get('upload_order'),
+                    identityEpoch: options.body.get('identity_epoch'),
+                    retry: options.body.get('retry'),
+                    filename: options.body.get('file').name
+                  });
+                  if (uploads.length === 1) {
+                    return {
+                      ok: false,
+                      status: 503,
+                      json: async () => ({detail: 'Temporary admission failure'})
+                    };
+                  }
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({status: 'ok', upload_order: 7})
+                  };
+                }
+                throw new Error('Unexpected request: ' + target);
+              };
+
+              personId = 'person-retry';
+              currentFile = new File(
+                ['A resume body long enough for the mocked upload.'],
+                'same-resume.pdf',
+                {type: 'application/pdf'}
+              );
+              resumeReservation = null;
+              resumeUploadVersion = 1;
+              const first = await beginResumeUpload(1, false);
+              resumeUploadVersion = 2;
+              const second = await beginResumeUpload(2, true);
+              return {reserveCalls, uploads, first, second};
+            }
+            """
+        )
+        browser.close()
+
+    assert result["reserveCalls"] == 1
+    assert result["uploads"] == [
+        {
+            "uploadOrder": "7",
+            "identityEpoch": "3",
+            "retry": "false",
+            "filename": "same-resume.pdf",
+        },
+        {
+            "uploadOrder": "7",
+            "identityEpoch": "3",
+            "retry": "true",
+            "filename": "same-resume.pdf",
+        },
+    ]
+    assert result["first"] == {"ok": False, "message": "Temporary admission failure"}
+    assert result["second"] == {"ok": True}
+
+
+def test_signup_concurrent_reserves_are_single_flight_and_stale_safe():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              const reserveBodies = [];
+              const releaseReserve = [];
+              const uploads = [];
+              window.fetch = async (url, options = {}) => {
+                const target = String(url);
+                if (target.includes('/career-dna/ingest/resume/reserve')) {
+                  const order = reserveBodies.length + 1;
+                  reserveBodies.push(JSON.parse(options.body));
+                  return await new Promise(resolve => {
+                    releaseReserve.push(() => resolve({
+                      ok: true,
+                      status: 200,
+                      json: async () => ({upload_order: order, identity_epoch: 3})
+                    }));
+                  });
+                }
+                if (target.includes('/career-dna/ingest/resume/upload')) {
+                  uploads.push({
+                    uploadOrder: options.body.get('upload_order'),
+                    filename: options.body.get('file').name
+                  });
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({status: 'ok'})
+                  };
+                }
+                throw new Error('Unexpected request: ' + target);
+              };
+
+              async function waitForReserveCount(expected) {
+                for (let attempt = 0; attempt < 100; attempt += 1) {
+                  if (releaseReserve.length >= expected) return;
+                  await new Promise(resolve => setTimeout(resolve, 0));
+                }
+                throw new Error('Reservation request did not start');
+              }
+
+              function select(file, uploadVersion) {
+                resumeFileSelectionVersion += 1;
+                currentFile = file;
+                _clearResumeReservation();
+                resumeUploadVersion = uploadVersion;
+              }
+
+              personId = 'single-flight-person';
+              const firstFile = new File(
+                ['concurrent resume bytes'],
+                'concurrent.pdf',
+                {type: 'application/pdf'}
+              );
+              select(firstFile, 1);
+              const obsoleteAttempt = beginResumeUpload(1, false);
+              resumeUploadVersion = 2;
+              const currentAttempt = beginResumeUpload(2, false);
+              await waitForReserveCount(1);
+              releaseReserve[0]();
+              const concurrentResults = await Promise.all([
+                obsoleteAttempt,
+                currentAttempt
+              ]);
+
+              const staleFile = new File(
+                ['identical resume bytes'],
+                'same-resume.pdf',
+                {type: 'application/pdf'}
+              );
+              select(staleFile, 3);
+              const staleAttempt = beginResumeUpload(3, false);
+              await waitForReserveCount(2);
+
+              const replacementFile = new File(
+                ['identical resume bytes'],
+                'same-resume.pdf',
+                {type: 'application/pdf'}
+              );
+              select(replacementFile, 4);
+              const replacementAttempt = beginResumeUpload(4, false);
+              await waitForReserveCount(3);
+              releaseReserve[2]();
+              const replacementResult = await replacementAttempt;
+              releaseReserve[1]();
+              const staleResult = await staleAttempt;
+              const fallbackFile = {
+                arrayBuffer: async () => {
+                  throw new Error('SubtleCrypto input unavailable');
+                }
+              };
+              const fallbackKeys = await Promise.all([
+                _idempotencyKeyForResume(fallbackFile),
+                _idempotencyKeyForResume(fallbackFile)
+              ]);
+
+              return {
+                reserveBodies,
+                uploads,
+                concurrentResults,
+                replacementResult,
+                staleResult,
+                fallbackKeys,
+                finalReservationOrder: resumeReservation && resumeReservation.upload_order
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert len(result["reserveBodies"]) == 3
+    assert result["concurrentResults"] == [
+        {
+            "ok": False,
+            "cancelled": True,
+            "retryable": False,
+            "message": "Resume upload was replaced",
+        },
+        {"ok": True},
+    ]
+    assert result["uploads"] == [
+        {"uploadOrder": "1", "filename": "concurrent.pdf"},
+        {"uploadOrder": "3", "filename": "same-resume.pdf"},
+    ]
+    assert result["replacementResult"] == {"ok": True}
+    assert result["staleResult"] == {
+        "ok": False,
+        "cancelled": True,
+        "retryable": False,
+        "message": "Resume upload was replaced",
+    }
+    assert result["finalReservationOrder"] == 3
+    expected_key = hashlib.sha256(b"identical resume bytes").hexdigest()
+    assert result["reserveBodies"][1]["idempotency_key"] == expected_key
+    assert result["reserveBodies"][2]["idempotency_key"] == expected_key
+    assert result["fallbackKeys"][0] == result["fallbackKeys"][1]
+    fallback_key = result["fallbackKeys"][0]
+    assert len(fallback_key) == 36
+    assert [fallback_key[index] for index in (8, 13, 18, 23)] == ["-"] * 4
+
+
+def test_signup_partial_and_nonretryable_resume_states_do_not_unlock():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              let terminal = null;
+              let reserveCalls = 0;
+              const uploads = [];
+              window.fetch = async (url, options = {}) => {
+                const target = String(url);
+                if (target.includes('/career-dna/ingest/resume/reserve')) {
+                  reserveCalls += 1;
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                      upload_order: reserveCalls,
+                      identity_epoch: 5
+                    })
+                  };
+                }
+                if (target.includes('/career-dna/ingest/resume/upload')) {
+                  uploads.push({
+                    order: options.body.get('upload_order'),
+                    retry: options.body.get('retry')
+                  });
+                  return {ok: true, status: 200, json: async () => terminal};
+                }
+                throw new Error('Unexpected request: ' + target);
+              };
+
+              function select(contents, name) {
+                resumeFileSelectionVersion += 1;
+                currentFile = new File([contents], name, {type: 'application/pdf'});
+                _clearResumeReservation();
+                resumeReady = false;
+                resumeUploadVersion += 1;
+                return resumeUploadVersion;
+              }
+
+              personId = 'terminal-state-person';
+              let version = select('partial resume', 'partial.pdf');
+              terminal = {
+                status: 'partial',
+                memory_sync: {
+                  status: 'failed',
+                  retryable: true,
+                  message: 'Career DNA is saved; retry semantic memory sync.'
+                }
+              };
+              const partial = await beginResumeUpload(version, false);
+              const partialReservationOrder = resumeReservation.upload_order;
+              resumePromise = Promise.resolve(partial);
+              await waitForResume();
+              const partialUi = {
+                ready: resumeReady,
+                message: document.getElementById('p2-error-message').textContent,
+                retryDisplay: document.getElementById('p2-retry-upload').style.display
+              };
+
+              terminal = {status: 'ok'};
+              resumeUploadVersion += 1;
+              const partialRetry = await beginResumeUpload(
+                resumeUploadVersion,
+                true
+              );
+
+              version = select('nonretryable resume', 'nonretryable.pdf');
+              terminal = {
+                status: 'error',
+                retryable: false,
+                message: 'This file cannot produce a valid Career DNA.'
+              };
+              const nonretryable = await beginResumeUpload(version, false);
+              const reservationAfterNonretryable = resumeReservation;
+              resumePromise = Promise.resolve(nonretryable);
+              await waitForResume();
+              const nonretryableUi = {
+                ready: resumeReady,
+                message: document.getElementById('p2-error-message').textContent,
+                retryDisplay: document.getElementById('p2-retry-upload').style.display,
+                chooseDisplay: document.querySelector(
+                  '#p2-error button[onclick="chooseDifferentResume()"]'
+                ).style.display
+              };
+
+              version = select('impossible status resume', 'impossible.pdf');
+              terminal = {status: 'success'};
+              const impossibleSuccess = await beginResumeUpload(version, false);
+
+              return {
+                reserveCalls,
+                uploads,
+                partial,
+                partialReservationOrder,
+                partialUi,
+                partialRetry,
+                nonretryable,
+                reservationAfterNonretryable,
+                nonretryableUi,
+                impossibleSuccess,
+                readyAfterImpossibleSuccess: resumeReady
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result["reserveCalls"] == 3
+    assert result["uploads"] == [
+        {"order": "1", "retry": "false"},
+        {"order": "1", "retry": "true"},
+        {"order": "2", "retry": "false"},
+        {"order": "3", "retry": "false"},
+    ]
+    assert result["partial"] == {
+        "ok": False,
+        "status": "partial",
+        "retryable": True,
+        "message": "Career DNA is saved; retry semantic memory sync.",
+    }
+    assert result["partialReservationOrder"] == 1
+    assert result["partialUi"] == {
+        "ready": False,
+        "message": "Career DNA is saved; retry semantic memory sync.",
+        "retryDisplay": "",
+    }
+    assert result["partialRetry"] == {"ok": True}
+    assert result["nonretryable"] == {
+        "ok": False,
+        "status": "error",
+        "retryable": False,
+        "message": "This file cannot produce a valid Career DNA.",
+    }
+    assert result["reservationAfterNonretryable"] is None
+    assert result["nonretryableUi"] == {
+        "ready": False,
+        "message": "This file cannot produce a valid Career DNA.",
+        "retryDisplay": "none",
+        "chooseDisplay": "",
+    }
+    assert result["impossibleSuccess"] == {
+        "ok": False,
+        "status": "success",
+        "retryable": False,
+        "message": (
+            "Resume processing returned an unsupported result. "
+            "Choose another resume to continue."
+        ),
+    }
+    assert result["readyAfterImpossibleSuccess"] is False
 
 
 def test_signup_google_login_installs_session_csrf_before_resume_reserve():
@@ -340,7 +900,7 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
                   };
                 }
                 if (call.url.endsWith('/career-dna/ingest/resume/upload')) {
-                  return {ok: true, json: async () => ({status: 'success'})};
+                  return {ok: true, json: async () => ({status: 'ok'})};
                 }
                 throw new Error('Unexpected request: ' + call.url);
               };
@@ -511,7 +1071,7 @@ def test_signup_returning_session_installs_csrf_before_resume_reserve():
                   };
                 }
                 if (call.url.endsWith('/career-dna/ingest/resume/upload')) {
-                  return {ok: true, json: async () => ({status: 'success'})};
+                  return {ok: true, json: async () => ({status: 'ok'})};
                 }
                 throw new Error('Unexpected request: ' + call.url);
               };
@@ -887,7 +1447,7 @@ def test_signup_phase1_retry_stays_locked_until_both_writes_settle():
 @pytest.mark.parametrize(
     ("upload_status", "upload_body", "expected_error"),
     [
-        (503, {"detail": "parser unavailable"}, "Resume upload failed"),
+        (503, {"detail": "parser unavailable"}, "parser unavailable"),
         (
             200,
             {

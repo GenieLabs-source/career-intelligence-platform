@@ -1330,6 +1330,251 @@ async def test_grounded_discovery_projects_node_scoped_evidence(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_value", "evidence_quote", "expected"),
+    [
+        ("yes", "yes", True),
+        (" TRUE ", "true", True),
+        ("no", "no", False),
+        ("FALSE", "false", False),
+    ],
+)
+async def test_completion_repairs_evidence_grounded_quoted_boolean_literals(
+    monkeypatch,
+    provider_value,
+    evidence_quote,
+    expected,
+):
+    session_id = f"quoted-boolean-{uuid.uuid4()}"
+    source_id = "quoted-boolean-answer"
+    raw_answer = f"Staff Engineer; {evidence_quote}"
+    raw_content = {
+        "question": "What role do you want, and are you open to relocation?",
+        "message": raw_answer,
+        "turn_index": 4,
+        "profile_eligible": False,
+        "resume_eligible": False,
+    }
+    ledger_events = [
+        {
+            "id": source_id,
+            "turn_type": "discovery_answer",
+            "source": "user",
+            "content": raw_content,
+        },
+        {
+            "id": "quoted-boolean-accepted",
+            "turn_type": "discovery_answer_accepted",
+            "source": "user",
+            "content": {
+                **raw_content,
+                "source_interaction_id": source_id,
+                "coaching_eligible": True,
+            },
+        },
+    ]
+    extraction_payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "constraints": {"open_to_relocation": provider_value},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": source_id,
+                "quote": "Staff Engineer",
+            },
+            "constraints.open_to_relocation": {
+                "source_interaction_id": source_id,
+                "quote": evidence_quote,
+            },
+        },
+        "confidence": 0.88,
+    }
+
+    async def load_ledger(_person_id, seen_session_id, *, limit):
+        assert seen_session_id == session_id
+        assert limit == 100
+        return ledger_events
+
+    class QuotedBooleanGateway:
+        calls = 0
+
+        async def generate(self, **_kwargs):
+            self.calls += 1
+            return AIResponse(
+                text=json.dumps(extraction_payload),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    gateway_double = QuotedBooleanGateway()
+    graph_batches = []
+
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(
+        discovery_pipeline.episodic_memory,
+        "get_session_events",
+        load_ledger,
+    )
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        capture_graph_write,
+    )
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": raw_answer}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    try:
+        result = await discovery_pipeline.complete_discovery(session_id)
+
+        assert result["status"] == "completed"
+        assert gateway_double.calls == 1
+        assert result["extracted"]["constraints"]["open_to_relocation"] is expected
+        constraint_properties = next(
+            params["properties"]
+            for query, params in graph_batches[0]
+            if "MERGE (c:Constraint" in query
+        )
+        assert constraint_properties["open_to_relocation"] is expected
+        # Provider output is treated as immutable input to the repair.
+        assert extraction_payload["constraints"]["open_to_relocation"] == (
+            provider_value
+        )
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.parametrize(
+    ("provider_value", "evidence_quote"),
+    [
+        ("maybe", "maybe"),
+        ("yes", "I could relocate"),
+        (1, "yes"),
+        (None, "no"),
+    ],
+)
+def test_malformed_optional_boolean_is_discarded_without_losing_grounded_facts(
+    provider_value,
+    evidence_quote,
+):
+    source_id = "optional-boolean-answer"
+    answer = f"Staff Engineer; {evidence_quote}"
+    payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "constraints": {"open_to_relocation": provider_value},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": source_id,
+                "quote": "Staff Engineer",
+            },
+            "constraints.open_to_relocation": {
+                "source_interaction_id": source_id,
+                "quote": evidence_quote,
+            },
+        },
+    }
+
+    validated = discovery_pipeline._validate_grounded_discovery_extraction(
+        payload,
+        _accepted_interactions(source_id=source_id, answer=answer),
+    )
+
+    assert validated["goals"] == {"target_role": "Staff Engineer"}
+    assert validated["constraints"] == {}
+    assert set(validated["evidence"]) == {"goals.target_role"}
+    assert payload["constraints"]["open_to_relocation"] is provider_value
+
+
+def test_quoted_boolean_repair_requires_whole_evidence_tokens():
+    source_id = "boolean-substring-answer"
+    payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "constraints": {"open_to_relocation": "yes"},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": source_id,
+                "quote": "Staff Engineer",
+            },
+            "constraints.open_to_relocation": {
+                "source_interaction_id": source_id,
+                "quote": "yes",
+            },
+        },
+    }
+
+    validated = discovery_pipeline._validate_grounded_discovery_extraction(
+        payload,
+        _accepted_interactions(
+            source_id=source_id,
+            answer="Staff Engineer; I considered moving yesterday.",
+        ),
+    )
+
+    assert validated["constraints"] == {}
+    assert set(validated["evidence"]) == {"goals.target_role"}
+
+
+def test_discarded_boolean_does_not_hide_unmatched_evidence_or_empty_extraction():
+    source_id = "discarded-boolean-answer"
+    accepted = _accepted_interactions(source_id=source_id, answer="maybe")
+    only_malformed_boolean = {
+        "constraints": {"open_to_relocation": "maybe"},
+        "evidence": {
+            "constraints.open_to_relocation": {
+                "source_interaction_id": source_id,
+                "quote": "maybe",
+            },
+        },
+    }
+
+    with pytest.raises(
+        discovery_pipeline.ProviderResponseError,
+        match="must contain at least one career intelligence field",
+    ):
+        discovery_pipeline._validate_grounded_discovery_extraction(
+            only_malformed_boolean,
+            accepted,
+        )
+
+    with pytest.raises(
+        discovery_pipeline.ProviderResponseError,
+        match="evidence has no matching fact",
+    ):
+        discovery_pipeline._validate_grounded_discovery_extraction(
+            {
+                "goals": {"target_role": "Staff Engineer"},
+                "constraints": {"open_to_relocation": "maybe"},
+                "evidence": {
+                    "goals.target_role": {
+                        "source_interaction_id": source_id,
+                        "quote": "Staff Engineer",
+                    },
+                    "constraints.open_to_relocation": {
+                        "source_interaction_id": source_id,
+                        "quote": "maybe",
+                    },
+                    "constraints.location_locked": {
+                        "source_interaction_id": source_id,
+                        "quote": "maybe",
+                    },
+                },
+            },
+            _accepted_interactions(
+                source_id=source_id,
+                answer="Staff Engineer; maybe",
+            ),
+        )
+
+
+@pytest.mark.asyncio
 async def test_graph_writer_revalidates_grounding_before_batch(monkeypatch):
     graph_batches = []
 

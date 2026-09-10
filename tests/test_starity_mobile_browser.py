@@ -431,7 +431,7 @@ def test_signup_visible_controls_complete_career_dna_journey():
             route.fulfill(json={"upload_order": 1, "identity_epoch": 0})
             return
         if path.endswith("/career-dna/ingest/resume/upload"):
-            route.fulfill(json={"status": "success"})
+            route.fulfill(json={"status": "ok"})
             return
         if "/career-dna/narrative/" in path:
             route.fulfill(
@@ -643,14 +643,22 @@ def test_signup_visible_controls_complete_career_dna_journey():
         risk_slider.press("ArrowRight")
         page.locator("#ca-next-btn").click()
 
+        page.get_by_role("heading", name="Salary expectation").wait_for()
         salary_slider = page.locator("#ca-slider")
         assert page.locator("#ca-next-btn").is_disabled()
         assert salary_slider.get_attribute("aria-labelledby") == "ca-question-title"
-        salary_slider.focus()
-        salary_slider.press("ArrowRight")
-        salary_slider.press("ArrowRight")
+        # Setting the range through Playwright's form control path dispatches
+        # the same input event without occasionally losing a rapid key repeat
+        # on a loaded browser runner.
+        salary_slider.fill("27")
+        assert salary_slider.input_value() == "27"
         assert page.locator("#ca-next-btn").is_enabled()
-        page.locator("#ca-next-btn").click()
+        # nextCard replaces this button as soon as its mocked save resolves.
+        # Keyboard dispatch avoids Playwright retrying the already-successful
+        # click against the newly rendered card's button with the same id.
+        page.locator("#ca-next-btn").focus()
+        page.keyboard.press("Enter")
+        page.locator("#ca-city-toggle").wait_for()
 
         page.locator("#ca-city-toggle").click()
         page.locator("#ca-city-search").press("ArrowDown")

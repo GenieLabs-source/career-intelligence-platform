@@ -181,6 +181,51 @@ _SOURCE_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
 _MIN_SOURCE_TOKEN_COVERAGE = 0.60
 _MIN_SOURCE_UNIT_COVERAGE = 0.80
 
+# Standalone section labels describe the document, not the candidate. Counting
+# them as source facts made the coverage fallback preserve rows such as
+# "SUMMARY" and "SKILLS" as Additional Resume Details. Keep this deliberately
+# exact and line-oriented: prose containing one of these words is still data.
+RESUME_STRUCTURAL_HEADINGS = frozenset({
+    "academic background",
+    "achievements",
+    "awards",
+    "career interest",
+    "career interests",
+    "certificates",
+    "certifications",
+    "contact",
+    "contact information",
+    "core competencies",
+    "core skills",
+    "education",
+    "employment",
+    "employment history",
+    "executive summary",
+    "experience",
+    "interests",
+    "languages",
+    "licenses and certifications",
+    "portfolio",
+    "portfolio and community evidence",
+    "professional experience",
+    "professional profile",
+    "professional summary",
+    "profile",
+    "projects",
+    "publications",
+    "qualifications",
+    "references",
+    "selected projects",
+    "skills",
+    "summary",
+    "technical skills",
+    "tools and skills",
+    "volunteer experience",
+    "volunteering",
+    "work experience",
+    "work history",
+})
+
 
 def correlate_extraction_to_cv(
     resume_text: str,
@@ -787,9 +832,10 @@ def _assess_extraction_completeness(
     document, never one it invented.
     """
 
-    source_tokens = Counter(_coverage_tokens(resume_text))
+    source_text = _resume_content_text(resume_text)
+    source_tokens = Counter(_coverage_tokens(source_text))
     substantive = sum(len(token) for token in source_tokens.elements()) >= 3
-    source_units = _source_units(resume_text) if substantive else []
+    source_units = _source_units(source_text) if substantive else []
     material_records = _material_claim_records(extraction)
     fact_values = _source_fact_values(material_records)
     extracted_text = "\n".join(_coverage_value_text(value) for value in fact_values)
@@ -819,7 +865,7 @@ def _assess_extraction_completeness(
             uncovered_units.append(unit)
     unit_coverage = covered_units / len(source_units) if source_units else 1.0
 
-    source_numbers = Counter(_number_anchors(resume_text))
+    source_numbers = Counter(_number_anchors(source_text))
     # Claim values first, then numbers carried by verified evidence quotes.
     # Deliberately not folded into extracted_text: that feeds token and unit
     # coverage, and evidence is verbatim resume text, so including it there
@@ -1007,6 +1053,21 @@ def _coverage_value_text(value: Any) -> str:
 
 def _coverage_tokens(value: str) -> list[str]:
     return [token.casefold() for token in _SOURCE_TOKEN_RE.findall(value)]
+
+
+def _structural_heading(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.strip().removesuffix(":").split()).casefold()
+
+
+def _resume_content_text(resume_text: str) -> str:
+    """Return source text with exact standalone navigation headings removed."""
+    return "\n".join(
+        line
+        for line in str(resume_text or "").splitlines()
+        if _structural_heading(line) not in RESUME_STRUCTURAL_HEADINGS
+    )
 
 
 def _value_source_token_coverage(value: Any, source_tokens: Counter[str]) -> float:

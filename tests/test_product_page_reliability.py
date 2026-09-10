@@ -23,16 +23,77 @@ def test_signup_explains_one_google_flow_for_new_and_returning_users():
 
 def test_signup_resume_upload_is_bound_to_the_reserved_identity_epoch():
     source = _page("signup.html")
+    reservation = source[source.index("async function _reservationForResume("):]
+    reservation = reservation[:reservation.index("function showPage(")]
     upload = source[source.index("async function beginResumeUpload("):]
     upload = upload[:upload.index("function resetResumeLoadingState()")]
 
-    assert "var identityEpoch = reservation && reservation.identity_epoch;" in upload
-    assert "Number.isSafeInteger(identityEpoch)" in upload
-    assert "identityEpoch < 0" in upload
+    assert "Number.isSafeInteger(identityEpoch)" in reservation
+    assert "identityEpoch < 0" in reservation
     assert "fd.append('identity_epoch', String(identityEpoch));" in upload
-    assert upload.index("Number.isSafeInteger(identityEpoch)") < upload.index(
+    assert source.index("Number.isSafeInteger(identityEpoch)") < source.index(
         "window.StarityAPI.careerDna('/career-dna/ingest/resume/upload'"
     )
+
+
+def test_signup_retries_one_file_with_one_server_reservation():
+    source = _page("signup.html")
+    reservation = source[source.index("async function _reservationForResume("):]
+    reservation = reservation[:reservation.index("function showPage(")]
+    upload = source[source.index("async function beginResumeUpload("):]
+    upload = upload[:upload.index("function resetResumeLoadingState()")]
+    retry = source[source.index("function retryResumeUpload()"):]
+    retry = retry[:retry.index("function chooseDifferentResume()")]
+    choose_different = source[source.index("function chooseDifferentResume()"):]
+    choose_different = choose_different[:choose_different.index("var ivMode")]
+
+    assert "var request = resumeReservationRequest;" in reservation
+    assert "resumeReservationRequest = request;" in reservation
+    assert "resumeReservationFile === file" in reservation
+    assert "_resumeAttemptIsCurrent(uploadVersion" in reservation
+    assert "idempotency_key: idempotencyKey" in reservation
+    assert "crypto.subtle.digest('SHA-256', contents)" in source
+    assert "fd.append('retry', retryExisting ? 'true' : 'false');" in upload
+    assert "beginResumeUpload(++resumeUploadVersion, true)" in retry
+    assert "removeFile();" in choose_different
+    remove_start = source.index("function removeFile()")
+    remove = source[remove_start:source.index("// ═", remove_start)]
+    assert "_clearResumeReservation();" in remove
+
+
+def test_signup_only_unlocks_for_a_complete_ok_resume_job():
+    source = _page("signup.html")
+    upload = source[source.index("async function beginResumeUpload("):]
+    upload = upload[:upload.index("function resetResumeLoadingState()")]
+
+    assert "uploadData.status !== 'ok'" in upload
+    assert "uploadData.status === 'success'" not in upload
+    assert "uploadData.status === 'partial'" in upload
+    assert "retryable: true" in upload
+    assert "uploadData.retryable === true" in upload
+    assert "if (!errorRetryable) _clearResumeReservation();" in upload
+    assert 'id="p2-retry-upload"' in source
+    assert "result && result.retryable === false ? 'none' : ''" in source
+
+
+def test_signup_resume_polling_treats_no_job_as_a_bounded_transient_state():
+    source = _page("signup.html")
+    polling = source[source.index("async function _awaitResumeIngest("):]
+    polling = polling[:polling.index("async function waitForResume()")]
+
+    assert ": 900000;" in polling
+    assert ": 30;" in polling
+    assert ": 120000;" in polling
+    assert "consecutiveNoJob <= maxNoJobResponses" in polling
+    assert "observedAt - noJobStartedAt < noJobGraceMs" in polling
+    assert polling.index("job.status === 'processing'") < polling.index(
+        "job.status === 'no_job'"
+    )
+    assert "consecutiveNoJob = 0;" in polling
+    assert "status checks kept failing" in polling
+    assert "direct-upload and polled responses follow one state machine" in polling
+    assert "return job;" in polling
+    assert "[408, 425, 429]" in polling
 
 
 def test_profile_consumers_use_session_scoped_identity_and_shared_api_client():
@@ -301,7 +362,30 @@ def test_discovery_pages_resume_from_owner_scoped_server_state():
     assert signup_continue.index("resumeDiscoveryAfterAuthentication") < (
         signup_continue.index("_profileLookupState")
     )
+    assert "showDiscoveryInterviewShell" not in signup_continue
     assert "payload.active === true" in signup
+    signup_auth_recovery = signup[
+        signup.index("async function resumeDiscoveryAfterAuthentication"):
+        signup.index("function startDiscoverySession")
+    ]
+    assert "stageRecoveredDiscovery(session)" in signup_auth_recovery
+    assert "showDiscoveryInterviewShell" not in signup_auth_recovery
+    assert 'id="resume-recovery-section" hidden' in signup
+    assert 'id="resume-existing-continue"' in signup
+    assert 'id="resume-reupload"' in signup
+    signup_continue_recovery = signup[
+        signup.index("function continueRecoveredDiscovery"):
+        signup.index("async function _continueAfterAuthentication")
+    ]
+    assert signup_continue_recovery.index("showDiscoveryInterviewShell()") < (
+        signup_continue_recovery.index("applyRecoveredDiscoverySession(session)")
+    )
+    start_analysis = signup[
+        signup.index("function startCareerAnalysis"):
+        signup.index("async function beginResumeUpload")
+    ]
+    assert "shouldRecoverDiscovery" in start_analysis
+    assert "ivRecoveryAttempted = !shouldRecoverDiscovery" in start_analysis
     signup_recovery = signup[
         signup.index("function applyRecoveredDiscoverySession"):
         signup.index("async function resumeDiscoveryAfterAuthentication")

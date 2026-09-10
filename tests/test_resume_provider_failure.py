@@ -22,12 +22,15 @@ import career_dna_service.main as career_main
 import career_dna_service.ingestion.resume_pipeline as resume_pipeline
 from ai_gateway import ProviderConfigurationError, ProviderResponseError
 from career_dna_service import cache
+from career_dna_service.ingestion import resume_jobs
 
 
 RESUME_TEXT = (
     "Platform Engineer with extensive experience building reliable APIs, "
     "distributed systems, observability, and data platforms for global teams."
 )
+CLAIM_ID = "3" * 64
+CLAIM_STARTED_AT_US = 1_789_000_000_000_003
 
 
 @pytest.fixture
@@ -144,6 +147,64 @@ def _reject_post_ingestion(monkeypatch):
     monkeypatch.setattr(career_main, "_generate_embeddings", unexpected)
 
 
+def _install_durable_handoff(monkeypatch) -> dict[str, list]:
+    calls: dict[str, list] = {
+        "persist": [],
+        "bind": [],
+        "complete": [],
+        "discard": [],
+    }
+    payloads: dict[str, dict] = {}
+
+    async def persist(**kwargs):
+        job_id = (
+            f"durable:{kwargs['person_id']}:{kwargs['identity_epoch']}:"
+            f"{kwargs['upload_order']}:{kwargs['resume_fingerprint'][:12]}"
+        )
+        calls["persist"].append(kwargs)
+        payloads[job_id] = kwargs
+        return {"job_id": job_id, **kwargs, "status": "pending"}
+
+    async def bind_claim(source_job_id, *, admitted_job, replace_claim):
+        calls["bind"].append({
+            "source_job_id": source_job_id,
+            "admitted_job": admitted_job,
+            "replace_claim": replace_claim,
+        })
+        payload = payloads[source_job_id]
+        return {
+            "job_id": source_job_id,
+            "person_id": admitted_job["person_id"],
+            "identity_epoch": admitted_job["identity_epoch"],
+            "upload_order": admitted_job["upload_order"],
+            "resume_fingerprint": admitted_job["resume_fingerprint"],
+            "resume_text": payload["resume_text"],
+            "filename": payload["filename"],
+            "format": payload["fmt"],
+            "attempt": admitted_job["attempt"],
+            "claim_id": admitted_job["claim_id"],
+            "should_launch": replace_claim,
+        }
+
+    async def complete_if_claim(job_id, claim_id):
+        calls["complete"].append((job_id, claim_id))
+        return True
+
+    async def discard_unclaimed(job_id):
+        calls["discard"].append(job_id)
+        return True
+
+    async def renew_resume_job_lease(_person_id, **_claim):
+        return True
+
+    monkeypatch.setattr(resume_jobs, "persist", persist)
+    monkeypatch.setattr(resume_jobs, "bind_claim", bind_claim)
+    monkeypatch.setattr(resume_jobs, "complete_if_claim", complete_if_claim)
+    monkeypatch.setattr(resume_jobs, "discard_unclaimed", discard_unclaimed)
+    monkeypatch.setattr(cache, "renew_resume_job_lease", renew_resume_job_lease)
+    return calls
+
+
 def _capture_job(monkeypatch):
     """The job is where an ingest reports now, so it is where tests read.
 
@@ -155,13 +216,29 @@ def _capture_job(monkeypatch):
     from career_dna_service import cache
 
     jobs: list[dict] = []
+    durable_calls = _install_durable_handoff(monkeypatch)
+
+    async def claim(_person_id, data, *, retry=False):
+        assert retry is False
+        return {
+            "action": "start",
+            "job": {
+                **data,
+                "status": "processing",
+                "attempt": 1,
+                "claim_id": CLAIM_ID,
+                "claim_started_at_us": CLAIM_STARTED_AT_US,
+            },
+            "reason": "new",
+        }
 
     async def record(_person_id, data):
         jobs.append(data)
         return True
 
+    monkeypatch.setattr(cache, "claim_resume_job", claim)
     monkeypatch.setattr(cache, "set_resume_job", record)
-    return jobs
+    return jobs, durable_calls
 
 
 async def _upload_and_drain(monkeypatch, *, person_id="api-person"):
@@ -211,7 +288,7 @@ async def test_file_upload_reports_ingestion_failures_on_the_job(
 
     monkeypatch.setattr(career_main, "ingest_resume", ingest)
     _reject_post_ingestion(monkeypatch)
-    jobs = _capture_job(monkeypatch)
+    jobs, durable_calls = _capture_job(monkeypatch)
 
     response = await _upload_and_drain(monkeypatch)
 
@@ -223,6 +300,10 @@ async def test_file_upload_reports_ingestion_failures_on_the_job(
     assert finished["status"] == "error"
     assert finished["reason"] == reason
     assert finished["message"]
+    assert finished["claim_id"] == CLAIM_ID
+    assert durable_calls["complete"] == [
+        (durable_calls["bind"][0]["source_job_id"], CLAIM_ID)
+    ]
 
 
 @pytest.mark.parametrize(

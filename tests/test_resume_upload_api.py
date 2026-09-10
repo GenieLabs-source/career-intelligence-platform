@@ -8,6 +8,73 @@ from starlette.datastructures import Headers
 
 import career_dna_service.main as career_main
 from career_dna_service import cache
+from career_dna_service.ingestion import resume_jobs
+
+
+CLAIM_ID = "2" * 64
+CLAIM_STARTED_AT_US = 1_789_000_000_000_002
+
+
+def _install_durable_handoff(monkeypatch, *, events=None) -> dict[str, list]:
+    calls: dict[str, list] = {
+        "persist": [],
+        "bind": [],
+        "complete": [],
+        "discard": [],
+    }
+    payloads: dict[str, dict] = {}
+
+    async def persist(**kwargs):
+        job_id = (
+            f"durable:{kwargs['person_id']}:{kwargs['identity_epoch']}:"
+            f"{kwargs['upload_order']}:{kwargs['resume_fingerprint'][:12]}"
+        )
+        calls["persist"].append(kwargs)
+        payloads[job_id] = kwargs
+        if events is not None:
+            events.append("persist")
+        return {"job_id": job_id, **kwargs, "status": "pending"}
+
+    async def bind_claim(source_job_id, *, admitted_job, replace_claim):
+        calls["bind"].append({
+            "source_job_id": source_job_id,
+            "admitted_job": admitted_job,
+            "replace_claim": replace_claim,
+        })
+        if events is not None:
+            events.append("bind")
+        payload = payloads[source_job_id]
+        return {
+            "job_id": source_job_id,
+            "person_id": admitted_job["person_id"],
+            "identity_epoch": admitted_job["identity_epoch"],
+            "upload_order": admitted_job["upload_order"],
+            "resume_fingerprint": admitted_job["resume_fingerprint"],
+            "resume_text": payload["resume_text"],
+            "filename": payload["filename"],
+            "format": payload["fmt"],
+            "attempt": admitted_job["attempt"],
+            "claim_id": admitted_job["claim_id"],
+            "should_launch": replace_claim,
+        }
+
+    async def complete_if_claim(job_id, claim_id):
+        calls["complete"].append((job_id, claim_id))
+        return True
+
+    async def discard_unclaimed(job_id):
+        calls["discard"].append(job_id)
+        return True
+
+    async def renew_resume_job_lease(_person_id, **_claim):
+        return True
+
+    monkeypatch.setattr(resume_jobs, "persist", persist)
+    monkeypatch.setattr(resume_jobs, "bind_claim", bind_claim)
+    monkeypatch.setattr(resume_jobs, "complete_if_claim", complete_if_claim)
+    monkeypatch.setattr(resume_jobs, "discard_unclaimed", discard_unclaimed)
+    monkeypatch.setattr(cache, "renew_resume_job_lease", renew_resume_job_lease)
+    return calls
 
 
 def _superseded_result(person_id: str) -> dict:
@@ -76,7 +143,7 @@ async def test_old_identity_reservation_is_rejected_before_file_read(monkeypatch
         "memory.semantic.person_identity_epoch",
         active_epoch,
     )
-    monkeypatch.setattr(cache, "set_resume_job", unexpected)
+    monkeypatch.setattr(cache, "claim_resume_job", unexpected)
 
     from fastapi import BackgroundTasks
 
@@ -133,6 +200,7 @@ async def test_upload_requires_reservation_epoch_before_file_read(monkeypatch):
 @pytest.mark.asyncio
 async def test_unreserved_upload_captures_epoch_before_file_read(monkeypatch):
     events: list[str] = []
+    _install_durable_handoff(monkeypatch, events=events)
 
     class TrackingUpload:
         filename = "resume.txt"
@@ -154,10 +222,21 @@ async def test_unreserved_upload_captures_epoch_before_file_read(monkeypatch):
         events.append("reserve")
         return 1
 
-    async def set_job(_person_id, data):
+    async def claim_job(_person_id, data, *, retry=False):
         assert data["identity_epoch"] == 5
+        assert retry is False
         events.append("job")
-        return True
+        return {
+            "action": "start",
+            "job": {
+                **data,
+                "status": "processing",
+                "attempt": 1,
+                "claim_id": CLAIM_ID,
+                "claim_started_at_us": CLAIM_STARTED_AT_US,
+            },
+            "reason": "new",
+        }
 
     monkeypatch.setattr(career_main, "authorize_person", _noop_authorize)
     monkeypatch.setattr(
@@ -165,7 +244,7 @@ async def test_unreserved_upload_captures_epoch_before_file_read(monkeypatch):
         active_epoch,
     )
     monkeypatch.setattr(career_main, "reserve_resume_upload_order", reserve)
-    monkeypatch.setattr(cache, "set_resume_job", set_job)
+    monkeypatch.setattr(cache, "claim_resume_job", claim_job)
 
     from fastapi import BackgroundTasks
 
@@ -178,7 +257,14 @@ async def test_unreserved_upload_captures_epoch_before_file_read(monkeypatch):
     )
 
     assert response.status_code == 202
-    assert events == ["identity-epoch", "reserve", "file-read", "job"]
+    assert events == [
+        "identity-epoch",
+        "reserve",
+        "file-read",
+        "persist",
+        "job",
+        "bind",
+    ]
 
 
 @pytest.mark.asyncio
@@ -281,6 +367,7 @@ async def test_text_ingest_rejects_delete_reactivate_before_return(monkeypatch):
 @pytest.mark.asyncio
 async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatch):
     side_effects = []
+    durable_calls = _install_durable_handoff(monkeypatch)
 
     async def ingest(
         *, person_id, resume_text, upload_order, expected_identity_epoch
@@ -318,10 +405,25 @@ async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatc
 
     jobs: list[dict] = []
 
+    async def claim(_person_id, data, *, retry=False):
+        assert retry is False
+        return {
+            "action": "start",
+            "job": {
+                **data,
+                "status": "processing",
+                "attempt": 1,
+                "claim_id": CLAIM_ID,
+                "claim_started_at_us": CLAIM_STARTED_AT_US,
+            },
+            "reason": "new",
+        }
+
     async def record(_person_id, data):
         jobs.append(data)
         return True
 
+    monkeypatch.setattr(cache, "claim_resume_job", claim)
     monkeypatch.setattr(cache, "set_resume_job", record)
 
     background = BackgroundTasks()
@@ -341,6 +443,10 @@ async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatc
     assert finished["status"] == "superseded"
     assert finished["filename"] == "older-resume.txt"
     assert finished["format"] == "txt"
+    assert finished["claim_id"] == CLAIM_ID
+    assert durable_calls["complete"] == [
+        (durable_calls["bind"][0]["source_job_id"], CLAIM_ID)
+    ]
     assert side_effects == []
 
 
@@ -348,12 +454,14 @@ async def test_file_upload_skips_cache_and_embeddings_when_superseded(monkeypatc
 async def test_background_resume_failure_always_writes_a_terminal_job(monkeypatch):
     """The worker has no request to report through, so its error job is final."""
     jobs: list[dict] = []
+    durable_calls = _install_durable_handoff(monkeypatch)
 
     async def fail_ingest(**_kwargs):
         raise RuntimeError("provider disappeared")
 
     async def record(person_id, data):
         jobs.append({"person_id": person_id, **data})
+        return True
 
     monkeypatch.setattr(career_main, "ingest_resume", fail_ingest)
     monkeypatch.setattr(cache, "set_resume_job", record)
@@ -365,12 +473,19 @@ async def test_background_resume_failure_always_writes_a_terminal_job(monkeypatc
         identity_epoch=0,
         filename="resume.txt",
         fmt="txt",
+        claim_id=CLAIM_ID,
+        durable_job_id="durable:failure-person:0:3:failure",
+        durable_claim_id=CLAIM_ID,
     )
 
     assert jobs[-1]["status"] == "error"
     assert jobs[-1]["reason"] == "resume_processing_failed"
-    assert jobs[-1]["error_type"] == "RuntimeError"
+    assert jobs[-1]["message"]
+    assert "error_type" not in jobs[-1]
     assert jobs[-1]["upload_order"] == 3
+    assert durable_calls["complete"] == [
+        ("durable:failure-person:0:3:failure", CLAIM_ID)
+    ]
 
 
 # -- Reading back the resume on file -------------------------------------------
@@ -597,7 +712,8 @@ def test_the_upload_hands_off_instead_of_doing_the_work():
 
     assert "background.add_task" in source
     assert "_process_resume_upload" in source
-    assert "status_code=202" in source
+    assert 'admitted_job.get("status") == "processing"' in source
+    assert "status_code=response_status" in source
     # The ingest itself must not be awaited in the request path.
     assert "await ingest_resume(" not in source
 

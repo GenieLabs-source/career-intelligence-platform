@@ -8,6 +8,7 @@ import math
 import os
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal, Optional
+from urllib.parse import quote, urlencode
 
 from fastapi import (
     BackgroundTasks,
@@ -172,8 +173,14 @@ async def _startup():
 
 
 async def _shutdown():
-    await close_driver()
+    # Stop producers and drain detached resume recovery workers before closing
+    # the Neo4j driver they use. An interrupted worker deliberately leaves its
+    # durable payload pending so the next process can reclaim it.
     stop_scheduler()
+    from .ingestion import resume_jobs
+
+    await resume_jobs.drain_recovery_tasks(timeout_seconds=5)
+    await close_driver()
 
 
 @asynccontextmanager
@@ -1132,6 +1139,10 @@ class ResumeIngestRequest(BaseModel):
 
 class ResumeUploadReservationRequest(BaseModel):
     person_id: str
+    # The browser derives this from the selected file. Replaying a reserve
+    # request after a lost response must return the same order instead of
+    # turning a user's first successful upload into a later "version".
+    idempotency_key: str | None = Field(default=None, min_length=16, max_length=128)
 
 
 def _raise_for_resume_ingest_error(result: dict[str, Any]) -> None:
@@ -1167,9 +1178,14 @@ async def reserve_resume_upload(
     await authorize_person(request, req.person_id)
     try:
         identity_epoch = await person_identity_epoch(req.person_id)
+        reservation_options: dict[str, Any] = {
+            "expected_identity_epoch": identity_epoch,
+        }
+        if req.idempotency_key is not None:
+            reservation_options["idempotency_key"] = req.idempotency_key
         upload_order = await reserve_resume_upload_order(
             req.person_id,
-            expected_identity_epoch=identity_epoch,
+            **reservation_options,
         )
     except PersonErasedError as exc:
         raise HTTPException(
@@ -1296,8 +1312,9 @@ async def upload_resume_file(
     background: BackgroundTasks,
     person_id: str = Form(...),
     file: UploadFile = File(...),
-    upload_order: int | None = Form(None, ge=0),
+    upload_order: int | None = Form(None, ge=1),
     identity_epoch: int | None = Form(None, ge=0),
+    retry: bool = Form(False),
     request: Request = None,
 ):
     """
@@ -1305,7 +1322,15 @@ async def upload_resume_file(
     Extracts text, then passes to the same ingest_resume pipeline as text paste.
     """
     from . import cache
-    from memory.semantic import PersonErasedError, person_identity_epoch
+    from memory.semantic import (
+        PersonErasedError,
+        PersonIdentitySupersededError,
+        person_identity_epoch,
+    )
+
+    # Direct unit callers receive FastAPI's Form descriptor when they omit the
+    # optional argument; HTTP callers receive a real bool after parsing.
+    retry = retry if type(retry) is bool else False
 
     await authorize_person(request, person_id)
     # Bind admission to the generation returned by /reserve before reading the
@@ -1384,6 +1409,7 @@ async def upload_resume_file(
                    "Please check your file or paste the text directly.",
         )
 
+    resume_fingerprint = hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
     # The upload ends here. Everything past this point - an extraction, the
     # canonicalization calls, the embedding pass - is minutes of work, and it
     # was being done inside this request: CloudFront gives an origin sixty
@@ -1391,16 +1417,94 @@ async def upload_resume_file(
     # failed while the ingest carried on behind it and finished. The file is
     # accepted, the work is handed off, and the outcome is collected from
     # /career-dna/ingest/resume/status.
-    job_accepted = await cache.set_resume_job(person_id, {
-        "status": "processing",
-        "filename": file.filename,
-        "format": fmt,
-        "extracted_chars": len(resume_text),
-        "upload_order": upload_order,
-        "identity_epoch": identity_epoch,
-        "started_at": _utc_now_iso(),
-    })
-    if not job_accepted:
+    # FastAPI background tasks live only as long as this process. Persist the
+    # extracted payload before claiming or returning HTTP 202 so a replacement
+    # ECS task can recover an upload accepted by a process that disappears.
+    from .ingestion import resume_jobs
+
+    try:
+        durable_job = await resume_jobs.persist(
+            person_id=person_id,
+            resume_text=resume_text,
+            upload_order=upload_order,
+            identity_epoch=identity_epoch,
+            resume_fingerprint=resume_fingerprint,
+            filename=file.filename or "",
+            fmt=fmt,
+        )
+    except PersonIdentitySupersededError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This resume reservation belongs to an older account identity. "
+                "Reserve a new upload and retry."
+            ),
+        ) from exc
+    except PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Resume ingestion is disabled because this identity was erased.",
+        ) from exc
+    except Exception as exc:
+        logger.warning(
+            "resume_upload_durable_handoff_unavailable person_id=%s error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Resume upload could not be safely queued. Your file was not "
+                "accepted; please retry."
+            ),
+        ) from exc
+
+    try:
+        admission = await cache.claim_resume_job(person_id, {
+            "status": "processing",
+            "filename": file.filename,
+            "format": fmt,
+            "extracted_chars": len(resume_text),
+            "upload_order": upload_order,
+            "identity_epoch": identity_epoch,
+            "resume_fingerprint": resume_fingerprint,
+            "started_at": _utc_now_iso(),
+        }, retry=retry)
+    except PersonIdentitySupersededError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This resume reservation belongs to an older account identity. "
+                "Reserve a new upload and retry."
+            ),
+        ) from exc
+    except PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="Resume ingestion is disabled because this identity was erased.",
+        ) from exc
+    except Exception as exc:
+        logger.warning(
+            "resume_upload_admission_unavailable person_id=%s error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Resume upload admission is temporarily unavailable. Please retry.",
+        ) from exc
+    action = admission.get("action")
+    admitted_job = admission.get("job")
+    if action == "rejected" or not isinstance(admitted_job, dict):
+        try:
+            await resume_jobs.discard_unclaimed(durable_job["job_id"])
+        except Exception as exc:  # recovery will retry the safe discard
+            logger.warning(
+                "resume_upload_rejected_payload_cleanup_failed "
+                "person_id=%s error_type=%s",
+                person_id,
+                type(exc).__name__,
+            )
         raise HTTPException(
             status_code=409,
             detail=(
@@ -1408,27 +1512,121 @@ async def upload_resume_file(
                 "being deleted. Reserve a new upload and retry."
             ),
         )
-    background.add_task(
-        _process_resume_upload,
-        person_id=person_id,
-        resume_text=resume_text,
-        upload_order=upload_order,
-        identity_epoch=identity_epoch,
-        filename=file.filename or "",
-        fmt=fmt,
+    if action not in {"start", "existing"}:
+        raise HTTPException(
+            status_code=503,
+            detail="Resume upload admission returned an invalid state. Please retry.",
+        )
+
+    # A newer reservation for the same document can be coalesced onto the
+    # canonical existing job. Both the worker and its poll URL must use the
+    # admitted tuple, never the request tuple that happened to find it.
+    try:
+        bound_job = await resume_jobs.bind_claim(
+            durable_job["job_id"],
+            admitted_job={**admitted_job, "person_id": person_id},
+            replace_claim=action == "start",
+        )
+    except Exception as exc:
+        logger.warning(
+            "resume_upload_claim_binding_failed person_id=%s error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Resume upload could not be safely queued. Your reservation "
+                "is preserved; please retry."
+            ),
+        ) from exc
+    if bound_job is None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Resume upload could not acquire its processing claim. Your "
+                "reservation is preserved; please retry."
+            ),
+        )
+
+    canonical_order = bound_job.get("upload_order")
+    canonical_epoch = bound_job.get("identity_epoch")
+    if type(canonical_order) is not int or type(canonical_epoch) is not int:
+        raise HTTPException(
+            status_code=503,
+            detail="Resume upload admission returned an invalid reservation.",
+        )
+    admitted_status = admitted_job.get("status")
+    if admitted_status == "processing" and bound_job.get("should_launch") is True:
+        background.add_task(
+            _process_resume_upload,
+            person_id=person_id,
+            resume_text=bound_job["resume_text"],
+            upload_order=canonical_order,
+            identity_epoch=canonical_epoch,
+            filename=bound_job["filename"],
+            fmt=bound_job["format"],
+            attempt=bound_job["attempt"],
+            claim_id=bound_job["claim_id"],
+            durable_job_id=bound_job["job_id"],
+            durable_claim_id=bound_job["claim_id"],
+        )
+    elif admitted_status == "processing":
+        pass
+    elif admitted_status in {"ok", "partial", "error", "superseded"}:
+        # A replay after the terminal Redis write needs no durable payload. The
+        # exact-claim delete is safe even when another attempt has since won.
+        try:
+            await resume_jobs.complete_if_claim(
+                bound_job["job_id"],
+                bound_job["claim_id"],
+            )
+        except Exception as exc:
+            logger.warning(
+                "resume_upload_terminal_payload_cleanup_failed "
+                "person_id=%s error_type=%s",
+                person_id,
+                type(exc).__name__,
+            )
+    else:
+        raise HTTPException(
+            status_code=503,
+            detail="Resume upload admission returned an invalid state. Please retry.",
+        )
+
+    poll_path = _resume_upload_poll_path(
+        person_id,
+        upload_order=canonical_order,
+        identity_epoch=canonical_epoch,
     )
+
+    # A replay of a request whose result was already recorded returns that
+    # result directly. Replays of a live job reattach to its poll URL without
+    # launching a second extraction.
+    response_status = 202 if admitted_job.get("status") == "processing" else 200
     return JSONResponse(
-        status_code=202,
+        status_code=response_status,
         content={
-            "status": "processing",
             "person_id": person_id,
-            "filename": file.filename,
-            "format": fmt,
-            "extracted_chars": len(resume_text),
-            "upload_order": upload_order,
-            "identity_epoch": identity_epoch,
-            "poll": f"/career-dna/ingest/resume/status/{person_id}",
+            **_public_resume_job(admitted_job),
+            "poll": poll_path,
         },
+    )
+
+
+def _resume_upload_poll_path(
+    person_id: str,
+    *,
+    upload_order: int,
+    identity_epoch: int,
+) -> str:
+    query = urlencode({
+        "upload_order": upload_order,
+        "identity_epoch": identity_epoch,
+    })
+    return (
+        "/career-dna/ingest/resume/status/"
+        f"{quote(person_id, safe='')}?{query}"
     )
 
 
@@ -1436,6 +1634,84 @@ def _utc_now_iso() -> str:
     from datetime import datetime, timezone
 
     return datetime.now(timezone.utc).isoformat()
+
+
+_RESUME_JOB_SUMMARY_FIELDS = frozenset({
+    "status",
+    "reason",
+    "message",
+    "retryable",
+    "graph_status",
+    "reused_snapshot",
+    "concurrent_reuse",
+    "nodes_created",
+    "edges_created",
+    "work_history_entries",
+    "education_entries",
+    "skills_extracted",
+    "skills_written",
+    "certifications",
+    "additional_evidence",
+    "skipped",
+    "review_queue_size",
+    "validation_status",
+    "provenance_mode",
+    "quarantined_records",
+    "retried_sections",
+    "structured_sections",
+    "preserved_source_lines",
+    "finished_at",
+})
+
+# Well below the two-minute Redis processing lease. A live worker keeps its
+# exact claim fresh; a dead process stops heartbeating and becomes reclaimable.
+_RESUME_JOB_HEARTBEAT_SECONDS = 30
+
+
+def _resume_memory_sync_summary(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    allowed = {
+        "status",
+        "operation",
+        "retryable",
+        "message",
+        "tracking_status",
+        "graph_status",
+    }
+    return {key: value[key] for key in allowed if key in value}
+
+
+def _resume_job_record(result: dict[str, Any], trailer: dict[str, Any]) -> dict[str, Any]:
+    """Keep polling state useful without caching raw model/resume diagnostics."""
+    record = {
+        key: result[key]
+        for key in _RESUME_JOB_SUMMARY_FIELDS
+        if key in result
+    }
+    memory_sync = _resume_memory_sync_summary(result.get("memory_sync"))
+    if memory_sync is not None:
+        record["memory_sync"] = memory_sync
+    record.update(trailer)
+    return record
+
+
+def _public_resume_job(job: dict[str, Any]) -> dict[str, Any]:
+    """Project a cached job onto the status contract exposed to the browser."""
+    public_fields = _RESUME_JOB_SUMMARY_FIELDS | {
+        "upload_order",
+        "identity_epoch",
+        "attempt",
+        "started_at",
+        "finished_at",
+        "format",
+        "extracted_chars",
+    }
+    result = {key: job[key] for key in public_fields if key in job}
+    memory_sync = _resume_memory_sync_summary(job.get("memory_sync"))
+    if memory_sync is not None:
+        result["memory_sync"] = memory_sync
+    return result
 
 
 async def _process_resume_upload(
@@ -1446,6 +1722,10 @@ async def _process_resume_upload(
     filename: str,
     fmt: str,
     identity_epoch: int,
+    attempt: int = 1,
+    claim_id: str = "",
+    durable_job_id: str = "",
+    durable_claim_id: str = "",
 ) -> None:
     """Run the ingest after the upload has already been answered.
 
@@ -1462,7 +1742,63 @@ async def _process_resume_upload(
         "extracted_chars": len(resume_text),
         "upload_order": upload_order,
         "identity_epoch": identity_epoch,
+        "resume_fingerprint": hashlib.sha256(
+            resume_text.encode("utf-8")
+        ).hexdigest(),
+        "attempt": attempt,
     }
+    if claim_id:
+        trailer["claim_id"] = claim_id
+    heartbeat_task: asyncio.Task[None] | None = None
+    if claim_id and type(upload_order) is int and upload_order > 0:
+        # Re-check Redis immediately before any provider or graph work. A claim
+        # can be delayed between cache admission and durable binding while a
+        # Redis restart lets a newer claim win; the graph's empty-claim branch
+        # alone cannot identify that stale launcher.
+        try:
+            owns_claim = await cache.renew_resume_job_lease(
+                person_id,
+                identity_epoch=identity_epoch,
+                upload_order=upload_order,
+                resume_fingerprint=trailer["resume_fingerprint"],
+                attempt=attempt,
+                claim_id=claim_id,
+            )
+        except semantic_memory.PersonErasedError:
+            return
+        except Exception as exc:
+            logger.warning(
+                "resume_upload_initial_claim_check_failed "
+                "person_id=%s error_type=%s",
+                person_id,
+                type(exc).__name__,
+            )
+            # The durable payload remains pending. Recovery will retry after
+            # the cache becomes reachable; processing without ownership would
+            # create an unfenced duplicate.
+            return
+        if not owns_claim:
+            logger.info(
+                "resume_upload_stale_claim_not_started person_id=%s "
+                "identity_epoch=%s upload_order=%s",
+                person_id,
+                identity_epoch,
+                upload_order,
+            )
+            return
+        worker_task = asyncio.current_task()
+        heartbeat_task = asyncio.create_task(
+            _resume_job_lease_heartbeat(
+                person_id=person_id,
+                identity_epoch=identity_epoch,
+                upload_order=upload_order,
+                resume_fingerprint=trailer["resume_fingerprint"],
+                attempt=attempt,
+                claim_id=claim_id,
+                owner_task=worker_task,
+            ),
+            name=f"resume-lease-{claim_id[:12]}",
+        )
     try:
         ingest_kwargs: dict[str, Any] = {
             "person_id": person_id,
@@ -1473,9 +1809,19 @@ async def _process_resume_upload(
             ingest_kwargs["expected_identity_epoch"] = identity_epoch
         result = await ingest_resume(**ingest_kwargs)
         if result.get("status") in {"error", "superseded"}:
-            await cache.set_resume_job(person_id, {
-                **result, **trailer, "finished_at": _utc_now_iso(),
-            })
+            await _cancel_resume_job_heartbeat(heartbeat_task)
+            heartbeat_task = None
+            finished = {**trailer, "finished_at": _utc_now_iso()}
+            written = await cache.set_resume_job(
+                person_id,
+                _resume_job_record(result, finished),
+            )
+            await _complete_durable_resume_job(
+                written=written,
+                person_id=person_id,
+                durable_job_id=durable_job_id,
+                durable_claim_id=durable_claim_id,
+            )
             _log_resume_ingest_spend({**result, **trailer}, source="upload")
             return
 
@@ -1495,7 +1841,18 @@ async def _process_resume_upload(
             "finished_at": _utc_now_iso(),
         }
         _log_resume_ingest_spend(enriched, source="upload")
-        await cache.set_resume_job(person_id, enriched)
+        await _cancel_resume_job_heartbeat(heartbeat_task)
+        heartbeat_task = None
+        written = await cache.set_resume_job(
+            person_id,
+            _resume_job_record(enriched, trailer),
+        )
+        await _complete_durable_resume_job(
+            written=written,
+            person_id=person_id,
+            durable_job_id=durable_job_id,
+            durable_claim_id=durable_claim_id,
+        )
     except semantic_memory.PersonErasedError:
         # Deletion/reactivation won after this upload was accepted. The old
         # generation must leave no status record in the fresh identity.
@@ -1507,20 +1864,36 @@ async def _process_resume_upload(
         )
         return
     except Exception as exc:  # noqa: BLE001 - the job is the only place to report
-        logger.exception("resume_upload_processing_failed person_id=%s", person_id)
+        # Provider/validation exceptions can contain source excerpts. Keep the
+        # operational signal without putting resume text into CloudWatch.
+        logger.warning(
+            "resume_upload_processing_failed person_id=%s error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
         try:
-            await cache.set_resume_job(person_id, {
-                "status": "error",
-                "reason": "resume_processing_failed",
-                "message": (
-                    "Your resume was uploaded but could not be processed. "
-                    "Please try uploading it again."
-                ),
-                "retryable": True,
-                "error_type": type(exc).__name__,
-                **trailer,
-                "finished_at": _utc_now_iso(),
-            })
+            await _cancel_resume_job_heartbeat(heartbeat_task)
+            heartbeat_task = None
+            finished = {**trailer, "finished_at": _utc_now_iso()}
+            written = await cache.set_resume_job(
+                person_id,
+                _resume_job_record({
+                    "status": "error",
+                    "reason": "resume_processing_failed",
+                    "message": (
+                        "Your resume was uploaded but could not be processed. "
+                        "Please try uploading it again."
+                    ),
+                    "retryable": True,
+                    "error_type": type(exc).__name__,
+                }, finished),
+            )
+            await _complete_durable_resume_job(
+                written=written,
+                person_id=person_id,
+                durable_job_id=durable_job_id,
+                durable_claim_id=durable_claim_id,
+            )
         except semantic_memory.PersonErasedError:
             logger.info(
                 "resume_upload_error_not_recorded_stale_identity "
@@ -1528,11 +1901,99 @@ async def _process_resume_upload(
                 person_id,
                 identity_epoch,
             )
+    finally:
+        await _cancel_resume_job_heartbeat(heartbeat_task)
+
+
+async def _resume_job_lease_heartbeat(
+    *,
+    person_id: str,
+    identity_epoch: int,
+    upload_order: int,
+    resume_fingerprint: str,
+    attempt: int,
+    claim_id: str,
+    interval_seconds: float = _RESUME_JOB_HEARTBEAT_SECONDS,
+    owner_task: asyncio.Task[Any] | None = None,
+) -> None:
+    """Renew only this worker's exact claim until it finishes or loses it."""
+    from . import cache
+    from memory import semantic as semantic_memory
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            renewed = await cache.renew_resume_job_lease(
+                person_id,
+                identity_epoch=identity_epoch,
+                upload_order=upload_order,
+                resume_fingerprint=resume_fingerprint,
+                attempt=attempt,
+                claim_id=claim_id,
+            )
+        except semantic_memory.PersonErasedError:
+            if owner_task is not None and not owner_task.done():
+                owner_task.cancel()
+            return
+        except Exception as exc:  # the next heartbeat may outlive a short outage
+            logger.warning(
+                "resume_upload_lease_renewal_failed "
+                "person_id=%s error_type=%s",
+                person_id,
+                type(exc).__name__,
+            )
+            continue
+        if not renewed:
+            # Another claim (or eviction followed by recovery) now owns this
+            # logical job. Stop the expensive old extraction as well as fencing
+            # its terminal write; otherwise every failover still does duplicate
+            # model and graph work until the stale worker happens to finish.
+            if owner_task is not None and not owner_task.done():
+                owner_task.cancel()
+            return
+
+
+async def _cancel_resume_job_heartbeat(
+    heartbeat_task: asyncio.Task[None] | None,
+) -> None:
+    if heartbeat_task is None:
+        return
+    heartbeat_task.cancel()
+    try:
+        await heartbeat_task
+    except asyncio.CancelledError:
+        pass
+
+
+async def _complete_durable_resume_job(
+    *,
+    written: bool,
+    person_id: str,
+    durable_job_id: str,
+    durable_claim_id: str,
+) -> None:
+    """Delete private queued text only after the exact terminal cache write."""
+    if not written or not durable_job_id or not durable_claim_id:
+        return
+    from .ingestion import resume_jobs
+
+    try:
+        await resume_jobs.complete_if_claim(durable_job_id, durable_claim_id)
+    except Exception as exc:
+        # Redis already contains the terminal result. Leave the payload for the
+        # recovery sweep to clean; never turn completed work into a false error.
+        logger.warning(
+            "resume_upload_durable_cleanup_failed person_id=%s error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
 
 
 @app.get("/career-dna/ingest/resume/status/{person_id}")
 async def resume_upload_status(
     person_id: str,
+    upload_order: int | None = Query(None, ge=1),
+    identity_epoch: int | None = Query(None, ge=0),
     request: Request = None,
 ) -> dict[str, Any]:
     """Where the ingest for the last upload has got to.
@@ -1544,10 +2005,71 @@ async def resume_upload_status(
     from . import cache
 
     await authorize_person(request, person_id)
-    job = await cache.get_resume_job(person_id)
+    upload_order = upload_order if type(upload_order) is int else None
+    identity_epoch = identity_epoch if type(identity_epoch) is int else None
+    try:
+        # Hold the same durable identity lock used by ingestion and erasure.
+        # This makes the read linearizable with delete/reactivate and checks the
+        # requested identity epoch against Postgres, not only cached metadata.
+        async with semantic_memory.person_ingestion_guard(
+            person_id,
+            expected_identity_epoch=identity_epoch,
+        ) as active_epoch:
+            job = await cache.get_resume_job(person_id)
+            if (
+                isinstance(job, dict)
+                and job.get("identity_epoch") != active_epoch
+            ):
+                job = None
+    except semantic_memory.PersonIdentitySupersededError:
+        return {
+            "status": "superseded",
+            "reason": "resume_identity_epoch_conflict",
+            "person_id": person_id,
+            "upload_order": upload_order,
+            "identity_epoch": identity_epoch,
+        }
+    except semantic_memory.PersonErasedError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail="This identity was erased and is no longer available.",
+        ) from exc
+    except Exception as exc:
+        logger.warning(
+            "resume_upload_status_unavailable person_id=%s error_type=%s",
+            person_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Resume status is temporarily unavailable. Please keep this "
+                "page open while the status check retries."
+            ),
+        ) from exc
     if not isinstance(job, dict):
         return {"status": "no_job", "person_id": person_id}
-    return {"person_id": person_id, **job}
+
+    # Legacy callers may omit the qualifiers. New onboarding clients always
+    # bind the poll to the exact reservation so an older tab cannot mistake a
+    # newer upload (or a reactivated identity's upload) for its own result.
+    if identity_epoch is not None and job.get("identity_epoch") != identity_epoch:
+        return {
+            "status": "superseded",
+            "reason": "resume_identity_epoch_conflict",
+            "person_id": person_id,
+            "upload_order": upload_order,
+            "identity_epoch": identity_epoch,
+        }
+    if upload_order is not None and job.get("upload_order") != upload_order:
+        return {
+            "status": "superseded",
+            "reason": "resume_upload_order_conflict",
+            "person_id": person_id,
+            "upload_order": upload_order,
+            "identity_epoch": identity_epoch,
+        }
+    return {"person_id": person_id, **_public_resume_job(job)}
 
 
 async def _generate_embeddings(

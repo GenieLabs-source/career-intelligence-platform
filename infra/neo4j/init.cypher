@@ -33,6 +33,9 @@ CREATE CONSTRAINT additional_evidence_id IF NOT EXISTS
 CREATE CONSTRAINT resume_source_id IF NOT EXISTS
   FOR (rs:ResumeSource) REQUIRE rs.id IS UNIQUE;
 
+CREATE CONSTRAINT resume_ingest_job_id IF NOT EXISTS
+  FOR (job:ResumeIngestJob) REQUIRE job.id IS UNIQUE;
+
 CREATE CONSTRAINT institution_canonical_id IF NOT EXISTS
   FOR (i:Institution) REQUIRE i.canonical_id IS UNIQUE;
 

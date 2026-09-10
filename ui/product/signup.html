@@ -357,6 +357,13 @@ textarea{resize:vertical;min-height:80px}
     </div>
     <button class="btn-primary" id="resume-continue" onclick="startCareerAnalysis()" disabled>Continue</button>
   </div>
+  <div class="ob-card" id="resume-recovery-section" hidden>
+    <div class="sec-label">Step 2 of 3</div>
+    <h2>Your resume is already uploaded</h2>
+    <div class="desc">Your unfinished Career Discovery is saved. Continue with the resume already on your account, or upload a different one before you proceed.</div>
+    <button type="button" class="btn-primary" id="resume-existing-continue" onclick="continueRecoveredDiscovery()">Continue with uploaded resume</button>
+    <button type="button" class="btn-skip" id="resume-reupload" onclick="chooseDifferentResume()">Upload a different resume</button>
+  </div>
 </div>
 
 <!-- ════════════ PAGE 3: CAREER ANALYSIS ════════════ -->
@@ -416,7 +423,7 @@ textarea{resize:vertical;min-height:80px}
         </div>
         <h2>Resume upload didn&rsquo;t finish</h2>
         <p id="p2-error-message">We couldn&rsquo;t analyse your resume. Retry the upload or choose another file.</p>
-        <button type="button" class="ca-next" onclick="retryResumeUpload()">Retry upload <span class="arrow">&rarr;</span></button>
+        <button type="button" class="ca-next" id="p2-retry-upload" onclick="retryResumeUpload()">Retry upload <span class="arrow">&rarr;</span></button>
         <button type="button" class="ca-next" style="margin-top:10px;background:var(--card);color:var(--r);border:1px solid var(--r)" onclick="chooseDifferentResume()">Choose another resume</button>
       </div>
       <div id="p2-ready" style="display:none">
@@ -503,6 +510,158 @@ var resumeReady = false;
 var resumePromise = null;
 var resumeWaitVersion = 0;
 var resumeUploadVersion = 0;
+// Recovery is staged on the approved resume step. Authentication must never
+// render the interview itself; the user explicitly chooses whether to continue
+// with this uploaded resume or replace it first.
+var stagedDiscoverySession = null;
+// One selected file owns one server reservation. A transport/status retry must
+// reuse it; reserving again turns a successful first ingest into "Version 2".
+var resumeReservation = null;
+var resumeReservationFile = null;
+var resumeReservationPersonId = '';
+var resumeReservationSelectionVersion = -1;
+var resumeReservationRequest = null;
+var resumeFileSelectionVersion = 0;
+var resumeFileIdempotencyKeys = new WeakMap();
+
+function _randomResumeIdempotencyKey() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  var bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  var hex = Array.from(bytes, function(value) {
+    return value.toString(16).padStart(2, '0');
+  });
+  return hex.slice(0, 4).join('') + '-' +
+    hex.slice(4, 6).join('') + '-' +
+    hex.slice(6, 8).join('') + '-' +
+    hex.slice(8, 10).join('') + '-' +
+    hex.slice(10).join('');
+}
+
+function _idempotencyKeyForResume(file) {
+  var existing = resumeFileIdempotencyKeys.get(file);
+  if (existing) return existing;
+  var pending = (async function() {
+    try {
+      var contents = await file.arrayBuffer();
+      var digest = await crypto.subtle.digest('SHA-256', contents);
+      return Array.from(new Uint8Array(digest), function(value) {
+        return value.toString(16).padStart(2, '0');
+      }).join('');
+    } catch (error) {
+      // Older/privacy-restricted browsers can disable SubtleCrypto. A secure
+      // UUID still keeps every retry for this selected File on one key.
+      return _randomResumeIdempotencyKey();
+    }
+  })();
+  resumeFileIdempotencyKeys.set(file, pending);
+  return pending;
+}
+
+function _clearResumeReservation() {
+  resumeReservation = null;
+  resumeReservationFile = null;
+  resumeReservationPersonId = '';
+  resumeReservationSelectionVersion = -1;
+  // An already-sent request cannot be cancelled here, but detaching it makes
+  // its guarded completion incapable of overwriting the next file's state.
+  resumeReservationRequest = null;
+}
+
+function _resumeAttemptIsCurrent(uploadVersion, file, selectionVersion, ownerId) {
+  return uploadVersion === resumeUploadVersion &&
+    file === currentFile &&
+    selectionVersion === resumeFileSelectionVersion &&
+    ownerId === personId;
+}
+
+async function _reservationForResume(uploadVersion, file, selectionVersion, ownerId) {
+  if (
+    resumeReservation &&
+    resumeReservationFile === file &&
+    resumeReservationPersonId === ownerId &&
+    resumeReservationSelectionVersion === selectionVersion
+  ) {
+    return resumeReservation;
+  }
+
+  var request = resumeReservationRequest;
+  if (
+    !request ||
+    request.file !== file ||
+    request.ownerId !== ownerId ||
+    request.selectionVersion !== selectionVersion
+  ) {
+    request = {
+      file: file,
+      ownerId: ownerId,
+      selectionVersion: selectionVersion,
+      startedForUploadVersion: uploadVersion,
+      promise: null
+    };
+    request.promise = (async function() {
+      var idempotencyKey = await _idempotencyKeyForResume(file);
+      if (
+        file !== currentFile ||
+        selectionVersion !== resumeFileSelectionVersion ||
+        ownerId !== personId
+      ) {
+        return null;
+      }
+      var reserveRes = await window.StarityAPI.careerDna(
+        '/career-dna/ingest/resume/reserve',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            person_id: ownerId,
+            idempotency_key: idempotencyKey
+          })
+        }
+      );
+      if (!reserveRes.ok) throw new Error('Resume upload reservation failed');
+      var reservation = await reserveRes.json();
+      var identityEpoch = reservation && reservation.identity_epoch;
+      var uploadOrder = reservation && reservation.upload_order;
+      if (!Number.isSafeInteger(identityEpoch) || identityEpoch < 0) {
+        throw new Error('Resume upload reservation returned an invalid identity');
+      }
+      if (!Number.isSafeInteger(uploadOrder) || uploadOrder < 1) {
+        throw new Error('Resume upload reservation returned an invalid order');
+      }
+
+      // File object identity plus a monotonic selection generation prevents a
+      // late response for a removed/reselected file from becoming reusable.
+      if (
+        file === currentFile &&
+        selectionVersion === resumeFileSelectionVersion &&
+        ownerId === personId
+      ) {
+        resumeReservation = reservation;
+        resumeReservationFile = file;
+        resumeReservationPersonId = ownerId;
+        resumeReservationSelectionVersion = selectionVersion;
+      }
+      return reservation;
+    })().finally(function() {
+      if (resumeReservationRequest === request) {
+        resumeReservationRequest = null;
+      }
+    });
+    resumeReservationRequest = request;
+  }
+
+  var reservation = await request.promise;
+  if (
+    !reservation ||
+    !_resumeAttemptIsCurrent(uploadVersion, file, selectionVersion, ownerId)
+  ) {
+    return null;
+  }
+  return reservation;
+}
 
 function showPage(id) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -696,6 +855,39 @@ function _showDiscoveryRecoveryRetry(id) {
   };
 }
 
+function showResumeUploadStep() {
+  var upload = document.getElementById('upload-section');
+  var recovery = document.getElementById('resume-recovery-section');
+  if (upload) upload.hidden = false;
+  if (recovery) recovery.hidden = true;
+  showPage('page-resume');
+}
+
+function stageRecoveredDiscovery(session) {
+  var sessionId = String((session && session.session_id) || '').trim();
+  if (!sessionId) throw new Error('Discovery recovery returned no session id');
+  stagedDiscoverySession = session;
+  writeDiscoveryStorage('session', sessionId);
+  var upload = document.getElementById('upload-section');
+  var recovery = document.getElementById('resume-recovery-section');
+  if (upload) upload.hidden = true;
+  if (recovery) recovery.hidden = false;
+  showPage('page-resume');
+}
+
+function continueRecoveredDiscovery() {
+  if (!stagedDiscoverySession) {
+    // A fast double-click can arrive after the first click synchronously moved
+    // the session into the interview. Treat it as the same successful action.
+    if (ivSessionId) return;
+    _showDiscoveryRecoveryRetry(discoveryOwnerId());
+    return;
+  }
+  var session = stagedDiscoverySession;
+  showDiscoveryInterviewShell();
+  applyRecoveredDiscoverySession(session);
+}
+
 async function _continueAfterAuthentication(id) {
   var returnTarget = _safeReturnTarget();
   try {
@@ -723,7 +915,7 @@ async function _continueAfterAuthentication(id) {
   if (returnTarget) {
     sessionStorage.setItem('starity_post_onboarding_return', returnTarget);
   }
-  showPage('page-resume');
+  showResumeUploadStep();
 }
 
 function _postOnboardingDestination() {
@@ -786,7 +978,9 @@ function handleFile(file) {
     alert('Unsupported file type. Please upload a PDF or DOCX resume.');
     return;
   }
+  resumeFileSelectionVersion += 1;
   currentFile = file;
+  _clearResumeReservation();
   currentFileText = null;
   if (file.type !== 'application/pdf') {
     var reader = new FileReader();
@@ -800,7 +994,9 @@ function handleFile(file) {
 }
 
 function removeFile() {
+  resumeFileSelectionVersion += 1;
   currentFile = null;
+  _clearResumeReservation();
   document.getElementById('file-info').style.display = 'none';
   dropzone.style.display = '';
   document.getElementById('file-input').value = '';
@@ -1349,11 +1545,17 @@ function startCareerAnalysis() {
   caStep = 0;
   caSaving = false;
   caCompletionRequestId = null;
-  clearDiscoveryStorage();
+  var shouldRecoverDiscovery = Boolean(stagedDiscoverySession);
+  if (!shouldRecoverDiscovery) {
+    clearDiscoveryStorage();
+  }
   ivSessionId = null;
-  ivRecoveryAttempted = true;
-  ivStartRequestId = crypto.randomUUID();
-  writeDiscoveryStorage('start_request', ivStartRequestId);
+  // A replacement resume must still attach to the already-active interview;
+  // checking shared state again prevents a second discovery session. A wholly
+  // new onboarding already completed the auth-time recovery check.
+  ivRecoveryAttempted = !shouldRecoverDiscovery;
+  ivStartRequestId = shouldRecoverDiscovery ? null : crypto.randomUUID();
+  if (ivStartRequestId) writeDiscoveryStorage('start_request', ivStartRequestId);
   ivPendingAnswer = null;
   renderCard(caQuestions[0], 0);
 
@@ -1362,40 +1564,146 @@ function startCareerAnalysis() {
   resumePromise = beginResumeUpload(++resumeUploadVersion);
 }
 
-async function beginResumeUpload(uploadVersion) {
+async function beginResumeUpload(uploadVersion, retryExisting) {
+  var selectedFile = currentFile;
+  var selectedFileVersion = resumeFileSelectionVersion;
+  var selectedPersonId = personId;
   try {
-    var reserveRes = await window.StarityAPI.careerDna('/career-dna/ingest/resume/reserve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ person_id: personId })
-    });
-    if (!reserveRes.ok) throw new Error('Resume upload reservation failed');
-    var reservation = await reserveRes.json();
-    var identityEpoch = reservation && reservation.identity_epoch;
-    if (!Number.isSafeInteger(identityEpoch) || identityEpoch < 0) {
-      throw new Error('Resume upload reservation returned an invalid identity');
+    if (!selectedFile) {
+      throw new Error('Please choose a resume before starting the upload.');
     }
+    var reservation = await _reservationForResume(
+      uploadVersion,
+      selectedFile,
+      selectedFileVersion,
+      selectedPersonId
+    );
+    if (!reservation) {
+      return {
+        ok: false,
+        cancelled: true,
+        retryable: false,
+        message: 'Resume upload was replaced'
+      };
+    }
+    var identityEpoch = reservation.identity_epoch;
+    var uploadOrder = reservation.upload_order;
     var fd = new FormData();
-    fd.append('person_id', personId);
-    fd.append('file', currentFile);
-    if (reservation.upload_order !== undefined && reservation.upload_order !== null) {
-      fd.append('upload_order', String(reservation.upload_order));
-    }
+    fd.append('person_id', selectedPersonId);
+    fd.append('file', selectedFile);
+    fd.append('upload_order', String(uploadOrder));
     fd.append('identity_epoch', String(identityEpoch));
+    fd.append('retry', retryExisting ? 'true' : 'false');
     var uploadRes = await window.StarityAPI.careerDna('/career-dna/ingest/resume/upload', {
       method: 'POST', body: fd
     });
-    if (!uploadRes.ok) throw new Error('Resume upload failed');
+    if (!uploadRes.ok) {
+      var uploadFailure = await uploadRes.json().catch(function() { return {}; });
+      var uploadDetail = uploadFailure && uploadFailure.detail;
+      var uploadMessage = typeof uploadDetail === 'string'
+        ? uploadDetail
+        : (uploadDetail && uploadDetail.message);
+      // A reservation from an old identity or a conflicting file cannot be
+      // retried safely. The next click must obtain a fresh reservation.
+      if (
+        (uploadRes.status === 409 || uploadRes.status === 410) &&
+        _resumeAttemptIsCurrent(
+          uploadVersion,
+          selectedFile,
+          selectedFileVersion,
+          selectedPersonId
+        )
+      ) {
+        _clearResumeReservation();
+      }
+      throw new Error(uploadMessage || 'Resume upload failed');
+    }
     var uploadData = await uploadRes.json();
+    if (!_resumeAttemptIsCurrent(
+      uploadVersion,
+      selectedFile,
+      selectedFileVersion,
+      selectedPersonId
+    )) {
+      return {
+        ok: false,
+        cancelled: true,
+        retryable: false,
+        message: 'Resume upload was replaced'
+      };
+    }
     // The upload answers once the file is stored; reading it takes minutes and
     // no longer happens inside that request, so wait for the job to settle.
     if (uploadData.status === 'processing') {
-      uploadData = await _awaitResumeIngest(personId);
+      uploadData = await _awaitResumeIngest(selectedPersonId, {
+        pollPath: uploadData.poll,
+        uploadOrder: uploadOrder,
+        identityEpoch: identityEpoch
+      });
+    }
+    if (!_resumeAttemptIsCurrent(
+      uploadVersion,
+      selectedFile,
+      selectedFileVersion,
+      selectedPersonId
+    )) {
+      return {
+        ok: false,
+        cancelled: true,
+        retryable: false,
+        message: 'Resume upload was replaced'
+      };
+    }
+    if (uploadData.status === 'error') {
+      var errorRetryable = uploadData.retryable === true;
+      if (!errorRetryable) _clearResumeReservation();
+      resumeReady = false;
+      return {
+        ok: false,
+        status: 'error',
+        retryable: errorRetryable,
+        message: uploadData.message || (
+          errorRetryable
+            ? 'Resume processing failed. Please try again.'
+            : 'This resume could not be processed. Choose another resume to continue.'
+        )
+      };
+    }
+    if (uploadData.status === 'partial') {
+      var memorySync = uploadData.memory_sync || {};
+      resumeReady = false;
+      return {
+        ok: false,
+        status: 'partial',
+        retryable: true,
+        message: uploadData.message || memorySync.message || (
+          'Your Career DNA was saved, but resume processing did not finish. ' +
+          'Retry to complete it without creating another resume version.'
+        )
+      };
     }
     if (uploadData.status === 'superseded') {
-      throw new Error(uploadData.reason || 'Resume upload was superseded; please retry');
+      _clearResumeReservation();
+      resumeReady = false;
+      return {
+        ok: false,
+        status: 'superseded',
+        retryable: true,
+        message: uploadData.reason || 'Resume upload was superseded; please retry'
+      };
     }
-    if (uploadVersion !== resumeUploadVersion) {
-      return { ok: false, cancelled: true, message: 'Resume upload was replaced' };
+    if (uploadData.status !== 'ok') {
+      _clearResumeReservation();
+      resumeReady = false;
+      return {
+        ok: false,
+        status: String(uploadData.status || 'invalid'),
+        retryable: false,
+        message: (
+          'Resume processing returned an unsupported result. ' +
+          'Choose another resume to continue.'
+        )
+      };
     }
     var extraction = uploadData;
     if (uploadData.detail) {
@@ -1439,15 +1747,37 @@ async function beginResumeUpload(uploadVersion) {
       }
     }
     console.log('Resume extracted:', ivBullets.length, 'bullets');
-    if (uploadVersion === resumeUploadVersion) resumeReady = true;
+    if (_resumeAttemptIsCurrent(
+      uploadVersion,
+      selectedFile,
+      selectedFileVersion,
+      selectedPersonId
+    )) {
+      resumeReady = true;
+    }
     return { ok: true };
   } catch(e) {
-    if (uploadVersion === resumeUploadVersion) resumeReady = false;
+    var attemptIsCurrent = _resumeAttemptIsCurrent(
+      uploadVersion,
+      selectedFile,
+      selectedFileVersion,
+      selectedPersonId
+    );
+    if (attemptIsCurrent && e && e.invalidatesResumeReservation) {
+      _clearResumeReservation();
+    }
+    if (attemptIsCurrent) {
+      resumeReady = false;
+    }
     console.warn('Resume upload failed:', e);
-    return {
+    var failure = {
       ok: false,
       message: e && e.message ? e.message : 'Resume upload failed'
     };
+    if (e && typeof e.retryable === 'boolean') {
+      failure.retryable = e.retryable;
+    }
+    return failure;
   }
 }
 
@@ -1459,6 +1789,7 @@ function resetResumeLoadingState() {
   document.getElementById('p2-bar').style.width = '0%';
   document.getElementById('p2-status').textContent = 'Reading your resume...';
   document.getElementById('p2-error-message').textContent = 'We couldn\'t analyse your resume. Retry the upload or choose another file.';
+  document.getElementById('p2-retry-upload').style.display = '';
 }
 
 function retryResumeUpload() {
@@ -1468,7 +1799,7 @@ function retryResumeUpload() {
   }
   resetResumeLoadingState();
   resumeReady = false;
-  resumePromise = beginResumeUpload(++resumeUploadVersion);
+  resumePromise = beginResumeUpload(++resumeUploadVersion, true);
   waitForResume();
 }
 
@@ -1480,7 +1811,7 @@ function chooseDifferentResume() {
   resumeExtraction = null;
   document.getElementById('phase2').classList.remove('interview-active');
   removeFile();
-  showPage('page-resume');
+  showResumeUploadStep();
 }
 
 // ════════════════════════════════════════════════
@@ -1699,30 +2030,139 @@ function speakAndListen(text) {
 
 // Poll the ingest job until it settles. Bounded, and every ending is one the
 // caller can act on: this drives an onboarding step that must not sit forever.
-async function _awaitResumeIngest(pid) {
-  var deadline = Date.now() + 300000;
-  var delay = 1500;
-  while (Date.now() < deadline) {
-    await new Promise(function (resolve) { setTimeout(resolve, delay); });
-    delay = Math.min(delay * 1.3, 6000);
-    var job;
+async function _awaitResumeIngest(pid, pollOptions) {
+  // A 202 means this upload was accepted. One missing read during a rollout or
+  // transient store failure is not enough evidence to make a new user upload
+  // the same resume again.
+  var options = pollOptions || {};
+  var now = typeof options.now === 'function'
+    ? options.now
+    : function() { return Date.now(); };
+  var sleep = typeof options.sleep === 'function'
+    ? options.sleep
+    : function(ms) {
+        return new Promise(function(resolve) { setTimeout(resolve, ms); });
+      };
+  var timeoutMs = Number.isFinite(options.timeoutMs)
+    ? Math.max(1, options.timeoutMs)
+    : 900000;
+  var maxNoJobResponses = Number.isFinite(options.maxNoJobResponses)
+    ? Math.max(0, options.maxNoJobResponses)
+    : 30;
+  var noJobGraceMs = Number.isFinite(options.noJobGraceMs)
+    ? Math.max(0, options.noJobGraceMs)
+    : 120000;
+  var deadline = now() + timeoutMs;
+  var delay = Number.isFinite(options.initialDelayMs)
+    ? Math.max(0, options.initialDelayMs)
+    : 1500;
+  var maxDelay = Number.isFinite(options.maxDelayMs)
+    ? Math.max(delay, options.maxDelayMs)
+    : 6000;
+  var consecutiveNoJob = 0;
+  var noJobStartedAt = null;
+  var lastPollProblem = '';
+  var pollPath = typeof options.pollPath === 'string' && options.pollPath
+    ? options.pollPath
+    : '/career-dna/ingest/resume/status/' + encodeURIComponent(pid);
+  // New servers return the exact, qualified poll path. These parameters keep
+  // the fallback safe with an older response shape and prevent this upload
+  // from accidentally collecting a newer tab's job.
+  if (pollPath.indexOf('?') === -1) {
+    var pollParams = new URLSearchParams();
+    if (Number.isSafeInteger(options.uploadOrder) && options.uploadOrder > 0) {
+      pollParams.set('upload_order', String(options.uploadOrder));
+    }
+    if (Number.isSafeInteger(options.identityEpoch) && options.identityEpoch >= 0) {
+      pollParams.set('identity_epoch', String(options.identityEpoch));
+    }
+    if (pollParams.toString()) pollPath += '?' + pollParams.toString();
+  }
+
+  while (now() < deadline) {
+    await sleep(delay);
+    delay = Math.min(delay * 1.3, maxDelay);
+
+    var res;
     try {
-      var res = await window.StarityAPI.careerDna(
-        '/career-dna/ingest/resume/status/' + encodeURIComponent(pid)
-      );
-      if (!res.ok) continue;
-      job = await res.json();
+      res = await window.StarityAPI.careerDna(pollPath);
     } catch (error) {
+      lastPollProblem = 'network';
       continue;
     }
-    if (!job || job.status === 'processing') continue;
+
+    if (!res.ok) {
+      var statusCode = Number(res.status) || 0;
+      if (statusCode === 401 || statusCode === 403) {
+        var authError = new Error(
+          'Your session expired while we were reading your resume. Sign in again, then retry.'
+        );
+        authError.retryable = false;
+        throw authError;
+      }
+      // Timeouts, rate limits, and server failures can recover while the
+      // accepted job continues. A 409 is an identity/protocol conflict here,
+      // not a transport retry signal, so it must remain actionable.
+      if (
+        statusCode >= 400 && statusCode < 500 &&
+        [408, 425, 429].indexOf(statusCode) === -1
+      ) {
+        var statusError = new Error(
+          'The server could not check this resume upload (HTTP ' +
+          statusCode + '). Please retry the upload.'
+        );
+        if (statusCode === 409 || statusCode === 410) {
+          statusError.invalidatesResumeReservation = true;
+          statusError.retryable = statusCode === 409;
+        } else {
+          statusError.retryable = false;
+        }
+        throw statusError;
+      }
+      lastPollProblem = 'http';
+      continue;
+    }
+
+    var job;
+    try {
+      job = await res.json();
+    } catch (error) {
+      lastPollProblem = 'response';
+      continue;
+    }
+    if (!job || typeof job.status !== 'string') {
+      lastPollProblem = 'response';
+      continue;
+    }
+
+    lastPollProblem = '';
+    if (job.status === 'processing') {
+      consecutiveNoJob = 0;
+      noJobStartedAt = null;
+      continue;
+    }
     if (job.status === 'no_job') {
+      var observedAt = now();
+      if (noJobStartedAt === null) noJobStartedAt = observedAt;
+      consecutiveNoJob += 1;
+      if (
+        consecutiveNoJob <= maxNoJobResponses &&
+        observedAt - noJobStartedAt < noJobGraceMs
+      ) {
+        continue;
+      }
       throw new Error('The server lost track of this upload. Please try again.');
     }
-    if (job.status === 'error') {
-      throw new Error(job.message || 'Resume processing failed');
-    }
+    // Every other named state is terminal. The caller owns the strict status
+    // allowlist so direct-upload and polled responses follow one state machine.
     return job;
+  }
+
+  if (lastPollProblem) {
+    throw new Error(
+      "We couldn't confirm your resume status because status checks kept failing. " +
+      'Check your connection and try again.'
+    );
   }
   throw new Error('Your resume is still being read. Please try again in a minute.');
 }
@@ -1757,6 +2197,8 @@ async function waitForResume() {
     document.getElementById('p2-ready').style.display = 'none';
     document.getElementById('p2-error-message').textContent =
       (result && result.message) || 'Resume upload failed';
+    document.getElementById('p2-retry-upload').style.display =
+      result && result.retryable === false ? 'none' : '';
     document.getElementById('p2-error').style.display = '';
     return;
   }
@@ -2064,6 +2506,7 @@ function showDiscoveryInterviewShell() {
 function applyRecoveredDiscoverySession(session) {
   ivSessionId = String(session.session_id || '').trim();
   if (!ivSessionId) throw new Error('Discovery recovery returned no session id');
+  stagedDiscoverySession = null;
   writeDiscoveryStorage('session', ivSessionId);
   ivSessionStarting = false;
   ivStartPromise = null;
@@ -2112,16 +2555,19 @@ function applyRecoveredDiscoverySession(session) {
 
 async function resumeDiscoveryAfterAuthentication(pid) {
   var session = await fetchActiveDiscoverySession(pid);
-  if (!session) return false;
+  if (!session) {
+    stagedDiscoverySession = null;
+    return false;
+  }
   ivRecoveryAttempted = true;
-  showDiscoveryInterviewShell();
-  applyRecoveredDiscoverySession(session);
+  stageRecoveredDiscovery(session);
   return true;
 }
 
 function startDiscoverySession() {
   if (ivSessionStarting) return ivStartPromise;
   var pid = personId || localStorage.getItem('starity_person_id');
+  var recoveryLookupPending = false;
   var onboardingAnswers = {};
   try {
     var cachedCareerDna = JSON.parse(localStorage.getItem('starity_career_dna') || '{}');
@@ -2155,8 +2601,11 @@ function startDiscoverySession() {
   ivStartPromise = (async function() {
     if (!ivRecoveryAttempted) {
       ivRecoveryAttempted = true;
+      recoveryLookupPending = true;
       var recovered = await fetchActiveDiscoverySession(pid);
+      recoveryLookupPending = false;
       if (recovered) return { recovered: recovered };
+      stagedDiscoverySession = null;
       writeDiscoveryStorage('session', '');
       writeDiscoveryStorage('pending', '');
       writeDiscoveryStorage('start_request', '');
@@ -2222,6 +2671,9 @@ function startDiscoverySession() {
   }).catch(function(e) {
     hideTyping();
     console.warn('Discovery session start failed:', e);
+    // A failed recovery read is not evidence that no active session exists.
+    // Retry the read instead of allowing the next click to create a duplicate.
+    if (recoveryLookupPending) ivRecoveryAttempted = false;
     ivSessionId = null;
     ivSessionStarting = false;
     ivStartPromise = null;

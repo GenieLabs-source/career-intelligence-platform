@@ -236,7 +236,7 @@ def test_a_restated_achievement_replaces_the_one_it_restates():
     assert "NOT achievement.id IN $written_achievement_ids" in sql
 
 
-def test_a_run_that_wrote_nothing_prunes_nothing():
+def test_no_structured_records_does_not_prune_structured_history():
     """No roles written is not a finding that the person holds none."""
     sql = " ".join(_prune_sql(
         written_role_ids=[], written_certification_ids=[],
@@ -246,6 +246,29 @@ def test_a_run_that_wrote_nothing_prunes_nothing():
     assert "written_role_ids" not in sql
     assert "written_certification_ids" not in sql
     assert "written_achievement_ids" not in sql
+
+
+def test_same_resume_evidence_is_authoritatively_pruned_even_when_empty():
+    from career_dna_service.ingestion.resume_pipeline import (
+        _resume_graph_prune_statements,
+    )
+
+    statements = _resume_graph_prune_statements(
+        person_id="p1",
+        resume_fingerprint="fp",
+        source_id="s1",
+        written_evidence_ids=[],
+    )
+    matching = [
+        (query, params)
+        for query, params in statements
+        if "NOT evidence.id IN $written_evidence_ids" in query
+    ]
+
+    assert len(matching) == 1
+    query, params = matching[0]
+    assert "= $resume_fingerprint" in query
+    assert params["written_evidence_ids"] == []
 
 
 def test_the_fingerprint_prune_still_covers_a_replaced_resume():

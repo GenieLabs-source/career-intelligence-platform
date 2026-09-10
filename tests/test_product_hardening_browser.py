@@ -139,6 +139,7 @@ def _install_deployed_routes(
     brain_profile: dict[str, object] | None = None,
     graph_profile: dict[str, object] | None = None,
     profile_status: int = 200,
+    active_discovery: dict[str, object] | None = None,
 ) -> list[tuple[str, str]]:
     calls: list[tuple[str, str]] = []
     resolved_brain = brain_profile or {
@@ -169,6 +170,9 @@ def _install_deployed_routes(
             return
         if path == f"/api/brain/brain/profile/{PERSON_ID}":
             route.fulfill(status=profile_status, json=resolved_brain)
+            return
+        if path == f"/api/career-dna/career-dna/discovery/active/{PERSON_ID}":
+            route.fulfill(json=active_discovery or {"active": False})
             return
         if path == "/api/brain/candidate/career-intelligence":
             route.fulfill(json=_career_intelligence())
@@ -464,6 +468,71 @@ def test_signup_profile_lookup_failure_shows_retry_without_starting_onboarding()
         browser.close()
 
 
+def test_active_discovery_waits_on_resume_step_for_an_explicit_choice():
+    sync_api = _require_browser_tests()
+    active_session = {
+        "session_id": "unfinished-discovery-session",
+        "status": "active",
+        "turn": 2,
+        "messages": [
+            {
+                "role": "assistant",
+                "content": "Tell me what you want to explore next.",
+            }
+        ],
+        "completed_request_ids": [],
+    }
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        calls = _install_deployed_routes(
+            page,
+            brain_profile=_brain_profile(5),
+            active_discovery={"active": True, "session": active_session},
+        )
+
+        page.goto(
+            f"{APP_ORIGIN}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        page.locator("#resume-recovery-section").wait_for(state="visible")
+
+        assert page.locator("#page-resume").is_visible()
+        assert page.locator("#page-analysis").is_hidden()
+        assert page.locator("#upload-section").is_hidden()
+        assert page.locator("#resume-existing-continue").is_visible()
+        assert page.locator("#resume-reupload").is_visible()
+        assert page.locator("#phase2").is_hidden()
+
+        page.locator("#resume-reupload").click()
+        assert page.locator("#upload-section").is_visible()
+        assert page.locator("#resume-recovery-section").is_hidden()
+        assert page.locator("#dropzone").is_visible()
+        assert page.locator("#resume-continue").is_disabled()
+        assert page.locator("#page-analysis").is_hidden()
+
+        page.reload(wait_until="domcontentloaded")
+        page.locator("#resume-recovery-section").wait_for(state="visible")
+        page.locator("#resume-existing-continue").click()
+        page.locator("#phase2").wait_for(state="visible")
+
+        assert page.locator("#page-analysis").is_visible()
+        assert "Tell me what you want to explore next." in page.locator(
+            "#iv-messages"
+        ).inner_text()
+        assert not any(
+            method == "POST" and path.endswith("/career-dna/discovery/start")
+            for method, path in calls
+        )
+        assert not any(
+            path == f"/api/brain/brain/profile/{PERSON_ID}" for _, path in calls
+        )
+
+        browser.close()
+
+
 def test_new_signup_preserves_safe_return_target_until_onboarding_finishes():
     sync_api = _require_browser_tests()
     target = "/product/roadmap.html?status=archived#plan-7"
@@ -729,6 +798,11 @@ def test_resume_pdf_and_ai_finalize_are_working_grounded_actions():
         ]
         graph_profile["additional_evidence"] = [
             {
+                "category": "summary",
+                "text": "Source-backed summary from the uploaded resume.",
+                "source": "resume",
+            },
+            {
                 "category": "project",
                 "text": "Open-source accessibility project",
                 "source": "resume",
@@ -801,7 +875,12 @@ def test_resume_pdf_and_ai_finalize_are_working_grounded_actions():
         resume_body = page.locator("#resume-paper").inner_text()
         assert "Current salary 90 LPA" not in resume_body
         assert "Motivated by growth" not in resume_body
-        assert "Professional Summary" not in resume_body
+        assert page.locator("#resume-paper .sec-title").filter(
+            has_text="Professional Summary"
+        ).count() == 1
+        assert page.locator("#resume-paper .body").filter(
+            has_text="Source-backed summary from the uploaded resume."
+        ).count() == 1
         assert "Platform Eng. (source title)" in resume_body
         assert "Northstar Pvt. Ltd." in resume_body
         assert "Stale Postgres responsibility" not in resume_body
