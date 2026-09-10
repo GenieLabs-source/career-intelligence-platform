@@ -484,3 +484,16 @@ def test_signup_city_dropdown_opens_unfiltered():
     ]
     assert "search.value = '';" in toggle
     assert "filterCityOptions('');" in toggle
+
+
+def test_signup_progress_bar_follows_the_planned_question_count():
+    """The bar must divide by the interview's real length, not a fixed 10."""
+    signup = _page("signup.html")
+    assert "function notePlannedQuestions(payload)" in signup
+    assert "payload.planned_questions || payload.max_turns" in signup
+    progress = signup[
+        signup.index("function updateDnaProgress"):
+        signup.index("function markStep")
+    ]
+    assert "ivQCount / planned" in progress
+    assert "ivQCount / 10" not in progress

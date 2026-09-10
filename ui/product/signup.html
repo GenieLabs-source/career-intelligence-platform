@@ -1831,6 +1831,10 @@ var ivBullets = [];
 var ivCurrentBullet = 0;
 var ivQCount = 0;
 var ivDnaPct = 0;
+// How many questions this interview actually plans to ask. The bar used to
+// divide by a hardcoded 10, so a resume-shaped interview of twenty-four
+// questions sat at 95% for half of it.
+var ivPlannedQuestions = 0;
 var ivIsProcessing = false;
 var ivSessionStarting = false;
 var ivStartPromise = null;
@@ -2086,6 +2090,7 @@ async function _syncVoiceDiscoveryState(generation) {
     if (generation !== ivVoiceGeneration) return;
     var turn = Number(status.turn || status.turn_count || 1);
     if (Number.isFinite(turn)) ivQCount = Math.max(ivQCount, Math.max(0, turn - 1));
+    notePlannedQuestions(status);
     updateDnaProgress();
     if (status.status === 'completed') {
       await stopInterviewVoice(true);
@@ -2718,6 +2723,7 @@ function applyRecoveredDiscoverySession(session) {
     else if (item.role === 'assistant') addAiMessage(String(item.content));
   });
   ivQCount = Math.max(0, Number(session.turn || session.turn_count || 1) - 1);
+  notePlannedQuestions(session);
   updateDnaProgress();
   setInterviewInputEnabled(true);
 
@@ -2857,6 +2863,8 @@ function startDiscoverySession() {
       throw new Error('Discovery session did not return an opening message');
     }
     ivSessionId = data.session_id;
+    notePlannedQuestions(data);
+    updateDnaProgress();
     writeDiscoveryStorage('session', ivSessionId);
     ivSessionStarting = false;
     ivStartPromise = null;
@@ -3023,6 +3031,7 @@ function sendMessage() {
     })
     .then(function(data) {
       hideTyping();
+      notePlannedQuestions(data);
       var responseText = data.message || data.question || data.response;
       var completionSignaled = data.complete || data.is_complete ||
         data.extraction_ready || data.status === 'ready_to_complete';
@@ -3093,8 +3102,17 @@ function moveBullet(idx) {
   }
 }
 
+function notePlannedQuestions(payload) {
+  if (!payload) return;
+  var planned = Number(payload.planned_questions || payload.max_turns);
+  if (Number.isFinite(planned) && planned > 0) ivPlannedQuestions = planned;
+}
+
 function updateDnaProgress(completed) {
-  ivDnaPct = completed ? 100 : Math.min(95, Math.round((ivQCount / 10) * 100));
+  // The opening question is turn 1 and is not something the person answered,
+  // so the denominator is the planned answers, not the planned turns.
+  var planned = ivPlannedQuestions > 1 ? ivPlannedQuestions - 1 : 10;
+  ivDnaPct = completed ? 100 : Math.min(95, Math.round((ivQCount / planned) * 100));
   document.getElementById('dna-pct').textContent = ivDnaPct + '%';
   document.getElementById('dna-fill').style.width = ivDnaPct + '%';
   document.getElementById('dna-progress').setAttribute('aria-valuenow', String(ivDnaPct));

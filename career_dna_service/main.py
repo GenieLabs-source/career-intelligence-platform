@@ -2558,8 +2558,29 @@ _DISCOVERY_ONBOARDING_NUMBER_FIELDS = {
 class DiscoveryStartRequest(BaseModel):
     person_id: str
     career_dna_summary: str = ""
+    # The signup UI has always posted the resume's roles here. Nothing declared
+    # the field, so Pydantic dropped it and the interview stopped being shaped
+    # by the resume at all. The plan is still derived from the graph first;
+    # this is the fallback for a profile whose roles have not landed yet.
+    resume_sections: list[str] = Field(default_factory=list, max_length=50)
     onboarding_answers: dict[str, Any] = Field(default_factory=dict)
     request_id: str = Field(min_length=8, max_length=100)
+
+    @field_validator("resume_sections", mode="before")
+    @classmethod
+    def clean_resume_sections(cls, value: Any) -> list[str]:
+        if value in (None, ""):
+            return []
+        if not isinstance(value, list):
+            raise ValueError("resume_sections must be a list of strings")
+        cleaned: list[str] = []
+        for item in value[:50]:
+            if not isinstance(item, str):
+                continue
+            label = " ".join(item.split())[:120].strip()
+            if label and label not in cleaned:
+                cleaned.append(label)
+        return cleaned
 
     @field_validator("onboarding_answers", mode="before")
     @classmethod
@@ -2647,6 +2668,7 @@ async def discovery_start(
             req.person_id,
             onboarding_answers=req.onboarding_answers,
             request_id=req.request_id,
+            resume_sections=req.resume_sections,
         )
         try:
             await _require_active_person(req.person_id)

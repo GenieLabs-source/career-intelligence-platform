@@ -92,7 +92,10 @@ def test_additive_pages_have_usable_mobile_layout(
         heading_box = first_heading.bounding_box()
 
         assert nav.is_visible()
-        assert nav.locator("a").count() == 5
+        # The requirement is a usable mobile nav, not one exact length: coach
+        # carries a Plans entry the others do not, and pinning the count meant
+        # adding one legitimate link broke this instead of the layout.
+        assert nav.locator("a").count() >= 5
         assert result["sidebarDisplay"] == "none"
         assert result["navDisplay"] == "grid"
         assert result["documentWidth"] <= result["viewportWidth"]

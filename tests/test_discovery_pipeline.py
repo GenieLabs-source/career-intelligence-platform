@@ -741,6 +741,7 @@ async def test_readiness_is_honored_at_minimum_and_status_contract_is_consistent
             "phase": "deep_dive",
             "min_turns": MIN_TURNS,
             "max_turns": MAX_TURNS,
+            "planned_questions": MAX_TURNS,
             "status": "ready_to_complete",
             "extraction_ready": True,
             "can_complete": True,
@@ -791,6 +792,7 @@ async def test_redo_from_ready_state_reopens_the_session(monkeypatch):
             "phase": "deep_dive",
             "min_turns": MIN_TURNS,
             "max_turns": MAX_TURNS,
+            "planned_questions": MAX_TURNS,
             "extraction_ready": False,
             "can_complete": False,
             "status": "active",
@@ -3478,3 +3480,137 @@ def test_null_drop_preserves_the_nullable_integer_kind():
 
     assert has_supported_facts is True
     assert validated["goals"]["salary_floor_inr"] is None
+
+
+def _plan_profile(*, roles: int, sections: tuple[str, ...] = (), gaps_filled=()):
+    profile = {
+        "roles": [
+            {"title": f"Engineer {index}", "company": f"Company {index}"}
+            for index in range(roles)
+        ],
+    }
+    for section in sections:
+        profile[section] = [{"name": f"{section} item"}]
+    for field in gaps_filled:
+        profile[field] = {"filled": "yes"} if field != "hidden_strengths" else ["x"]
+    return profile
+
+
+def test_interview_plan_asks_three_questions_per_role_and_section():
+    plan = discovery_pipeline._interview_plan_from_profile(
+        _plan_profile(roles=2, sections=("education", "skills"))
+    )
+
+    role_targets = [t for t in plan["targets"] if t["kind"] == "role"]
+    section_targets = [t for t in plan["targets"] if t["kind"] == "section"]
+    assert len(plan["roles"]) == 2
+    assert len(role_targets) == 2 * discovery_pipeline._QUESTIONS_PER_ROLE
+    assert len(section_targets) == 2 * discovery_pipeline._QUESTIONS_PER_SECTION
+    # Every role is covered by name, most recent first.
+    assert role_targets[0]["focus"] == "Engineer 0 at Company 0"
+    assert plan["planned_questions"] == (
+        discovery_pipeline._WARM_UP_TURNS + len(plan["targets"])
+    )
+    assert plan["planned_questions"] > discovery_pipeline.MAX_TURNS
+
+
+def test_interview_plan_never_exceeds_the_onboarding_ceiling():
+    plan = discovery_pipeline._interview_plan_from_profile(
+        _plan_profile(
+            roles=9,
+            sections=("education", "skills", "certifications", "achievements"),
+        )
+    )
+
+    assert plan["planned_questions"] <= discovery_pipeline.MAX_PLANNED_TURNS
+    # A long resume is trimmed from the oldest role, never from the newest.
+    assert plan["roles"][0] == "Engineer 0 at Company 0"
+    assert len(plan["roles"]) < 9
+
+
+def test_interview_plan_aims_questions_at_unfilled_career_dna_fields():
+    plan = discovery_pipeline._interview_plan_from_profile(
+        _plan_profile(roles=1, gaps_filled=("goals", "motivators"))
+    )
+
+    assert "career goals and target role" not in plan["gaps"]
+    assert "what energises them and what drains them" not in plan["gaps"]
+    assert "appetite for risk" in plan["gaps"]
+    # Each planned question names a gap, cycling so one cannot absorb them all.
+    assert all(target["gap"] for target in plan["targets"])
+
+
+def test_interview_plan_without_a_resume_keeps_the_previous_ceiling():
+    plan = discovery_pipeline._interview_plan_from_profile({})
+
+    assert plan["targets"] == []
+    assert plan["planned_questions"] == discovery_pipeline.MAX_TURNS
+
+
+def test_deep_dive_turn_names_its_coverage_target():
+    plan = discovery_pipeline._interview_plan_from_profile(
+        _plan_profile(roles=1, sections=("education",))
+    )
+    first_deep_turn = discovery_pipeline._WARM_UP_TURNS + 1
+
+    instruction = discovery_pipeline._turn_instruction(first_deep_turn, plan)
+
+    assert "COVERAGE TARGET FOR THIS TURN" in instruction
+    assert "Engineer 0 at Company 0" in instruction
+    # Coverage is unfinished, so the model must not be told it may wrap up.
+    assert "Do not emit JSON or the extraction-ready marker yet." in instruction
+
+
+def test_plan_context_lists_every_role_and_section_to_cover():
+    plan = discovery_pipeline._interview_plan_from_profile(
+        _plan_profile(roles=2, sections=("skills",))
+    )
+
+    context = discovery_pipeline._plan_context(plan)
+
+    assert "exp-0: Engineer 0 at Company 0" in context
+    assert "exp-1: Engineer 1 at Company 1" in context
+    assert "skills and how they were built" in context
+    assert str(plan["planned_questions"]) in context
+
+
+def test_interview_plan_gives_up_sections_before_it_gives_up_jobs():
+    plan = discovery_pipeline._interview_plan_from_profile(
+        _plan_profile(
+            roles=9,
+            sections=("education", "skills", "certifications", "achievements"),
+        )
+    )
+
+    # A long resume must still cover most of the person's actual jobs.
+    assert len(plan["roles"]) >= 6
+    assert len(plan["sections"]) == 1
+    assert plan["planned_questions"] <= discovery_pipeline.MAX_PLANNED_TURNS
+
+
+@pytest.mark.asyncio
+async def test_plan_falls_back_to_caller_supplied_resume_sections(monkeypatch):
+    """A resume still landing must not produce an unshaped interview.
+
+    The signup UI has always posted the resume's roles. Nothing on the server
+    declared the field, so Pydantic dropped it and a person whose graph roles
+    had not been written yet got the flat generic interview.
+    """
+    async def empty_profile(_person_id):
+        return {}
+
+    from career_dna_service.graph.queries import profile as profile_queries
+
+    monkeypatch.setattr(profile_queries, "get_full_profile", empty_profile)
+
+    plan = await discovery_pipeline._load_interview_plan(
+        PERSON_ID,
+        ["Staff Engineer @ Swiggy", "Engineer @ Zoho"],
+    )
+
+    assert plan["roles"] == ["Staff Engineer @ Swiggy", "Engineer @ Zoho"]
+    assert len(plan["targets"]) == 2 * discovery_pipeline._QUESTIONS_PER_ROLE
+    assert plan["planned_questions"] == (
+        discovery_pipeline._WARM_UP_TURNS
+        + 2 * discovery_pipeline._QUESTIONS_PER_ROLE
+    )

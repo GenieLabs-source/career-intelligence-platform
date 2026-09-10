@@ -39,6 +39,36 @@ MAX_TURNS = 12  # max questions per session
 # opening assistant question, so eight turns represents seven user answers.
 MIN_TURNS = 8
 
+# A resume-shaped interview. The coach used to ask a flat twelve questions
+# whatever the resume held, so someone with six roles got the same interview as
+# someone with one and the Career DNA had nothing role-specific to read. The
+# budget is derived from what the resume actually contains, and each question is
+# aimed at a Career DNA field that is still empty, so the interview goes where
+# the data is missing instead of following a fixed script.
+MAX_PLANNED_TURNS = 25  # ceiling on one onboarding interview
+_QUESTIONS_PER_ROLE = 3
+_QUESTIONS_PER_SECTION = 3
+_WARM_UP_TURNS = 3  # one opening question, then two warm-ups
+
+_PLAN_SECTION_SOURCES = (
+    ("education", "education"),
+    ("skills", "skills and how they were built"),
+    ("certifications", "certifications"),
+    ("achievements", "achievements"),
+    ("additional_evidence", "projects and other evidence"),
+)
+
+# The Career DNA fields discovery is responsible for filling.
+_PLAN_GAP_FIELDS = (
+    ("goals", "career goals and target role"),
+    ("motivators", "what energises them and what drains them"),
+    ("work_style", "how they prefer to work"),
+    ("constraints", "location, notice period and hard constraints"),
+    ("risk_tolerance", "appetite for risk"),
+    ("hidden_strengths", "strengths their resume cannot show"),
+    ("defining_stories", "a defining experience"),
+)
+
 _EXTRACTION_READY_MARKER = '{"extraction_ready": true}'
 
 _WARM_GREETING_CUES = (
@@ -223,6 +253,136 @@ The evidence object must contain exactly one entry for every populated career
 fact path and no entries for absent, null, or empty facts."""
 
 
+def _plan_role_label(role: Any) -> str:
+    if not isinstance(role, dict):
+        return ""
+    title = _safe_label(
+        role.get("title") or role.get("title_canonical") or role.get("title_raw")
+    )
+    company = _safe_label(
+        role.get("company") or role.get("employer") or role.get("employer_raw")
+    )
+    if title and company:
+        return f"{title} at {company}"
+    return title or company
+
+
+def _interview_plan_from_profile(profile: dict[str, Any] | None) -> dict[str, Any]:
+    """Shape one interview around this resume and this Career DNA's gaps."""
+    profile = profile if isinstance(profile, dict) else {}
+
+    roles: list[str] = []
+    for role in profile.get("roles") or []:
+        label = _plan_role_label(role)
+        if label and label not in roles:
+            roles.append(label)
+    sections = [
+        display
+        for key, display in _PLAN_SECTION_SOURCES
+        if _contains_discovery_information(profile.get(key))
+    ]
+    gaps = [
+        display
+        for key, display in _PLAN_GAP_FIELDS
+        if not _contains_discovery_information(profile.get(key))
+    ]
+
+    def budget() -> int:
+        return (
+            _WARM_UP_TURNS
+            + len(roles) * _QUESTIONS_PER_ROLE
+            + len(sections) * _QUESTIONS_PER_SECTION
+        )
+
+    # A long resume cannot be covered in full without turning onboarding into
+    # an interrogation, so something has to go. Generic sections go before
+    # anyone's actual jobs, and when roles must go too it is the oldest first:
+    # recent work carries the most signal for every metric downstream.
+    while budget() > MAX_PLANNED_TURNS and len(sections) > 1:
+        sections.pop()
+    while budget() > MAX_PLANNED_TURNS and len(roles) > 1:
+        roles.pop()
+    while budget() > MAX_PLANNED_TURNS and sections:
+        sections.pop()
+
+    targets: list[dict[str, str]] = []
+    for label in roles:
+        for _ in range(_QUESTIONS_PER_ROLE):
+            targets.append({"kind": "role", "focus": label})
+    for display in sections:
+        for _ in range(_QUESTIONS_PER_SECTION):
+            targets.append({"kind": "section", "focus": display})
+    # Cycle the gaps so no single missing field absorbs the whole interview.
+    for index, target in enumerate(targets):
+        target["gap"] = gaps[index % len(gaps)] if gaps else ""
+
+    if targets:
+        planned = max(
+            MIN_TURNS,
+            min(MAX_PLANNED_TURNS, _WARM_UP_TURNS + len(targets)),
+        )
+    else:
+        # Nothing on file to shape the interview around, so keep the flat
+        # ceiling this used to have rather than shortening the conversation.
+        planned = MAX_TURNS
+    return {
+        "roles": roles,
+        "sections": sections,
+        "gaps": gaps,
+        "targets": targets,
+        "planned_questions": planned,
+    }
+
+
+async def _load_interview_plan(
+    person_id: str,
+    resume_sections: list[str] | None = None,
+) -> dict[str, Any]:
+    """Read the graph profile and derive this person's interview plan."""
+    from ..graph.queries.profile import PersonNotFoundError, get_full_profile
+
+    try:
+        profile = await get_full_profile(person_id)
+    except PersonNotFoundError:
+        profile = {}
+    except Exception:
+        # A plan is an optimisation over the interview, never a precondition
+        # for having one. Degrade to the flat ceiling rather than refusing to
+        # start someone's discovery because a profile read failed.
+        profile = {}
+    plan = _interview_plan_from_profile(profile)
+    if plan["roles"] or not resume_sections:
+        return plan
+    # The graph has no roles yet - a resume still landing, or an ingest that
+    # only partly wrote - but the caller can still say what the resume held.
+    return _interview_plan_from_profile({
+        **profile,
+        "roles": [{"title": label} for label in resume_sections],
+    })
+
+
+def _planned_questions(session: dict[str, Any] | None) -> int:
+    plan = (session or {}).get("plan")
+    planned = plan.get("planned_questions") if isinstance(plan, dict) else None
+    return planned if type(planned) is int and planned > 0 else MAX_TURNS
+
+
+def _plan_target_for_turn(
+    plan: dict[str, Any] | None,
+    turn: int,
+) -> dict[str, str] | None:
+    if not isinstance(plan, dict):
+        return None
+    targets = plan.get("targets")
+    if not isinstance(targets, list):
+        return None
+    index = turn - _WARM_UP_TURNS - 1
+    if index < 0 or index >= len(targets):
+        return None
+    target = targets[index]
+    return target if isinstance(target, dict) else None
+
+
 def _discovery_phase(turn: int) -> str:
     if turn <= 1:
         return "opening"
@@ -231,7 +391,7 @@ def _discovery_phase(turn: int) -> str:
     return "deep_dive"
 
 
-def _turn_instruction(turn: int) -> str:
+def _turn_instruction(turn: int, plan: dict[str, Any] | None = None) -> str:
     phase = _discovery_phase(turn)
     if phase == "opening":
         return """
@@ -262,12 +422,41 @@ CURRENT TURN POLICY — WARM-UP {warm_up_number} OF 2 (mandatory):
 - Return conversational text only. Do not emit JSON or an extraction-ready
   marker on this turn."""
 
+    target = _plan_target_for_turn(plan, turn)
+    remaining = 0
+    if isinstance(plan, dict) and isinstance(plan.get("targets"), list):
+        remaining = len(plan["targets"]) - (turn - _WARM_UP_TURNS)
+    covered_everything = target is None and remaining <= 0
     readiness = (
-        "You may append the exact extraction-ready marker only if the four "
-        "deeper questions already answered give enough evidence for a rich profile."
-        if turn >= MIN_TURNS
+        "You may append the exact extraction-ready marker only if the resume "
+        "coverage below is finished and the answers so far give enough evidence "
+        "for a rich profile."
+        if turn >= MIN_TURNS and covered_everything
         else "Do not emit JSON or the extraction-ready marker yet."
     )
+    focus = ""
+    if target:
+        if target.get("kind") == "role":
+            focus = (
+                f"\n- COVERAGE TARGET FOR THIS TURN: their time as "
+                f"{target['focus']}. Ask about that role specifically, not about "
+                "their career in general."
+            )
+        else:
+            focus = (
+                f"\n- COVERAGE TARGET FOR THIS TURN: their {target['focus']}."
+            )
+        if target.get("gap"):
+            focus += (
+                f"\n- The Career DNA still has nothing recorded for "
+                f"{target['gap']}. Shape the question so a natural answer would "
+                "supply it, without asking for it as a form field."
+            )
+        if remaining > 0:
+            focus += (
+                f"\n- {remaining} coverage target(s) remain after this one, so "
+                "do not wrap the conversation up yet."
+            )
     thread_instruction = (
         "Continue the same resume-grounded thread and deepen the immediately "
         "previous answer before changing topics."
@@ -282,12 +471,37 @@ CURRENT TURN POLICY — DEEP DIVE {turn - 3} (mandatory):
   Known source context and connect it to what the person just said.
 - Ask for what the resume cannot show: a judgment, motivation, trade-off,
   distinctive contribution, obstacle, or lesson.
-- {thread_instruction}
+- {thread_instruction}{focus}
 - {readiness}"""
 
 
-def _system_for_turn(base_system: str, turn: int) -> str:
-    return base_system + _turn_instruction(turn)
+def _system_for_turn(
+    base_system: str,
+    turn: int,
+    plan: dict[str, Any] | None = None,
+) -> str:
+    return base_system + _turn_instruction(turn, plan)
+
+
+def _plan_context(plan: dict[str, Any] | None) -> str:
+    """Tell the coach, once, exactly what this resume obliges it to cover."""
+    if not isinstance(plan, dict):
+        return ""
+    roles = plan.get("roles") or []
+    sections = plan.get("sections") or []
+    if not roles and not sections:
+        return ""
+    lines = ["\n\nRESUME COVERAGE PLAN (you must work through all of it):"]
+    for index, label in enumerate(roles):
+        lines.append(f"- exp-{index}: {label} — {_QUESTIONS_PER_ROLE} questions")
+    for display in sections:
+        lines.append(f"- section: {display} — {_QUESTIONS_PER_SECTION} questions")
+    lines.append(
+        f"Total planned questions: {plan.get('planned_questions', MIN_TURNS)}. "
+        "Work from the most recent role backwards. Ask one question at a time "
+        "and never signal extraction_ready before this plan is covered."
+    )
+    return "\n".join(lines)
 
 
 def _safe_label(value: Any, *, limit: int = 96) -> str:
@@ -764,7 +978,8 @@ def _public_session_state(
         "turn_count": turn_count,
         "phase": _discovery_phase(turn_count),
         "min_turns": MIN_TURNS,
-        "max_turns": MAX_TURNS,
+        "max_turns": _planned_questions(session),
+        "planned_questions": _planned_questions(session),
         "status": status,
         "extraction_ready": extraction_ready,
         "can_complete": turn_count >= MIN_TURNS,
@@ -974,6 +1189,7 @@ async def start_discovery(
     career_dna_summary: str = "",
     onboarding_answers: dict[str, Any] | None = None,
     request_id: str | None = None,
+    resume_sections: list[str] | None = None,
 ) -> dict[str, Any]:
     """Start a new discovery session. Returns session_id + first question."""
     operation_identity_epoch = await semantic_memory.person_identity_epoch(person_id)
@@ -992,6 +1208,7 @@ async def start_discovery(
     session_id = str(uuid.uuid4())
     onboarding_answers = _allowlisted_onboarding_context(onboarding_answers)
     canonical_summary = await _load_canonical_summary(person_id)
+    plan = await _load_interview_plan(person_id, resume_sections)
 
     context_parts = []
     if canonical_summary:
@@ -1014,7 +1231,7 @@ async def start_discovery(
             + "\n\n".join(context_parts)
             + "\nBuild on this context and do not ask for facts already clear."
         )
-    system = DISCOVERY_SYSTEM + context
+    system = DISCOVERY_SYSTEM + context + _plan_context(plan)
 
     async with semantic_memory.person_ingestion_guard(
         person_id,
@@ -1033,7 +1250,7 @@ async def start_discovery(
         response = await gateway.generate(
             task="discovery",
             max_tokens=512,
-            system=_system_for_turn(system, 1),
+            system=_system_for_turn(system, 1, plan),
             user=_DISCOVERY_KICKOFF_MESSAGE,
         )
         first_message = response.text.replace(
@@ -1055,7 +1272,8 @@ async def start_discovery(
             "turn": 1,
             "phase": _discovery_phase(1),
             "min_turns": MIN_TURNS,
-            "max_turns": MAX_TURNS,
+            "max_turns": plan["planned_questions"],
+            "planned_questions": plan["planned_questions"],
             "extraction_ready": False,
             "can_complete": False,
             "status": "active",
@@ -1070,6 +1288,7 @@ async def start_discovery(
             "person_id": person_id,
             "identity_epoch": identity_epoch,
             "system": system,
+            "plan": plan,
             "career_dna_summary": canonical_summary,
             "onboarding_answers": onboarding_answers,
             "messages": [
@@ -1245,7 +1464,11 @@ async def _send_message_guarded(
         response = await gateway.generate(
             task="discovery",
             max_tokens=512,
-            system=_system_for_turn(session["system"], next_turn),
+            system=_system_for_turn(
+                session["system"],
+                next_turn,
+                session.get("plan"),
+            ),
             messages=pending_messages,
         )
 
@@ -1264,7 +1487,7 @@ async def _send_message_guarded(
 
         extraction_ready = (
             (provider_ready and can_complete)
-            or next_turn >= MAX_TURNS
+            or next_turn >= _planned_questions(session)
         )
         if not extraction_ready:
             display_message = _validated_stage_message(
@@ -1290,7 +1513,8 @@ async def _send_message_guarded(
             "turn": session["turn_count"],
             "phase": _discovery_phase(session["turn_count"]),
             "min_turns": MIN_TURNS,
-            "max_turns": MAX_TURNS,
+            "max_turns": _planned_questions(session),
+            "planned_questions": _planned_questions(session),
             "extraction_ready": extraction_ready,
             "can_complete": can_complete,
             "status": "ready_to_complete" if extraction_ready else "active",
@@ -1528,7 +1752,7 @@ def _accepted_extraction_transcript(
     records.sort(key=lambda record: (
         record["turn_index"]
         if isinstance(record["turn_index"], int)
-        else MAX_TURNS + 1,
+        else MAX_PLANNED_TURNS + 1,
         record["accepted_interaction_id"],
     ))
     return json.dumps(records, ensure_ascii=True, indent=2)
@@ -1792,7 +2016,8 @@ async def get_session_status(session_id: str) -> dict[str, Any]:
         "turn_count": session["turn_count"],
         "phase": _discovery_phase(session["turn_count"]),
         "min_turns": MIN_TURNS,
-        "max_turns": MAX_TURNS,
+        "max_turns": _planned_questions(session),
+        "planned_questions": _planned_questions(session),
         "status": status,
         "extraction_ready": extraction_ready,
         "can_complete": session["turn_count"] >= MIN_TURNS,
@@ -3530,7 +3755,8 @@ async def redo_last_question(
                 "turn": session["turn_count"],
                 "phase": _discovery_phase(session["turn_count"]),
                 "min_turns": MIN_TURNS,
-                "max_turns": MAX_TURNS,
+                "max_turns": _planned_questions(session),
+                "planned_questions": _planned_questions(session),
                 "extraction_ready": False,
                 "can_complete": session["turn_count"] >= MIN_TURNS,
                 "status": "active",
