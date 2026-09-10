@@ -3217,12 +3217,46 @@ def _admit_supported_discovery_facts_for_completion(
             and _evidence_supports_fact_value(path, value, quote)
         )
 
+    def admit_list_members(
+        container: dict[str, Any],
+        field_name: str,
+        path: str,
+    ) -> None:
+        """Keep the supported members of a list rather than dropping them all.
+
+        Discarding a list whole meant one paraphrased motivator threw away
+        every motivator the person gave, and one unsupported hidden strength
+        threw away the rest. A list is lossy per member: unsupported entries
+        go, supported ones stay, and the field disappears only when nothing in
+        it survives. Evidence is renumbered onto the surviving positions so the
+        strict validator still sees exactly one entry per remaining fact.
+        """
+        members = container[field_name]
+        kept: list[Any] = []
+        renumbered: dict[str, Any] = {}
+        for index, member in enumerate(members):
+            member_path = f"{path}[{index}]"
+            if not evidence_supports_fact(member_path, member):
+                continue
+            renumbered[f"{path}[{len(kept)}]"] = evidence[member_path]
+            kept.append(member)
+        for index in range(len(members)):
+            evidence.pop(f"{path}[{index}]", None)
+        if not kept:
+            container.pop(field_name)
+            return
+        container[field_name] = kept
+        evidence.update(renumbered)
+
     def discard_unsupported_field(
         container: dict[str, Any],
         field_name: str,
         path: str,
     ) -> None:
         if field_name not in container:
+            return
+        if isinstance(container[field_name], list):
+            admit_list_members(container, field_name, path)
             return
         fact_values = _fact_evidence_values(path, container[field_name])
         if not fact_values or all(

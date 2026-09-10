@@ -2008,9 +2008,10 @@ async def test_graph_boundary_never_applies_story_fallback(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_completion_discards_whole_list_when_one_item_lacks_evidence(
+async def test_completion_keeps_the_evidenced_members_of_a_list(
     monkeypatch,
 ):
+    """One member without evidence must not discard the ones that have it."""
     payload = {
         "goals": {"target_role": "Staff Engineer"},
         "hidden_strengths": ["Systems thinking", "technical autonomy"],
@@ -2032,10 +2033,15 @@ async def test_completion_discards_whole_list_when_one_item_lacks_evidence(
     )
 
     assert result["status"] == "completed"
-    assert "hidden_strengths" not in result["extracted"]
-    assert set(result["extracted"]["evidence"]) == {"goals.target_role"}
+    # "technical autonomy" carried no evidence and is gone; "Systems thinking"
+    # was evidenced and survives rather than being thrown away with it.
+    assert result["extracted"]["hidden_strengths"] == ["Systems thinking"]
+    assert set(result["extracted"]["evidence"]) == {
+        "goals.target_role",
+        "hidden_strengths[0]",
+    }
     assert len(graph_batches) == 1
-    assert not any(
+    assert any(
         "MERGE (hs:HiddenStrength" in query
         for query, _params in graph_batches[0]
     )
@@ -3643,3 +3649,87 @@ def test_extraction_budget_grows_with_the_interview():
     assert retry > long_
     assert retry <= discovery_pipeline._EXTRACTION_TOKENS_CEILING
     assert discovery_pipeline._extraction_token_budget(None) >= 2048
+
+
+def test_one_unsupported_list_member_does_not_discard_the_rest():
+    """A single paraphrased motivator must not throw away the whole list."""
+    accepted = {
+        "int-1": {
+            "turn_index": 1,
+            "question": "What energises you?",
+            "message": (
+                "What gives me energy is mentoring junior engineers and solving "
+                "hard architecture problems. What drains me is status meetings."
+            ),
+        }
+    }
+    payload = {
+        "motivators": {
+            "primary": [
+                "mentoring junior engineers",      # verbatim - keep
+                "a deep sense of craft",           # invented  - drop
+                "solving hard architecture problems",  # verbatim - keep
+            ],
+        },
+        "evidence": {
+            "motivators.primary[0]": {
+                "source_interaction_id": "int-1",
+                "quote": "mentoring junior engineers",
+            },
+            "motivators.primary[1]": {
+                "source_interaction_id": "int-1",
+                "quote": "mentoring junior engineers",
+            },
+            "motivators.primary[2]": {
+                "source_interaction_id": "int-1",
+                "quote": "solving hard architecture problems",
+            },
+        },
+    }
+
+    kept, supported = discovery_pipeline._admit_supported_discovery_facts_for_completion(
+        payload, accepted
+    )
+
+    assert supported is True
+    assert kept["motivators"]["primary"] == [
+        "mentoring junior engineers",
+        "solving hard architecture problems",
+    ]
+    # Evidence is renumbered onto the surviving positions, so the strict
+    # validator still sees exactly one entry per remaining fact.
+    ev = kept["evidence"]
+    assert set(ev) == {"motivators.primary[0]", "motivators.primary[1]"}
+    assert ev["motivators.primary[1]"]["quote"] == "solving hard architecture problems"
+    discovery_pipeline._validate_grounded_discovery_extraction(kept, accepted)
+
+
+def test_a_list_with_no_supported_member_is_still_dropped():
+    accepted = {
+        "int-1": {
+            "turn_index": 1,
+            "question": "q",
+            "message": "I want to be a Head of Engineering eventually.",
+        }
+    }
+    payload = {
+        "goals": {"target_role": "Head of Engineering"},
+        "hidden_strengths": ["invented strength"],
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": "int-1",
+                "quote": "Head of Engineering",
+            },
+            "hidden_strengths[0]": {
+                "source_interaction_id": "int-1",
+                "quote": "nowhere in the answer",
+            },
+        },
+    }
+
+    kept, supported = discovery_pipeline._admit_supported_discovery_facts_for_completion(
+        payload, accepted
+    )
+
+    assert "hidden_strengths" not in kept
+    assert not any(k.startswith("hidden_strengths") for k in kept["evidence"])
