@@ -460,3 +460,27 @@ def test_discovery_pages_resume_from_owner_scoped_server_state():
     assert "clearDiscoveryStorage();" in signup[
         signup.index("async function completeInterview"):
     ]
+
+
+def test_signup_hidden_property_actually_hides():
+    """A page that hides elements via the ``hidden`` property needs the reset.
+
+    Author ``display`` rules beat the UA stylesheet's ``[hidden]{display:none}``
+    outright, so without this every element signup.html hides in JavaScript -
+    the filtered-out city options, the duplicate Google button - stays painted
+    while the code believes it is gone. The browser test that covers the city
+    control is opt-in behind RUN_BROWSER_TESTS=1, so this guard runs always.
+    """
+    signup = _page("signup.html")
+    assert "[hidden]{display:none!important}" in signup
+
+
+def test_signup_city_dropdown_opens_unfiltered():
+    """Reopening the city menu must not inherit the previous query."""
+    signup = _page("signup.html")
+    toggle = signup[
+        signup.index("function toggleCityDropdown"):
+        signup.index("function closeCityDropdown")
+    ]
+    assert "search.value = '';" in toggle
+    assert "filterCityOptions('');" in toggle

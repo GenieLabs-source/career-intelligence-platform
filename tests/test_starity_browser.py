@@ -1258,6 +1258,7 @@ def test_signup_city_search_only_displays_matching_options():
         page.evaluate(
             """
             () => {
+              showPage('page-analysis');
               caStep = caQuestions.length - 1;
               renderCard(caQuestions[caStep], caStep);
             }

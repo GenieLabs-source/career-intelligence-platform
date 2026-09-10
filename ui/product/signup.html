@@ -17,6 +17,7 @@
   --font:'DM Sans',-apple-system,system-ui,sans-serif;
 }
 *{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
 html{height:100%}
 body{min-height:100%;font-family:var(--font);color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased;overflow-x:hidden}
 
@@ -182,7 +183,6 @@ textarea{resize:vertical;min-height:80px}
 .ca-multiselect-search:focus{border-color:var(--r)}
 .ca-multiselect-options{max-height:220px;overflow-y:auto;padding:0 8px 8px}
 .ca-multiselect-option{width:100%;padding:10px 12px;border:0;border-radius:9px;background:transparent;color:var(--ink);display:flex;align-items:center;gap:10px;text-align:left;font:14px var(--font);cursor:pointer}
-.ca-multiselect-option[hidden]{display:none}
 .ca-multiselect-option:hover,.ca-multiselect-option:focus-visible{background:var(--r50);outline:none}
 .ca-multiselect-option[aria-selected="true"]{color:var(--r);font-weight:600;background:var(--r50)}
 .ca-multiselect-check{width:18px;height:18px;border:1.5px solid var(--line);border-radius:5px;display:grid;place-items:center;flex-shrink:0;color:transparent;font-size:12px}
@@ -1234,7 +1234,13 @@ function toggleCityDropdown(event) {
   toggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
   if (willOpen) {
     var search = document.getElementById('ca-city-search');
-    if (search) search.focus();
+    if (search) {
+      // Reopening used to inherit the last query, so the menu came back
+      // showing one city out of twenty-five and read as a broken search.
+      search.value = '';
+      filterCityOptions('');
+      search.focus();
+    }
   }
 }
 
