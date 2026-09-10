@@ -9,7 +9,12 @@ import pytest
 from career_dna_service.ingestion import resume_jobs
 
 
-def _payload(*, person_id: str = "person-1", upload_order: int = 1) -> dict:
+def _payload(
+    *,
+    person_id: str = "person-1",
+    upload_order: int = 1,
+    age_seconds: int = 86_400,
+) -> dict:
     resume_text = "A sufficiently complete extracted resume payload. " * 4
     resume_fingerprint = hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
     identity_epoch = 3
@@ -30,6 +35,7 @@ def _payload(*, person_id: str = "person-1", upload_order: int = 1) -> dict:
         "active_attempt": None,
         "active_claim_id": None,
         "created_at": "2026-03-01T00:00:00+00:00",
+        "age_seconds": age_seconds,
     }
 
 
@@ -708,3 +714,98 @@ async def test_shutdown_tracks_and_cancels_scheduler_owned_scan(monkeypatch):
     assert task.cancelled()
     assert drained == {"completed": 1, "pending": 0}
     assert not resume_jobs._active_recovery_tasks
+
+
+@pytest.mark.asyncio
+async def test_recovery_leaves_a_live_uploads_unclaimed_node_alone(monkeypatch):
+    """The sweep must not delete a node a live request is about to bind.
+
+    Job ids are logical, so an upload that re-persists the same document
+    recreates the very id an in-flight scan is holding from its snapshot. The
+    sweep used to bind the terminal claim onto that fresh node and complete it,
+    DETACH DELETEing the node the live request was about to bind - which failed
+    that upload with a 503 and then succeeded on the next attempt.
+    """
+    payload = _payload(age_seconds=2)
+    completed: list[tuple[str, str]] = []
+
+    async def scan(_query, _params):
+        return [payload]
+
+    async def claim(_person_id, data, *, retry, recover_stale):
+        return {
+            "action": "existing",
+            "job": {
+                **data,
+                "status": "error",
+                "retryable": True,
+                "attempt": 1,
+                "claim_id": "t" * 64,
+                "claim_started_at_us": 1_772_323_201_000_001,
+            },
+        }
+
+    async def bind(_job_id, *, admitted_job, replace_claim):
+        pytest.fail("a live upload's node must not be bound by recovery")
+
+    async def complete(job_id, claim_id):
+        completed.append((job_id, claim_id))
+        return True
+
+    from career_dna_service import cache
+
+    monkeypatch.setattr(resume_jobs, "run_query", scan)
+    monkeypatch.setattr(cache, "claim_resume_job", claim)
+    monkeypatch.setattr(resume_jobs, "bind_claim", bind)
+    monkeypatch.setattr(resume_jobs, "complete_if_claim", complete)
+
+    stats = await resume_jobs.recover_pending()
+
+    assert completed == []
+    assert stats["cleaned"] == 0
+    assert stats["existing"] == 1
+    assert stats["failed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_recovery_still_cleans_an_aged_orphan(monkeypatch):
+    """Debris from a dead process is still collected once it is old enough."""
+    payload = _payload(age_seconds=_grace() + 60)
+    completed: list[tuple[str, str]] = []
+
+    async def scan(_query, _params):
+        return [payload]
+
+    async def claim(_person_id, data, *, retry, recover_stale):
+        return {
+            "action": "existing",
+            "job": {**data, "status": "ok", "attempt": 1, "claim_id": "t" * 64},
+        }
+
+    async def bind(_job_id, *, admitted_job, replace_claim):
+        return {
+            **payload,
+            "attempt": admitted_job["attempt"],
+            "claim_id": admitted_job["claim_id"],
+            "should_launch": False,
+        }
+
+    async def complete(job_id, claim_id):
+        completed.append((job_id, claim_id))
+        return True
+
+    from career_dna_service import cache
+
+    monkeypatch.setattr(resume_jobs, "run_query", scan)
+    monkeypatch.setattr(cache, "claim_resume_job", claim)
+    monkeypatch.setattr(resume_jobs, "bind_claim", bind)
+    monkeypatch.setattr(resume_jobs, "complete_if_claim", complete)
+
+    stats = await resume_jobs.recover_pending()
+
+    assert len(completed) == 1
+    assert stats["cleaned"] == 1
+
+
+def _grace() -> int:
+    return resume_jobs._LIVE_ADMISSION_GRACE_SECONDS

@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 _RECOVERY_BATCH_SIZE = 25
 _MAX_RECOVERY_BATCH_SIZE = 100
 _TERMINAL_JOB_STATUSES = frozenset({"ok", "partial", "error", "superseded"})
+# How long a live upload may sit between persist() and bind_claim() before this
+# sweep is allowed to treat its claimless node as debris. Admission is a couple
+# of store round trips, so this is orders of magnitude more room than it needs.
+_LIVE_ADMISSION_GRACE_SECONDS = 120
 _active_recovery_tasks: set[asyncio.Task[Any]] = set()
 
 
@@ -189,7 +193,8 @@ RETURN job.id AS job_id,
        job.format AS format,
        job.active_attempt AS active_attempt,
        job.active_claim_id AS active_claim_id,
-       toString(job.created_at) AS created_at
+       toString(job.created_at) AS created_at,
+       duration.inSeconds(job.created_at, datetime()).seconds AS age_seconds
 ORDER BY job.created_at ASC
 LIMIT $limit
 """
@@ -461,6 +466,25 @@ async def recover_pending(*, limit: int = _RECOVERY_BATCH_SIZE) -> dict[str, int
             if action not in {"start", "existing"}:
                 raise RuntimeError("resume claim returned an invalid action")
 
+            # A freshly created node carrying no claim, under a terminal
+            # cache result, is a live upload sitting between persist() and
+            # bind_claim() - not debris left by a dead process. Job ids are
+            # logical, so the node a live request just recreated has the very
+            # id this scan is holding from its snapshot. Binding the terminal
+            # claim onto it and then completing it DETACH DELETEs the node that
+            # request is about to bind: its bind_claim finds nothing and the
+            # upload fails with a 503 that succeeds on the next attempt, which
+            # is the whole intermittent-failure signature. An age this sweep
+            # cannot read is treated as live, because leaking a node is
+            # recoverable and deleting someone's in-flight upload is not.
+            if (
+                row.get("active_claim_id") is None
+                and admitted_job.get("status") in _TERMINAL_JOB_STATUSES
+                and not _is_older_than_live_admission(row)
+            ):
+                stats["existing"] += 1
+                continue
+
             bound_job = await bind_claim(
                 job["job_id"],
                 admitted_job={**admitted_job, "person_id": job["person_id"]},
@@ -589,6 +613,14 @@ def _recovery_task_done(task: asyncio.Task[None]) -> None:
             "resume_ingest_recovery_worker_failed error_type=%s",
             type(exc).__name__,
         )
+
+
+def _is_older_than_live_admission(row: dict[str, Any]) -> bool:
+    """Is this scanned node old enough that no live request can still own it?"""
+    age_seconds = row.get("age_seconds")
+    if type(age_seconds) is not int:
+        return False
+    return age_seconds > _LIVE_ADMISSION_GRACE_SECONDS
 
 
 def _validated_pending_row(row: dict[str, Any]) -> dict[str, Any]:
