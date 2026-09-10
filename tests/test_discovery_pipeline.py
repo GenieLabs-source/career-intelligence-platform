@@ -1721,6 +1721,59 @@ async def test_completion_discards_optional_facts_without_evidence(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_completion_discards_optional_facts_with_unsupported_evidence(
+    monkeypatch,
+):
+    payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "work_style": {"structure": "high_structure"},
+        "risk_tolerance": "high",
+        "defining_story": "I learned to lead through a difficult migration.",
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+            "work_style.structure": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "high",
+            },
+            "risk_tolerance": {
+                "source_interaction_id": "unknown-interaction",
+                "quote": "high",
+            },
+            "defining_story": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "a migration shaped how I lead",
+            },
+        },
+        "confidence": 0.82,
+    }
+
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        payload,
+    )
+
+    assert result["status"] == "completed"
+    assert result["extracted"]["goals"] == {"target_role": "Staff Engineer"}
+    assert result["extracted"]["work_style"] == {}
+    assert "risk_tolerance" not in result["extracted"]
+    assert "defining_story" not in result["extracted"]
+    assert set(result["extracted"]["evidence"]) == {"goals.target_role"}
+    assert len(graph_batches) == 1
+
+    with pytest.raises(
+        discovery_pipeline.ProviderResponseError,
+        match="quote is not verbatim",
+    ):
+        discovery_pipeline._validate_grounded_discovery_extraction(
+            payload,
+            _accepted_interactions(),
+        )
+
+
+@pytest.mark.asyncio
 async def test_completion_does_not_hide_unmatched_evidence(monkeypatch):
     payload = {
         "goals": {"target_role": "Staff Engineer"},
@@ -1782,7 +1835,7 @@ async def test_completion_rejects_when_every_fact_lacks_evidence(monkeypatch):
 
     assert result["status"] == "error"
     assert result["reason"] == "extraction_validation_failed"
-    assert "must contain at least one career intelligence field" in result["detail"]
+    assert "evidence is missing for: risk_tolerance" in result["detail"]
     assert graph_batches == []
 
 

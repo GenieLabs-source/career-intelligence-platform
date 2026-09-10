@@ -1589,7 +1589,7 @@ async def _complete_discovery_guarded(
             return result
 
         try:
-            extracted = _discard_discovery_facts_without_evidence_for_completion(
+            extracted = _discard_unsupported_discovery_facts_for_completion(
                 extracted,
                 accepted_interactions,
             )
@@ -2522,19 +2522,19 @@ def _normalize_grounded_boolean_literals(
     return normalized
 
 
-def _discard_discovery_facts_without_evidence_for_completion(
+def _discard_unsupported_discovery_facts_for_completion(
     data: dict[str, Any],
     accepted_interactions: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Drop unsupported optional facts from a provider completion candidate.
 
     The grounding validator remains strict. This completion-only admission step
-    makes a provider omission lossy instead of fatal: a scalar with no evidence
-    is discarded, and a list is discarded as a whole if any member lacks
-    evidence. Evidence is removed only for real members of a discarded list, so
-    unknown or otherwise unmatched evidence still reaches the strict validator
-    and fails. Invalid evidence shapes and an extraction with no surviving facts
-    likewise continue to fail validation.
+    makes unsupported optional output lossy instead of fatal: a scalar is
+    discarded when its evidence is absent or invalid, and a list is discarded as
+    a whole if any member is unsupported. Evidence is removed only for real facts
+    of a discarded field, so unknown or otherwise unmatched evidence still
+    reaches the strict validator and fails. Invalid evidence shapes and an
+    extraction with no supported facts likewise continue to fail validation.
     """
     normalized = _normalize_grounded_boolean_literals(
         data,
@@ -2545,20 +2545,37 @@ def _discard_discovery_facts_without_evidence_for_completion(
     if not isinstance(evidence, dict):
         return validated
 
-    supplied_paths = set(evidence)
+    original = copy.deepcopy(validated)
 
-    def discard_missing_field(
+    def evidence_supports_fact(path: str, value: Any) -> bool:
+        evidence_record = evidence.get(path)
+        if not isinstance(evidence_record, dict):
+            return False
+        source_id = evidence_record["source_interaction_id"]
+        accepted = accepted_interactions.get(source_id)
+        answer = accepted.get("message") if isinstance(accepted, dict) else None
+        quote = evidence_record["quote"]
+        return (
+            isinstance(answer, str)
+            and quote in answer
+            and _evidence_quote_supports_value(value, quote)
+        )
+
+    def discard_unsupported_field(
         container: dict[str, Any],
         field_name: str,
         path: str,
     ) -> None:
         if field_name not in container:
             return
-        fact_paths = set(_fact_evidence_values(path, container[field_name]))
-        if not fact_paths or fact_paths.issubset(supplied_paths):
+        fact_values = _fact_evidence_values(path, container[field_name])
+        if not fact_values or all(
+            evidence_supports_fact(fact_path, fact_value)
+            for fact_path, fact_value in fact_values.items()
+        ):
             return
         container.pop(field_name)
-        for fact_path in fact_paths:
+        for fact_path in fact_values:
             evidence.pop(fact_path, None)
 
     for object_name, schema in _DISCOVERY_OBJECT_SCHEMAS.items():
@@ -2566,14 +2583,24 @@ def _discard_discovery_facts_without_evidence_for_completion(
         if not isinstance(object_value, dict):
             continue
         for field_name in schema:
-            discard_missing_field(
+            discard_unsupported_field(
                 object_value,
                 field_name,
                 f"{object_name}.{field_name}",
             )
 
     for field_name in ("risk_tolerance", "hidden_strengths", "defining_story"):
-        discard_missing_field(validated, field_name, field_name)
+        discard_unsupported_field(validated, field_name, field_name)
+
+    has_supported_career_data = any(
+        _contains_discovery_information(value)
+        for key, value in validated.items()
+        if key not in {"confidence", "evidence"}
+    )
+    if not has_supported_career_data:
+        # Preserve the strict validator's precise rejection when there is
+        # nothing safe to project. No unsupported fact can reach the graph.
+        return original
 
     return validated
 
