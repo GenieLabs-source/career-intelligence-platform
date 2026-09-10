@@ -89,11 +89,12 @@ async def _complete_with_extraction_payload(
     extraction_payload,
     *,
     raw_answer=TEST_SOURCE_ANSWER,
+    assistant_question="What matters in your next role?",
     gateway_prompts=None,
 ):
     session_id = f"completion-payload-{uuid.uuid4()}"
     raw_content = {
-        "question": "What matters in your next role?",
+        "question": assistant_question,
         "message": raw_answer,
         "turn_index": 2,
         "profile_eligible": False,
@@ -1895,6 +1896,113 @@ async def test_completion_rejects_when_every_fact_lacks_evidence(monkeypatch):
     assert result["ai_usage"]["extraction"]["calls"] == 2
     assert result["ai_usage"]["total"]["calls"] == 2
     assert graph_batches == []
+
+
+@pytest.mark.asyncio
+async def test_completion_uses_exact_story_answer_after_two_empty_extractions(
+    monkeypatch,
+):
+    story = (
+        "I led a difficult migration by aligning three teams, writing the plan, "
+        "and keeping customers informed throughout the rollout."
+    )
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        {"risk_tolerance": "high", "evidence": {}},
+        raw_answer=story,
+        assistant_question=(
+            "Thinking back to a time at FinGrid, what did that experience teach "
+            "you about how you lead?"
+        ),
+    )
+
+    assert result["status"] == "completed"
+    assert result["ai_usage"]["extraction"]["calls"] == 2
+    assert result["extracted"] == {
+        "defining_story": story,
+        "evidence": {
+            "defining_story": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": story,
+            }
+        },
+    }
+    assert len(graph_batches) == 1
+    story_write = next(
+        params
+        for query, params in graph_batches[0]
+        if "MERGE (ds:DefiningStory" in query
+    )
+    assert story_write["properties"]["story"] == story
+
+
+@pytest.mark.asyncio
+async def test_completion_keeps_strict_failure_without_story_led_interaction(
+    monkeypatch,
+):
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        {"risk_tolerance": "high", "evidence": {}},
+        raw_answer=(
+            "I prefer practical work with a steady pace and clear team ownership."
+        ),
+        assistant_question="What matters in your next role?",
+    )
+
+    assert result["status"] == "error"
+    assert result["reason"] == "extraction_validation_failed"
+    assert result["ai_usage"]["extraction"]["calls"] == 2
+    assert graph_batches == []
+
+
+def test_deterministic_story_fallback_does_not_mutate_accepted_interactions():
+    story = (
+        "I rebuilt a failing service while helping the team understand every "
+        "tradeoff and own the final migration plan."
+    )
+    accepted = _accepted_interactions(answer=story)
+    accepted[TEST_SOURCE_INTERACTION_ID]["question"] = (
+        "Describe a time when your approach changed."
+    )
+    before = json.loads(json.dumps(accepted))
+
+    fallback = discovery_pipeline._deterministic_grounded_story_fallback(accepted)
+
+    assert fallback is not None
+    assert fallback["defining_story"] == story
+    assert accepted == before
+
+
+@pytest.mark.asyncio
+async def test_graph_boundary_never_applies_story_fallback(monkeypatch):
+    async def fail_if_written(_statements):
+        raise AssertionError("invalid extraction reached the graph")
+
+    monkeypatch.setattr(
+        discovery_pipeline,
+        "run_write_batch",
+        fail_if_written,
+    )
+    accepted = _accepted_interactions(
+        answer=(
+            "I led a difficult migration by aligning the team around one safe "
+            "rollout plan and keeping every customer informed."
+        )
+    )
+    accepted[TEST_SOURCE_INTERACTION_ID]["question"] = (
+        "Tell me about a time when an experience shaped how you lead."
+    )
+
+    with pytest.raises(
+        discovery_pipeline.ProviderResponseError,
+        match="evidence is missing for: risk_tolerance",
+    ):
+        await discovery_pipeline._write_discovery_to_graph(
+            PERSON_ID,
+            {"risk_tolerance": "high", "evidence": {}},
+            "strict-boundary-session",
+            accepted_interactions=accepted,
+        )
 
 
 @pytest.mark.asyncio

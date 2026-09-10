@@ -1524,6 +1524,90 @@ def _accepted_extraction_transcript(
     return json.dumps(records, ensure_ascii=True, indent=2)
 
 
+_STORY_QUESTION_PHRASES = (
+    "tell me about a time",
+    "describe a time",
+    "share an example",
+    "tell me about an experience",
+    "describe an experience",
+    "share an experience",
+    "walk me through a time",
+    "walk me through an experience",
+    "thinking back to a time",
+    "what happened when",
+    "which experience",
+    "what experience",
+    "a moment when",
+    "a time when",
+    "your defining story",
+)
+
+
+def _deterministic_grounded_story_fallback(
+    accepted_interactions: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Build one exact, grounded story only from a clearly story-led answer.
+
+    This is deliberately not an extractor. It neither summarizes nor interprets
+    an answer: a qualifying durable answer is copied, apart from harmless outer
+    whitespace, into both the fact and its evidence quote. A short
+    acknowledgement is not enough to become a defining story, even when it
+    follows a story-oriented question.
+    """
+    candidates: list[tuple[int, str, str]] = []
+    for source_id, interaction in accepted_interactions.items():
+        if (
+            not isinstance(source_id, str)
+            or not source_id.strip()
+            or source_id != source_id.strip()
+            or len(source_id) > 200
+            or not isinstance(interaction, dict)
+        ):
+            continue
+        question = interaction.get("question")
+        raw_answer = interaction.get("message")
+        if not isinstance(question, str) or not isinstance(raw_answer, str):
+            continue
+        answer = raw_answer.strip()
+        if len(answer) < 40 or len(answer.split()) < 8:
+            continue
+
+        normalized_question = unicodedata.normalize("NFKC", question).casefold()
+        explicitly_story_oriented = any(
+            phrase in normalized_question for phrase in _STORY_QUESTION_PHRASES
+        )
+        shaped_experience_question = (
+            ("experience" in normalized_question or "moment" in normalized_question)
+            and any(
+                word in normalized_question
+                for word in ("shaped", "changed", "taught", "learned")
+            )
+        )
+        if not explicitly_story_oriented and not shaped_experience_question:
+            continue
+
+        turn_index = interaction.get("turn_index")
+        candidates.append((
+            turn_index if isinstance(turn_index, int) else -1,
+            source_id,
+            answer,
+        ))
+
+    if not candidates:
+        return None
+
+    _turn_index, source_id, answer = max(candidates, key=lambda item: (item[0], item[1]))
+    return {
+        "defining_story": answer,
+        "evidence": {
+            "defining_story": {
+                "source_interaction_id": source_id,
+                "quote": answer,
+            }
+        },
+    }
+
+
 async def _complete_discovery_guarded(
     session_id: str,
     session: dict[str, Any],
@@ -1616,6 +1700,12 @@ async def _complete_discovery_guarded(
                 )
                 if not has_supported_facts and attempt == 0:
                     continue
+                if not has_supported_facts:
+                    grounded_fallback = _deterministic_grounded_story_fallback(
+                        accepted_interactions,
+                    )
+                    if grounded_fallback is not None:
+                        extracted = grounded_fallback
                 extracted = _validate_grounded_discovery_extraction(
                     extracted,
                     accepted_interactions,
