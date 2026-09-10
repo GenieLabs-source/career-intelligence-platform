@@ -89,6 +89,7 @@ async def _complete_with_extraction_payload(
     extraction_payload,
     *,
     raw_answer=TEST_SOURCE_ANSWER,
+    gateway_prompts=None,
 ):
     session_id = f"completion-payload-{uuid.uuid4()}"
     raw_content = {
@@ -122,10 +123,22 @@ async def _complete_with_extraction_payload(
         assert limit == 100
         return ledger_events
 
+    payloads = (
+        extraction_payload
+        if isinstance(extraction_payload, list)
+        else [extraction_payload]
+    )
+
     class PayloadGateway:
-        async def generate(self, **_kwargs):
+        calls = 0
+
+        async def generate(self, **kwargs):
+            if gateway_prompts is not None:
+                gateway_prompts.append(kwargs["user"])
+            payload = payloads[min(self.calls, len(payloads) - 1)]
+            self.calls += 1
             return AIResponse(
-                text=json.dumps(extraction_payload),
+                text=json.dumps(payload),
                 provider="test-provider",
                 model="extract-model",
             )
@@ -1774,6 +1787,43 @@ async def test_completion_discards_optional_facts_with_unsupported_evidence(
 
 
 @pytest.mark.asyncio
+async def test_completion_reextracts_once_when_first_attempt_has_no_supported_facts(
+    monkeypatch,
+):
+    unusable_payload = {
+        "risk_tolerance": "high",
+        "defining_story": "A paraphrased story",
+        "evidence": {},
+    }
+    grounded_payload = {
+        "goals": {"target_role": "Staff Engineer"},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": TEST_SOURCE_INTERACTION_ID,
+                "quote": "Staff Engineer",
+            },
+        },
+    }
+    prompts = []
+
+    result, graph_batches = await _complete_with_extraction_payload(
+        monkeypatch,
+        [unusable_payload, grounded_payload],
+        gateway_prompts=prompts,
+    )
+
+    assert result["status"] == "completed"
+    assert result["extracted"]["goals"] == {"target_role": "Staff Engineer"}
+    assert result["ai_usage"]["extraction"]["calls"] == 2
+    assert result["ai_usage"]["total"]["calls"] == 2
+    assert len(graph_batches) == 1
+    assert len(prompts) == 2
+    assert "RE-EXTRACTION REQUIREMENT" not in prompts[0]
+    assert "RE-EXTRACTION REQUIREMENT" in prompts[1]
+    assert json.dumps(unusable_payload) not in prompts[1]
+
+
+@pytest.mark.asyncio
 async def test_completion_does_not_hide_unmatched_evidence(monkeypatch):
     payload = {
         "goals": {"target_role": "Staff Engineer"},
@@ -1836,6 +1886,8 @@ async def test_completion_rejects_when_every_fact_lacks_evidence(monkeypatch):
     assert result["status"] == "error"
     assert result["reason"] == "extraction_validation_failed"
     assert "evidence is missing for: risk_tolerance" in result["detail"]
+    assert result["ai_usage"]["extraction"]["calls"] == 2
+    assert result["ai_usage"]["total"]["calls"] == 2
     assert graph_batches == []
 
 

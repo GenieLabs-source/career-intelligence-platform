@@ -1551,63 +1551,82 @@ async def _complete_discovery_guarded(
                 )
             )
         source_context_text = "\n\n".join(source_context) or "None provided."
-        extraction_response = await gateway.generate(
-            task="extraction",
-            max_tokens=2048,
-            system=EXTRACTION_SYSTEM,
-            user=(
-                "Background context (not eligible as extraction evidence):\n\n"
-                f"{source_context_text}\n\n"
-                "ACCEPTED discovery transcript (the only eligible evidence):\n\n"
-                f"{transcript}"
-            ),
+        extraction_prompt = (
+            "Background context (not eligible as extraction evidence):\n\n"
+            f"{source_context_text}\n\n"
+            "ACCEPTED discovery transcript (the only eligible evidence):\n\n"
+            f"{transcript}"
         )
-
-        raw = extraction_response.text.strip()
-        extraction_usage = _response_usage(extraction_response, stage="extraction")
-        session.setdefault("ai_usage", []).append(extraction_usage)
-        usage_result = _completed_usage(session["ai_usage"], extraction_usage)
-
-        try:
-            extracted = extract_json(raw)
-            if not isinstance(extracted, dict):
-                raise ProviderResponseError(
-                    "Discovery extraction must be a JSON object"
+        for attempt in range(2):
+            attempt_prompt = extraction_prompt
+            if attempt == 1:
+                attempt_prompt += (
+                    "\n\nRE-EXTRACTION REQUIREMENT: Return at least one career fact "
+                    "only when its evidence cites an exact accepted interaction "
+                    "ID, uses a verbatim quote from that answer, and directly "
+                    "supports the value. Omit every fact that cannot meet all "
+                    "three requirements."
                 )
-        except ProviderResponseError:
-            result = _extraction_error_result(
-                session_id=session_id,
-                raw=raw,
-                usage_result=usage_result,
-                reason="extraction_parse_failed",
+            extraction_response = await gateway.generate(
+                task="extraction",
+                max_tokens=2048,
+                system=EXTRACTION_SYSTEM,
+                user=attempt_prompt,
             )
-            # Do not make one malformed provider response terminal. Concurrent
-            # callers still share the in-flight task, while an explicit later
-            # retry gets a fresh extraction attempt.
-            session["last_completion_error"] = result
-            await _set_session(session_id, session)
-            return result
 
-        try:
-            extracted = _discard_unsupported_discovery_facts_for_completion(
-                extracted,
-                accepted_interactions,
+            raw = extraction_response.text.strip()
+            extraction_usage = _response_usage(
+                extraction_response,
+                stage="extraction",
             )
-            extracted = _validate_grounded_discovery_extraction(
-                extracted,
-                accepted_interactions,
-            )
-        except ProviderResponseError as exc:
-            result = _extraction_error_result(
-                session_id=session_id,
-                raw=raw,
-                usage_result=usage_result,
-                reason="extraction_validation_failed",
-                detail=str(exc),
-            )
-            session["last_completion_error"] = result
-            await _set_session(session_id, session)
-            return result
+            session.setdefault("ai_usage", []).append(extraction_usage)
+            usage_result = _completed_usage(session["ai_usage"], extraction_usage)
+
+            try:
+                extracted = extract_json(raw)
+                if not isinstance(extracted, dict):
+                    raise ProviderResponseError(
+                        "Discovery extraction must be a JSON object"
+                    )
+            except ProviderResponseError:
+                result = _extraction_error_result(
+                    session_id=session_id,
+                    raw=raw,
+                    usage_result=usage_result,
+                    reason="extraction_parse_failed",
+                )
+                # Do not make one malformed provider response terminal. Concurrent
+                # callers still share the in-flight task, while an explicit later
+                # retry gets a fresh extraction attempt.
+                session["last_completion_error"] = result
+                await _set_session(session_id, session)
+                return result
+
+            try:
+                extracted, has_supported_facts = (
+                    _admit_supported_discovery_facts_for_completion(
+                        extracted,
+                        accepted_interactions,
+                    )
+                )
+                if not has_supported_facts and attempt == 0:
+                    continue
+                extracted = _validate_grounded_discovery_extraction(
+                    extracted,
+                    accepted_interactions,
+                )
+            except ProviderResponseError as exc:
+                result = _extraction_error_result(
+                    session_id=session_id,
+                    raw=raw,
+                    usage_result=usage_result,
+                    reason="extraction_validation_failed",
+                    detail=str(exc),
+                )
+                session["last_completion_error"] = result
+                await _set_session(session_id, session)
+                return result
+            break
 
         session["completion_extraction"] = extracted
         session["completion_extraction_usage"] = extraction_usage
@@ -2082,9 +2101,21 @@ def _completed_usage(
     records: list[dict[str, Any]], extraction_usage: dict[str, Any]
 ) -> dict[str, Any]:
     discovery_records = [record for record in records if record["stage"] == "discovery"]
+    extraction_records = [
+        record for record in records if record["stage"] == "extraction"
+    ]
+    if len(extraction_records) > 1:
+        extraction_result = {
+            **_summarize_usage(extraction_records),
+            "stage": "extraction",
+            "provider": extraction_usage["provider"],
+            "model": extraction_usage["model"],
+        }
+    else:
+        extraction_result = extraction_usage
     return {
         "discovery": _summarize_usage(discovery_records),
-        "extraction": extraction_usage,
+        "extraction": extraction_result,
         "total": _summarize_usage(records),
     }
 
@@ -2522,10 +2553,10 @@ def _normalize_grounded_boolean_literals(
     return normalized
 
 
-def _discard_unsupported_discovery_facts_for_completion(
+def _admit_supported_discovery_facts_for_completion(
     data: dict[str, Any],
     accepted_interactions: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], bool]:
     """Drop unsupported optional facts from a provider completion candidate.
 
     The grounding validator remains strict. This completion-only admission step
@@ -2543,7 +2574,7 @@ def _discard_unsupported_discovery_facts_for_completion(
     validated = _validate_discovery_extraction(normalized)
     evidence = validated.get("evidence")
     if not isinstance(evidence, dict):
-        return validated
+        return validated, False
 
     original = copy.deepcopy(validated)
 
@@ -2600,9 +2631,9 @@ def _discard_unsupported_discovery_facts_for_completion(
     if not has_supported_career_data:
         # Preserve the strict validator's precise rejection when there is
         # nothing safe to project. No unsupported fact can reach the graph.
-        return original
+        return original, False
 
-    return validated
+    return validated, True
 
 
 def _validate_grounded_discovery_extraction(
