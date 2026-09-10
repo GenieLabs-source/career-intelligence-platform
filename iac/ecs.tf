@@ -317,6 +317,26 @@ locals {
         value = "false"
       },
       {
+        name  = "FOLLOWUP_SCHEDULER_INTERVAL_MIN"
+        value = "15"
+      },
+      {
+        name  = "WHATSAPP_REMINDER_INTERVAL_MIN"
+        value = "60"
+      },
+      {
+        # Keep activation off until the Meta token and approved template
+        # parameter mappings are available.
+        name  = "WHATSAPP_REMINDER_SCHEDULER_ENABLED"
+        value = "false"
+      },
+      {
+        # Until the approved Meta parameter names are supplied, template
+        # dispatch remains fail-closed even though hourly discovery is active.
+        name  = "WHATSAPP_TEMPLATE_CONFIG_JSON"
+        value = var.whatsapp_template_config_json
+      },
+      {
         name  = "STORAGE_PROVIDER"
         value = "r2"
       },

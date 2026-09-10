@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCT = ROOT / "ui" / "product"
 
@@ -109,6 +108,39 @@ def test_profile_consumers_use_session_scoped_identity_and_shared_api_client():
         assert "if (!response.ok)" in source
         assert "window.StarityAPI.clearIdentity();" in source
         assert "fetch(" not in source
+
+
+def test_feedback_page_is_authenticated_and_opens_a_local_mail_draft():
+    source = _page("feedback.html")
+    signup = _page("signup.html")
+
+    assert "await window.StarityAPI.session()" in source
+    assert "window.location.replace(window.StarityAPI.signInURL())" in source
+    assert "mailto:hello@starity.co?subject=" in source
+    assert "encodeURIComponent(subjectText)" in source
+    assert "encodeURIComponent(feedbackText)" in source
+    assert "draft.click()" in source
+    assert "window.StarityAPI.brain('/feedback'" not in source
+    assert "method: 'POST'" not in source
+    assert 'id="feedback-status" role="status" aria-live="polite"' in source
+    assert "'/product/feedback.html'" in signup
+    assert "fetch(" not in source
+
+
+def test_primary_product_navigation_links_to_feedback():
+    for name in (
+        "profile.html",
+        "coach.html",
+        "roadmap.html",
+        "analytics.html",
+        "resume.html",
+        "settings.html",
+        "pricing.html",
+    ):
+        assert 'href="feedback.html">Feedback</a>' in _page(name)
+
+    feedback = _page("feedback.html")
+    assert 'href="feedback.html" aria-current="page">Feedback</a>' in feedback
 
 
 def test_resume_page_uses_current_server_sources_and_real_actions():

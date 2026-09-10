@@ -81,6 +81,8 @@
   .checkin .ch-meta{font-size:11px;color:var(--faint);margin-top:4px}
   .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 20px;border-radius:10px;font-size:13px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;z-index:999}
   .toast.show{opacity:1}
+  .mobile-feedback{display:none}
+  @media(max-width:900px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
 </head>
 <body>
@@ -92,6 +94,7 @@
       <a href="coach.html">Coach</a>
       <a href="roadmap.html" class="on">Roadmap &amp; Accountability</a>
       <a href="settings.html">Settings</a>
+      <a href="feedback.html">Feedback</a>
     </nav>
     <div class="grow"></div>
     <a class="pro" href="pricing.html" style="text-decoration:none;display:block;color:#fff">Upgrade to Pro</a>
@@ -423,5 +426,6 @@ _bootstrapIdentity().then(function (ok) { if (ok) loadPlans(); });
   else wire();
 })();
 </script>
+<a class="mobile-feedback" href="feedback.html" aria-label="Send feedback">Feedback</a>
 </body>
 </html>

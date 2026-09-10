@@ -523,6 +523,17 @@ variable "monthly_budget_usd" {
   default     = 350
 }
 
+variable "whatsapp_template_config_json" {
+  description = "Approved Meta template language, named/positional format, and parameter mappings. Empty keeps dispatch fail-closed."
+  type        = string
+  default     = "{}"
+
+  validation {
+    condition     = can(jsondecode(var.whatsapp_template_config_json)) && can(tomap(jsondecode(var.whatsapp_template_config_json)))
+    error_message = "whatsapp_template_config_json must be a JSON object."
+  }
+}
+
 variable "log_retention_days" {
   description = "CloudWatch application log retention."
   type        = number

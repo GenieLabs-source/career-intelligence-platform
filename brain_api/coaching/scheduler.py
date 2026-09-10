@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from typing import Any
 
 from settings import settings
 
@@ -11,8 +12,10 @@ from .db import connect
 from .followup import FREQUENCY_OPTIONS
 from .memory import recall_context
 from .messaging.registry import get_messaging_provider
+from .whatsapp_reminders import run_whatsapp_reminders
 
 _client = get_llm_client()
+_scheduler: Any | None = None
 
 CHECKIN_SYSTEM = """You are Starity, a career accountability coach sending a focused check-in.
 
@@ -42,6 +45,7 @@ async def _generate_checkin(person_id: str) -> str:
 
         # Get active plans for plan-aware check-ins.
         from .plans import get_all_plans
+
         plans = await get_all_plans(person_id, status="active")
         plan_context = ""
         if plans:
@@ -80,10 +84,13 @@ async def _generate_checkin(person_id: str) -> str:
             "urgent pending action."
         )
         resp = await _client.messages.create(
-            model=settings.model_for("reasoning"), max_tokens=300,
-            system=CHECKIN_SYSTEM, messages=[{"role": "user", "content": user}],
+            model=settings.model_for("reasoning"),
+            max_tokens=300,
+            system=CHECKIN_SYSTEM,
+            messages=[{"role": "user", "content": user}],
             task="reasoning",
-            person_id=person_id, request_type="mentor_session",
+            person_id=person_id,
+            request_type="mentor_session",
         )
         body = resp.content[0].text.strip()
         if not body:
@@ -107,7 +114,7 @@ async def run_due_followups() -> dict:
     """
     try:
         conn = await connect()
-    except Exception:
+    except Exception:  # noqa: BLE001 - asyncpg exposes several connection failures
         return {"processed": 0, "reason": "store unavailable"}
     processed, sent, queued, failed = 0, 0, 0, 0
     try:
@@ -152,8 +159,7 @@ async def run_due_followups() -> dict:
                 due_at = row["next_due_at"]
                 delivery_key = f"{pid}:{due_at.isoformat()}"
                 is_whatsapp = bool(
-                    row["channel"] == "whatsapp"
-                    and row["whatsapp_number"]
+                    row["channel"] == "whatsapp" and row["whatsapp_number"]
                 )
                 status = "dispatching" if is_whatsapp else "pending"
                 outbox = await conn.fetchrow(
@@ -244,18 +250,73 @@ async def run_due_followups() -> dict:
                 )
                 sent += 1 if result.ok else 0
                 failed += 0 if result.ok else 1
-        return {"processed": processed, "sent": sent, "queued": queued, "failed": failed}
+        return {
+            "processed": processed,
+            "sent": sent,
+            "queued": queued,
+            "failed": failed,
+        }
     finally:
         await conn.close()
 
 
+def _bounded_interval(name: str, *, default: int, minimum: int, maximum: int) -> int:
+    raw = os.environ.get(name, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = default
+    return min(maximum, max(minimum, value))
+
+
 def start_scheduler() -> None:
-    """Optionally run the follow-up loop in-process (guarded by env)."""
-    if os.environ.get("FOLLOWUP_SCHEDULER_ENABLED", "false").lower() != "true":
+    """Start one in-process scheduler for generic and template follow-ups."""
+    global _scheduler
+    generic_enabled = (
+        os.environ.get("FOLLOWUP_SCHEDULER_ENABLED", "false").strip().lower() == "true"
+    )
+    template_enabled = (
+        os.environ.get("WHATSAPP_REMINDER_SCHEDULER_ENABLED", "false").strip().lower()
+        == "true"
+    )
+    if not generic_enabled and not template_enabled:
+        return
+    if _scheduler is not None and getattr(_scheduler, "running", False):
         return
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-    scheduler = AsyncIOScheduler()
-    interval = int(os.environ.get("FOLLOWUP_SCHEDULER_INTERVAL_MIN", "15"))
-    scheduler.add_job(run_due_followups, "interval", minutes=interval, id="followups")
+    generic_interval = _bounded_interval(
+        "FOLLOWUP_SCHEDULER_INTERVAL_MIN",
+        default=15,
+        minimum=1,
+        maximum=1440,
+    )
+    template_interval = _bounded_interval(
+        "WHATSAPP_REMINDER_INTERVAL_MIN",
+        default=60,
+        minimum=60,
+        maximum=1440,
+    )
+    scheduler = AsyncIOScheduler(timezone=timezone.utc)
+    if generic_enabled:
+        scheduler.add_job(
+            run_due_followups,
+            "interval",
+            minutes=generic_interval,
+            id="followups",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+    if template_enabled:
+        scheduler.add_job(
+            run_whatsapp_reminders,
+            "interval",
+            minutes=template_interval,
+            id="whatsapp-template-reminders",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
     scheduler.start()
+    _scheduler = scheduler

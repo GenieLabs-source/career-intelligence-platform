@@ -211,11 +211,13 @@
   @media print{
     @page{margin:12mm}
     body{background:white}.app{display:block}
-    .side,.top,.toolbar,.rs,.notice,.ai-review,.evid,.text-action,.add-section,.source-note{display:none!important}
+    .side,.top,.toolbar,.rs,.notice,.ai-review,.evid,.text-action,.add-section,.source-note,.mobile-feedback{display:none!important}
     .wrap{display:block;max-width:none;padding:0}
     .paper{border:0;box-shadow:none;padding:0;min-height:0}
     .sec{break-inside:avoid}.job{break-inside:avoid}
   }
+  .mobile-feedback{display:none}
+  @media(max-width:1000px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
 <script src="/starity-api.js"></script>
 </head>
@@ -228,6 +230,7 @@
       <a href="coach.html">Coach</a>
       <a href="roadmap.html">Roadmap &amp; Accountability</a>
       <a href="settings.html">Settings</a>
+      <a href="feedback.html">Feedback</a>
     </nav>
     <div class="grow"></div>
     <a class="pro" href="pricing.html">Upgrade to Pro</a>
@@ -2384,5 +2387,6 @@
   }
 })();
 </script>
+<a class="mobile-feedback" href="feedback.html" aria-label="Send feedback">Feedback</a>
 </body>
 </html>

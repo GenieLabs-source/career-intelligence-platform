@@ -85,6 +85,8 @@
   table.mx td.grp{background:var(--bg);font-weight:700;color:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;padding:8px 16px}
   table.mx td.feat{color:var(--ink);font-weight:500}
   .yes{color:var(--green);font-weight:700} .no{color:var(--faint)} .val{color:var(--ink);font-weight:600;font-size:12px}
+  .mobile-feedback{display:none}
+  @media(max-width:820px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
   <script src="/starity-api.js"></script>
 </head>
@@ -97,6 +99,7 @@
       <a href="coach.html">Coach</a>
       <a href="roadmap.html">Roadmap &amp; Accountability</a>
       <a href="coach.html?panel=settings" class="on">Settings</a>
+      <a href="feedback.html">Feedback</a>
     </nav>
     <div class="grow"></div>
     <a class="logout" id="logout" href="#">&#8614; Logout</a>
@@ -505,5 +508,6 @@ $('#logout').onclick=async event=>{
   }
 };
 </script>
+<a class="mobile-feedback" href="feedback.html" aria-label="Send feedback">Feedback</a>
 </body>
 </html>

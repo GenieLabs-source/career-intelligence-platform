@@ -86,6 +86,12 @@ alarm_email        = "ops@example.com"
 budget_alert_email = "billing@example.com"
 monthly_budget_usd = 350
 
+# Keep this empty until Meta confirms each approved template's language and
+# placeholders. Each entry needs language, parameter_format, and parameters.
+# Named parameters use [{"source":"goal","name":"..."}]; positional
+# parameters use an ordered source list such as ["goal"].
+whatsapp_template_config_json = "{}"
+
 # Keep scheduled tasks and autoscaling disabled until the notes in README.md
 # about in-process schedulers and process-local state have been addressed.
 enable_scheduled_tasks = false

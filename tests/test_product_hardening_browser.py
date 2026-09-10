@@ -4,10 +4,9 @@ import json
 import mimetypes
 import os
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 UI_DIR = ROOT / "ui"
@@ -233,6 +232,67 @@ def _wait_for_product_render(page, page_name: str) -> None:
         page.locator("#resume-paper .rname").filter(
             has_text="Safe Person"
         ).wait_for()
+
+
+def test_feedback_submission_opens_an_encoded_local_mail_draft():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        calls = _install_deployed_routes(page)
+        page.add_init_script(
+            """
+            window.__feedbackMailto = '';
+            document.addEventListener('click', function(event) {
+              var link = event.target && event.target.closest
+                ? event.target.closest('#feedback-mailto')
+                : null;
+              if (!link) return;
+              event.preventDefault();
+              window.__feedbackMailto = link.getAttribute('href') || '';
+            }, true);
+            """
+        )
+        page.goto(
+            f"{APP_ORIGIN}/product/feedback.html",
+            wait_until="domcontentloaded",
+        )
+        submit = page.get_by_role("button", name="Open email draft")
+        submit.wait_for()
+        page.wait_for_function(
+            "!document.querySelector('#feedback-submit').disabled"
+        )
+
+        page.get_by_label("Subject").fill("Career DNA onboarding")
+        page.get_by_label("Feedback", exact=True).fill(
+            "Please keep the approved resume upload step visible before chat."
+        )
+        submit.click()
+        page.get_by_text(
+            "Your email draft is opening. Send it from your email app to share your feedback.",
+            exact=True,
+        ).wait_for()
+
+        mailto = urlparse(page.evaluate("window.__feedbackMailto"))
+        assert mailto.scheme == "mailto"
+        assert mailto.path == "hello@starity.co"
+        assert parse_qs(mailto.query) == {
+            "subject": ["Career DNA onboarding"],
+            "body": [
+                "Please keep the approved resume upload step visible before chat."
+            ],
+        }
+        assert not any(
+            method == "POST" and path == "/api/brain/feedback"
+            for method, path in calls
+        )
+        assert page_errors == []
+
+        browser.close()
 
 
 def test_analytics_uses_canonical_profile_and_ignores_production_cache():
