@@ -312,3 +312,32 @@ def test_what_the_person_told_the_coach_is_never_overwritten():
     assert "if (!unfilled) return;" in body[:900]
     # And the reader is told which one they are looking at.
     assert "Read from your resume" in SOURCE
+
+
+def test_a_locked_count_is_not_reported_as_zero():
+    """The server empties what the plan has not paid for and names it in
+    withheld_features. Counting the emptied list showed "Skills 0" to someone
+    whose resume had 44 of them, which reads as "we found nothing" rather than
+    "this is locked"."""
+    assert "withheld_features" in SOURCE
+    body = SOURCE[SOURCE.index("var skillsLocked"):]
+    # Unknown, not zero.
+    assert "skillsLocked ? '\\u2014' : skills.length" in body[:400]
+    assert "Upgrade to see them" in SOURCE
+
+
+def test_a_total_that_excludes_locked_sections_says_so():
+    """Evidence Signals and nodes-mapped sum only the categories this plan
+    shows, so a smaller number must not read as lost evidence."""
+    assert SOURCE.count(
+        "Counts only what this plan shows. Locked sections are not included."
+    ) == 2
+
+
+def test_a_loading_state_always_resolves():
+    """"Reading your roles..." is a loading state; left on the page after the
+    request settled it reads as a page that hung."""
+    body = SOURCE[SOURCE.index("['recruit-roles', 'future-path']"):]
+    assert "intelUnavailable" in body[:700]
+    assert "Reload to try again." in body[:700]
+    assert "Not generated yet." in body[:700]

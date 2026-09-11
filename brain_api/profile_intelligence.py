@@ -34,6 +34,7 @@ career_dna_service owns the records, the Brain owns the reasoning over them.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -393,6 +394,60 @@ def grounding(profile: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
+def _salvage_truncated_object(raw: str) -> dict[str, Any] | None:
+    """Recover the whole fields of a JSON object the model did not finish.
+
+    The narrative is ten independent fields. A response cut off at the token
+    ceiling loses the field that was in flight, but the ones already written
+    are complete and usable, and rendering those beats blanking every section
+    over the one that did not arrive. Returns None when nothing parses, so the
+    caller still falls back to empty.
+    """
+    start = raw.find("{")
+    if start < 0:
+        return None
+    try:
+        # A response that is whole keeps every field; only a cut-off one is
+        # trimmed back to its last complete pair below.
+        whole = json.loads(raw[start:])
+    except json.JSONDecodeError:
+        pass
+    else:
+        return whole if isinstance(whole, dict) else None
+    depth = 0
+    in_string = False
+    escaped = False
+    last_complete: int | None = None
+    for index in range(start, len(raw)):
+        character = raw[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            continue
+        if character == '"':
+            in_string = True
+        elif character in "{[":
+            depth += 1
+        elif character in "}]":
+            depth -= 1
+            if depth == 1:
+                last_complete = index + 1
+        elif character == "," and depth == 1:
+            last_complete = index
+    if last_complete is None:
+        return None
+    candidate = raw[start:last_complete].rstrip().rstrip(",") + "}"
+    try:
+        parsed = json.loads(candidate)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 async def narrative(profile: dict[str, Any]) -> dict[str, Any]:
     """Executive summary, recruiter pitch and leadership summary.
 
@@ -416,7 +471,10 @@ async def narrative(profile: dict[str, Any]) -> dict[str, Any]:
     try:
         response = await gateway.generate(
             task="synthesis",
-            max_tokens=700,
+            # Ten fields, three of them prose and seven of them lists. At 700
+            # this truncated mid-object on any real history, and a truncated
+            # object is not JSON, so every section on the page came back empty.
+            max_tokens=2000,
             system=_NARRATIVE_SYSTEM,
             user=context,
             # Same records, same copy. This sits beside figures that do not
@@ -424,10 +482,39 @@ async def narrative(profile: dict[str, Any]) -> dict[str, Any]:
             # load would read as instability rather than as insight.
             temperature=0.0,
         )
-        parsed = extract_json(response.text)
     except Exception as exc:  # noqa: BLE001 - the page renders without this
-        logger.warning("profile_narrative_failed error_type=%s", type(exc).__name__)
+        logger.warning(
+            "profile_narrative_failed stage=provider error_type=%s",
+            type(exc).__name__,
+        )
         return empty
+
+    # Diagnostics only, and read defensively: a provider response that omits
+    # either one must still produce the narrative, never an AttributeError.
+    metadata = getattr(response, "metadata", None) or {}
+    finish_reason = str(metadata.get("finish_reason") or "") or "unknown"
+    output_tokens = getattr(response, "output_tokens", None)
+    try:
+        parsed = extract_json(response.text)
+    except Exception as exc:  # noqa: BLE001 - a partial answer still renders
+        parsed = _salvage_truncated_object(response.text)
+        if parsed is None:
+            # finish_reason and the output size are what identify a ceiling
+            # here; the bare error type alone said only "invalid JSON".
+            logger.warning(
+                "profile_narrative_failed stage=parse error_type=%s "
+                "finish_reason=%s output_tokens=%s",
+                type(exc).__name__,
+                finish_reason,
+                output_tokens,
+            )
+            return empty
+        logger.warning(
+            "profile_narrative_salvaged finish_reason=%s output_tokens=%s fields=%s",
+            finish_reason,
+            output_tokens,
+            len(parsed),
+        )
 
     if not isinstance(parsed, dict):
         return empty

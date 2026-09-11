@@ -440,6 +440,7 @@
   var bp = null;
   var gp = null;
   var intel = null;
+  var intelUnavailable = false;
   var brainProfileUnavailable = false;
   var graphProfileUnavailable = false;
   if (pid) {
@@ -460,7 +461,10 @@
         '/brain/profile-intelligence/' + encodeURIComponent(pid)
       );
       intel = await responseJson(res3, 'Profile intelligence request');
-    } catch(e) { console.warn('Profile intelligence fetch:', e); }
+    } catch(e) {
+      intelUnavailable = true;
+      console.warn('Profile intelligence fetch:', e);
+    }
   }
   if (!bp && dna.brain_profile) bp = dna.brain_profile;
   intel = intel || {};
@@ -636,13 +640,28 @@
   // ── Metrics bar ──
   var skills = (gp && gp.skills) || [];
   var achievements = (gp && gp.achievements) || [];
+  // The server empties what this plan has not paid for and names it in
+  // withheld_features. Counting the emptied list gives "Skills 0", which reads
+  // as "we found nothing in your resume" rather than "this is locked" - the
+  // same 44 skills came back as 0 purely because the plan changed. A locked
+  // count is unknown, not zero, so it is shown as a dash.
+  var withheld = (gp && gp.withheld_features) || [];
+  function isWithheld(feature) {
+    return Array.isArray(withheld) && withheld.indexOf(feature) !== -1;
+  }
+  var skillsLocked = isWithheld('skills_intelligence');
   var totalNodes = Math.round(finiteNumber(gp && gp.completeness_pct, 0, 100, 0));
   document.getElementById('m-completeness').textContent = (totalNodes || 0) + '%';
-  document.getElementById('m-skills').textContent = skills.length;
+  var skillsTile = document.getElementById('m-skills');
+  skillsTile.textContent = skillsLocked ? '\u2014' : skills.length;
+  if (skillsLocked) skillsTile.title = 'Skills are part of Skills Intelligence. Upgrade to see them.';
   document.getElementById('m-roles').textContent = roles.length;
   document.getElementById('m-achievements').textContent = achievements.length;
   var evidenceCount = skills.length + roles.length + achievements.length + ((gp && gp.education) || []).length + ((gp && gp.certifications) || []).length;
-  document.getElementById('m-evidence').textContent = evidenceCount;
+  var evidenceTile = document.getElementById('m-evidence');
+  evidenceTile.textContent = evidenceCount;
+  // Say so rather than letting a smaller number look like lost evidence.
+  if (skillsLocked) evidenceTile.title = 'Counts only what this plan shows. Locked sections are not included.';
 
   // ── Forecast / DNA Summary ──
   var salaryExp = (gp && gp.salary_expectation) || {};
@@ -656,7 +675,9 @@
   document.getElementById('f-salary').textContent = salaryExp.target_lpa ? '₹' + salaryExp.target_lpa + ' LPA' : (salary || '—');
   document.getElementById('f-nextmove').textContent = nextMove || '—';
   document.getElementById('f-worksetup').textContent = workSetup || '—';
-  document.getElementById('f-nodes').textContent = evidenceCount || '0';
+  var nodesTile = document.getElementById('f-nodes');
+  nodesTile.textContent = evidenceCount || '0';
+  if (skillsLocked) nodesTile.title = 'Counts only what this plan shows. Locked sections are not included.';
 
   // Two of the comp's tiles are answers the person already gave in discovery
   // rather than scores anyone has to compute: how long they said they want to
@@ -737,6 +758,23 @@
     fillIfEmpty('workstyle-content', intel.work_style);
     fillIfEmpty('dev-areas', intel.development_areas);
     fillIfEmpty('future-goals', intel.motivators);
+  }, 0);
+
+  // "Reading your roles..." is a loading state. Whatever happens above, one of
+  // the two outcomes has now happened, and a loading state left on the page
+  // afterwards reads as a request that never came back. Queued after the
+  // fillIfEmpty pass so a section that did get filled keeps its content.
+  setTimeout(function () {
+    ['recruit-roles', 'future-path'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      if (!/^Reading your/.test(el.textContent.replace(/\s+/g, ' ').trim())) return;
+      el.innerHTML = '<p class="muted tiny" style="margin:6px 0;line-height:1.55">'
+        + (intelUnavailable
+            ? 'Could not be generated just now. Reload to try again.'
+            : 'Not generated yet.')
+        + '</p>';
+    });
   }, 0);
 
   // Written from the records above. Blank stays blank: a section with nothing

@@ -264,3 +264,72 @@ def test_the_prompt_refuses_a_reading_the_work_does_not_support():
 
     assert "is not, because nothing here says it" in prompt
     assert "If the work does not support a line, leave it out" in prompt
+
+
+@pytest.mark.asyncio
+async def test_a_truncated_answer_keeps_the_fields_that_arrived(monkeypatch):
+    """A response cut off at the token ceiling is not JSON, and blanking every
+    section over the one field still in flight is what emptied this page in
+    production: executive summary, recruiter view and future path at once."""
+    class _Truncated:
+        async def generate(self, **_kwargs):
+            class R:
+                text = (
+                    '{"executive_summary": "Principal engineer at Applied AI.",'
+                    ' "recruiter_pitch": "Fifteen years of platform work.",'
+                    ' "matching_roles": ["Principal Engineer", "Staff Engineer"],'
+                    ' "reasons_to_contact": ["Scaled the platf'
+                )
+                metadata = {"finish_reason": "length"}
+                output_tokens = 700
+            return R()
+
+    monkeypatch.setattr("ai_gateway.gateway", _Truncated())
+
+    result = await pi.narrative(_profile())
+
+    assert result["executive_summary"] == "Principal engineer at Applied AI."
+    assert result["matching_roles"] == ["Principal Engineer", "Staff Engineer"]
+    # The field that was mid-write is dropped, not half-rendered.
+    assert result["reasons_to_contact"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_unparseable_answer_still_costs_only_the_paragraphs(monkeypatch):
+    """Salvage must not turn a garbage response into invented sections."""
+    class _Garbage:
+        async def generate(self, **_kwargs):
+            class R:
+                text = "I'm sorry, I cannot help with that request."
+                metadata = {"finish_reason": "stop"}
+                output_tokens = 12
+            return R()
+
+    monkeypatch.setattr("ai_gateway.gateway", _Garbage())
+
+    result = await pi.narrative(_profile())
+
+    assert result["executive_summary"] == ""
+    assert result["matching_roles"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_ceiling_fits_the_schema_it_asks_for(monkeypatch):
+    """Ten fields - three prose, seven lists - do not fit in 700 tokens. The
+    page went blank for every profile with a real history until this was
+    raised, so it is pinned rather than left to drift back down."""
+    seen = {}
+
+    class _Recorder:
+        async def generate(self, **kwargs):
+            seen.update(kwargs)
+            class R:
+                text = '{"executive_summary":"a"}'
+                metadata = {"finish_reason": "stop"}
+                output_tokens = 9
+            return R()
+
+    monkeypatch.setattr("ai_gateway.gateway", _Recorder())
+    await pi.narrative(_profile())
+
+    assert seen["max_tokens"] >= 1500
