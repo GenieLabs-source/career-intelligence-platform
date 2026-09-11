@@ -80,6 +80,75 @@ _NUMBER_RE = re.compile(
     r"(?!\w|[.,]\d)"
 )
 
+# A resume writes "$600K" and "30M+"; an extraction writes 600000 and 30000000.
+# Both name the same quantity, so a gate that reads only the bare digits sees
+# 600 against 600000 and calls a faithfully copied figure unsupported. Longest
+# suffixes first, so "Mn" is not read as "M" with a stray "n" after it.
+_MAGNITUDE_SCALES: dict[str, float] = {
+    "k": 1e3,
+    "m": 1e6,
+    "mn": 1e6,
+    "b": 1e9,
+    "bn": 1e9,
+    "lakh": 1e5,
+    "lakhs": 1e5,
+    "lac": 1e5,
+    "cr": 1e7,
+    "crore": 1e7,
+    "crores": 1e7,
+}
+
+# Longest suffixes first: "Mn" must not be read as "M" with a stray "n" left
+# over, and the trailing guard keeps "Mar" and "billion" from being magnitudes.
+# A space is allowed only before a suffix that cannot be an ordinary word's
+# first letter: "2 lakh" and "3 cr" are money, while "Apr 2014 Bachelor" must
+# never read its "B" as billions. Single letters therefore have to touch the
+# digits.
+_SUFFIXED_NUMBER_RE = re.compile(
+    r"(?<![\w.])(?P<value>[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
+    r"(?:(?P<tight>crores|crore|lakhs|lakh|lac|mn|bn|cr|k|m|b)"
+    r"|[ \u00a0](?P<spaced>crores|crore|lakhs|lakh|lac|mn|bn|cr))"
+    r"(?![A-Za-z])",
+    flags=re.IGNORECASE,
+)
+
+
+def _suffixed_numeric_readings(text: str) -> list[float]:
+    """Values written with a magnitude suffix, read at their true size.
+
+    `_NUMBER_RE` deliberately refuses a number glued to a letter, so "B2B" and
+    "n8n" are not mistaken for quantities. That same rule hides "$600K" from the
+    gate entirely, and the extraction writes it as 600000 - so a faithfully
+    copied figure looked unsupported. Matched separately here, where the letters
+    are known magnitudes rather than arbitrary text.
+    """
+    readings: list[float] = []
+    for match in _SUFFIXED_NUMBER_RE.finditer(text):
+        try:
+            number = float(match.group("value").replace(",", ""))
+        except (ValueError, IndexError):
+            continue
+        suffix = match.group("tight") or match.group("spaced") or ""
+        scale = _MAGNITUDE_SCALES.get(suffix.casefold())
+        if scale is None or not math.isfinite(number):
+            continue
+        readings.append(number * scale)
+    return readings
+
+
+def _numeric_readings(text: str) -> list[float]:
+    """Every value a piece of text names, suffixed figures read at full size."""
+    readings: list[float] = []
+    for match in _NUMBER_RE.finditer(text):
+        try:
+            number = float(match.group(0).replace(",", ""))
+        except ValueError:
+            continue
+        if math.isfinite(number):
+            readings.append(number)
+    readings.extend(_suffixed_numeric_readings(text))
+    return readings
+
 _CANONICAL_IDENTITY_FIELDS = {
     "work_history": (
         ("title_raw", "title_canonical", "title"),
@@ -1097,15 +1166,7 @@ def number_anchors(value: str) -> list[str]:
 
 
 def _number_anchors(value: str) -> list[str]:
-    anchors: list[str] = []
-    for match in _NUMBER_RE.finditer(value):
-        try:
-            number = float(match.group(0).replace(",", ""))
-        except ValueError:
-            continue
-        if math.isfinite(number):
-            anchors.append(format(number, ".15g"))
-    return anchors
+    return [format(number, ".15g") for number in _numeric_readings(value)]
 
 
 def _material_value_leaves(
@@ -1259,8 +1320,7 @@ def _number_value_supported(value: Any, quotes: list[str]) -> bool:
     if not math.isfinite(expected):
         return False
     for quote in quotes:
-        for match in _NUMBER_RE.finditer(quote):
-            candidate = float(match.group(0).replace(",", ""))
+        for candidate in _numeric_readings(quote):
             if math.isclose(candidate, expected, rel_tol=0.0, abs_tol=1e-12):
                 return True
     return False

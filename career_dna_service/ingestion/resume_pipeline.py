@@ -672,7 +672,78 @@ def _quarantine_unsupported_records(
     if dropped:
         report = dict(report)
         report["quarantined_records"] = sorted(dropped)
+    # Quarantine is meant to drop a bad record, never the whole document. On a
+    # metric-dense resume the verifier can reject enough claims that nothing
+    # material survives, and the completeness gate then reads the empty result
+    # as "the model omitted the resume" - so a candidate whose CV is all
+    # numbers is the one who cannot upload it. Keep what the model found when
+    # dropping would leave nothing, and let it travel marked unverified rather
+    # than not at all.
+    if _material_record_total(extraction) and not _material_record_total(survivor):
+        report = dict(report)
+        # Recorded, not restored. Handing these back here would walk them into
+        # canonicalisation and the graph, which is the one thing quarantine
+        # exists to prevent: an ungrounded claim must never be written as a
+        # fact. Persisting them as unverified needs a filter at every write
+        # site, so until that exists the report carries them and the graph
+        # does not.
+        report["quarantine_reverted"] = True
+        report["quarantine_reverted_paths"] = sorted(dropped)
+        report["preserved_unverified"] = _mark_unverified(extraction, dropped)
     return survivor, report, dropped
+
+
+_MATERIAL_RECORD_SECTIONS = (
+    "work_history",
+    "education",
+    "skills",
+    "achievements",
+    "certifications",
+    "additional_evidence",
+)
+
+
+def _material_record_total(extraction: dict[str, Any]) -> int:
+    """How many records this extraction is actually carrying."""
+    total = 0
+    for section in _MATERIAL_RECORD_SECTIONS:
+        value = extraction.get(section)
+        if isinstance(value, list):
+            total += len(value)
+    return total
+
+
+def _mark_unverified(
+    extraction: dict[str, Any],
+    dropped: list[str],
+) -> dict[str, Any]:
+    """Flag the records provenance could not confirm, without removing them.
+
+    Downstream can then show a figure as unconfirmed instead of the page - and
+    anything reading the graph can still tell verified from merely extracted.
+    """
+    if not dropped:
+        return extraction
+    flagged_indexes: dict[str, set[int]] = {}
+    for path in dropped:
+        match = re.match(r"^\$\.([A-Za-z_]+)\[(\d+)\]", path)
+        if match:
+            flagged_indexes.setdefault(match.group(1), set()).add(int(match.group(2)))
+    if not flagged_indexes:
+        return extraction
+    marked = dict(extraction)
+    for section, indexes in flagged_indexes.items():
+        records = marked.get(section)
+        if not isinstance(records, list):
+            continue
+        updated = list(records)
+        for index in indexes:
+            if 0 <= index < len(updated) and isinstance(updated[index], dict):
+                record = dict(updated[index])
+                record["provenance_verified"] = False
+                updated[index] = record
+        marked[section] = updated
+    return marked
 
 
 def _quarantine_once(
@@ -1029,7 +1100,13 @@ async def ingest_resume(
         correlation,
     )
     validation = _runtime_validation(contract_validation, correlation)
-    if not correlation["passed"]:
+    # Refuse the document only when there is nothing to keep. A resume we did
+    # read, whose records we did extract, is not improved by being rejected:
+    # the candidate cannot act on "upload failed", and every downstream feature
+    # - profile, coaching, roadmap - is gated behind having any Career DNA at
+    # all. Provenance still decides what is marked verified; it no longer
+    # decides whether the upload is allowed to exist.
+    if not correlation["passed"] and not _material_record_total(extraction):
         # A quarantined record is the cause even when the symptom is thin
         # coverage: dropping an ungrounded claim is what removed the content.
         # Reporting "you omitted part of your resume" there would blame the
