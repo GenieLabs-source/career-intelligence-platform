@@ -1871,9 +1871,23 @@ async def test_erasure_tombstone_blocks_new_voice_usage(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_voice_session_store_rejects_erased_person(monkeypatch):
+    # The barrier and the token cannot share a cluster slot, so this is read
+    # with EXISTS rather than inside one script. The guarantee is unchanged:
+    # an erased person gets no token, and nothing is written for them.
+    written: dict[str, str] = {}
+
     class Redis:
-        async def eval(self, *_args):
-            return 0
+        async def exists(self, key):
+            return 1 if key == session_store._erasure_key("erased-person") else 0
+
+        async def set(self, key, value, ex=None, nx=False):
+            written[key] = value
+            return True
+
+        async def delete(self, *keys):
+            for key in keys:
+                written.pop(key, None)
+            return len(keys)
 
         async def aclose(self):
             return None
@@ -1882,6 +1896,8 @@ async def test_voice_session_store_rejects_erased_person(monkeypatch):
 
     with pytest.raises(session_store.PersonErasedError):
         await session_store.mint("erased-person", session_id="session-1")
+
+    assert written == {}
 
 
 @pytest.mark.asyncio

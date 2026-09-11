@@ -1128,3 +1128,100 @@ def test_widget_readme_configures_both_production_endpoints():
     assert 'token-endpoint="/api/voice/session"' in documentation
     assert 'end-endpoint="/api/voice/session/end"' in documentation
     assert "Required with `token-endpoint`" in documentation
+
+
+class _ClusterRedis:
+    """A Valkey/Redis standing in for cluster mode.
+
+    ElastiCache Serverless runs clustered, where every key of one command must
+    hash to the same slot. The in-memory fakes elsewhere answer eval() happily,
+    which is why a script spanning the erasure barrier and the session token
+    passed every test and returned 500 in production.
+    """
+
+    def __init__(self, erased=()):
+        self.values: dict[str, str] = {}
+        self.erased = set(erased)
+        self.erase_on_read: str | None = None
+
+    @staticmethod
+    def _slot(key: str) -> str:
+        start = key.find("{")
+        end = key.find("}", start + 1)
+        return key[start + 1:end] if start >= 0 and end > start else key
+
+    async def eval(self, _script, numkeys, *args):
+        keys = list(args[:numkeys])
+        if len({self._slot(key) for key in keys}) > 1:
+            raise RuntimeError("CROSSSLOT Keys in request don't hash to the same slot")
+        raise AssertionError("unreachable in these tests")
+
+    async def exists(self, key):
+        hit = 1 if key in self.erased else 0
+        # Lets a test land an erasure between the write and the re-read.
+        if self.erase_on_read and key == self.erase_on_read:
+            self.erased.add(key)
+            self.erase_on_read = None
+        return hit
+
+    async def set(self, key, value, ex=None, nx=False):
+        if nx and key in self.values:
+            return None
+        self.values[key] = value
+        return True
+
+    async def get(self, key):
+        return self.values.get(key)
+
+    async def delete(self, *keys):
+        for key in keys:
+            self.values.pop(key, None)
+        return len(keys)
+
+    async def aclose(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_minting_a_token_survives_cluster_mode(monkeypatch):
+    """The erasure barrier is keyed by person and the token by itself, so they
+    never share a slot. One script over both is refused outright."""
+    from voice_agent_service.session import store
+
+    redis = _ClusterRedis()
+    monkeypatch.setattr(store, "_redis", lambda: redis)
+
+    token = await store.mint("person-1", session_id="session-1")
+
+    assert token
+    assert store._PREFIX + token in redis.values
+
+
+@pytest.mark.asyncio
+async def test_an_erased_person_still_gets_no_token(monkeypatch):
+    from voice_agent_service.session import store
+
+    redis = _ClusterRedis(erased={store._erasure_key("person-1")})
+    monkeypatch.setattr(store, "_redis", lambda: redis)
+
+    with pytest.raises(store.PersonErasedError):
+        await store.mint("person-1", session_id="session-1")
+
+    assert redis.values == {}
+
+
+@pytest.mark.asyncio
+async def test_an_erasure_landing_mid_write_withdraws_the_token(monkeypatch):
+    """Dropping the single script gave up atomicity, so the barrier is re-read
+    afterwards and the token withdrawn. No token may outlive an erasure."""
+    from voice_agent_service.session import store
+
+    redis = _ClusterRedis()
+    redis.erase_on_read = store._erasure_key("person-1")
+
+    monkeypatch.setattr(store, "_redis", lambda: redis)
+
+    with pytest.raises(store.PersonErasedError):
+        await store.mint("person-1", session_id="session-1")
+
+    assert redis.values == {}

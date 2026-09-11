@@ -75,23 +75,21 @@ async def mint(person_id: str, *, session_id: str | None = None) -> str:
     )
     r = _redis()
     if r is not None:
-        script = """
-        if redis.call('EXISTS', KEYS[1]) == 1 then
-          return 0
-        end
-        redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[2])
-        return 1
-        """
+        # One EVAL over both keys is not available here. The erasure barrier is
+        # keyed by person and the token by itself, so in cluster mode - which is
+        # what ElastiCache Serverless runs - they land in different hash slots
+        # and the whole script is refused with CROSSSLOT. The barrier is instead
+        # re-read after the write and the token withdrawn if an erasure arrived
+        # in between: the same guarantee that no token outlives an erasure, from
+        # commands that each touch one key.
+        erasure_key = _erasure_key(person_id)
+        token_key = _PREFIX + token
         try:
-            created = await r.eval(
-                script,
-                2,
-                _erasure_key(person_id),
-                _PREFIX + token,
-                json.dumps(asdict(record)),
-                ttl,
-            )
-            if not created:
+            if await r.exists(erasure_key):
+                raise PersonErasedError("account has been erased")
+            await r.set(token_key, json.dumps(asdict(record)), ex=ttl)
+            if await r.exists(erasure_key):
+                await r.delete(token_key)
                 raise PersonErasedError("account has been erased")
             return token
         finally:
@@ -203,31 +201,20 @@ async def handoff_finalization(
     payload = json.dumps(asdict(pending))
     r = _redis()
     if r is not None:
-        script = """
-        if redis.call('EXISTS', KEYS[1]) == 1 then
-          redis.call('DEL', KEYS[3])
-          return -1
-        end
-        local created = redis.call(
-          'SET', KEYS[2], ARGV[1], 'EX', ARGV[2], 'NX'
-        )
-        redis.call('DEL', KEYS[3])
-        if created then
-          return 1
-        end
-        return 0
-        """
+        # Three keys, three hash slots: the same CROSSSLOT refusal as mint().
+        # Single-use is still enforced by SET NX on the finalization key, not by
+        # the token delete, so a replay of a token that outlived a crash finds
+        # the record already there and returns it rather than queueing twice.
+        erasure_key = _erasure_key(record.person_id)
+        token_key = _PREFIX + token
         try:
-            created = await r.eval(
-                script,
-                3,
-                _erasure_key(record.person_id),
-                key,
-                _PREFIX + token,
-                payload,
-                ttl,
-            )
-            if int(created) < 0:
+            if await r.exists(erasure_key):
+                await r.delete(token_key)
+                raise PersonErasedError("account has been erased")
+            created = await r.set(key, payload, ex=ttl, nx=True)
+            await r.delete(token_key)
+            if await r.exists(erasure_key):
+                await r.delete(key)
                 raise PersonErasedError("account has been erased")
             stored = pending if created else _decode_finalization(await r.get(key))
             if stored is None:
