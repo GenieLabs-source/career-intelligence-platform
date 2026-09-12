@@ -7,6 +7,40 @@ For full contract snapshots with change history, see `docs/api-log/`.
 
 ---
 
+## Public URL Mapping (production)
+
+Internally each service listens on its own port with its own route prefix.
+Publicly everything is served from `https://coach.starity.co` through
+CloudFront, which routes by path to an ALB and **strips the routing prefix
+before the request reaches the service**:
+
+| CloudFront behaviour | Reaches | Service sees |
+|---|---|---|
+| `/api/brain*` | brain-api | path with `/api/brain` removed |
+| `/api/career-dna*` | career-dna | path with `/api/career-dna` removed |
+| `/api/voice*` | voice-agent | path with `/api/voice` removed |
+| everything else | S3 (`starity-production-frontend-…`) | static UI |
+
+The ALB itself does not route by path — it selects the target group from the
+`X-Starity-Origin` and `X-Starity-Service` headers CloudFront attaches, so a
+request that bypasses CloudFront is refused.
+
+Because the prefix is stripped, **a route that already begins with its own
+service segment needs that segment twice in the public URL**:
+
+| Service route | Public URL |
+|---|---|
+| `GET /ready` (voice) | `https://coach.starity.co/api/voice/ready` |
+| `POST /voice/session/start` | `https://coach.starity.co/api/voice/voice/session/start` |
+| `GET /brain/profile-intelligence/{id}` | `https://coach.starity.co/api/brain/brain/profile-intelligence/{id}` |
+| `GET /auth/config` (brain) | `https://coach.starity.co/api/brain/auth/config` |
+| `POST /v1/chat/completions` (voice bridge) | `https://coach.starity.co/api/voice/v1/chat/completions` |
+
+Getting this wrong returns `{"detail":"Not Found"}` with HTTP 404, which reads
+like a broken deployment but is only a mis-built URL.
+
+---
+
 ## Brain API (`brain_api` — port 8000)
 
 ### POST /brain/invoke
@@ -235,6 +269,74 @@ GDPR tombstone. Overwrites `email`, `name`, `embedding`. Sets `deleted_at`. Stru
 ```json
 { "status": "tombstoned", "person_id": "string" }
 ```
+
+---
+
+## Voice Agent Service (`voice_agent_service` — port 8002)
+
+Voice is a **Custom LLM** integration with ElevenLabs: ElevenLabs handles
+speech in both directions and calls *this service* as the language model.
+Text chat never touches ElevenLabs — the coach page posts text straight to
+brain-api `/brain/chat`. The two paths share memory through brain-api.
+
+### POST /voice/session/start
+
+Called by the SaaS backend once the user is authenticated. Requires header
+`X-Voice-Session-Secret` matching `VOICE_SESSION_SHARED_SECRET`
+(`starity-production/internal`). Body: `{"user_id": "<person_id>"}`.
+
+Returns an opaque short-lived `session_token`, a `session_id`, and a signed
+ElevenLabs `connection_url` for the browser. Checks the person's voice-minute
+allowance via brain-api `/billing/voice-allowance/{user_id}` first.
+
+Session state lives in ElastiCache Serverless (Valkey), which runs in
+**cluster mode**: a Lua script touching two keys in different hash slots is
+refused with `CROSSSLOT`. The store therefore uses single-key commands with a
+re-read barrier (see `voice_agent_service/session/store.py`).
+
+### GET /voice/session/verify
+
+`Authorization: Bearer <session_token>` → `{"valid": true, "user_id", "session_id"}`,
+or 401 `invalid or expired session`.
+
+### POST /voice/session/end
+
+Same secret header. Body `{"user_id", "session_token"}`. Records usage minutes
+and invalidates the token.
+
+### POST /v1/chat/completions — the ElevenLabs bridge
+
+OpenAI-compatible endpoint that ElevenLabs is configured to call as its LLM.
+Two authentication gates, in order:
+
+| Missing | Response |
+|---|---|
+| `X-Coach-Secret` ≠ `BRIDGE_SHARED_SECRET` | `401 {"error":"unauthorized"}` |
+| no resolvable session and no `X-Person-Id` | `401 {"error":"invalid_session"}` (production only) |
+
+The person is normally identified from `session_token`, which arrives inside
+the request body via ElevenLabs' `custom_llm_extra_body` and is validated
+server-side. `X-Person-Id` is a trusted-caller fallback that lets a static
+verification probe pass. Client-supplied `career_dna_summary` /
+`conversation_context` in the body are **ignored** — the bridge re-fetches the
+Career DNA itself from the validated person id.
+
+Responds with SSE (`text/event-stream`, `chat.completion.chunk` objects,
+terminated by `data: [DONE]`) when `stream: true`.
+
+**ElevenLabs agent configuration that verifies:**
+
+| Field | Value |
+|---|---|
+| Server URL | `https://coach.starity.co/api/voice/v1/` (ElevenLabs appends `/chat/completions`) |
+| Model ID | any non-empty value; the bridge ignores it |
+| Request header | `X-Coach-Secret: <BRIDGE_SHARED_SECRET>` |
+| Request header | `X-Person-Id: <any valid person id>` (for the connection test) |
+| Security → overrides | `custom_llm_extra_body` **enabled**, else the socket closes `1008 "Custom LLM extra body override is not allowed for this AI agent"` |
+
+Known limitation: the bridge's time-to-first-token is ~12 s (brain-api →
+OpenRouter), which exceeds ElevenLabs' cascade timeout and surfaces as
+**"LLM cascade error"** even though the endpoint returns a correct answer.
 
 ---
 
