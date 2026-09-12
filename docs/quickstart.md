@@ -48,8 +48,15 @@ AUTH_COOKIE_SECURE=false
 Brain verifies the Google credential, stores the provider-subject to
 `person_id` mapping in PostgreSQL, and issues an HttpOnly signed session shared
 with Career DNA. Recruiter/admin access still requires the configured bearer
-OIDC roles; Google browser sessions are candidate-only. Keep
+OIDC roles; browser sessions are candidate-only. Keep
 `BRAIN_INTERNAL_SHARED_SECRET` separate for service-to-service requests.
+
+Email/password sign-up and sign-in work with only `AUTH_SESSION_SECRET` set
+(no Google client needed) and are on by default; set
+`AUTH_PASSWORD_ENABLED=false` to hide them. The sign-in page at
+`/product/signup.html` offers both. Passwords are hashed with Argon2id and
+never leave the server; there is no password reset until outbound email
+exists.
 
 ## 2. Start the stack
 
@@ -166,10 +173,11 @@ uv run --isolated --python 3.12 \
 # Browser suite (requires Playwright Chromium)
 RUN_BROWSER_TESTS=1 python3 -m pytest -q tests/test_profile_browser.py
 
-# Google auth unit, integration, and desktop/mobile browser flow
+# Google and email/password auth: unit, integration, and browser flows
 python3 -m pytest -q \
   tests/test_auth_session.py \
   tests/test_google_auth.py \
+  tests/test_password_auth.py \
   tests/test_google_session_authorization.py \
   tests/test_auth_configuration.py \
   tests/test_internal_api.py

@@ -121,6 +121,10 @@ services:
       AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME:-job_genie_session}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      AUTH_PASSWORD_ENABLED: ${AUTH_PASSWORD_ENABLED:-true}
+      # nginx is the one proxy in front of Brain here, so the viewer is the
+      # last X-Forwarded-For entry. Login rate limits key on it.
+      AUTH_TRUSTED_PROXY_HOPS: ${AUTH_TRUSTED_PROXY_HOPS:-1}
       ENABLE_DEMO_JOBS: ${ENABLE_DEMO_JOBS:-false}
       BRAIN_API_URL: http://brain_api:8000
       BRAIN_ENV: ${BRAIN_ENV:-development}
@@ -217,6 +221,7 @@ services:
       AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME:-job_genie_session}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      AUTH_PASSWORD_ENABLED: ${AUTH_PASSWORD_ENABLED:-true}
       AUTH_ALLOW_DEMO_LOGIN: ${AUTH_ALLOW_DEMO_LOGIN:-false}
       AUTH_ALLOWED_GOOGLE_DOMAINS: ${AUTH_ALLOWED_GOOGLE_DOMAINS:-}
       BRAIN_ENV: ${BRAIN_ENV:-development}

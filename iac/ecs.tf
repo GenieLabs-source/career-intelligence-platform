@@ -263,6 +263,17 @@ locals {
       value = var.auth_allowed_google_domains
     },
     {
+      name  = "AUTH_PASSWORD_ENABLED"
+      value = tostring(var.auth_password_enabled)
+    },
+    {
+      # CloudFront appends the viewer address to X-Forwarded-For and the ALB
+      # appends CloudFront's, so the viewer is the second entry from the
+      # right. Brain's login rate limiter keys on it.
+      name  = "AUTH_TRUSTED_PROXY_HOPS"
+      value = "2"
+    },
+    {
       name  = "AUTH_REQUIRED"
       value = "true"
     },

@@ -10,14 +10,65 @@ def _page(name: str) -> str:
     return (PRODUCT / name).read_text(encoding="utf-8")
 
 
-def test_signup_explains_one_google_flow_for_new_and_returning_users():
+def test_signup_offers_google_and_email_password_with_one_landing():
     source = _page("signup.html")
 
     assert "Sign in or create your account" in source
-    assert "same Google button whether you are new or returning" in source
-    assert "No separate password is needed" in source
-    assert "Returning users continue to their saved profile" in source
+    assert "Continue with Google, or use your email and a password" in source
+    assert "Returning users go straight to their saved profile" in source
     assert source.count('class="step-label done">Your account</span>') == 2
+    # Google and the email form both land in the same continuation, so a
+    # person is routed the same way whichever door they came through.
+    assert source.count("await _finishSignIn(result);") == 2
+    assert "await _continueAfterAuthentication(authedId, result);" in source
+
+
+def test_signup_email_form_uses_the_server_session_and_keeps_no_password():
+    source = _page("signup.html")
+    form = source[source.index('<form id="password-form"'):source.index("</form>")]
+    submit = source[
+        source.index("async function _submitPasswordForm()"):
+        source.index("function _initPasswordForm()")
+    ]
+
+    # No native post: the browser session comes back as an HttpOnly cookie
+    # plus a CSRF token through the same client every other call uses.
+    assert "action=" not in form
+    assert 'autocomplete="email"' in form
+    assert 'type="password"' in form
+    assert "signup ? 'new-password' : 'current-password'" in source
+    assert "window.StarityAPI.brain(signup ? '/auth/signup' : '/auth/login'" in submit
+    assert "csrf_token: _loginCsrfToken()" in submit
+    assert "localStorage" not in submit
+    assert "sessionStorage" not in submit
+    assert "passwordInput.value = '';" in submit
+    assert 'id="signin-error"' in source
+    assert 'id="signin-status"' in source
+
+
+def test_signup_continuation_needs_one_round_trip_and_shows_progress():
+    """After the credential is accepted the page used to ask for the unfinished
+    discovery, wait, then ask for the profile, wait again, and only then move
+    on, with nothing on screen saying anything was happening."""
+    source = _page("signup.html")
+    body = source[
+        source.index("async function _continueAfterAuthentication(id, hints)"):
+        source.index("function _postOnboardingDestination()")
+    ]
+
+    assert "typeof hints.profile_exists === 'boolean'" in body
+    assert "var discoveryLookup = resumeDiscoveryAfterAuthentication(id);" in body
+    assert "_profileLookupState(id)" in body
+    # Both lookups are in flight before either is awaited.
+    assert body.index("var discoveryLookup") < body.index("var profileLookup")
+    assert body.index("var profileLookup") < body.index("await discoveryLookup")
+    # The hint from /auth/me routes a returning visitor the same way.
+    assert "await _continueAfterAuthentication(restoredId, me);" in source
+    # Something is on screen for the whole wait, and cleared on every retry
+    # path that returns to the card.
+    assert "_setAuthBusy(true, 'Signing you in with Google" in source
+    assert "_setAuthBusy(true, signup ? 'Creating your account" in source
+    assert source.count("_setAuthBusy(false);") >= 4
 
 
 def test_signup_resume_upload_is_bound_to_the_reserved_identity_epoch():

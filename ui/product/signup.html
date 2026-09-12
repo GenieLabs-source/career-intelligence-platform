@@ -47,8 +47,21 @@ body{min-height:100%;font-family:var(--font);color:var(--ink);background:var(--b
 .btn-google:hover{background:#f8f7f5;border-color:#ccc;box-shadow:0 2px 8px rgba(0,0,0,.06)}
 .btn-google svg{width:20px;height:20px;flex-shrink:0}
 
-.divider{display:flex;align-items:center;gap:16px;margin:24px 0;color:var(--faint);font-size:13px}
+.divider{display:flex;align-items:center;gap:16px;margin:20px 0 16px;color:var(--faint);font-size:13px}
 .divider::before,.divider::after{content:'';flex:1;height:1px;background:var(--line)}
+
+/* Email and password */
+.auth-tabs{display:flex;gap:4px;background:#F3F1EE;border-radius:12px;padding:4px;margin-bottom:16px}
+.auth-tab{flex:1;padding:9px 12px;border:0;border-radius:9px;background:transparent;font:600 13px var(--font);color:var(--sub);cursor:pointer;transition:all .15s}
+.auth-tab.active{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.auth-tab:focus-visible{outline:2px solid var(--r)}
+.password-wrap{position:relative}
+.password-wrap input{padding-right:64px}
+.password-toggle{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--r);font:600 12px var(--font);cursor:pointer;padding:6px 8px;border-radius:6px}
+.password-toggle:focus-visible{outline:2px solid var(--r)}
+.auth-status{display:flex;align-items:center;justify-content:center;gap:10px;margin:14px 0 0;font-size:13px;color:var(--sub)}
+.auth-status .spinner{width:16px;height:16px;border-width:2px;margin:0;flex-shrink:0}
+.auth-card.is-busy #password-form,.auth-card.is-busy #google-signin,.auth-card.is-busy #google-fallback{opacity:.55;pointer-events:none}
 
 label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--sub)}
 input[type="text"],input[type="email"],input[type="password"],input[type="number"],select,textarea{width:100%;padding:12px 16px;border:1px solid var(--line);border-radius:10px;font-size:14px;font-family:var(--font);outline:none;transition:border .15s;background:var(--card)}
@@ -310,17 +323,44 @@ textarea{resize:vertical;min-height:80px}
           <span class="step-label">Career profile</span>
         </div>
         <h2 id="auth-title">Sign in or create your account</h2>
-        <div class="subtitle" id="auth-sub">Use the same Google button whether you are new or returning.</div>
+        <div class="subtitle" id="auth-sub">Continue with Google, or use your email and a password. Returning users go straight to their saved profile; new users start the three-step setup.</div>
         <div id="google-signin" style="display:flex;justify-content:center;margin-bottom:10px"></div>
-        <p id="signin-error" role="alert" style="margin:0 0 10px;font-size:13px;color:#b00020"></p>
-        <button class="btn-google" id="profile-retry" type="button" style="display:none">
-          Retry loading my profile
-        </button>
         <button class="btn-google" id="google-fallback" onclick="handleGoogleSignup()" hidden>
           <svg viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
           Continue with Google
         </button>
-        <p style="margin:12px 0 0;font-size:14px;line-height:1.5;color:var(--sub);text-align:center">No separate password is needed. Returning users continue to their saved profile; new users start the three-step setup.</p>
+        <div class="divider" id="auth-divider">or with email</div>
+        <!-- Submitted through window.StarityAPI, never as a native form post:
+             the server session comes back as an HttpOnly cookie plus a CSRF
+             token, and the password is sent once and not kept anywhere. -->
+        <form id="password-form" autocomplete="on">
+          <div class="auth-tabs" role="tablist" aria-label="Email sign-in options">
+            <button type="button" class="auth-tab active" id="auth-tab-signin" role="tab" aria-selected="true" onclick="setAuthMode('signin')">Sign in</button>
+            <button type="button" class="auth-tab" id="auth-tab-signup" role="tab" aria-selected="false" onclick="setAuthMode('signup')">Create account</button>
+          </div>
+          <div class="field" id="signup-name-field" hidden>
+            <label for="signup-name">Your name</label>
+            <input type="text" id="signup-name" name="name" autocomplete="name" maxlength="200" placeholder="How should we address you?">
+          </div>
+          <div class="field">
+            <label for="signup-email">Email</label>
+            <input type="email" id="signup-email" name="email" autocomplete="email" inputmode="email" spellcheck="false" maxlength="254" required>
+          </div>
+          <div class="field">
+            <label for="signup-password">Password</label>
+            <div class="password-wrap">
+              <input type="password" id="signup-password" name="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+              <button type="button" class="password-toggle" id="password-toggle" aria-pressed="false" aria-label="Show password" onclick="togglePasswordVisibility()">Show</button>
+            </div>
+            <div class="hint" id="password-hint" hidden>At least 8 characters. Longer is stronger; a phrase you will remember works well.</div>
+          </div>
+          <button type="submit" class="btn-primary" id="password-submit">Sign in</button>
+        </form>
+        <p id="signin-status" class="auth-status" role="status" aria-live="polite" hidden></p>
+        <p id="signin-error" role="alert" style="margin:10px 0 0;font-size:13px;color:#b00020"></p>
+        <button class="btn-google" id="profile-retry" type="button" style="display:none;margin-top:10px">
+          Retry loading my profile
+        </button>
         <div class="back-link"><a href="/landing/index.html" style="color:inherit;text-decoration:none">&larr; Back to home</a></div>
       </div>
     </div>
@@ -676,15 +716,41 @@ function getSelectedChips(groupId) {
 }
 
 // ── Auth ──
+//
+// Two ways in, one landing. Google returns a credential the server verifies;
+// the email form posts to /auth/login or /auth/signup. Both come back with the
+// same HttpOnly session cookie, the same CSRF token, and the same hint about
+// whether a profile is already waiting, and both continue through
+// _finishSignIn below.
 let _authConfig = null;
+var _authConfigPromise = null;
+var _authMode = 'signin';
+var _authBusy = false;
 
+// /auth/config issues the one-time login CSRF cookie and its matching token.
+// Both the Google and the email bootstraps need it, so one request is shared;
+// two in flight would each set the cookie and only one token could match.
 async function _loadAuthConfig() {
   if (_authConfig) return _authConfig;
-  const response = await window.StarityAPI.brain('/auth/config');
-  if (!response.ok) throw new Error('Sign-in is unavailable right now.');
-  _authConfig = await response.json();
-  if (!_authConfig.google_client_id) throw new Error('Google sign-in is not configured.');
-  return _authConfig;
+  if (!_authConfigPromise) {
+    _authConfigPromise = window.StarityAPI.brain('/auth/config')
+      .then(function(response) {
+        if (!response.ok) throw new Error('Sign-in is unavailable right now.');
+        return response.json();
+      })
+      .then(function(config) {
+        _authConfig = config;
+        return config;
+      })
+      .finally(function() {
+        _authConfigPromise = null;
+      });
+  }
+  return _authConfigPromise;
+}
+
+function _loginCsrfToken() {
+  return String((_authConfig && _authConfig.csrf_token) || '').trim();
 }
 
 function _signinError(message) {
@@ -692,49 +758,95 @@ function _signinError(message) {
   if (box) box.textContent = message || '';
 }
 
-// Real sign-in: /auth/config issues the login CSRF cookie and the matching
-// token, the credential is posted to /auth/google with it, and the server
-// establishes the session. The previous version wrote a fake user to
-// localStorage, which the backend never honoured.
+function _detailMessage(payload, fallback) {
+  var detail = payload && payload.detail;
+  if (typeof detail === 'string') return detail;
+  if (detail && typeof detail.message === 'string') return detail.message;
+  if (Array.isArray(detail) && detail.length && typeof detail[0].msg === 'string') {
+    return detail[0].msg;
+  }
+  return fallback;
+}
+
+// Everything between the credential being accepted and the next page opening
+// is visible: the card dims, the controls stop taking input, and a line says
+// what is happening. The card used to sit unchanged for as long as the
+// lookups took, which read as a hang rather than a sign-in in progress.
+function _setAuthBusy(busy, message) {
+  _authBusy = Boolean(busy);
+  var card = document.getElementById('card-signup');
+  if (card) card.classList.toggle('is-busy', _authBusy);
+  var status = document.getElementById('signin-status');
+  if (status) {
+    status.textContent = '';
+    status.hidden = !_authBusy;
+    if (_authBusy) {
+      var spinner = document.createElement('span');
+      spinner.className = 'spinner';
+      spinner.setAttribute('aria-hidden', 'true');
+      status.appendChild(spinner);
+      status.appendChild(document.createTextNode(message || 'Signing you in…'));
+    }
+  }
+  var submit = document.getElementById('password-submit');
+  if (submit) submit.disabled = _authBusy;
+}
+
+// The server's person_id is adopted, never a locally invented one: career_dna
+// authorises every ingest against the session subject, so a random UUID made
+// /ingest/resume/* fail with 403 "resource belongs to another user" and the
+// interview had nothing from the CV to build on. The session CSRF token is
+// installed before the first resume POST, or a new account's reserve request
+// is rejected even though the cookie is already valid.
+async function _finishSignIn(result) {
+  const user = result.user || {};
+  const authedId = String(user.person_id || result.person_id || '').trim();
+  const sessionCsrf = String(result.csrf_token || '').trim();
+  if (!authedId || !sessionCsrf) throw new Error('The account response was incomplete.');
+  window.StarityAPI.setCSRFToken(sessionCsrf);
+  // The one-time login token was consumed by this sign-in.
+  if (_authConfig) _authConfig.csrf_token = '';
+  _adoptPersonId(authedId);
+  _adoptSessionUser(user);
+  await _continueAfterAuthentication(authedId, result);
+}
+
+// Real sign-in: the credential is posted to /auth/google with the login CSRF
+// token and the server establishes the session. The previous version wrote a
+// fake user to localStorage, which the backend never honoured.
 async function _onGoogleCredential(response) {
   _signinError('');
+  _setAuthBusy(true, 'Signing you in with Google…');
   try {
     const login = await window.StarityAPI.brain('/auth/google', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         credential: String((response && response.credential) || ''),
-        csrf_token: _authConfig.csrf_token,
+        csrf_token: _loginCsrfToken(),
       }),
     });
     const result = await login.json().catch(() => ({}));
-    if (!login.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Sign-in could not be completed.');
-    const user = result.user || {};
-    const authedId = String(user.person_id || result.person_id || '').trim();
-    const sessionCsrf = String(result.csrf_token || '').trim();
-    if (!authedId || !sessionCsrf) throw new Error('The account response was incomplete.');
-    // /auth/google rotates the one-time login CSRF token into the authenticated
-    // session token. Install it before the first resume POST; otherwise a new
-    // account's reserve request is rejected even though the session cookie is
-    // already valid.
-    window.StarityAPI.setCSRFToken(sessionCsrf);
-    _authConfig.csrf_token = '';
-    // Use the server's person_id, not a locally invented one. career_dna
-    // authorises every ingest against the session subject, so a random UUID
-    // made /ingest/resume/* fail with 403 "resource belongs to another user"
-    // -- the resume never reached the graph, and the interview then had
-    // nothing from the CV to build its questions on.
-    _adoptPersonId(authedId);
-    _adoptSessionUser(user);
-    await _continueAfterAuthentication(authedId);
+    if (!login.ok) throw new Error(_detailMessage(result, 'Sign-in could not be completed.'));
+    await _finishSignIn(result);
   } catch (error) {
+    _setAuthBusy(false);
     _signinError(error.message);
   }
 }
 
 async function _initGoogleSignin() {
+  const fallback = document.getElementById('google-fallback');
   try {
-    await _loadAuthConfig();
+    const config = await _loadAuthConfig();
+    if (!config.google_enabled || !config.google_client_id) {
+      // Not offered by this deployment; the email form is the way in. Only
+      // when that is off too is there nothing to show.
+      if (config.password_enabled === false) {
+        _signinError('Sign-in is not configured for this deployment.');
+      }
+      return;
+    }
     const started = Date.now();
     while (!(window.google && window.google.accounts && window.google.accounts.id)) {
       if (Date.now() - started > 8000) throw new Error('Google sign-in did not load.');
@@ -742,7 +854,7 @@ async function _initGoogleSignin() {
     }
     const container = document.getElementById('google-signin');
     window.google.accounts.id.initialize({
-      client_id: _authConfig.google_client_id,
+      client_id: config.google_client_id,
       callback: _onGoogleCredential,
     });
     window.google.accounts.id.renderButton(container, {
@@ -758,11 +870,9 @@ async function _initGoogleSignin() {
     // page load, every visitor watched two identical "Continue with Google"
     // buttons sit on top of each other and then one vanish.
     setTimeout(() => {
-      const fallback = document.getElementById('google-fallback');
       if (fallback) fallback.hidden = container.childElementCount > 0;
     }, 1500);
   } catch (error) {
-    const fallback = document.getElementById('google-fallback');
     if (fallback) fallback.hidden = false;
     _signinError(error.message);
   }
@@ -771,6 +881,114 @@ async function _initGoogleSignin() {
 function handleGoogleSignup() {
   _signinError('');
   _initGoogleSignin();
+}
+
+// ── Email and password ──
+
+function setAuthMode(mode) {
+  _authMode = mode === 'signup' ? 'signup' : 'signin';
+  var signup = _authMode === 'signup';
+  var nameField = document.getElementById('signup-name-field');
+  if (nameField) nameField.hidden = !signup;
+  // Password managers offer to save a new password or fill a stored one
+  // according to this, so it follows the mode rather than staying fixed.
+  var password = document.getElementById('signup-password');
+  if (password) {
+    password.setAttribute('autocomplete', signup ? 'new-password' : 'current-password');
+  }
+  var hint = document.getElementById('password-hint');
+  if (hint) hint.hidden = !signup;
+  var submit = document.getElementById('password-submit');
+  if (submit) submit.textContent = signup ? 'Create account' : 'Sign in';
+  ['signin', 'signup'].forEach(function(name) {
+    var tab = document.getElementById('auth-tab-' + name);
+    if (!tab) return;
+    var active = name === _authMode;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  _signinError('');
+}
+
+function togglePasswordVisibility() {
+  var input = document.getElementById('signup-password');
+  var toggle = document.getElementById('password-toggle');
+  if (!input || !toggle) return;
+  var reveal = input.type === 'password';
+  input.type = reveal ? 'text' : 'password';
+  toggle.textContent = reveal ? 'Hide' : 'Show';
+  toggle.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+  toggle.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
+}
+
+async function _submitPasswordForm() {
+  if (_authBusy) return;
+  _signinError('');
+  var emailInput = document.getElementById('signup-email');
+  var passwordInput = document.getElementById('signup-password');
+  var nameInput = document.getElementById('signup-name');
+  var email = String((emailInput && emailInput.value) || '').trim();
+  var password = String((passwordInput && passwordInput.value) || '');
+  var name = String((nameInput && nameInput.value) || '').trim();
+  if (!email || email.indexOf('@') < 1) {
+    _signinError('Enter a valid email address.');
+    return;
+  }
+  if (password.length < 8) {
+    _signinError('Use at least 8 characters.');
+    return;
+  }
+  var signup = _authMode === 'signup';
+  _setAuthBusy(true, signup ? 'Creating your account…' : 'Signing you in…');
+  try {
+    await _loadAuthConfig();
+    if (!_loginCsrfToken()) {
+      // The one-time token was spent by an earlier attempt on this page;
+      // fetch a fresh cookie-and-token pair rather than send a stale one.
+      _authConfig = null;
+      await _loadAuthConfig();
+    }
+    var body = { email: email, password: password, csrf_token: _loginCsrfToken() };
+    if (signup) body.name = name;
+    var response = await window.StarityAPI.brain(signup ? '/auth/signup' : '/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    var result = await response.json().catch(function() { return {}; });
+    if (!response.ok) {
+      throw new Error(_detailMessage(
+        result,
+        signup ? 'Your account could not be created.' : 'Sign-in could not be completed.'
+      ));
+    }
+    // Sent once, then gone from the page.
+    if (passwordInput) passwordInput.value = '';
+    await _finishSignIn(result);
+  } catch (error) {
+    _setAuthBusy(false);
+    _signinError(error.message);
+  }
+}
+
+function _initPasswordForm() {
+  var form = document.getElementById('password-form');
+  if (!form) return;
+  form.addEventListener('submit', function(event) {
+    event.preventDefault();
+    _submitPasswordForm();
+  });
+  var requestedMode = new URLSearchParams(window.location.search).get('mode');
+  setAuthMode(requestedMode === 'signup' ? 'signup' : 'signin');
+  _loadAuthConfig().then(function(config) {
+    if (config.password_enabled === false) {
+      form.hidden = true;
+      var divider = document.getElementById('auth-divider');
+      if (divider) divider.hidden = true;
+    }
+  }).catch(function() {
+    // _initGoogleSignin reports the failure; the form stays for a retry.
+  });
 }
 
 function _adoptPersonId(id) {
@@ -830,6 +1048,7 @@ async function _profileLookupState(id) {
 
 function _showProfileRetry(id) {
   showPage('page-signup');
+  _setAuthBusy(false);
   _signinError('We could not load your profile. Your data is safe; please retry.');
   var retry = document.getElementById('profile-retry');
   if (!retry) return;
@@ -844,6 +1063,7 @@ function _showProfileRetry(id) {
 
 function _showDiscoveryRecoveryRetry(id) {
   showPage('page-signup');
+  _setAuthBusy(false);
   _signinError('We could not restore your Career Discovery. Your answers are safe; please retry.');
   var retry = document.getElementById('profile-retry');
   if (!retry) return;
@@ -889,20 +1109,38 @@ function continueRecoveredDiscovery() {
   applyRecoveredDiscoverySession(session);
 }
 
-async function _continueAfterAuthentication(id) {
+// Where this person goes next: an unfinished Career Discovery is resumed, a
+// saved profile is opened, and anyone else starts at the resume step.
+//
+// The sign-in response already says whether a profile exists, so that lookup
+// is skipped; only a server that leaves the hint out makes the page ask. The
+// unfinished-discovery lookup is issued at the same time as any profile
+// lookup rather than after it. Together those turned the pause between the
+// credential being accepted and the next page from two dependent round trips
+// into one.
+async function _continueAfterAuthentication(id, hints) {
   var returnTarget = _safeReturnTarget();
+  var knownProfileState = hints && typeof hints.profile_exists === 'boolean'
+    ? (hints.profile_exists ? 'exists' : 'missing')
+    : '';
+  var discoveryLookup = resumeDiscoveryAfterAuthentication(id);
+  var profileLookup = knownProfileState
+    ? Promise.resolve(knownProfileState)
+    : _profileLookupState(id);
+  var resumed;
   try {
-    if (await resumeDiscoveryAfterAuthentication(id)) {
-      if (returnTarget) {
-        sessionStorage.setItem('starity_post_onboarding_return', returnTarget);
-      }
-      return;
-    }
+    resumed = await discoveryLookup;
   } catch (error) {
     _showDiscoveryRecoveryRetry(id);
     return;
   }
-  var profileState = await _profileLookupState(id);
+  if (resumed) {
+    if (returnTarget) {
+      sessionStorage.setItem('starity_post_onboarding_return', returnTarget);
+    }
+    return;
+  }
+  var profileState = await profileLookup;
   if (profileState === 'unavailable') {
     _showProfileRetry(id);
     return;
@@ -950,7 +1188,8 @@ async function _resolveSessionPersonId() {
       window.StarityAPI.setCSRFToken(restoredCsrf);
       _adoptPersonId(restoredId);
       _adoptSessionUser(me.user || { person_id: restoredId });
-      await _continueAfterAuthentication(restoredId);
+      _setAuthBusy(true, 'Welcome back — opening your profile…');
+      await _continueAfterAuthentication(restoredId, me);
     }
   } catch (error) {
     // Unauthenticated visitors keep the local fallback id.
@@ -958,6 +1197,7 @@ async function _resolveSessionPersonId() {
 }
 
 document.addEventListener('DOMContentLoaded', _initGoogleSignin);
+document.addEventListener('DOMContentLoaded', _initPasswordForm);
 document.addEventListener('DOMContentLoaded', _resolveSessionPersonId);
 
 // ── Resume upload ──

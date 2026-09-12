@@ -336,6 +336,15 @@ class Settings:
     auth_required: bool
     auth_allow_demo_login: bool
     auth_allowed_google_domains: tuple[str, ...]
+    # Email/password sign-in. On by default; a Google Workspace domain
+    # allowlist disables it because a typed email cannot satisfy the
+    # allowlist the way a Google-verified hosted domain can.
+    auth_password_enabled: bool
+    # How many trusted proxies append to X-Forwarded-For before a request
+    # reaches this service. 0 uses the socket peer address. CloudFront then the
+    # ALB is 2; the local nginx proxy is 1. Login rate limits key on the
+    # address this selects, so an over-count trusts a client-supplied entry.
+    auth_trusted_proxy_hops: int
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -534,6 +543,18 @@ class Settings:
             auth_allowed_google_domains=_read_csv(
                 source,
                 "AUTH_ALLOWED_GOOGLE_DOMAINS",
+            ),
+            auth_password_enabled=_read_bool(
+                source,
+                "AUTH_PASSWORD_ENABLED",
+                True,
+            ),
+            auth_trusted_proxy_hops=_read_bounded_int(
+                source,
+                "AUTH_TRUSTED_PROXY_HOPS",
+                0,
+                0,
+                8,
             ),
         )
 

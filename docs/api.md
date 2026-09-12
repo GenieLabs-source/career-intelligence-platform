@@ -43,6 +43,46 @@ like a broken deployment but is only a mis-built URL.
 
 ## Brain API (`brain_api` — port 8000)
 
+### Authentication (`/auth/*`)
+
+Two sign-in methods mint one browser session: an HttpOnly, SameSite=Lax
+cookie signed with `AUTH_SESSION_SECRET`, plus a CSRF token the client sends
+as `X-CSRF-Token` on every unsafe request. Career DNA verifies the same cookie.
+
+| Route | Purpose |
+|---|---|
+| `GET /auth/config` | Which methods are on (`google_enabled`, `password_enabled`) and a one-time login `csrf_token`; sets the matching `job_genie_login_csrf` cookie |
+| `POST /auth/google` | `{credential, csrf_token}` — verifies the Google ID token server-side |
+| `POST /auth/signup` | `{email, password, name?, csrf_token}` — creates an email/password account and signs it in |
+| `POST /auth/login` | `{email, password, csrf_token}` — signs an email/password account in |
+| `GET /auth/me` | The current session: `user`, `csrf_token`, `provider`, `profile_exists` |
+| `POST /auth/logout` | Clears the session; needs `X-CSRF-Token` |
+
+Every successful sign-in returns the same body: `person_id`, `user`,
+`csrf_token`, `expires_at`, and `profile_exists`, which tells the page whether
+to open the saved profile or start onboarding without asking again.
+
+Email/password rules:
+
+- Passwords: 8–128 characters, NFKC-normalized, no composition rules, refused
+  if on a common-password list or equal to the email. Stored as Argon2id
+  (`m=19456, t=2, p=1`); an older hash is upgraded at the next sign-in.
+- A wrong password and an unknown address both answer
+  `401 {"detail": "Email or password is incorrect."}` in the same time.
+- Sign-in is limited to 10 failures per address per 15 minutes and 100
+  attempts per client address; sign-up to 20 per client address per hour.
+  Over the limit answers `429` with `Retry-After`. Counters live in Redis
+  when `REDIS_URL` is set. The client address is taken from
+  `X-Forwarded-For` according to `AUTH_TRUSTED_PROXY_HOPS` (2 in production:
+  CloudFront then the ALB).
+- Sign-up answers `409` when the address already has a live account, naming
+  Google when that is the method it uses.
+- A typed address is unverified (`auth_accounts.email_verified = false`), so
+  a password account never joins a Google account's profile and vice versa.
+  Deleting the account clears the hash; signing up again starts a fresh
+  identity. `410` on sign-in means deletion is in progress or finished.
+- `AUTH_ALLOWED_GOOGLE_DOMAINS` switches password sign-in off entirely.
+
 ### POST /brain/invoke
 
 The only endpoint any surface ever calls.

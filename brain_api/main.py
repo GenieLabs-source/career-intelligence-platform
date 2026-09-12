@@ -23,14 +23,17 @@ from settings import settings as app_settings
 from .google_auth import (
     _account_reactivation_enabled,
     account_lifecycle_guard,
+    browser_session_configured,
     deactivate_auth_account,
     deletion_retry_session_is_allowed,
     google_auth_configured,
     initialize_auth_schema,
+    password_auth_configured,
     router as google_auth_router,
     session_identity_is_current,
     session_config as auth_session_config,
 )
+from .password_auth import router as password_auth_router
 from .models import OrchestratorRequest, OrchestratorResponse, Explanation, AuditReport, TokenUsage
 from .job_matching import job_match_error, job_match_response
 from .orchestrator import DecisionEngine, AgentCoordinator, ConfidenceController
@@ -69,7 +72,7 @@ _cors_origins = [
 app.add_middleware(
     SessionAuthMiddleware,
     config=auth_session_config,
-    session_allowed=google_auth_configured,
+    session_allowed=browser_session_configured,
     session_validator=session_identity_is_current,
     deletion_retry_validator=deletion_retry_session_is_allowed,
     public_paths={
@@ -78,6 +81,8 @@ app.add_middleware(
         "/openapi.json",
         "/auth/config",
         "/auth/google",
+        "/auth/signup",
+        "/auth/login",
         "/auth/me",
         "/auth/logout",
         "/billing/plans",
@@ -94,6 +99,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(google_auth_router)
+app.include_router(password_auth_router)
 
 
 @app.middleware("http")
@@ -516,6 +522,7 @@ async def health():
         "service": "brain_api",
         "authentication_required": app_settings.auth_required,
         "google_auth_configured": google_auth_configured(),
+        "password_auth_configured": password_auth_configured(),
         "llm_provider": app_settings.ai_provider,
         "llm_provider_configured": gateway.is_configured(),
         "llm_wire_protocol": app_settings.ai_wire_protocol,
@@ -554,7 +561,12 @@ async def readiness():
             )
         )
     )
-    authentication_ready = bool(AUTH_ENABLED or google_session_ready)
+    # password_auth_configured already refuses an insecure or optional
+    # session policy in production, so it needs no second check here.
+    password_session_ready = password_auth_configured()
+    authentication_ready = bool(
+        AUTH_ENABLED or google_session_ready or password_session_ready
+    )
     production_ready = bool(
         provider_ready
         and authentication_ready
@@ -571,6 +583,7 @@ async def readiness():
         "oidc_authentication_configured": AUTH_ENABLED,
         "google_session_authentication_configured": google_auth_configured(),
         "google_session_authentication_ready": google_session_ready,
+        "password_authentication_configured": password_session_ready,
         "account_reactivation_enabled": _account_reactivation_enabled(),
         "internal_auth_configured": internal_auth_ready,
         "object_storage_configured": storage_ready,
@@ -4482,7 +4495,7 @@ async def _start_followup_scheduler():
     from .coaching.scheduler import start_scheduler
     from .storage.deletion import start_scheduler as start_deletion_scheduler
 
-    if app_settings.google_client_id and auth_session_config.configured:
+    if browser_session_configured():
         await initialize_auth_schema()
     await ensure_schema()
     start_scheduler()

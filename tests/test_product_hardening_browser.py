@@ -139,8 +139,17 @@ def _install_deployed_routes(
     graph_profile: dict[str, object] | None = None,
     profile_status: int = 200,
     active_discovery: dict[str, object] | None = None,
+    session: dict[str, object] | None = None,
+    session_status: int = 200,
+    password_login: dict[str, object] | None = None,
+    password_login_status: int = 200,
+    password_signup: dict[str, object] | None = None,
+    posted: dict[str, dict[str, object]] | None = None,
 ) -> list[tuple[str, str]]:
     calls: list[tuple[str, str]] = []
+    # Like the real server: signed out until a sign-in is posted, signed in
+    # from then on, so the page a sign-in lands on can load its session.
+    state = {"signed_in": session_status == 200}
     resolved_brain = brain_profile or {
         "person_id": PERSON_ID,
         "summary": None,
@@ -165,7 +174,32 @@ def _install_deployed_routes(
             )
             return
         if path == "/api/brain/auth/me":
-            route.fulfill(json=_session_payload())
+            if not state["signed_in"]:
+                route.fulfill(status=401, json={"detail": "Authentication is required."})
+                return
+            route.fulfill(json=session or _session_payload())
+            return
+        if path in {"/api/brain/auth/login", "/api/brain/auth/signup"}:
+            if posted is not None:
+                posted[path] = json.loads(request.post_data or "{}")
+            if path.endswith("/login"):
+                body = password_login or _session_payload()
+                status = password_login_status
+            else:
+                body = password_signup or {**_session_payload(), "profile_exists": False}
+                status = 200
+            if status == 200:
+                state["signed_in"] = True
+            route.fulfill(
+                status=status,
+                headers={
+                    "Set-Cookie": (
+                        "browser_session=signed-session; Path=/; "
+                        "HttpOnly; SameSite=Lax"
+                    ),
+                },
+                json=body,
+            )
             return
         if path == f"/api/brain/brain/profile/{PERSON_ID}":
             route.fulfill(status=profile_status, json=resolved_brain)
@@ -586,9 +620,9 @@ def test_active_discovery_waits_on_resume_step_for_an_explicit_choice():
             method == "POST" and path.endswith("/career-dna/discovery/start")
             for method, path in calls
         )
-        assert not any(
-            path == f"/api/brain/brain/profile/{PERSON_ID}" for _, path in calls
-        )
+        # The profile lookup may run alongside the discovery lookup now, but
+        # the unfinished discovery still wins over the saved profile.
+        assert page.url.startswith(f"{APP_ORIGIN}/product/signup.html")
 
         browser.close()
 
@@ -1003,5 +1037,142 @@ def test_resume_pdf_and_ai_finalize_are_working_grounded_actions():
         assert page.locator("#ai-review [data-xss-probe]").count() == 0
         assert page.evaluate("window.__storedXssExecuted") == 0
         assert page_errors == []
+
+        browser.close()
+
+
+def _sign_in_with_password(page, *, email: str, password: str, mode: str = "signin"):
+    page.goto(
+        f"{APP_ORIGIN}/product/signup.html?mode={mode}",
+        wait_until="domcontentloaded",
+    )
+    page.locator("#password-form").wait_for(state="visible")
+    if mode == "signup":
+        page.locator("#signup-name").fill("Safe Person")
+    page.locator("#signup-email").fill(email)
+    page.locator("#signup-password").fill(password)
+    page.locator("#password-submit").click()
+
+
+def test_password_sign_in_opens_the_saved_profile_without_a_profile_lookup():
+    """The sign-in response says a profile exists, so the page goes straight
+    there: one discovery lookup, no profile lookup, no idle pause."""
+    sync_api = _require_browser_tests()
+    posted: dict[str, dict[str, object]] = {}
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        calls = _install_deployed_routes(
+            page,
+            session_status=401,
+            password_login={**_session_payload(), "profile_exists": True},
+            brain_profile=_brain_profile(5),
+            graph_profile=_graph_profile(80),
+            posted=posted,
+        )
+
+        _sign_in_with_password(page, email="safe@example.test", password="correct horse battery")
+        page.wait_for_url(f"{APP_ORIGIN}/product/profile.html")
+
+        login = posted["/api/brain/auth/login"]
+        assert login["email"] == "safe@example.test"
+        assert login["password"] == "correct horse battery"
+        assert login["csrf_token"].startswith("login-csrf-")
+        assert "name" not in login
+        assert calls.count(("POST", "/api/brain/auth/login")) == 1
+        assert calls.count(
+            ("GET", f"/api/career-dna/career-dna/discovery/active/{PERSON_ID}")
+        ) == 1
+        assert ("GET", f"/api/brain/brain/profile/{PERSON_ID}") not in calls
+        assert page.evaluate("localStorage.getItem('starity_person_id')") == PERSON_ID
+        stored_user = json.loads(page.evaluate("localStorage.getItem('starity_user')"))
+        assert stored_user["email"] == "safe@example.test"
+        assert "password" not in json.dumps(stored_user)
+
+        browser.close()
+
+
+def test_password_sign_up_starts_at_the_resume_step():
+    sync_api = _require_browser_tests()
+    posted: dict[str, dict[str, object]] = {}
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        calls = _install_deployed_routes(page, session_status=401, posted=posted)
+
+        _sign_in_with_password(
+            page, email="new@example.test", password="a long enough passphrase", mode="signup"
+        )
+        page.locator("#page-resume").wait_for(state="visible")
+
+        signup = posted["/api/brain/auth/signup"]
+        assert signup["name"] == "Safe Person"
+        assert signup["email"] == "new@example.test"
+        assert calls.count(("POST", "/api/brain/auth/signup")) == 1
+        assert ("GET", f"/api/brain/brain/profile/{PERSON_ID}") not in calls
+        assert page.locator("#page-signup").is_hidden()
+        assert page.evaluate("document.getElementById('signup-password').value") == ""
+
+        browser.close()
+
+
+def test_password_sign_in_failure_is_reported_and_the_form_stays_usable():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        calls = _install_deployed_routes(
+            page,
+            session_status=401,
+            password_login={"detail": "Email or password is incorrect."},
+            password_login_status=401,
+        )
+
+        _sign_in_with_password(page, email="safe@example.test", password="not the password")
+        page.locator("#signin-error").filter(
+            has_text="Email or password is incorrect."
+        ).wait_for()
+
+        assert page.locator("#page-signup").is_visible()
+        assert page.locator("#password-submit").is_enabled()
+        assert page.locator("#signin-status").is_hidden()
+        assert not page.evaluate(
+            "document.getElementById('card-signup').classList.contains('is-busy')"
+        )
+        assert not any(path.endswith("/discovery/active/" + PERSON_ID) for _, path in calls)
+        # The password field is still filled: a typo can be corrected without
+        # retyping the whole thing.
+        assert page.evaluate("document.getElementById('signup-password').value") == "not the password"
+
+        browser.close()
+
+
+def test_returning_session_with_a_profile_hint_skips_the_profile_lookup():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        calls = _install_deployed_routes(
+            page,
+            session={**_session_payload(), "profile_exists": True},
+            brain_profile=_brain_profile(5),
+            graph_profile=_graph_profile(80),
+        )
+
+        page.goto(f"{APP_ORIGIN}/product/signup.html", wait_until="domcontentloaded")
+        page.wait_for_url(f"{APP_ORIGIN}/product/profile.html")
+
+        assert ("GET", f"/api/brain/brain/profile/{PERSON_ID}") not in calls
+        assert calls.count(
+            ("GET", f"/api/career-dna/career-dna/discovery/active/{PERSON_ID}")
+        ) == 1
 
         browser.close()

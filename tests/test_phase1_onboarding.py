@@ -497,15 +497,19 @@ def test_signup_questions_match_the_required_multiselect_contract():
     assert "caStep++;" in page[page.index("await persistPhase1Answer(q);"):]
 
 
-def test_signup_exposes_only_the_supported_google_authentication():
+def test_signup_exposes_only_server_verified_authentication():
+    """Google and the email form both go through the server; the old
+    localStorage-only email sign-up that the backend never honoured is gone."""
     page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
 
     assert "Continue with Google" in page
     assert "_adoptSessionUser(user);" in page
     assert "_adoptSessionUser(me.user" in page
-    assert 'id="signup-email"' not in page
-    assert 'id="signup-pass"' not in page
+    assert 'id="signup-email"' in page
+    assert 'id="signup-password"' in page
+    assert "'/auth/signup' : '/auth/login'" in page
     assert "handleEmailSignup" not in page
+    assert "crypto.randomUUID()" not in page[page.index("// ── Auth ──"):page.index("function _adoptPersonId(")]
 
 
 def test_profile_consumers_preserve_multiselect_work_preferences():

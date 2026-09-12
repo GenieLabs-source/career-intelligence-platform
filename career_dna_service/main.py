@@ -75,8 +75,10 @@ from .privacy.auth import (
     auth_readiness,
     authorize_person,
     canonical_person_id,
+    browser_session_configured,
     ensure_person_not_erased,
     google_session_configured,
+    password_session_configured,
     require_authenticated,
     require_internal,
     require_privileged,
@@ -204,7 +206,13 @@ logging.basicConfig(
 logging.getLogger().setLevel(_LOG_LEVEL)
 
 async def _session_identity_is_current(user: AuthenticatedUser) -> bool:
-    """Reject a Google session issued before this identity was deleted."""
+    """Reject a session issued before this identity was deleted.
+
+    A session minted by a sign-in method that has since been switched off is
+    treated the same way: it is no longer a session this deployment honours.
+    """
+    if user.provider == "password" and not password_session_configured():
+        return False
     try:
         current_epoch = await semantic_memory.person_identity_epoch(user.person_id)
     except semantic_memory.PersonErasedError:
@@ -225,7 +233,7 @@ _cors_origins = [
 app.add_middleware(
     SessionAuthMiddleware,
     config=auth_session_config,
-    session_allowed=google_session_configured,
+    session_allowed=browser_session_configured,
     session_validator=_session_identity_is_current,
     public_paths={"/health", "/ready", "/openapi.json"},
     public_prefixes={"/docs", "/redoc"},

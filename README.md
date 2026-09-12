@@ -50,6 +50,19 @@ sessions have candidate permissions only. Existing bearer OIDC remains the
 source of recruiter/admin roles, and `BRAIN_INTERNAL_SHARED_SECRET` remains a
 separate server-to-server credential.
 
+Email/password sign-up and sign-in (`POST /auth/signup`, `POST /auth/login`)
+are on whenever the session secret is configured and `AUTH_PASSWORD_ENABLED`
+is not `false`; they need no Google client. Passwords are hashed with Argon2id
+at the OWASP-recommended cost and stored in `auth_accounts.password_hash`;
+sign-in attempts are rate limited per address (in Redis when `REDIS_URL` is
+set, keyed on the client address `AUTH_TRUSTED_PROXY_HOPS` selects). A typed
+email is unverified, so a password account is always its own identity: it
+never joins a Google account's profile by email, and a Google sign-in never
+joins a password account. Setting `AUTH_ALLOWED_GOOGLE_DOMAINS` switches
+password sign-in off, because a typed address cannot satisfy a Workspace
+allowlist. There is no password-reset flow yet: it needs outbound email,
+which this stack does not send.
+
 For production, also set `BRAIN_ENV=production`,
 `CAREER_DNA_ENV=production`, `AUTH_COOKIE_SECURE=true`, and
 `AUTH_REQUIRED=true`. Use a new random session secret and the production HTTPS

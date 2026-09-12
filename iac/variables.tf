@@ -201,9 +201,15 @@ variable "google_client_id" {
 }
 
 variable "auth_allowed_google_domains" {
-  description = "Optional comma-separated allowlist of Google Workspace domains."
+  description = "Optional comma-separated allowlist of Google Workspace domains. Setting it also disables email/password sign-in."
   type        = string
   default     = ""
+}
+
+variable "auth_password_enabled" {
+  description = "Offer email/password sign-up and sign-in beside Google sign-in."
+  type        = bool
+  default     = true
 }
 
 variable "ai_provider" {

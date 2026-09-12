@@ -105,7 +105,9 @@ This document describes component internals at the file/module level. For the hi
 The UI is intentionally framework-free: HTML, CSS, and vanilla JavaScript in
 one file. UI preferences and role choice remain in localStorage, but
 authentication does not: authority comes from the HttpOnly signed cookie and
-the server-returned `person_id`. Email/password demo login is hidden unless
+the server-returned `person_id`. The product sign-in page offers Google and a
+real email/password form; both post through `StarityAPI` and receive the same
+server session. The old localStorage-only demo login is hidden unless
 `AUTH_ALLOW_DEMO_LOGIN=true` and authentication is not required.
 
 ### Authentication

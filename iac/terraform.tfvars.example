@@ -9,6 +9,7 @@ enable_voice_service = false
 # Keep false for the first identity-epoch-aware backend rollout. Enable only
 # after both Brain and Career DNA are stable and every old task has drained.
 account_reactivation_enabled = false
+auth_password_enabled        = true
 
 image_tags = {
   brain-api   = "replace-with-git-sha"
