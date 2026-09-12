@@ -132,7 +132,7 @@ locals {
     },
     {
       name  = "AI_MODEL_EXTRACTION"
-      value = var.ai_model_triage
+      value = var.ai_model_extraction != "" ? var.ai_model_extraction : var.ai_model_triage
     },
     {
       name  = "AI_MODEL_MATCHING"

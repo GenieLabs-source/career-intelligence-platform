@@ -342,6 +342,12 @@ variable "ai_model_pricing" {
   }
 }
 
+variable "ai_model_extraction" {
+  description = "Model slug for resume extraction. Extraction emits roughly two output tokens per input character, so it needs a larger output ceiling than the other triage-tier work; an empty value falls back to ai_model_triage."
+  type        = string
+  default     = ""
+}
+
 variable "ai_model_triage" {
   description = "Low-latency model slug used for triage, extraction, audit, behavioral analysis, and job generation."
   type        = string
