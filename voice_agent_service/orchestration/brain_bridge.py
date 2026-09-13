@@ -21,6 +21,16 @@ from ..session.store import resolve_record
 
 router = APIRouter()
 
+# ElevenLabs forwards the widget's `customLlmExtraBody` to the Custom LLM under
+# `elevenlabs_extra_body`. The older names stay accepted for direct callers and
+# tests that post the body themselves.
+_EXTRA_BODY_KEYS = (
+    "elevenlabs_extra_body",
+    "custom_llm_extra_body",
+    "extra_body",
+    "dynamic_variables",
+)
+
 
 class BrainStreamFailure(RuntimeError):
     """A public, structured Brain failure safe to forward through voice SSE."""
@@ -442,6 +452,21 @@ def _openai_error(failure: BrainStreamFailure) -> str:
     return f"data: {json.dumps({'error': {'type': 'starity_voice_error', **failure.payload}})}\n\n"
 
 
+def _opening_chunks(cid: str, created: int, model: str):
+    """Chunks sent before Brain has produced anything.
+
+    The provider reads time-to-first-token as the health of the LLM: ElevenLabs
+    cascades to a backup model after `cascade_timeout_seconds` (8 s by default)
+    and Brain's grounded reply routinely takes longer than that. A short buffer
+    phrase, spoken while Brain works, keeps the turn inside that window and
+    gives the caller an audible cue not to repeat themselves.
+    """
+    yield _openai_chunk(cid, created, model, {"role": "assistant"})
+    phrase = config.VOICE_BUFFER_PHRASE
+    if phrase:
+        yield _openai_chunk(cid, created, model, {"content": phrase})
+
+
 @router.post("/v1/chat/completions")
 async def chat_completions(
     request: Request,
@@ -480,7 +505,7 @@ async def chat_completions(
     if not token:
         # ElevenLabs forwards per-conversation data here (enable "Custom LLM extra
         # body" on the agent). We read several shapes defensively.
-        for key in ("custom_llm_extra_body", "extra_body", "dynamic_variables"):
+        for key in _EXTRA_BODY_KEYS:
             d = body.get(key)
             if isinstance(d, dict) and d.get("session_token"):
                 token = d["session_token"]
@@ -537,6 +562,8 @@ async def chat_completions(
 
         if stream:
             async def _discovery_sse():
+                for chunk in _opening_chunks(completion_id, created, model):
+                    yield chunk
                 try:
                     discovery_answer = await _discovery_answer()
                 except BrainStreamFailure as exc:
@@ -546,12 +573,6 @@ async def chat_completions(
                     )
                     yield _openai_error(exc)
                     return
-                yield _openai_chunk(
-                    completion_id,
-                    created,
-                    model,
-                    {"role": "assistant"},
-                )
                 yield _openai_chunk(
                     completion_id,
                     created,
@@ -599,20 +620,13 @@ async def chat_completions(
     # ── Fast path + streaming: forward mentor tokens as they generate (low latency) ──
     if config.VOICE_FAST_PATH and stream:
         async def _sse_stream():
-            got_any = False
+            for chunk in _opening_chunks(completion_id, created, model):
+                yield chunk
             try:
                 async for delta in _stream_brain_fast(
                     person_id=person_id, session_id=session_id,
                     message=message, history=history, mode=mode,
                 ):
-                    if not got_any:
-                        yield _openai_chunk(
-                            completion_id,
-                            created,
-                            model,
-                            {"role": "assistant"},
-                        )
-                    got_any = True
                     yield _openai_chunk(completion_id, created, model, {"content": delta})
             except BrainStreamFailure as exc:
                 logger.warning(
@@ -637,13 +651,6 @@ async def chat_completions(
                     )
                 )
                 return
-            if not got_any:
-                yield _openai_chunk(
-                    completion_id,
-                    created,
-                    model,
-                    {"role": "assistant"},
-                )
             yield _openai_chunk(completion_id, created, model, {}, finish="stop")
             yield "data: [DONE]\n\n"
 
@@ -742,7 +749,7 @@ def _extract_mode(body: dict[str, Any]) -> str | None:
         "onboarding": "onboarding",
         "discovery": "discovery",
     }
-    for key in ("custom_llm_extra_body", "extra_body", "dynamic_variables"):
+    for key in _EXTRA_BODY_KEYS:
         d = body.get(key)
         if not isinstance(d, dict):
             continue

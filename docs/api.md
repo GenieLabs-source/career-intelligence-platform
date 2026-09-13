@@ -354,10 +354,14 @@ Two authentication gates, in order:
 | `X-Coach-Secret` ≠ `BRIDGE_SHARED_SECRET` | `401 {"error":"unauthorized"}` |
 | no resolvable session and no `X-Person-Id` | `401 {"error":"invalid_session"}` (production only) |
 
-The person is normally identified from `session_token`, which arrives inside
-the request body via ElevenLabs' `custom_llm_extra_body` and is validated
-server-side. `X-Person-Id` is a trusted-caller fallback that lets a static
-verification probe pass. Client-supplied `career_dna_summary` /
+The person is normally identified from `session_token`, which the widget sets
+as `customLlmExtraBody` and ElevenLabs forwards inside the request body under
+`elevenlabs_extra_body` (the bridge also accepts the older
+`custom_llm_extra_body` / `extra_body` / `dynamic_variables` shapes). It is
+validated server-side. `X-Person-Id` is a trusted-caller fallback that lets a
+static verification probe pass; real calls never need it, and it should be
+removed from the agent once the connection test is done, because anyone holding
+the bridge secret could otherwise name any person. Client-supplied `career_dna_summary` /
 `conversation_context` in the body are **ignored** — the bridge re-fetches the
 Career DNA itself from the validated person id.
 
@@ -371,12 +375,16 @@ terminated by `data: [DONE]`) when `stream: true`.
 | Server URL | `https://coach.starity.co/api/voice/v1/` (ElevenLabs appends `/chat/completions`) |
 | Model ID | any non-empty value; the bridge ignores it |
 | Request header | `X-Coach-Secret: <BRIDGE_SHARED_SECRET>` |
-| Request header | `X-Person-Id: <any valid person id>` (for the connection test) |
+| Request header | `X-Person-Id: <any valid person id>` (only while running the dashboard connection test; remove afterwards) |
 | Security → overrides | `custom_llm_extra_body` **enabled**, else the socket closes `1008 "Custom LLM extra body override is not allowed for this AI agent"` |
 
-Known limitation: the bridge's time-to-first-token is ~12 s (brain-api →
-OpenRouter), which exceeds ElevenLabs' cascade timeout and surfaces as
-**"LLM cascade error"** even though the endpoint returns a correct answer.
+Latency: Brain's grounded reply takes ~7–12 s (brain-api → OpenRouter), which
+exceeds ElevenLabs' `cascade_timeout_seconds` (8 s by default, 15 s maximum).
+The bridge therefore streams `VOICE_BUFFER_PHRASE` ("Let me think about
+that... ") as its first content chunk on every streamed turn, so the provider
+hears a token within a second and the caller gets an audible cue not to repeat
+themselves. The dashboard connection test waits for the complete reply and may
+still report **"LLM cascade error"**; a live widget call is the real test.
 
 ---
 
