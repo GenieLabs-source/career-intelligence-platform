@@ -268,6 +268,7 @@ existing_neo4j_secret_arn = "arn:aws:secretsmanager:ap-south-1:849076101268:secr
 |----------|-------|---------------|
 | `ai_model_triage` | `AI_MODEL_TRIAGE`, `AI_MODEL_AUDIT` (and extraction if `ai_model_extraction` is empty) | `anthropic/claude-haiku-4.5` |
 | `ai_model_extraction` | `AI_MODEL_EXTRACTION` | `anthropic/claude-sonnet-5` |
+| `ai_model_extraction_reasoning` | `AI_MODEL_EXTRACTION_REASONING` — experience, achievements and skills only; empty keeps one call on `AI_MODEL_EXTRACTION` | empty |
 | `ai_model_reasoning` | `AI_MODEL_DEFAULT`, `_REASONING`, `_MATCHING`, `_SYNTHESIS`, `_RECRUITER` | `anthropic/claude-sonnet-4.6` |
 | `ai_model_frontier` | `AI_MODEL_FRONTIER` | `anthropic/claude-opus-4.8` |
 | `ai_model_pricing` | `AI_MODEL_PRICING_JSON` — input/output USD per 1M tokens, keyed by slug | one entry per slug above |

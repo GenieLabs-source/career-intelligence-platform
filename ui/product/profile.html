@@ -672,7 +672,11 @@
   var workSetup = workSetupText(graphWorkSetups || dna.work_setup || graphRemotePreference);
 
   document.getElementById('f-stage').textContent = careerStage || '—';
-  document.getElementById('f-salary').textContent = salaryExp.target_lpa ? '₹' + salaryExp.target_lpa + ' LPA' : (salary || '—');
+  var salaryText = salaryExp.target_lpa ? '₹' + salaryExp.target_lpa + ' LPA' : (salary || '—');
+  if (salaryExp.current_lpa) {
+    salaryText = '₹' + salaryExp.current_lpa + ' → ' + (salaryExp.target_lpa ? '₹' + salaryExp.target_lpa : '?') + ' LPA';
+  }
+  document.getElementById('f-salary').textContent = salaryText;
   document.getElementById('f-nextmove').textContent = nextMove || '—';
   document.getElementById('f-worksetup').textContent = workSetup || '—';
   var nodesTile = document.getElementById('f-nodes');

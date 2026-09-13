@@ -1340,6 +1340,12 @@ const caQuestions = [
     format: function(v) { return v >= 100 ? '₹1 Cr+' : '₹' + v + ' LPA'; }
   },
   {
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 16h4"/></svg>', title: 'Current compensation', sub: 'Your current annual CTC. Kept private; it sharpens your growth and market read.',
+    type: 'slider', key: 'current_salary', required: true,
+    min: 1, max: 100, step: 1, labels: ['₹1 LPA', '₹1 Cr+'], default: 12,
+    format: function(v) { return v >= 100 ? '₹1 Cr+' : '₹' + v + ' LPA'; }
+  },
+  {
     icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>', title: 'Where do you want to work?', sub: 'Select your preferred cities',
     type: 'dropdown-multi', key: 'locations', placeholder: 'Select cities', options: cityOptions
   }

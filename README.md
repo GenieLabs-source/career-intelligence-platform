@@ -211,6 +211,9 @@ AI_PROVIDER=openrouter
 AI_BASE_URL=https://openrouter.ai/api/v1
 AI_MODEL_TRIAGE=anthropic/claude-haiku-4.5
 AI_MODEL_EXTRACTION=anthropic/claude-sonnet-5
+# Optional: a stronger model for the resume sections that need reasoning
+# (experience, achievements, skills). Unset, one call reads the whole resume.
+# AI_MODEL_EXTRACTION_REASONING=anthropic/claude-opus-4.8
 AI_MODEL_REASONING=anthropic/claude-sonnet-4.6
 AI_MODEL_FRONTIER=anthropic/claude-opus-4.8
 EMBEDDING_PROVIDER=openrouter

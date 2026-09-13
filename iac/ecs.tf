@@ -135,6 +135,10 @@ locals {
       value = var.ai_model_extraction != "" ? var.ai_model_extraction : var.ai_model_triage
     },
     {
+      name  = "AI_MODEL_EXTRACTION_REASONING"
+      value = var.ai_model_extraction_reasoning
+    },
+    {
       name  = "AI_MODEL_MATCHING"
       value = var.ai_model_reasoning
     },

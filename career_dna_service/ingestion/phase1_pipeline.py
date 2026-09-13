@@ -25,6 +25,7 @@ async def ingest_phase1(
     work_setup: str | list[str] = "",
     risk_tolerance: int | float | None = None,
     salary_target: int | float | None = None,
+    current_salary: int | float | None = None,
     locations: str | list[str] = "",
     name: str = "",
     title: str = "",
@@ -112,6 +113,39 @@ async def ingest_phase1(
             MATCH (p:Person {id: $person_id})-[:HAS_SALARY_EXPECTATION]
                   ->(se:SalaryExpectation)
             DETACH DELETE se
+            """,
+            {"person_id": person_id},
+        ))
+
+    # Current pay sits on the same node as the target so one read gives the
+    # growth signal. It is written and cleared on its own field, with its own
+    # provenance, so it never disturbs the target's.
+    if current_salary and current_salary > 0:
+        statements.append((
+            """
+            MERGE (p:Person {id: $person_id})
+            MERGE (se:SalaryExpectation {person_id: $person_id})
+            SET se.current_lpa = $current,
+                se.current_lpa_source_field_path = 'current_salary',
+                se.current_lpa_source_interaction_id = $source_interaction_id,
+                se.currency = 'INR',
+                se.schema_version = 2,
+                se.updated_at = datetime()
+            MERGE (p)-[:HAS_SALARY_EXPECTATION]->(se)
+            """,
+            {
+                "person_id": person_id,
+                "current": float(current_salary),
+                "source_interaction_id": source_interaction_id,
+            },
+        ))
+    elif "current_salary" in explicitly_submitted:
+        statements.append((
+            """
+            MATCH (p:Person {id: $person_id})-[:HAS_SALARY_EXPECTATION]
+                  ->(se:SalaryExpectation)
+            REMOVE se.current_lpa, se.current_lpa_source_field_path,
+                   se.current_lpa_source_interaction_id
             """,
             {"person_id": person_id},
         ))
@@ -271,7 +305,7 @@ async def ingest_phase1(
     nodes_written = []
     if career_stage:
         nodes_written.append("CareerStage")
-    if salary_target and salary_target > 0:
+    if (salary_target and salary_target > 0) or (current_salary and current_salary > 0):
         nodes_written.append("SalaryExpectation")
     if next_move:
         nodes_written.append("Aspiration")

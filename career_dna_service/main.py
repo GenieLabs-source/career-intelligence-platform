@@ -3733,6 +3733,7 @@ class Phase1Request(BaseModel):
     work_setup: str | list[str] = ""
     risk_tolerance: float | None = Field(default=None, ge=1, le=10)
     salary_target: float | None = Field(default=None, ge=5, le=100)
+    current_salary: float | None = Field(default=None, ge=1, le=100)
     locations: str | list[str] = ""
     name: str = Field(default="", max_length=200)
     title: str = Field(default="", max_length=200)
@@ -3744,6 +3745,7 @@ class Phase1Request(BaseModel):
         "work_setup",
         "risk_tolerance",
         "salary_target",
+        "current_salary",
         "locations",
         "completed",
     ] | None = None
@@ -3768,6 +3770,7 @@ _PHASE1_ANSWER_FIELDS = (
     "work_setup",
     "risk_tolerance",
     "salary_target",
+    "current_salary",
     "locations",
 )
 
@@ -3883,6 +3886,7 @@ async def ingest_phase1_endpoint(
             work_setup=selected("work_setup", ""),
             risk_tolerance=selected("risk_tolerance", None),
             salary_target=selected("salary_target", None),
+            current_salary=selected("current_salary", None),
             locations=selected("locations", ""),
             name=req.name if selected_key is None else "",
             title=req.title if selected_key is None else "",

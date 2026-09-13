@@ -21,7 +21,7 @@ import re as _re
 import time
 import unicodedata
 import uuid
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 import redis.asyncio as aioredis
 
@@ -77,6 +77,80 @@ _PLAN_GAP_FIELDS = (
     ("hidden_strengths", "strengths their resume cannot show"),
     ("defining_stories", "a defining experience"),
 )
+
+
+
+class _RequiredTarget(NamedTuple):
+    kind: str
+    focus: str
+    gap: str
+    first: bool
+    needed: Callable[[dict[str, Any]], bool]
+
+    def planned(self) -> dict[str, str]:
+        """The turn as the plan stores it: what to ask, not when or whether."""
+        return {"kind": self.kind, "focus": self.focus, "gap": self.gap}
+
+
+def _profile_states_target_role(profile: dict[str, Any]) -> bool:
+    """A named target role, or a recorded 'undecided' from an earlier session."""
+    return any(
+        isinstance(goal, dict)
+        and (
+            _contains_discovery_information(goal.get("target_role"))
+            or goal.get("direction_status") == "undecided"
+        )
+        for goal in (profile.get("goals") or [])
+    )
+
+
+def _profile_states_current_pay(profile: dict[str, Any]) -> bool:
+    pay = profile.get("salary_expectation")
+    return isinstance(pay, dict) and pay.get("current_lpa") is not None
+
+
+# Questions the interview must ask whatever the resume holds, each as one
+# planned turn with its own instruction. The target role opens the deep dive
+# because every downstream metric hangs off it; pay closes it, once the
+# conversation has earned the question. Neither is asked when the profile
+# already holds the answer.
+_REQUIRED_TARGETS = (
+    _RequiredTarget(
+        kind="goal",
+        focus="the role they want next and roughly when",
+        gap="career goals and target role",
+        first=True,
+        needed=lambda profile: not _profile_states_target_role(profile),
+    ),
+    _RequiredTarget(
+        kind="compensation",
+        focus="what they earn now and what they started on in their current role",
+        gap="current pay and pay at the start of the current role",
+        first=False,
+        needed=lambda profile: not _profile_states_current_pay(profile),
+    ),
+)
+_REQUIRED_KINDS = frozenset(target.kind for target in _REQUIRED_TARGETS)
+
+# How the coach is told to aim each kind of planned turn.
+_TARGET_FOCUS = {
+    "role": (
+        "their time as {focus}. Ask about that role specifically, not about "
+        "their career in general."
+    ),
+    "section": "their {focus}.",
+    "goal": (
+        "{focus}. Ask it plainly, as a mentor would: what role or kind of work "
+        "they want to move into next, and on what timeline. If they are "
+        "undecided, accept that and ask which two or three directions they are "
+        "weighing, so the answer still names a direction."
+    ),
+    "compensation": (
+        "{focus}. Ask for rough annual figures in lakhs, naming their current "
+        "employer, and say it stays private and only sharpens their growth and "
+        "market read. If they would rather not say, accept it and move on."
+    ),
+}
 
 _EXTRACTION_READY_MARKER = '{"extraction_ready": true}'
 
@@ -169,13 +243,15 @@ Rules:
 
 Topic areas to cover (not necessarily in this order):
 1. Current situation — what they're doing and how they feel about it
-2. Target — what they want next and why
+2. Target — the role or kind of work they want next, roughly when, and why
 3. Motivators — what energises them at work
 4. Risk tolerance — stability vs opportunity trade-off
 5. Work style — solo vs team, structured vs ambiguous, pace preference
 6. Constraints — location, family, salary floor, industry preferences
 7. Hidden strengths — what they're known for that doesn't show on their resume
-8. Defining moment — one experience that shaped how they work"""
+8. Defining moment — one experience that shaped how they work
+9. Compensation — what they earn now and what they started on in their current
+   role, in lakhs a year, only if they are comfortable saying"""
 
 EXTRACTION_SYSTEM = """Extract structured career intelligence from this discovery conversation.
 Return valid JSON only, no markdown fences.
@@ -190,6 +266,8 @@ need evidence.
 
 The fact value must also be recoverable from its quote. Copy string and list
 values from the user's wording. An integer's digits must be explicitly present.
+Compensation is recorded in lakhs a year, so "12 lakhs" supports 12 and
+nothing else.
 A boolean may be used only when its quote contains an unambiguous literal
 yes/true for true or no/false for false. Emit booleans as the unquoted JSON
 literals true or false, never as strings.
@@ -211,6 +289,7 @@ Schema:
 {
   "goals": {
     "target_role": "string",
+    "direction_status": "decided" | "undecided",
     "target_timeline_months": integer or null,
     "target_industries": ["string"],
     "target_companies": ["string"],
@@ -238,6 +317,10 @@ Schema:
     "open_to_relocation": boolean,
     "notice_period_days": integer or null,
     "industry_exclusions": ["string"]
+  },
+  "compensation": {
+    "current_lpa": integer or null,
+    "current_role_start_lpa": integer or null
   },
   "hidden_strengths": ["string — things not on resume"],
   "defining_story": "string — one key experience that shaped how they work",
@@ -309,10 +392,12 @@ def _interview_plan_from_profile(profile: dict[str, Any] | None) -> dict[str, An
         for key, display in _PLAN_GAP_FIELDS
         if not _contains_discovery_information(profile.get(key))
     ]
+    required = [target for target in _REQUIRED_TARGETS if target.needed(profile)]
 
     def budget() -> int:
         return (
             _WARM_UP_TURNS
+            + len(required)
             + len(roles) * _QUESTIONS_PER_ROLE
             + len(sections) * _QUESTIONS_PER_SECTION
         )
@@ -328,18 +413,23 @@ def _interview_plan_from_profile(profile: dict[str, Any] | None) -> dict[str, An
     while budget() > MAX_PLANNED_TURNS and sections:
         sections.pop()
 
-    targets: list[dict[str, str]] = []
+    coverage: list[dict[str, str]] = []
     for label in roles:
         for _ in range(_QUESTIONS_PER_ROLE):
-            targets.append({"kind": "role", "focus": label})
+            coverage.append({"kind": "role", "focus": label})
     for display in sections:
         for _ in range(_QUESTIONS_PER_SECTION):
-            targets.append({"kind": "section", "focus": display})
+            coverage.append({"kind": "section", "focus": display})
     # Cycle the gaps so no single missing field absorbs the whole interview.
-    for index, target in enumerate(targets):
+    for index, target in enumerate(coverage):
         target["gap"] = gaps[index % len(gaps)] if gaps else ""
+    targets = (
+        [target.planned() for target in required if target.first]
+        + coverage
+        + [target.planned() for target in required if not target.first]
+    )
 
-    if targets:
+    if coverage:
         planned = max(
             MIN_TURNS,
             min(MAX_PLANNED_TURNS, _WARM_UP_TURNS + len(targets)),
@@ -347,6 +437,7 @@ def _interview_plan_from_profile(profile: dict[str, Any] | None) -> dict[str, An
     else:
         # Nothing on file to shape the interview around, so keep the flat
         # ceiling this used to have rather than shortening the conversation.
+        # The required questions still open and close it.
         planned = MAX_TURNS
     return {
         "roles": roles,
@@ -459,16 +550,10 @@ CURRENT TURN POLICY — WARM-UP {warm_up_number} OF 2 (mandatory):
     )
     focus = ""
     if target:
-        if target.get("kind") == "role":
-            focus = (
-                f"\n- COVERAGE TARGET FOR THIS TURN: their time as "
-                f"{target['focus']}. Ask about that role specifically, not about "
-                "their career in general."
-            )
-        else:
-            focus = (
-                f"\n- COVERAGE TARGET FOR THIS TURN: their {target['focus']}."
-            )
+        aim = _TARGET_FOCUS.get(target.get("kind"), _TARGET_FOCUS["section"])
+        focus = "\n- COVERAGE TARGET FOR THIS TURN: " + aim.format(
+            focus=target["focus"],
+        )
         if target.get("gap"):
             focus += (
                 f"\n- The Career DNA still has nothing recorded for "
@@ -512,13 +597,20 @@ def _plan_context(plan: dict[str, Any] | None) -> str:
         return ""
     roles = plan.get("roles") or []
     sections = plan.get("sections") or []
-    if not roles and not sections:
+    targets = plan.get("targets") or []
+    if not targets:
         return ""
     lines = ["\n\nRESUME COVERAGE PLAN (you must work through all of it):"]
+    for target in targets:
+        if target.get("kind") == "goal":
+            lines.append(f"- required, asked first: {target['focus']} — 1 question")
     for index, label in enumerate(roles):
         lines.append(f"- exp-{index}: {label} — {_QUESTIONS_PER_ROLE} questions")
     for display in sections:
         lines.append(f"- section: {display} — {_QUESTIONS_PER_SECTION} questions")
+    for target in targets:
+        if target.get("kind") == "compensation":
+            lines.append(f"- required, asked last: {target['focus']} — 1 question")
     lines.append(
         f"Total planned questions: {plan.get('planned_questions', MIN_TURNS)}. "
         "Work from the most recent role backwards. Ask one question at a time "
@@ -600,6 +692,7 @@ def _stage_fallback_message(
     canonical_summary: str,
     onboarding_answers: dict[str, Any],
     user_message: str = "",
+    target: dict[str, Any] | None = None,
 ) -> str:
     first_name = _first_name(onboarding_answers)
     resume_label = _resume_label(onboarding_answers, canonical_summary)
@@ -635,7 +728,19 @@ def _stage_fallback_message(
         grounding = "the role or project described in your resume"
     else:
         grounding = "the role or project behind that example"
-    if turn == 4:
+    kind = (target or {}).get("kind")
+    if kind == "goal":
+        question = (
+            "what role or kind of work do you want to move into next, and "
+            "roughly when?"
+        )
+    elif kind == "compensation":
+        employer = _safe_label(onboarding_answers.get("company")) or "your current employer"
+        question = (
+            "roughly what do you earn now, and what did you start on when you "
+            f"joined {employer}?"
+        )
+    elif turn == 4:
         question = "what challenge best shows how you approach difficult work?"
     elif turn == 5:
         question = "what did you personally bring that a job title cannot show?"
@@ -646,7 +751,7 @@ def _stage_fallback_message(
     else:
         question = "what does that experience tell you about the work you should seek next?"
     acknowledgement = f' You mentioned "{answer}".' if answer else ""
-    return f"Building on {grounding},{acknowledgement} {question.capitalize()}"
+    return f"Building on {grounding},{acknowledgement} {question[:1].upper()}{question[1:]}"
 
 
 def _message_matches_stage(
@@ -655,6 +760,7 @@ def _message_matches_stage(
     phase: str,
     canonical_summary: str,
     onboarding_answers: dict[str, Any],
+    target: dict[str, Any] | None = None,
 ) -> bool:
     if not message or message.count("?") != 1:
         return False
@@ -686,6 +792,10 @@ def _message_matches_stage(
     if phase in {"opening", "warm_up"}:
         return not any(cue in lowered for cue in _DEEP_QUESTION_CUES)
 
+    if (target or {}).get("kind") in _REQUIRED_KINDS:
+        # A required question is about the person's direction or pay, not a
+        # line of the resume, so it need not name one.
+        return True
     anchors = _context_anchors(canonical_summary, onboarding_answers)
     return not anchors or any(anchor in lowered for anchor in anchors)
 
@@ -697,6 +807,7 @@ def _validated_stage_message(
     canonical_summary: str,
     onboarding_answers: dict[str, Any],
     user_message: str = "",
+    target: dict[str, Any] | None = None,
 ) -> str:
     phase = _discovery_phase(turn)
     if _message_matches_stage(
@@ -704,6 +815,7 @@ def _validated_stage_message(
         phase=phase,
         canonical_summary=canonical_summary,
         onboarding_answers=onboarding_answers,
+        target=target,
     ):
         return message
     return _stage_fallback_message(
@@ -712,6 +824,7 @@ def _validated_stage_message(
         canonical_summary=canonical_summary,
         onboarding_answers=onboarding_answers,
         user_message=user_message,
+        target=target,
     )
 
 
@@ -1519,6 +1632,7 @@ async def _send_message_guarded(
                 canonical_summary=session.get("career_dna_summary", ""),
                 onboarding_answers=session.get("onboarding_answers", {}),
                 user_message=user_message,
+                target=_plan_target_for_turn(session.get("plan"), next_turn),
             )
         assistant_message = display_message
         session["turn_count"] = next_turn
@@ -2526,6 +2640,7 @@ def _extraction_error_result(
 _DISCOVERY_OBJECT_SCHEMAS: dict[str, dict[str, tuple[str, set[str] | None]]] = {
     "goals": {
         "target_role": ("string", None),
+        "direction_status": ("enum", {"decided", "undecided"}),
         "target_timeline_months": ("nonnegative_integer_or_null", None),
         "target_industries": ("string_list", None),
         "target_companies": ("string_list", None),
@@ -2564,6 +2679,10 @@ _DISCOVERY_OBJECT_SCHEMAS: dict[str, dict[str, tuple[str, set[str] | None]]] = {
         "open_to_relocation": ("boolean", None),
         "notice_period_days": ("nonnegative_integer_or_null", None),
         "industry_exclusions": ("string_list", None),
+    },
+    "compensation": {
+        "current_lpa": ("nonnegative_integer_or_null", None),
+        "current_role_start_lpa": ("nonnegative_integer_or_null", None),
     },
 }
 
@@ -2872,6 +2991,17 @@ _DISCOVERY_SYNTHESIZED_FACT_FIELDS = frozenset({
 # Phrases that license one enum value. A quote must contain one of them (or the
 # enum's own wording) before that value is accepted.
 _DISCOVERY_ENUM_VOCABULARY: dict[str, dict[str, tuple[str, ...]]] = {
+    "goals.direction_status": {
+        "decided": (
+            "want to", "aiming", "aim", "target", "move into", "next role",
+            "become", "decided", "plan to", "looking for",
+        ),
+        "undecided": (
+            "undecided", "not sure", "unsure", "don't know", "do not know",
+            "haven't decided", "have not decided", "exploring", "weighing",
+            "open to", "figuring out",
+        ),
+    },
     "motivators.growth_vs_stability": {
         "growth": (
             "growth", "grow", "growing", "learning", "learn", "stretch",
@@ -3440,6 +3570,7 @@ async def _write_discovery_to_graph(
             (type(rel) = 'HAS_MOTIVATOR' AND 'Motivator' IN labels(node)) OR
             (type(rel) = 'HAS_WORK_STYLE' AND 'WorkStyle' IN labels(node)) OR
             (type(rel) = 'HAS_CONSTRAINT' AND 'Constraint' IN labels(node)) OR
+            (type(rel) = 'HAS_COMPENSATION' AND 'Compensation' IN labels(node)) OR
             (type(rel) = 'HAS_HIDDEN_STRENGTH' AND 'HiddenStrength' IN labels(node)) OR
             (type(rel) = 'HAS_DEFINING_STORY' AND 'DefiningStory' IN labels(node))
           )
@@ -3457,6 +3588,7 @@ async def _write_discovery_to_graph(
         goals,
         {
             "target_role": "target_role",
+            "direction_status": "direction_status",
             "target_timeline_months": "target_timeline_months",
             "target_industries": "target_industries",
             "target_companies": "target_companies",
@@ -3533,6 +3665,32 @@ async def _write_discovery_to_graph(
                 prefixes=("work_style.",),
             ),
             properties=work_style_properties,
+        )
+
+    compensation = (
+        data.get("compensation") if isinstance(data.get("compensation"), dict) else {}
+    )
+    compensation_properties = _mapped_properties(
+        compensation,
+        {
+            "current_lpa": "current_lpa",
+            "current_role_start_lpa": "current_role_start_lpa",
+        },
+    )
+    if _has_information(compensation_properties):
+        _append_discovery_singleton(
+            graph_statements,
+            label="Compensation",
+            relationship="HAS_COMPENSATION",
+            variable="pay",
+            person_id=person_id,
+            session_id=session_id,
+            confidence=confidence,
+            evidence=_discovery_evidence_subset(
+                evidence,
+                prefixes=("compensation.",),
+            ),
+            properties=compensation_properties,
         )
 
     constraint_properties = _mapped_properties(

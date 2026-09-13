@@ -354,6 +354,12 @@ variable "ai_model_extraction" {
   default     = ""
 }
 
+variable "ai_model_extraction_reasoning" {
+  description = "Model slug for the resume sections that need reasoning rather than transcription (experience, achievements, skills). Empty reads the whole resume on ai_model_extraction in one call; a different slug splits extraction into two calls and routes those sections here."
+  type        = string
+  default     = ""
+}
+
 variable "ai_model_triage" {
   description = "Low-latency model slug used for triage, extraction, audit, behavioral analysis, and job generation."
   type        = string

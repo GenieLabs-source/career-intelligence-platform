@@ -313,6 +313,7 @@ class Settings:
     ai_model_reasoning: str
     ai_model_frontier: str
     ai_model_extraction: str
+    ai_model_extraction_reasoning: str
     ai_model_matching: str
     ai_model_synthesis: str
     ai_model_audit: str
@@ -472,6 +473,9 @@ class Settings:
             ai_model_reasoning=reasoning_model,
             ai_model_frontier=frontier_model,
             ai_model_extraction=_read_env(source, "AI_MODEL_EXTRACTION", triage_model),
+            ai_model_extraction_reasoning=_read_env(
+                source, "AI_MODEL_EXTRACTION_REASONING", ""
+            ),
             ai_model_matching=_read_env(source, "AI_MODEL_MATCHING", reasoning_model),
             ai_model_synthesis=_read_env(source, "AI_MODEL_SYNTHESIS", reasoning_model),
             ai_model_audit=_read_env(source, "AI_MODEL_AUDIT", triage_model),
@@ -566,6 +570,11 @@ class Settings:
             "reasoning": self.ai_model_reasoning,
             "frontier": self.ai_model_frontier,
             "extraction": self.ai_model_extraction,
+            # The resume sections that need reasoning rather than transcription.
+            # Unset, they read on the extraction model in the same call.
+            "extraction_reasoning": (
+                self.ai_model_extraction_reasoning or self.ai_model_extraction
+            ),
             "matching": self.ai_model_matching,
             "job_match": self.ai_model_matching,
             "synthesis": self.ai_model_synthesis,

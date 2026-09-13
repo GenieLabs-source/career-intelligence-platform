@@ -126,6 +126,10 @@ Onboarding (target role, locations, salary) → localStorage (jg_prefs)
 
 ```
 PDF/DOCX ──► text ──► LLM extraction (AI_MODEL_EXTRACTION) ──► provenance gate
+                       │  With AI_MODEL_EXTRACTION_REASONING set to a different
+                       │  slug, the read splits into two calls over the same text:
+                       │  experience, achievements and skills on that model,
+                       │  education, certifications and the residue on the first.
                                                                      │
                                           quarantine unsupported records ◄┘
                                                                      │

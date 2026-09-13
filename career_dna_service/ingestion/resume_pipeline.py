@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import math
 import os
 import re
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -168,6 +170,114 @@ _RESUME_EXTRACTION_CAP = 80000
 _DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 32000
 
 
+# Which schema sections need a model that reasons about the text and which
+# only need it transcribed. Experience and achievements travel together because
+# an achievement points at the role it sits under; skills need a proficiency
+# inferred from context. Education, certifications and the residue are copying.
+# The split only happens when a separate model is configured for the reasoning
+# sections (AI_MODEL_EXTRACTION_REASONING); otherwise the resume is read once,
+# exactly as before.
+_EXTRACTION_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("extraction_reasoning", ("work_history", "achievements", "skills")),
+    ("extraction", ("education", "certifications", "additional_evidence")),
+)
+
+
+def _extraction_passes() -> tuple[tuple[str, tuple[str, ...] | None], ...]:
+    """The model calls one extraction makes: (task, sections or None for all)."""
+    model_for = getattr(getattr(gateway, "config", None), "model_for", None)
+    if model_for is None or model_for("extraction_reasoning") == model_for("extraction"):
+        return (("extraction", None),)
+    return _EXTRACTION_GROUPS
+
+
+def _task_for_section(section: str) -> str:
+    for task, sections in _extraction_passes():
+        if sections is None or section in sections:
+            return task
+    return "extraction"
+
+
+def _extraction_user_prompt(
+    resume_text: str,
+    sections: tuple[str, ...] | None,
+) -> str:
+    prompt = f"Resume text:\n\n{resume_text}"
+    if sections is None:
+        return prompt
+    named = ", ".join(f'"{section}"' for section in sections)
+    return (
+        f"{prompt}\n\n"
+        f"Return only the {named} section(s) of the schema, as complete and "
+        "as literally copied as you can make it. Every other section must be "
+        "an empty list."
+    )
+
+
+def _combine_usages(usages: list[dict[str, Any]]) -> dict[str, Any]:
+    """One usage record for however many calls read the resume."""
+    first = usages[0]
+    return {
+        "provider": first["provider"],
+        "model": " + ".join(dict.fromkeys(str(u["model"]) for u in usages)),
+        "input_tokens": sum(int(u["input_tokens"]) for u in usages),
+        "output_tokens": sum(int(u["output_tokens"]) for u in usages),
+        "total_tokens": sum(int(u["total_tokens"]) for u in usages),
+        "estimated_cost_usd": sum(float(u["estimated_cost_usd"]) for u in usages),
+        "usage_source": first["usage_source"],
+        "usage_estimated": any(bool(u["usage_estimated"]) for u in usages),
+    }
+
+
+@dataclass
+class _ExtractionRead:
+    """What the model calls returned, merged back into one extraction."""
+
+    extraction: dict[str, Any] | None
+    raw: str
+    usage: dict[str, Any]
+    truncated: bool
+
+
+async def _read_resume(resume_text: str) -> _ExtractionRead:
+    """Run every extraction pass and merge the sections each one owns."""
+    passes = _extraction_passes()
+    max_tokens = _resume_extraction_max_tokens(resume_text)
+    responses = await asyncio.gather(*(
+        gateway.generate(
+            task=task,
+            max_tokens=max_tokens,
+            system=EXTRACTION_SYSTEM,
+            user=_extraction_user_prompt(resume_text, sections),
+            # Copying a document into a schema has one right answer. Sampling
+            # returned a different set of records each run, so the same resume
+            # was accepted once and refused the next time; at zero a fix can be
+            # told from a lucky draw.
+            temperature=0.0,
+        )
+        for task, sections in passes
+    ))
+    usage = _combine_usages([_response_usage(r) for r in responses])
+    truncated = any(_extraction_was_truncated(r) for r in responses)
+    raws = [r.text.strip() for r in responses]
+    raw = "\n".join(raws)
+    merged: dict[str, Any] | None = None
+    for (_task, sections), text in zip(passes, raws):
+        try:
+            parsed = extract_json(text)
+        except ProviderResponseError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            return _ExtractionRead(None, raw, usage, truncated)
+        if sections is None:
+            merged = parsed
+            continue
+        if merged is None:
+            merged = {k: v for k, v in parsed.items() if k not in SECTION_ALLOWED_KEYS}
+        merged.update({section: parsed.get(section) or [] for section in sections})
+    return _ExtractionRead(merged, raw, usage, truncated)
+
+
 def _resume_extraction_max_tokens(resume_text: str = "") -> int:
     """Room for the extraction this resume should produce, and no more.
 
@@ -327,15 +437,10 @@ async def _retry_dropped_sections(
         before = len(extraction.get(section) or [])
         try:
             response = await gateway.generate(
-                task="extraction",
+                task=_task_for_section(section),
                 max_tokens=_resume_extraction_max_tokens(resume_text),
                 system=EXTRACTION_SYSTEM,
-                user=(
-                    f"Resume text:\n\n{resume_text}\n\n"
-                    f"Return only the \"{section}\" section of the schema, as "
-                    f"complete and as literally copied as you can make it. "
-                    f"Every other section must be an empty list."
-                ),
+                user=_extraction_user_prompt(resume_text, (section,)),
                 temperature=0.0,
             )
             candidate = _normalize_extraction(extract_json(response.text))
@@ -979,35 +1084,15 @@ async def ingest_resume(
         extraction_usage = _reused_snapshot_ai_usage()["extraction"]
     else:
         try:
-            response = await gateway.generate(
-                task="extraction",
-                max_tokens=_resume_extraction_max_tokens(resume_text),
-                system=EXTRACTION_SYSTEM,
-                user=f"Resume text:\n\n{resume_text}",
-                # Copying a document into a schema has one right answer, and no
-                # temperature was being sent at all, so extraction ran at
-                # whatever the provider defaults to. The same resume came back
-                # with a different set of records each time: accepted on one
-                # run, refused on the next for a number the model happened not
-                # to carry through. Sampling bought nothing here and cost
-                # reproducibility, including the ability to tell a fix from a
-                # lucky draw.
-                temperature=0.0,
-            )
+            read = await _read_resume(resume_text)
         except ProviderError as exc:
             return _provider_failure_response(exc)
-        raw = response.text.strip()
-        tokens_used = response.total_tokens
-        extraction_usage = _response_usage(response)
+        raw = read.raw
+        tokens_used = read.usage["total_tokens"]
+        extraction_usage = read.usage
 
-        try:
-            extraction = extract_json(raw)
-            if not isinstance(extraction, dict):
-                raise ProviderResponseError(
-                    "Resume extraction must be a JSON object"
-                )
-        except ProviderResponseError:
-            truncated = _extraction_was_truncated(response)
+        if read.extraction is None:
+            truncated = read.truncated
             return {
                 "status": "error",
                 "reason": (
@@ -1029,6 +1114,7 @@ async def ingest_resume(
                 "estimated_cost_usd": extraction_usage["estimated_cost_usd"],
                 "ai_usage": _resume_ai_usage(extraction_usage),
             }
+        extraction = read.extraction
 
     extraction = _normalize_extraction(extraction, resume_text)
     extraction = _recover_named_resume_sections(extraction, resume_text)
