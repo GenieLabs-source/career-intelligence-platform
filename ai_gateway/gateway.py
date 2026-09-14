@@ -44,6 +44,7 @@ class AIGateway:
         max_tokens: int = 1024,
         temperature: float | None = None,
         model: str | None = None,
+        reasoning: bool | None = None,
     ) -> AIResponse:
         if messages is None:
             if user is None:
@@ -62,6 +63,7 @@ class AIGateway:
                     system=system,
                     max_tokens=max_tokens,
                     temperature=temperature,
+                    reasoning=reasoning,
                 )
                 retry_count = attempt
                 break

@@ -210,6 +210,7 @@ class GenerationProvider(Protocol):
         system: str,
         max_tokens: int,
         temperature: float | None = None,
+        reasoning: bool | None = None,
     ) -> AIResponse:
         ...
 
@@ -246,6 +247,7 @@ class AnthropicProvider:
         system: str,
         max_tokens: int,
         temperature: float | None = None,
+        reasoning: bool | None = None,
     ) -> AIResponse:
         if not self.is_configured():
             raise ProviderConfigurationError("The selected AI provider is not configured")
@@ -259,6 +261,10 @@ class AnthropicProvider:
             request["system"] = system
         if temperature is not None:
             request["temperature"] = temperature
+        if reasoning is not None:
+            request["thinking"] = (
+                {"type": "adaptive"} if reasoning else {"type": "disabled"}
+            )
 
         try:
             response = await self._client.messages.create(**request)
@@ -378,6 +384,7 @@ class OpenAICompatibleProvider:
         system: str,
         max_tokens: int,
         temperature: float | None = None,
+        reasoning: bool | None = None,
     ) -> AIResponse:
         if not self.is_configured():
             raise ProviderConfigurationError("The selected AI provider is not configured")
@@ -398,6 +405,11 @@ class OpenAICompatibleProvider:
 
         if self.name == "openrouter":
             body["usage"] = {"include": True}
+            # Thinking is billed as output and drawn from the same max_tokens
+            # the answer needs, so a caller that only wants a document copied
+            # has to be able to say so. Models that cannot think ignore this.
+            if reasoning is not None:
+                body["reasoning"] = {"enabled": reasoning}
             provider_preferences = self._config.openrouter_provider_preferences(
                 model=model,
             )

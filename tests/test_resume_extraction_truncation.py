@@ -10,6 +10,7 @@ the success path.
 
 from __future__ import annotations
 
+import json
 import os
 from contextlib import asynccontextmanager
 
@@ -87,8 +88,12 @@ async def test_a_length_capped_response_is_reported_as_truncation(
 
     assert result["reason"] == "extraction_truncated"
     assert "cut off" in result["message"]
-    # Retrying an identical resume against the same ceiling repeats the failure
-    # and the charge, so this is not a retryable condition.
+    # The message is read by a candidate in the browser, so it names nothing
+    # only an operator can act on.
+    assert "RESUME_EXTRACTION_MAX_TOKENS" not in result["message"]
+    # By this point the split retry has also been cut off. Retrying an
+    # identical resume against the same ceiling repeats the failure and the
+    # charge, so this is not a retryable condition.
     assert result["retryable"] is False
 
 
@@ -213,3 +218,89 @@ def test_a_failed_ingest_records_what_it_spent(caplog):
     )
     assert "source=failed" in line
     assert "cost_usd=0.022680" in line
+
+
+@pytest.mark.asyncio
+async def test_a_truncated_whole_schema_read_is_retried_one_group_at_a_time(
+    monkeypatch,
+):
+    """The schema is what did not fit, so ask for it in parts before refusing.
+
+    The v2 contract quotes the resume back inside every record, so the JSON is
+    a multiple of the document and one cut-off object voids the whole answer.
+    Splitting the read gives each answer the same ceiling for a fraction of
+    the schema.
+    """
+    calls: list[dict] = []
+    replies = {
+        "work_history": [{"title_raw": "Platform Engineer"}],
+        "education": [{"institution_raw": "IIT"}],
+    }
+
+    class Splitting:
+        config = resume_pipeline.gateway.config
+
+        def is_configured(self):
+            return True
+
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return AIResponse(
+                    text=TRUNCATED_JSON,
+                    provider="openrouter",
+                    model="anthropic/claude-sonnet-5",
+                    input_tokens=4145,
+                    output_tokens=22044,
+                    metadata={
+                        "finish_reason": "length",
+                        "estimated_cost_usd": 0.2287,
+                    },
+                )
+            body = {"contract_version": "resume_extraction.v2"}
+            body.update({
+                section: records
+                for section, records in replies.items()
+                if f'"{section}"' in kwargs["user"]
+            })
+            return AIResponse(
+                text=json.dumps(body),
+                provider="openrouter",
+                model="anthropic/claude-sonnet-5",
+                input_tokens=4145,
+                output_tokens=5000,
+                metadata={"finish_reason": "stop", "estimated_cost_usd": 0.05},
+            )
+
+    monkeypatch.setattr(resume_pipeline, "gateway", Splitting())
+
+    read = await resume_pipeline._read_resume(RESUME_TEXT)
+
+    # One whole-schema pass, then one call per section group.
+    assert len(calls) == 3
+    assert calls[0]["user"].count("Return only the") == 0
+    assert read.truncated is False
+    assert read.extraction["work_history"] == replies["work_history"]
+    assert read.extraction["education"] == replies["education"]
+    # The cut-off reading was billed too, so it stays in the usage record.
+    assert read.usage["estimated_cost_usd"] == pytest.approx(0.2287 + 0.05 + 0.05)
+    assert read.usage["output_tokens"] == 22044 + 5000 + 5000
+
+
+@pytest.mark.asyncio
+async def test_extraction_tells_the_model_not_to_spend_the_budget_thinking(
+    monkeypatch, _isolated_graph
+):
+    """Thinking is billed as output and drawn from the same ceiling as the JSON.
+
+    Production moved extraction onto a model that thinks by default, and a
+    5,511-character resume came back at exactly the computed ceiling with the
+    JSON severed. Transcription does not need reasoning, so it asks for none.
+    """
+    stub = _gateway_returning("not json", {"finish_reason": "stop"})
+    monkeypatch.setattr(resume_pipeline, "gateway", stub)
+
+    await resume_pipeline.ingest_resume("no-thinking-person", RESUME_TEXT)
+
+    assert type(stub).seen["reasoning"] is False
+    assert type(stub).seen["temperature"] == 0.0
