@@ -548,3 +548,29 @@ def test_signup_progress_bar_follows_the_planned_question_count():
     ]
     assert "ivQCount / planned" in progress
     assert "ivQCount / 10" not in progress
+
+
+def test_a_slider_that_opens_on_a_value_does_not_demand_a_drag():
+    """A shown value is an answer, except where nobody could have guessed it.
+
+    Risk appetite opens at the midpoint of a ten-point scale and salary
+    expectation at a figure; both are legible answers, and blocking Next until
+    the control is dragged asked people to restate what the screen already
+    said. Current compensation is excluded on purpose: a defaulted figure there
+    enters the profile as a stated salary and feeds the growth read.
+    """
+    source = _page("signup.html")
+    gate = source[
+        source.index("var sliderStart ="):
+        source.index("var optionQuestion =")
+    ]
+
+    assert "q.defaultIsAnswer && sliderStart > 0" in gate
+    for key, expected in (
+        ("risk_tolerance", True),
+        ("salary_target", True),
+        ("current_salary", False),
+    ):
+        definition = source[source.index(f"key: '{key}'"):]
+        definition = definition[: definition.index("},")]
+        assert ("defaultIsAnswer: true" in definition) is expected, key

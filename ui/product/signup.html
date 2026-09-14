@@ -1330,12 +1330,12 @@ const caQuestions = [
   },
   {
     icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2a10 10 0 110 20 10 10 0 010-20z"/><path d="M12 12l4-6"/><path d="M8 14h8"/></svg>', title: 'Risk appetite', sub: 'How much career risk are you comfortable with?',
-    type: 'slider', key: 'risk_tolerance', required: true,
+    type: 'slider', key: 'risk_tolerance', required: true, defaultIsAnswer: true,
     min: 1, max: 10, labels: ['Play it safe', 'Bet big'], default: 5
   },
   {
     icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M16 10h4v6h-4a3 3 0 010-6z"/><path d="M6 6V4h12v2"/></svg>', title: 'Salary expectation', sub: 'Your target annual compensation',
-    type: 'slider', key: 'salary_target', required: true,
+    type: 'slider', key: 'salary_target', required: true, defaultIsAnswer: true,
     min: 5, max: 100, step: 1, labels: ['₹5 LPA', '₹1 Cr+'], default: 25,
     format: function(v) { return v >= 100 ? '₹1 Cr+' : '₹' + v + ' LPA'; }
   },
@@ -1400,9 +1400,16 @@ function renderCard(q, idx) {
   }
 
   var btnLabel = idx === caQuestions.length - 1 ? 'Continue to Interview' : 'Next';
-  // A slider with a default cannot distinguish "chose 5" from "never touched
-  // it", so a required slider keeps Next disabled until it is actually moved.
-  var needsChoice = (q.type === 'slider' && q.required && caData[q.key] === undefined);
+  // A slider that opens on a real value has already answered its question:
+  // the midpoint of a ten-point scale and a starting salary figure are both
+  // legible answers, and nextCard reads whatever the control shows, so nothing
+  // is lost by accepting them. Current compensation is deliberately not one of
+  // these - a figure nobody typed would enter the profile as a stated salary
+  // and carry into the growth read - so it still asks to be set.
+  var sliderStart = q.type === 'slider' ? (q.default || q.min) : 0;
+  var needsChoice = (q.type === 'slider' && q.required
+    && caData[q.key] === undefined
+    && !(q.defaultIsAnswer && sliderStart > 0));
   var optionQuestion = q.type === 'single' || q.type === 'multi';
   var requiredDropdown = q.type === 'dropdown-multi' && q.required;
   var disabledAttr = (optionQuestion || requiredDropdown || needsChoice) ? ' disabled' : '';
