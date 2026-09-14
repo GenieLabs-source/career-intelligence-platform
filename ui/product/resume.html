@@ -222,6 +222,9 @@
 <script src="/starity-api.js"></script>
 </head>
 <body>
+<!-- Raised before the layout paints, so the page is never shown
+     mid-fill; the render below takes it down. -->
+<script>window.StarityAPI.showLoading('Loading your resume...');</script>
 <div class="app">
   <aside class="side">
     <a class="logo" href="profile.html"><img src="starity-logo.png" alt="Starity"/></a>
@@ -391,7 +394,7 @@
 </dialog>
 
 <script>
-(async function () {
+window.StarityAPI.withLoading('Loading your resume...', async function () {
   'use strict';
 
   function storedObject(key) {
@@ -2353,7 +2356,7 @@
 
   var coreLoaded = await loadCoreData();
   if (coreLoaded) await loadSupplementalData();
-})();
+});
 </script>
 <script>
 (function () {

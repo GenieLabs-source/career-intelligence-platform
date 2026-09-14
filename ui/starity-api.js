@@ -462,6 +462,117 @@
     if (message) message.textContent = customMessage || 'Your saved data is safe. Check your connection and retry.';
   }
 
+
+  /* ── Loading ──────────────────────────────────────────────────────────
+     The product pages paint their whole layout immediately and then fill it
+     from three or four separate calls, one of which waits on a model. Until
+     it lands, a finished-looking page is on screen reporting "Not scored"
+     against every figure and an em dash against every paragraph, which reads
+     as an answer rather than as work in progress.
+
+     So the page is covered until its render has actually run. Raised from a
+     line directly after <body> so it is painted before the layout behind it,
+     and taken down on every exit the render has, including the ones that
+     bail early. One implementation here rather than three in the pages:
+     they share a palette and they share this problem. */
+  var LOADER_ID = 'starity-loading';
+  var LOADER_STYLE_ID = 'starity-loading-style';
+  // Nothing should be able to leave this covering the page. If the render
+  // throws before its wrapper is reached, this is what uncovers it.
+  var LOADER_CEILING_MS = 25000;
+  var loaderTimer = null;
+
+  function loaderStyles() {
+    if (global.document.getElementById(LOADER_STYLE_ID)) return;
+    var style = global.document.createElement('style');
+    style.id = LOADER_STYLE_ID;
+    style.textContent =
+      '@keyframes starity-spin{to{transform:rotate(360deg)}}' +
+      '#' + LOADER_ID + '{position:fixed;inset:0;z-index:99998;display:grid;' +
+      'place-items:center;background:#FAFAF8;transition:opacity .18s ease}' +
+      '#' + LOADER_ID + ' div{display:grid;justify-items:center;gap:14px}' +
+      '#' + LOADER_ID + ' span{width:30px;height:30px;border-radius:50%;' +
+      'border:2.5px solid #E8E4DE;border-top-color:#7D1739;' +
+      'animation:starity-spin .7s linear infinite}' +
+      '#' + LOADER_ID + ' p{margin:0;color:#5A5653;' +
+      'font:13.5px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}' +
+      '@media (prefers-reduced-motion:reduce){#' + LOADER_ID + ' span{' +
+      'animation:none;border-top-color:#E8E4DE;border-right-color:#7D1739}}';
+    (global.document.head || global.document.documentElement).appendChild(style);
+  }
+
+  function showLoading(message) {
+    if (!global.document.body) return;
+    loaderStyles();
+    var existing = global.document.getElementById(LOADER_ID);
+    if (existing) {
+      var current = existing.querySelector('p');
+      if (current && message) current.textContent = message;
+      return;
+    }
+    var panel = global.document.createElement('div');
+    panel.id = LOADER_ID;
+    panel.setAttribute('role', 'status');
+    panel.setAttribute('aria-live', 'polite');
+    var inner = global.document.createElement('div');
+    var spinner = global.document.createElement('span');
+    spinner.setAttribute('aria-hidden', 'true');
+    var text = global.document.createElement('p');
+    text.textContent = message || 'Loading...';
+    inner.appendChild(spinner);
+    inner.appendChild(text);
+    panel.appendChild(inner);
+    global.document.body.appendChild(panel);
+    global.document.body.setAttribute('aria-busy', 'true');
+    if (typeof global.setTimeout === 'function') {
+      loaderTimer = global.setTimeout(hideLoading, LOADER_CEILING_MS);
+    }
+  }
+
+  function hideLoading() {
+    if (loaderTimer !== null && typeof global.clearTimeout === 'function') {
+      global.clearTimeout(loaderTimer);
+      loaderTimer = null;
+    }
+    if (global.document.body) global.document.body.removeAttribute('aria-busy');
+    var panel = global.document.getElementById(LOADER_ID);
+    if (!panel) return;
+    // Drop the id first: a second render starting during the fade must build
+    // its own overlay rather than adopt the one on its way out.
+    panel.removeAttribute('id');
+    panel.style.opacity = '0';
+    var remove = function () {
+      if (panel.parentNode) panel.parentNode.removeChild(panel);
+    };
+    if (typeof global.setTimeout === 'function') global.setTimeout(remove, 200);
+    else remove();
+  }
+
+  function withLoading(message, run) {
+    showLoading(message);
+    var uncovered = false;
+    var done = function () {
+      if (uncovered) return;
+      uncovered = true;
+      hideLoading();
+    };
+    var result;
+    try {
+      result = run();
+    } catch (error) {
+      done();
+      throw error;
+    }
+    if (result && typeof result.then === 'function') {
+      return result.then(
+        function (value) { done(); return value; },
+        function (error) { done(); throw error; }
+      );
+    }
+    done();
+    return result;
+  }
+
   /* ── Plan gating ──────────────────────────────────────────────────────
      A locked section keeps its heading and blurs its content behind a lock,
      so a customer can see what the plan buys rather than a page that simply
@@ -580,6 +691,9 @@
     personId: personId,
     showSessionUnavailable: showSessionUnavailable,
     showDataUnavailable: showDataUnavailable,
+    showLoading: showLoading,
+    hideLoading: hideLoading,
+    withLoading: withLoading,
     isLocalDemo: function localDemo() {
       return isLocalDemo;
     },
