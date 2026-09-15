@@ -704,9 +704,11 @@ def test_signup_visible_controls_complete_career_dna_journey():
         assert page.get_by_role("button", name="Text").get_attribute(
             "aria-pressed"
         ) == "true"
-        assert page.get_by_role("button", name="Voice", exact=True).get_attribute(
-            "aria-pressed"
-        ) == "false"
+        voice_mode = page.locator(".iv-mode-btn").filter(has_text="Voice")
+        assert voice_mode.get_attribute("aria-pressed") == "false"
+        assert voice_mode.get_attribute("aria-disabled") == "true"
+        assert voice_mode.is_disabled()
+        assert "coming soon" in voice_mode.inner_text().lower()
         page.locator(".iv-msg.ai").filter(
             has_text="Hi Aditi, welcome."
         ).wait_for()

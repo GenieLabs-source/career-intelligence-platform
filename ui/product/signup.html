@@ -243,6 +243,8 @@ textarea{resize:vertical;min-height:80px}
 .iv-mode-toggle{margin-left:auto;display:flex;gap:4px;background:var(--line);border-radius:8px;padding:2px}
 .iv-mode-btn{padding:6px 12px;border:none;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);background:none;color:var(--faint);transition:all .15s}
 .iv-mode-btn.active{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.iv-mode-btn:disabled{cursor:not-allowed;color:var(--sub);opacity:.85}
+.iv-coming-soon{display:block;margin-top:1px;color:var(--r-d);font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
 
 .iv-messages{flex:1;padding:24px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;min-height:300px;max-height:50vh}
 .iv-msg{max-width:85%;padding:12px 16px;border-radius:16px;font-size:14px;line-height:1.6;animation:msgIn .3s ease}
@@ -263,6 +265,7 @@ textarea{resize:vertical;min-height:80px}
 .iv-send:disabled{opacity:.4;cursor:not-allowed}
 .iv-mic{width:44px;height:44px;border-radius:12px;background:var(--card);color:var(--r);border:2px solid var(--r);cursor:pointer;display:grid;place-items:center;font-size:18px;transition:all .15s;flex-shrink:0}
 .iv-mic.recording{background:var(--r);color:#fff;animation:pulse 1.5s infinite}
+.iv-mic:disabled{cursor:not-allowed;opacity:.45}
 @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(125,23,57,.3)}50%{box-shadow:0 0 0 10px rgba(125,23,57,0)}}
 
 .iv-dna-grow{text-align:center;padding:16px;border-top:1px solid var(--line)}
@@ -303,7 +306,7 @@ textarea{resize:vertical;min-height:80px}
       <p>Upload your resume, build your Career DNA, and get personalized coaching powered by AI.</p>
       <ul class="features">
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v20M8 6c0-1.1.9-2 2-2h4a2 2 0 010 4h-4a2 2 0 000 4h4a2 2 0 010 4h-4a2 2 0 01-2-2"/></svg></div> Career DNA analysis from your resume</li>
-        <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></div> Voice & text AI coaching</li>
+        <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></div> Text AI coaching · Voice coming soon</li>
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="12" width="4" height="9"/><rect x="10" y="7" width="4" height="14"/><rect x="17" y="3" width="4" height="18"/></svg></div> Skills intelligence & career forecast</li>
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19h16M4 19l4-4h8l4 4M6 15V5a1 1 0 011-1h10a1 1 0 011 1v10"/></svg></div> Personalized career roadmap</li>
       </ul>
@@ -470,7 +473,7 @@ textarea{resize:vertical;min-height:80px}
       <div id="p2-ready" style="display:none">
         <div class="emoji"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg></div>
         <h2>All set! Let's dive in</h2>
-        <p>Your resume has been analysed. Your AI coach will start with a friendly warm-up, then explore your career story — voice or text, your choice.</p>
+        <p>Your resume has been analysed. Your AI coach will start with a friendly warm-up, then continue in text. Voice coaching is coming soon.</p>
         <button class="ca-next" onclick="startPhase2()">Start Interview <span class="arrow">&rarr;</span></button>
       </div>
     </div>
@@ -492,7 +495,7 @@ textarea{resize:vertical;min-height:80px}
           </div>
           <div class="iv-mode-toggle" role="group" aria-label="Interview response mode">
             <button type="button" class="iv-mode-btn active" aria-pressed="true" onclick="setMode('text')">Text</button>
-            <button type="button" class="iv-mode-btn" aria-pressed="false" onclick="setMode('voice')">Voice</button>
+            <button type="button" class="iv-mode-btn" aria-pressed="false" aria-disabled="true" disabled title="Voice coaching is coming soon">Voice<span class="iv-coming-soon">Coming soon</span></button>
           </div>
         </div>
         <div class="iv-messages" id="iv-messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="Career discovery conversation" aria-busy="false"></div>
@@ -502,7 +505,7 @@ textarea{resize:vertical;min-height:80px}
         </div>
         <div class="iv-input-bar">
           <textarea class="iv-input" id="iv-input" rows="1" aria-label="Your answer" placeholder="Type your answer..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}"></textarea>
-          <button type="button" class="iv-mic" id="iv-mic" aria-label="Start voice input" aria-pressed="false" onclick="toggleMic()" title="Start voice input"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></button>
+          <button type="button" class="iv-mic" id="iv-mic" aria-label="Voice coaching is coming soon" aria-pressed="false" aria-disabled="true" disabled hidden tabindex="-1" title="Voice coaching is coming soon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></button>
           <button type="button" class="iv-send" id="iv-send" aria-label="Send answer" onclick="sendMessage()" title="Send answer">&#10148;</button>
         </div>
       </div>
@@ -2164,6 +2167,7 @@ var sampleBullets = [
 ];
 
 var IV_MIC_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
+var INTERVIEW_VOICE_AVAILABLE = false;
 var ivVoiceConversation = null;
 var ivVoiceSessionToken = null;
 var ivVoiceSessionPersonId = null;
@@ -2176,6 +2180,15 @@ var ivVoicePendingUserText = '';
 function _paintVoiceState(state, message) {
   var button = document.getElementById('iv-mic');
   if (!button) return;
+  if (!INTERVIEW_VOICE_AVAILABLE) {
+    button.classList.remove('recording');
+    button.disabled = true;
+    button.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-label', 'Voice coaching is coming soon');
+    button.title = 'Voice coaching is coming soon';
+    button.innerHTML = IV_MIC_SVG;
+    return;
+  }
   var active = state === 'listening' || state === 'speaking';
   button.classList.toggle('recording', active);
   button.disabled = state === 'connecting' || ivIsProcessing || ivSessionStarting;
@@ -2186,7 +2199,7 @@ function _paintVoiceState(state, message) {
 }
 
 function setMode(mode) {
-  ivMode = mode === 'voice' ? 'voice' : 'text';
+  ivMode = mode === 'voice' && INTERVIEW_VOICE_AVAILABLE ? 'voice' : 'text';
   var btns = document.querySelectorAll('.iv-mode-btn');
   for (var i = 0; i < btns.length; i++) {
     btns[i].classList.remove('active');
@@ -2375,6 +2388,7 @@ async function _handleInterviewVoiceError(generation, error) {
 }
 
 async function startInterviewVoice() {
+  if (!INTERVIEW_VOICE_AVAILABLE) return;
   if (ivMode !== 'voice' || ivVoiceStarting || ivIsProcessing) return;
   if (ivVoiceConversation) {
     await stopInterviewVoice(true);
@@ -2470,6 +2484,7 @@ async function startInterviewVoice() {
 }
 
 function toggleMic() {
+  if (!INTERVIEW_VOICE_AVAILABLE) return;
   if (ivVoiceConversation || ivVoiceStarting) {
     void stopInterviewVoice(true);
     return;
@@ -2677,7 +2692,7 @@ function startPhase2() {
   interview.classList.add('interview-active');
   interview.style.display = 'block';
   document.getElementById('phase-label').textContent = 'Career Discovery';
-  document.getElementById('phase-sub').textContent = 'Voice or text · ~5-8 min';
+  document.getElementById('phase-sub').textContent = 'Text interview · ~5-8 min';
 
   loadResumePreview();
   loadBullets();
@@ -2920,7 +2935,7 @@ function hydrateDiscoveryBullets(profile) {
 function setInterviewInputEnabled(enabled) {
   document.getElementById('iv-input').disabled = !enabled;
   document.getElementById('iv-send').disabled = !enabled;
-  document.getElementById('iv-mic').disabled = !enabled || ivVoiceStarting;
+  document.getElementById('iv-mic').disabled = !INTERVIEW_VOICE_AVAILABLE || !enabled || ivVoiceStarting;
 }
 
 async function fetchActiveDiscoverySession(pid) {
@@ -2948,7 +2963,7 @@ function showDiscoveryInterviewShell() {
   interview.classList.add('interview-active');
   interview.style.display = 'block';
   document.getElementById('phase-label').textContent = 'Career Discovery';
-  document.getElementById('phase-sub').textContent = 'Voice or text · ~5-8 min';
+  document.getElementById('phase-sub').textContent = 'Text interview · ~5-8 min';
   document.getElementById('iv-resume-preview').innerHTML =
     '<div style="padding:24px;text-align:center;color:var(--faint);font-size:13px">' +
     'Your uploaded resume remains safely available to Career Discovery. ' +

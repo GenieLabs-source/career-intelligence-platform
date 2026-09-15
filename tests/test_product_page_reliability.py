@@ -10,6 +10,33 @@ def _page(name: str) -> str:
     return (PRODUCT / name).read_text(encoding="utf-8")
 
 
+def test_voice_controls_are_clearly_unavailable_and_stay_disabled():
+    coach = _page("coach.html")
+    signup = _page("signup.html")
+
+    coach_button = coach[
+        coach.index('<button type="button" class="voice-fab"'):
+        coach.index("</button>", coach.index('<button type="button" class="voice-fab"'))
+    ]
+    assert "disabled" in coach_button
+    assert 'aria-disabled="true"' in coach_button
+    assert "Coming soon" in coach_button
+
+    send_busy = coach[coach.index("function setSendBusy(busy)"):]
+    send_busy = send_busy[:send_busy.index("function abandonPendingSend()")]
+    reset_voice = coach[coach.index("function resetVoiceUI(generation)"):]
+    reset_voice = reset_voice[:reset_voice.index("async function teardownVoice")]
+    assert "voiceButton.disabled=true" in send_busy
+    assert '$("#mic").disabled=true' in reset_voice
+    assert '$("#mic").disabled=false' not in reset_voice
+
+    assert 'var INTERVIEW_VOICE_AVAILABLE = false;' in signup
+    assert "mode === 'voice' && INTERVIEW_VOICE_AVAILABLE" in signup
+    assert "if (!INTERVIEW_VOICE_AVAILABLE) return;" in signup
+    assert 'aria-disabled="true" disabled title="Voice coaching is coming soon"' in signup
+    assert "!INTERVIEW_VOICE_AVAILABLE || !enabled || ivVoiceStarting" in signup
+
+
 def test_signup_offers_google_and_email_password_with_one_landing():
     source = _page("signup.html")
 
