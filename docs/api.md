@@ -7,7 +7,81 @@ For full contract snapshots with change history, see `docs/api-log/`.
 
 ---
 
+## Public URL Mapping (production)
+
+Internally each service listens on its own port with its own route prefix.
+Publicly everything is served from `https://coach.starity.co` through
+CloudFront, which routes by path to an ALB and **strips the routing prefix
+before the request reaches the service**:
+
+| CloudFront behaviour | Reaches | Service sees |
+|---|---|---|
+| `/api/brain*` | brain-api | path with `/api/brain` removed |
+| `/api/career-dna*` | career-dna | path with `/api/career-dna` removed |
+| `/api/voice*` | voice-agent | path with `/api/voice` removed |
+| everything else | S3 (`starity-production-frontend-…`) | static UI |
+
+The ALB itself does not route by path — it selects the target group from the
+`X-Starity-Origin` and `X-Starity-Service` headers CloudFront attaches, so a
+request that bypasses CloudFront is refused.
+
+Because the prefix is stripped, **a route that already begins with its own
+service segment needs that segment twice in the public URL**:
+
+| Service route | Public URL |
+|---|---|
+| `GET /ready` (voice) | `https://coach.starity.co/api/voice/ready` |
+| `POST /voice/session/start` | `https://coach.starity.co/api/voice/voice/session/start` |
+| `GET /brain/profile-intelligence/{id}` | `https://coach.starity.co/api/brain/brain/profile-intelligence/{id}` |
+| `GET /auth/config` (brain) | `https://coach.starity.co/api/brain/auth/config` |
+| `POST /v1/chat/completions` (voice bridge) | `https://coach.starity.co/api/voice/v1/chat/completions` |
+
+Getting this wrong returns `{"detail":"Not Found"}` with HTTP 404, which reads
+like a broken deployment but is only a mis-built URL.
+
+---
+
 ## Brain API (`brain_api` — port 8000)
+
+### Authentication (`/auth/*`)
+
+Two sign-in methods mint one browser session: an HttpOnly, SameSite=Lax
+cookie signed with `AUTH_SESSION_SECRET`, plus a CSRF token the client sends
+as `X-CSRF-Token` on every unsafe request. Career DNA verifies the same cookie.
+
+| Route | Purpose |
+|---|---|
+| `GET /auth/config` | Which methods are on (`google_enabled`, `password_enabled`) and a one-time login `csrf_token`; sets the matching `job_genie_login_csrf` cookie |
+| `POST /auth/google` | `{credential, csrf_token}` — verifies the Google ID token server-side |
+| `POST /auth/signup` | `{email, password, name?, csrf_token}` — creates an email/password account and signs it in |
+| `POST /auth/login` | `{email, password, csrf_token}` — signs an email/password account in |
+| `GET /auth/me` | The current session: `user`, `csrf_token`, `provider`, `profile_exists` |
+| `POST /auth/logout` | Clears the session; needs `X-CSRF-Token` |
+
+Every successful sign-in returns the same body: `person_id`, `user`,
+`csrf_token`, `expires_at`, and `profile_exists`, which tells the page whether
+to open the saved profile or start onboarding without asking again.
+
+Email/password rules:
+
+- Passwords: 8–128 characters, NFKC-normalized, no composition rules, refused
+  if on a common-password list or equal to the email. Stored as Argon2id
+  (`m=19456, t=2, p=1`); an older hash is upgraded at the next sign-in.
+- A wrong password and an unknown address both answer
+  `401 {"detail": "Email or password is incorrect."}` in the same time.
+- Sign-in is limited to 10 failures per address per 15 minutes and 100
+  attempts per client address; sign-up to 20 per client address per hour.
+  Over the limit answers `429` with `Retry-After`. Counters live in Redis
+  when `REDIS_URL` is set. The client address is taken from
+  `X-Forwarded-For` according to `AUTH_TRUSTED_PROXY_HOPS` (2 in production:
+  CloudFront then the ALB).
+- Sign-up answers `409` when the address already has a live account, naming
+  Google when that is the method it uses.
+- A typed address is unverified (`auth_accounts.email_verified = false`), so
+  a password account never joins a Google account's profile and vice versa.
+  Deleting the account clears the hash; signing up again starts a fresh
+  identity. `410` on sign-in means deletion is in progress or finished.
+- `AUTH_ALLOWED_GOOGLE_DOMAINS` switches password sign-in off entirely.
 
 ### POST /brain/invoke
 
@@ -235,6 +309,82 @@ GDPR tombstone. Overwrites `email`, `name`, `embedding`. Sets `deleted_at`. Stru
 ```json
 { "status": "tombstoned", "person_id": "string" }
 ```
+
+---
+
+## Voice Agent Service (`voice_agent_service` — port 8002)
+
+Voice is a **Custom LLM** integration with ElevenLabs: ElevenLabs handles
+speech in both directions and calls *this service* as the language model.
+Text chat never touches ElevenLabs — the coach page posts text straight to
+brain-api `/brain/chat`. The two paths share memory through brain-api.
+
+### POST /voice/session/start
+
+Called by the SaaS backend once the user is authenticated. Requires header
+`X-Voice-Session-Secret` matching `VOICE_SESSION_SHARED_SECRET`
+(`starity-production/internal`). Body: `{"user_id": "<person_id>"}`.
+
+Returns an opaque short-lived `session_token`, a `session_id`, and a signed
+ElevenLabs `connection_url` for the browser. Checks the person's voice-minute
+allowance via brain-api `/billing/voice-allowance/{user_id}` first.
+
+Session state lives in ElastiCache Serverless (Valkey), which runs in
+**cluster mode**: a Lua script touching two keys in different hash slots is
+refused with `CROSSSLOT`. The store therefore uses single-key commands with a
+re-read barrier (see `voice_agent_service/session/store.py`).
+
+### GET /voice/session/verify
+
+`Authorization: Bearer <session_token>` → `{"valid": true, "user_id", "session_id"}`,
+or 401 `invalid or expired session`.
+
+### POST /voice/session/end
+
+Same secret header. Body `{"user_id", "session_token"}`. Records usage minutes
+and invalidates the token.
+
+### POST /v1/chat/completions — the ElevenLabs bridge
+
+OpenAI-compatible endpoint that ElevenLabs is configured to call as its LLM.
+Two authentication gates, in order:
+
+| Missing | Response |
+|---|---|
+| `X-Coach-Secret` ≠ `BRIDGE_SHARED_SECRET` | `401 {"error":"unauthorized"}` |
+| no resolvable session and no `X-Person-Id` | `401 {"error":"invalid_session"}` (production only) |
+
+The person is normally identified from `session_token`, which the widget sets
+as `customLlmExtraBody` and ElevenLabs forwards inside the request body under
+`elevenlabs_extra_body` (the bridge also accepts the older
+`custom_llm_extra_body` / `extra_body` / `dynamic_variables` shapes). It is
+validated server-side. `X-Person-Id` is a trusted-caller fallback that lets a
+static verification probe pass; real calls never need it, and it should be
+removed from the agent once the connection test is done, because anyone holding
+the bridge secret could otherwise name any person. Client-supplied `career_dna_summary` /
+`conversation_context` in the body are **ignored** — the bridge re-fetches the
+Career DNA itself from the validated person id.
+
+Responds with SSE (`text/event-stream`, `chat.completion.chunk` objects,
+terminated by `data: [DONE]`) when `stream: true`.
+
+**ElevenLabs agent configuration that verifies:**
+
+| Field | Value |
+|---|---|
+| Server URL | `https://coach.starity.co/api/voice/v1/` (ElevenLabs appends `/chat/completions`) |
+| Model ID | any non-empty value; the bridge ignores it |
+| Request header | `X-Coach-Secret: <BRIDGE_SHARED_SECRET>` |
+| Request header | `X-Person-Id: <any valid person id>` (only while running the dashboard connection test; remove afterwards) |
+| Security → overrides | `custom_llm_extra_body` **enabled**, else the socket closes `1008 "Custom LLM extra body override is not allowed for this AI agent"` |
+
+Latency: Brain's grounded reply takes ~7–12 s (brain-api → OpenRouter), which
+exceeds ElevenLabs' `cascade_timeout_seconds` (8 s by default, 15 s maximum).
+The bridge therefore streams `VOICE_BUFFER_PHRASE` ("Let me think about
+that... ") as its first content chunk on every streamed turn, so the provider
+hears a token within a second and the caller gets an audible cue not to repeat
+themselves. The dashboard connection test waits for the complete reply and may
+still report **"LLM cascade error"**; a live widget call is the real test.
 
 ---
 

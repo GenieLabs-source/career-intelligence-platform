@@ -360,6 +360,11 @@ async def test_google_login_session_restore_and_logout_integration(monkeypatch):
         "person_identity_epoch",
         lambda _person_id: _async_value(0),
     )
+    monkeypatch.setattr(
+        auth,
+        "profile_exists",
+        lambda _person_id: _async_value(True),
+    )
 
     app = FastAPI()
     app.include_router(auth.router)
@@ -382,6 +387,8 @@ async def test_google_login_session_restore_and_logout_integration(monkeypatch):
         assert login_response.status_code == 200
         login = login_response.json()
         assert login["user"]["person_id"] == "server-person-id"
+        # The page routes on this without a second request.
+        assert login["profile_exists"] is True
         assert "HttpOnly" in login_response.headers["set-cookie"]
         assert "SameSite=lax" in login_response.headers["set-cookie"]
 
@@ -389,6 +396,8 @@ async def test_google_login_session_restore_and_logout_integration(monkeypatch):
         assert restored.status_code == 200
         assert restored.json()["authenticated"] is True
         assert restored.json()["user"]["person_id"] == "server-person-id"
+        assert restored.json()["profile_exists"] is True
+        assert restored.json()["provider"] == "google"
 
         missing_csrf = await client.post("/auth/logout")
         assert missing_csrf.status_code == 403

@@ -193,18 +193,32 @@ def _public_identity_claim(
 
 
 def _google_session_allowed() -> bool:
+    """Whether a browser session cookie may stand in for a bearer token.
+
+    The name predates email/password sign-in; the cookie is the same one
+    whichever method minted it. Production insists on the required-and-secure
+    session policy and on at least one sign-in method being configured.
+    """
     environment = os.environ.get("BRAIN_ENV", "development").strip().lower()
     if environment not in {"staging", "production"}:
         return SESSION_CONFIG.configured
-    client_id = str(app_settings.google_client_id or "")
-    return bool(
+    if not (
         SESSION_CONFIG.configured
         and SESSION_CONFIG.required
         and SESSION_CONFIG.secure_cookie
-        and client_id
+    ):
+        return False
+    client_id = str(app_settings.google_client_id or "")
+    google_ready = bool(
+        client_id
         and "YOUR_CLIENT_ID" not in client_id
         and client_id.endswith(".apps.googleusercontent.com")
     )
+    password_ready = bool(
+        getattr(app_settings, "auth_password_enabled", False)
+        and not getattr(app_settings, "auth_allowed_google_domains", ())
+    )
+    return google_ready or password_ready
 
 
 def _client():

@@ -3561,7 +3561,8 @@ def test_interview_plan_aims_questions_at_unfilled_career_dna_fields():
 def test_interview_plan_without_a_resume_keeps_the_previous_ceiling():
     plan = discovery_pipeline._interview_plan_from_profile({})
 
-    assert plan["targets"] == []
+    # Nothing to cover, but the two required questions still open and close it.
+    assert [target["kind"] for target in plan["targets"]] == ["goal", "compensation"]
     assert plan["planned_questions"] == discovery_pipeline.MAX_TURNS
 
 
@@ -3571,7 +3572,10 @@ def test_deep_dive_turn_names_its_coverage_target():
     )
     first_deep_turn = discovery_pipeline._WARM_UP_TURNS + 1
 
-    instruction = discovery_pipeline._turn_instruction(first_deep_turn, plan)
+    # The target role is asked first; the resume coverage starts on the next turn.
+    goal_instruction = discovery_pipeline._turn_instruction(first_deep_turn, plan)
+    assert "role or kind of work" in goal_instruction
+    instruction = discovery_pipeline._turn_instruction(first_deep_turn + 1, plan)
 
     assert "COVERAGE TARGET FOR THIS TURN" in instruction
     assert "Engineer 0 at Company 0" in instruction
@@ -3600,8 +3604,9 @@ def test_interview_plan_gives_up_sections_before_it_gives_up_jobs():
         )
     )
 
-    # A long resume must still cover most of the person's actual jobs.
-    assert len(plan["roles"]) >= 6
+    # A long resume must still cover most of the person's actual jobs; the two
+    # required questions hold two of the slots.
+    assert len(plan["roles"]) >= 5
     assert len(plan["sections"]) == 1
     assert plan["planned_questions"] <= discovery_pipeline.MAX_PLANNED_TURNS
 
@@ -3627,10 +3632,10 @@ async def test_plan_falls_back_to_caller_supplied_resume_sections(monkeypatch):
     )
 
     assert plan["roles"] == ["Staff Engineer @ Swiggy", "Engineer @ Zoho"]
-    assert len(plan["targets"]) == 2 * discovery_pipeline._QUESTIONS_PER_ROLE
+    role_targets = [t for t in plan["targets"] if t["kind"] == "role"]
+    assert len(role_targets) == 2 * discovery_pipeline._QUESTIONS_PER_ROLE
     assert plan["planned_questions"] == (
-        discovery_pipeline._WARM_UP_TURNS
-        + 2 * discovery_pipeline._QUESTIONS_PER_ROLE
+        discovery_pipeline._WARM_UP_TURNS + len(plan["targets"])
     )
 
 
@@ -3733,3 +3738,203 @@ def test_a_list_with_no_supported_member_is_still_dropped():
 
     assert "hidden_strengths" not in kept
     assert not any(k.startswith("hidden_strengths") for k in kept["evidence"])
+
+
+# ── Required questions: the target role first, pay last ──────────────────────
+
+
+def test_interview_plan_opens_with_the_target_role_when_none_is_stated():
+    plan = discovery_pipeline._interview_plan_from_profile(_plan_profile(roles=1))
+
+    assert plan["targets"][0]["kind"] == "goal"
+    assert plan["targets"][0]["gap"] == "career goals and target role"
+    assert plan["targets"][1]["kind"] == "role"
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [{"target_role": "Head of Platform"}, {"direction_status": "undecided"}],
+)
+def test_a_stated_or_declined_target_role_is_not_asked_again(goal):
+    plan = discovery_pipeline._interview_plan_from_profile(
+        {**_plan_profile(roles=1), "goals": [goal]}
+    )
+
+    assert all(target["kind"] != "goal" for target in plan["targets"])
+
+
+def test_interview_plan_closes_with_pay_unless_the_profile_has_it():
+    asked = discovery_pipeline._interview_plan_from_profile(_plan_profile(roles=1))
+    known = discovery_pipeline._interview_plan_from_profile(
+        {**_plan_profile(roles=1), "salary_expectation": {"current_lpa": 18}}
+    )
+
+    assert asked["targets"][-1]["kind"] == "compensation"
+    assert all(target["kind"] != "compensation" for target in known["targets"])
+    # The required question takes one planned turn of its own.
+    assert len(asked["targets"]) == len(known["targets"]) + 1
+
+
+def test_required_turns_are_instructed_validated_and_backed_by_a_fallback():
+    plan = discovery_pipeline._interview_plan_from_profile(_plan_profile(roles=1))
+    goal_turn = discovery_pipeline._WARM_UP_TURNS + 1
+    pay_turn = discovery_pipeline._WARM_UP_TURNS + len(plan["targets"])
+
+    assert "on what timeline" in discovery_pipeline._turn_instruction(goal_turn, plan)
+    assert "figures in lakhs" in discovery_pipeline._turn_instruction(pay_turn, plan)
+
+    # A direction question names no resume line, and must not be replaced for it.
+    question = "Which kind of role do you want to move into next?"
+    common = dict(
+        phase="deep_dive",
+        canonical_summary="Current: Engineer 0 at Company 0",
+        onboarding_answers={"company": "Company 0"},
+    )
+    assert not discovery_pipeline._message_matches_stage(question, **common)
+    assert discovery_pipeline._message_matches_stage(
+        question, target={"kind": "goal"}, **common
+    )
+
+    fallback = discovery_pipeline._stage_fallback_message(
+        turn=pay_turn, target={"kind": "compensation"}, **common
+    )
+    assert "what do you earn now" in fallback
+    assert "joined Company 0" in fallback
+    assert fallback.count("?") == 1
+
+
+def test_plan_context_names_the_required_questions():
+    plan = discovery_pipeline._interview_plan_from_profile(_plan_profile(roles=1))
+
+    context = discovery_pipeline._plan_context(plan)
+
+    assert "required, asked first: the role they want next" in context
+    assert "required, asked last: what they earn now" in context
+
+
+def test_extraction_accepts_direction_status_and_compensation():
+    grounded = _grounded({
+        "goals": {"target_role": "Product Lead", "direction_status": "decided"},
+        "compensation": {"current_lpa": 18, "current_role_start_lpa": 12},
+        "confidence": 0.9,
+    })
+
+    validated = discovery_pipeline._validate_discovery_extraction(grounded)
+
+    assert validated["goals"]["direction_status"] == "decided"
+    assert validated["compensation"] == {"current_lpa": 18, "current_role_start_lpa": 12}
+    assert set(grounded["evidence"]) >= {
+        "goals.direction_status",
+        "compensation.current_lpa",
+        "compensation.current_role_start_lpa",
+    }
+
+
+@pytest.mark.asyncio
+async def test_completion_projects_pay_and_direction_from_quoted_answers(monkeypatch):
+    """The two new facts travel the same grounded path as every other one."""
+    session_id = "grounded-pay-and-direction"
+    source_id = "accepted-pay-answer"
+    raw_answer = (
+        "I want to move into a Staff Engineer role. I earn about 18 lakhs now "
+        "and started on 12 lakhs when I joined Northstar."
+    )
+    raw_content = {
+        "question": "What next, and what do you earn?",
+        "message": raw_answer,
+        "turn_index": 3,
+        "profile_eligible": False,
+        "resume_eligible": False,
+    }
+    ledger_events = [
+        {
+            "id": source_id,
+            "turn_type": "discovery_answer",
+            "source": "user",
+            "content": raw_content,
+        },
+        {
+            "id": "accepted-pay-marker",
+            "turn_type": "discovery_answer_accepted",
+            "source": "user",
+            "content": {
+                **raw_content,
+                "source_interaction_id": source_id,
+                "coaching_eligible": True,
+            },
+        },
+    ]
+    extraction_payload = {
+        "goals": {"target_role": "Staff Engineer", "direction_status": "decided"},
+        "compensation": {"current_lpa": 18, "current_role_start_lpa": 12},
+        "evidence": {
+            "goals.target_role": {
+                "source_interaction_id": source_id, "quote": "Staff Engineer",
+            },
+            "goals.direction_status": {
+                "source_interaction_id": source_id, "quote": "want to move into",
+            },
+            "compensation.current_lpa": {
+                "source_interaction_id": source_id, "quote": "18 lakhs now",
+            },
+            "compensation.current_role_start_lpa": {
+                "source_interaction_id": source_id, "quote": "started on 12 lakhs",
+            },
+        },
+        "confidence": 0.9,
+    }
+
+    async def load_ledger(_person_id, _session_id, *, limit):
+        return ledger_events
+
+    class GroundedGateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text=json.dumps(extraction_payload),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    graph_batches = []
+
+    async def capture_graph_write(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(
+        discovery_pipeline.episodic_memory, "get_session_events", load_ledger,
+    )
+    monkeypatch.setattr(discovery_pipeline, "gateway", GroundedGateway())
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", capture_graph_write)
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    try:
+        result = await discovery_pipeline.complete_discovery(session_id)
+
+        assert result["status"] == "completed"
+        statements = graph_batches[0]
+        nodes = {
+            label: params["properties"]
+            for query, params in statements
+            for label in ("Goal", "Compensation")
+            if f":{label}" in query
+        }
+        assert nodes["Goal"]["direction_status"] == "decided"
+        assert nodes["Compensation"]["current_lpa"] == 18
+        assert nodes["Compensation"]["current_role_start_lpa"] == 12
+        assert nodes["Compensation"]["source_interaction_ids"] == [source_id]
+        assert set(json.loads(nodes["Compensation"]["evidence_json"])) == {
+            "compensation.current_lpa",
+            "compensation.current_role_start_lpa",
+        }
+        # A rerun clears the previous projection of pay along with the rest.
+        assert "'Compensation' IN labels(node)" in statements[0][0]
+    finally:
+        _sessions.pop(session_id, None)

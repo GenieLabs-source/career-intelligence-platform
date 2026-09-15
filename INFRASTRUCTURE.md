@@ -9,6 +9,28 @@
 | Project name | `starity` |
 | Environment | `production` |
 
+### Deploy credentials (repo-local, not `~/.aws`)
+
+The deploy identity lives **inside the repo**, not in the machine's AWS config.
+Export these before any `aws`, `terraform`, or `docker push` step:
+
+```bash
+cd /path/to/career-intelligence-platform/iac
+export AWS_SDK_LOAD_CONFIG=1
+export AWS_PROFILE=starity-deployer
+export AWS_CONFIG_FILE=$PWD/.aws/config
+export AWS_SHARED_CREDENTIALS_FILE=$PWD/.aws/credentials
+aws sts get-caller-identity   # must return Account 849076101268
+```
+
+Environment variables do not survive between shell invocations — re-export in
+every new shell. **If `get-caller-identity` returns anything other than
+`849076101268`, stop.** The profiles in `~/.aws` (`sigstr-*`) belong to a
+different account with none of this project's resources; a `terraform apply`
+pointed at them targets the wrong account. `sigstr-root` even authenticates
+cleanly, so a healthy `get-caller-identity` alone is not proof you are in the
+right place — check the account number.
+
 ---
 
 ## Architecture Overview
@@ -68,6 +90,30 @@ User Browser
 - Image scanning: enabled on push
 - Lifecycle policy: keeps last 10 images per repo
 - Tag mutability: MUTABLE
+
+---
+
+## CloudFront & Content-Security-Policy
+
+The app distribution is `EA45LZRCFNMPS` (`coach.starity.co`); `E1F051MHRY17XB`
+serves the marketing site. Default behaviour goes to the frontend S3 bucket
+(`starity-production-frontend-4e0a0fae`); `/api/brain*`, `/api/career-dna*`
+and `/api/voice*` go to the ALB, which picks the target group from the
+`X-Starity-Origin` / `X-Starity-Service` headers CloudFront adds. The
+routing prefix is stripped, so public URLs double the service segment — see
+`docs/api.md`, Public URL Mapping.
+
+The CSP is the `content_security_policy` in
+`aws_cloudfront_response_headers_policy.security` (`iac/cloudfront.tf`).
+`script-src` must include **`blob:`**: the ElevenLabs voice client loads its
+AudioWorklets from blob URLs, Chrome governs worklet modules under
+`script-src` (not `worker-src`), and without it voice fails with *"Failed to
+load the … worklet module"* — and no CSP violation event fires, so it does
+not look like a CSP problem. `data:` was deliberately **not** added; `blob:`
+alone is sufficient and `data:` in `script-src` is a materially larger
+relaxation. A CSP change is a `terraform apply` on that one resource followed
+by a cache invalidation (`create-invalidation --paths '/*'`) and a few minutes
+of propagation.
 
 ---
 
@@ -131,6 +177,15 @@ Auto-generated via `random_password` resources. No manual action needed.
 ---
 
 ### 3. `starity-production/providers` — ⚠️ MANUAL (populate before deploying services)
+
+> `put-secret-value` **replaces the entire secret string.** The live secret
+> holds more keys than the example below (`LLM_API_KEY` for OpenRouter, the
+> `RAZORPAY_*` trio, the `WHATSAPP_*` set, `SERPAPI_KEY`). To change one key,
+> `get-secret-value` first, edit the JSON, and put the whole object back —
+> otherwise every other integration loses its credential at once.
+>
+> Razorpay in production currently uses **test-mode keys** (`rzp_test_…`), so
+> real customers cannot be charged; this is deliberate for now.
 
 This secret is created empty by Terraform. You must populate it with your provider API keys.
 
@@ -207,11 +262,36 @@ existing_neo4j_secret_arn = "arn:aws:secretsmanager:ap-south-1:849076101268:secr
 | `alarm_email` | CloudWatch alarm notifications | Same as above |
 | `budget_alert_email` | AWS budget alerts | Same as above |
 
-Voice deployment is controlled in both infrastructure and CI. Keep
-`enable_voice_service = false` in `terraform.tfvars` and leave the GitHub
-repository variable `ENABLE_VOICE_SERVICE` unset (or set it to `false`) to omit
-the voice-agent ECS service, image build, and deployment. Set both values to
-`true` when voice support is ready to be enabled.
+### Model configuration
+
+| Variable | Feeds | Current Value |
+|----------|-------|---------------|
+| `ai_model_triage` | `AI_MODEL_TRIAGE`, `AI_MODEL_AUDIT` (and extraction if `ai_model_extraction` is empty) | `anthropic/claude-haiku-4.5` |
+| `ai_model_extraction` | `AI_MODEL_EXTRACTION` | `anthropic/claude-sonnet-5` |
+| `ai_model_extraction_reasoning` | `AI_MODEL_EXTRACTION_REASONING` — experience, achievements and skills only; empty keeps one call on `AI_MODEL_EXTRACTION` | empty |
+| `ai_model_reasoning` | `AI_MODEL_DEFAULT`, `_REASONING`, `_MATCHING`, `_SYNTHESIS`, `_RECRUITER` | `anthropic/claude-sonnet-4.6` |
+| `ai_model_frontier` | `AI_MODEL_FRONTIER` | `anthropic/claude-opus-4.8` |
+| `ai_model_pricing` | `AI_MODEL_PRICING_JSON` — input/output USD per 1M tokens, keyed by slug | one entry per slug above |
+
+Extraction has its own slug because it emits roughly two output tokens per
+input character and needs a model with a large output ceiling; triage and
+audit are short calls that would only cost more on a bigger model. **Any slug
+you add must also get an `ai_model_pricing` entry** — cost accounting reads
+that map, and a missing entry logs `cost_usd=unknown cost_complete=False`.
+Changing any of these re-registers the brain-api and career-dna task
+definitions; roll the services afterwards as described under Application
+Updates.
+
+Slugs are OpenRouter-namespaced (`anthropic/…`) because production runs
+`AI_PROVIDER=openrouter`. The native Anthropic provider takes bare IDs
+(`claude-sonnet-5`, `claude-haiku-4-5`); switching providers means renaming
+every slug and every pricing key together.
+
+Voice deployment is controlled in both infrastructure and CI:
+`enable_voice_service` in `terraform.tfvars` and the GitHub repository
+variable `ENABLE_VOICE_SERVICE`. Production currently runs with the service
+**enabled** (`enable_voice_service = true`). Set both to `false` to omit the
+voice-agent ECS service, image build, and deployment.
 
 ### About `google_client_id`
 
@@ -257,17 +337,88 @@ terraform apply
 
 ### Application Updates (Code Changes)
 
+> **`terraform apply` does not deploy code.** The ECS services carry
+> `lifecycle { ignore_changes = [desired_count, task_definition] }` (see
+> `iac/ecs.tf`, comment: *"CI owns the running task-definition revision"*).
+> An apply that bumps `image_tags` registers a **new task-definition revision
+> and prints a green `Apply complete!` while both services keep running the
+> old image.** The plan even shows `aws_ecs_service` as `no-op`. Every manual
+> deploy must roll the service explicitly (step 5) and then confirm the
+> revision actually landed (step 6). A deploy that stops at `apply` looks
+> successful and changes nothing.
+
+Deploy from the `career-dna-release` branch. Only rebuild the services whose
+code changed — check with `git show --stat <commit>`; a commit that touches
+only `brain_api/` needs only `brain-api`, and `ui/` changes ship through
+terraform's `aws_s3_object.frontend` resources, not an image.
+
 ```bash
-# 1. Build and push new images
-docker build -f brain_api/Dockerfile -t 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/brain-api:v1.0.1 .
-docker push 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/brain-api:v1.0.1
+# 0. Credentials (see "Deploy credentials" above), then:
+cd /path/to/career-intelligence-platform
+SHA=$(git rev-parse HEAD)
+TAG="${SHA}-manual-$(date -u +%Y%m%dT%H%M%SZ)"     # house tag convention
+ECR=849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity
 
-# 2. Update image_tags in terraform.tfvars
-# image_tags = { brain-api = "v1.0.1", ... }
+# 1. Build for Fargate's architecture and push straight from the builder.
+#    Apple-silicon Macs build arm64 by default, which Fargate will not run;
+#    --push (instead of --load) also avoids storing the image locally.
+aws ecr get-login-password --region ap-south-1 \
+  | docker login --username AWS --password-stdin 849076101268.dkr.ecr.ap-south-1.amazonaws.com
+docker buildx build --platform linux/amd64 -f brain_api/Dockerfile -t "$ECR/brain-api:$TAG" --push .
+aws ecr describe-images --repository-name starity/brain-api --image-ids imageTag="$TAG"   # confirm it landed
 
-# 3. Apply (forces new ECS deployment)
-terraform apply
+# 2. Bump ONLY the image tag, scoped to the image_tags block.
+#    image_tags and ecr_repository_urls share the same keys (brain-api,
+#    career-dna, voice-agent). A loose sed such as
+#    sed -i 's|brain-api.*|brain-api = "'$TAG'"|' rewrites the ECR URL too,
+#    and the deploy then fails silently. Edit by hand, or scope the edit:
+cd iac
+awk -v TAG="$TAG" '
+  /^image_tags[[:space:]]*=[[:space:]]*\{/ { inblock=1 }
+  inblock && /^\}/                          { inblock=0 }
+  inblock && /^[[:space:]]*brain-api[[:space:]]*=/ { sub(/"[^"]*"/, "\"" TAG "\"") }
+  { print }
+' terraform.tfvars > /tmp/tfvars.new
+diff terraform.tfvars /tmp/tfvars.new        # exactly the lines you meant, nothing in ecr_repository_urls
+cp /tmp/tfvars.new terraform.tfvars
+
+# 3. Plan, and read the scope before applying.
+terraform plan -input=false -out=deploy.tfplan
+terraform show -json deploy.tfplan | jq -r '.resource_changes[]
+  | select(.change.actions[0]!="no-op") | "\(.change.actions|join("+"))  \(.address)"'
+#   expect: delete+create aws_ecs_task_definition.service["brain-api"], plus the
+#   scheduler IAM policy that references it. NOT aws_ecs_service (see note above).
+
+# 4. Apply — registers the new revision, ships any ui/ changes to S3.
+terraform apply -input=false deploy.tfplan
+
+# 5. Roll the service. This is the step terraform will not do.
+ARN=$(aws ecs describe-task-definition --task-definition starity-production-brain-api \
+        --query 'taskDefinition.taskDefinitionArn' --output text)
+aws ecs update-service --cluster starity-production --service brain-api \
+  --task-definition "$ARN" --force-new-deployment
+aws ecs wait services-stable --cluster starity-production --services brain-api
+
+# 6. Confirm the requested revision is what is running. The deployment circuit
+#    breaker has rollback=true: a failing rollout reverts to the previous
+#    revision and `wait services-stable` STILL returns success.
+aws ecs describe-services --cluster starity-production --services brain-api \
+  --query 'services[0].{active:taskDefinition, rollout:deployments[?status==`PRIMARY`]|[0].rolloutState}'
+#   active must equal $ARN and rollout must be COMPLETED. Anything else rolled back.
+
+# 7. If ui/ changed, invalidate CloudFront (terraform uploads the objects but
+#    does not invalidate the cache).
+aws cloudfront create-invalidation --distribution-id EA45LZRCFNMPS --paths '/*'
 ```
+
+Task-definition families are `starity-production-{brain-api,career-dna,voice-agent}`;
+the cluster is `starity-production`.
+
+**Disk space on the build machine.** A cross-architecture build of these
+images needs several GB of headroom. If the disk fills mid-build, the build
+stalls with no error and the Docker daemon wedges (`docker version` hangs).
+Freeing space alone does not recover it — quit and relaunch Docker Desktop,
+then `docker builder prune -af` before rebuilding.
 
 ### Quick Redeploy (Same Image, Force Restart)
 
@@ -283,16 +434,17 @@ aws ecs update-service --cluster starity-production --service brain-api --force-
 # Login to ECR
 aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin 849076101268.dkr.ecr.ap-south-1.amazonaws.com
 
-# Build all 3 (from repo root)
-docker build -f brain_api/Dockerfile -t 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/brain-api:latest .
-docker build -f career_dna_service/Dockerfile -t 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/career-dna:latest .
-docker build -f voice_agent_service/Dockerfile -t 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/voice-agent:latest .
-
-# Push all 3
-docker push 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/brain-api:latest
-docker push 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/career-dna:latest
-docker push 849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity/voice-agent:latest
+# Build all 3 for Fargate (linux/amd64) and push from the builder. Build
+# context is the repo root; Dockerfiles are per service. Plain `docker build`
+# on an Apple-silicon Mac produces arm64 images that Fargate cannot start.
+ECR=849076101268.dkr.ecr.ap-south-1.amazonaws.com/starity
+docker buildx build --platform linux/amd64 -f brain_api/Dockerfile           -t $ECR/brain-api:$TAG   --push .
+docker buildx build --platform linux/amd64 -f career_dna_service/Dockerfile  -t $ECR/career-dna:$TAG  --push .
+docker buildx build --platform linux/amd64 -f voice_agent_service/Dockerfile -t $ECR/voice-agent:$TAG --push .
 ```
+
+Prefer an immutable `$TAG` (see convention above) over `:latest` — the ECR
+repositories are tag-mutable, so `:latest` cannot tell you what is running.
 
 ---
 

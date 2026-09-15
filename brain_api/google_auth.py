@@ -54,6 +54,9 @@ _CREATE_AUTH_ACCOUNTS_SQL = """
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         last_login_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         deactivated_at TIMESTAMPTZ,
+        password_hash TEXT,
+        password_updated_at TIMESTAMPTZ,
+        email_verified BOOLEAN NOT NULL DEFAULT FALSE,
         PRIMARY KEY (provider, provider_subject)
     )
 """
@@ -68,6 +71,35 @@ _CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL = """
     CREATE INDEX IF NOT EXISTS auth_accounts_email_idx ON auth_accounts (email)
 """
 
+# Email/password sign-in stores its Argon2id hash on the same row shape as a
+# Google identity. email_verified records whether a provider vouched for the
+# address: Google always has, a typed address never has until a verification
+# flow exists. Only a verified address may join an existing profile.
+_ADD_PASSWORD_AUTH_COLUMNS_SQL = (
+    "ALTER TABLE auth_accounts ADD COLUMN IF NOT EXISTS password_hash TEXT",
+    "ALTER TABLE auth_accounts "
+    "ADD COLUMN IF NOT EXISTS password_updated_at TIMESTAMPTZ",
+    "ALTER TABLE auth_accounts "
+    "ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE",
+)
+
+# Rows written before the column existed were all Google sign-ins, and Google
+# only ever issued a credential for a verified address.
+_MARK_GOOGLE_EMAILS_VERIFIED_SQL = """
+    UPDATE auth_accounts
+       SET email_verified = TRUE
+     WHERE provider = 'google'
+       AND NOT email_verified
+"""
+
+# One live password account per address. Partial so a deleted account keeps
+# its retained row and the person can sign up again with the same email.
+_CREATE_PASSWORD_EMAIL_INDEX_SQL = """
+    CREATE UNIQUE INDEX IF NOT EXISTS auth_accounts_password_email_active_idx
+        ON auth_accounts (lower(email))
+     WHERE provider = 'password' AND deactivated_at IS NULL
+"""
+
 _EXISTING_PROVIDER_IDENTITY_SQL = """
     SELECT person_id FROM auth_accounts
     WHERE provider = $1 AND provider_subject = $2
@@ -75,10 +107,15 @@ _EXISTING_PROVIDER_IDENTITY_SQL = """
 
 # The same human, arriving through a different door. Matched on the verified
 # email only - an unverified one would let anybody register a second provider
-# against someone else's address and inherit their profile.
+# against someone else's address and inherit their profile. That is why the
+# row on file must be verified too: a password account created with somebody
+# else's address must never become the profile their later Google sign-in
+# lands in.
 _EXISTING_PERSON_BY_EMAIL_SQL = """
     SELECT person_id FROM auth_accounts
-    WHERE lower(email) = lower($1) AND deactivated_at IS NULL
+    WHERE lower(email) = lower($1)
+      AND deactivated_at IS NULL
+      AND email_verified
     ORDER BY created_at ASC
     LIMIT 1
 """
@@ -128,14 +165,16 @@ _UPSERT_AUTH_ACCOUNT_SQL = """
         email,
         display_name,
         picture_url,
-        hosted_domain
+        hosted_domain,
+        email_verified
     )
-    VALUES ($7, $1, $2, $3, $4, $5, $6)
+    VALUES ($7, $1, $2, $3, $4, $5, $6, TRUE)
     ON CONFLICT (provider, provider_subject) DO UPDATE
     SET email = EXCLUDED.email,
         display_name = EXCLUDED.display_name,
         picture_url = EXCLUDED.picture_url,
         hosted_domain = EXCLUDED.hosted_domain,
+        email_verified = TRUE,
         updated_at = now(),
         last_login_at = now()
     RETURNING person_id
@@ -176,6 +215,39 @@ def google_auth_configured() -> bool:
     return configured
 
 
+def _password_hashing_available() -> bool:
+    try:
+        import argon2  # noqa: F401
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def password_auth_configured() -> bool:
+    """Whether email/password sign-up and sign-in may be offered.
+
+    A Google Workspace domain allowlist turns it off: the allowlist is
+    enforced on Google's hosted-domain claim, and a typed email address cannot
+    prove membership of anything. Production additionally needs the same
+    required-and-secure session policy Google sign-in needs.
+    """
+    if not getattr(app_settings, "auth_password_enabled", False):
+        return False
+    if getattr(app_settings, "auth_allowed_google_domains", ()):
+        return False
+    if not session_config.configured or not _password_hashing_available():
+        return False
+    environment = os.environ.get("BRAIN_ENV", "development").strip().lower()
+    if environment in {"staging", "production"}:
+        return bool(session_config.required and session_config.secure_cookie)
+    return True
+
+
+def browser_session_configured() -> bool:
+    """Whether any sign-in method can mint the shared browser session."""
+    return google_auth_configured() or password_auth_configured()
+
+
 def _account_reactivation_enabled() -> bool:
     """Rollout gate for lifting deletion barriers.
 
@@ -192,7 +264,13 @@ def _account_reactivation_enabled() -> bool:
 
 
 async def session_identity_is_current(user: AuthenticatedUser) -> bool:
-    """Reject a signed browser session from an earlier account lifetime."""
+    """Reject a signed browser session from an earlier account lifetime.
+
+    A session minted by a sign-in method that has since been switched off is
+    refused the same way: it is no longer a session this deployment honours.
+    """
+    if user.provider == "password" and not password_auth_configured():
+        return False
     try:
         current_epoch = await person_identity_epoch(user.person_id)
     except PersonIdentitySupersededError:
@@ -588,8 +666,15 @@ async def deactivate_auth_account(person_id: str) -> None:
     try:
         await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
         await connection.execute(_ADD_DEACTIVATED_AT_SQL)
+        for statement in _ADD_PASSWORD_AUTH_COLUMNS_SQL:
+            await connection.execute(statement)
+        # A deleted account keeps its identity row but not its credential: the
+        # hash is personal data with no remaining purpose, and a later sign-up
+        # with the same address starts a fresh identity rather than reviving
+        # this one.
         await connection.execute(
-            "UPDATE auth_accounts SET deactivated_at = now(), updated_at = now() "
+            "UPDATE auth_accounts SET deactivated_at = now(), updated_at = now(), "
+            "password_hash = NULL, password_updated_at = NULL "
             "WHERE person_id = $1",
             person_id,
         )
@@ -636,9 +721,84 @@ async def initialize_auth_schema() -> None:
     try:
         await connection.execute(_CREATE_AUTH_ACCOUNTS_SQL)
         await connection.execute(_ADD_DEACTIVATED_AT_SQL)
+        for statement in _ADD_PASSWORD_AUTH_COLUMNS_SQL:
+            await connection.execute(statement)
+        await connection.execute(_MARK_GOOGLE_EMAILS_VERIFIED_SQL)
         await connection.execute(_CREATE_AUTH_ACCOUNTS_EMAIL_INDEX_SQL)
+        await connection.execute(_CREATE_PASSWORD_EMAIL_INDEX_SQL)
     finally:
         await connection.close()
+
+
+async def profile_exists(person_id: str) -> bool | None:
+    """Whether Brain already holds a coaching profile for this person.
+
+    Returned with every sign-in so the browser can open the right page at
+    once instead of asking again. None means the answer is not known right
+    now; the page then falls back to looking the profile up itself, so a
+    slow or unavailable read never blocks the sign-in that just succeeded.
+    """
+    from .coaching.db import connect
+
+    try:
+        connection = await asyncio.wait_for(connect(), timeout=2.0)
+        try:
+            value = await asyncio.wait_for(
+                connection.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM profiles WHERE person_id = $1)",
+                    person_id,
+                ),
+                timeout=2.0,
+            )
+        finally:
+            await connection.close()
+    except Exception:  # noqa: BLE001
+        return None
+    return bool(value)
+
+
+def issue_browser_session(
+    user: AuthenticatedUser,
+    *,
+    profile_exists: bool | None = None,
+) -> JSONResponse:
+    """Mint the shared session cookie for a verified sign-in of any kind."""
+    try:
+        token, session_user = create_session_token(user, session_config)
+    except SessionError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication session signing is not configured.",
+        ) from exc
+    payload: dict[str, Any] = {
+        "status": "authenticated",
+        "authenticated": True,
+        "person_id": session_user.person_id,
+        "user": session_user.public_dict(),
+        "csrf_token": session_user.csrf_token,
+        "expires_at": session_user.expires_at,
+    }
+    if profile_exists is not None:
+        payload["profile_exists"] = profile_exists
+    response = JSONResponse(payload)
+    set_session_cookie(response, token, session_config)
+    # The one-time login CSRF cookie has done its job; the session carries
+    # its own token from here.
+    response.delete_cookie(
+        key=_LOGIN_CSRF_COOKIE,
+        httponly=True,
+        secure=session_config.secure_cookie,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+def require_login_csrf(request: Request, supplied_token: str) -> None:
+    """Double-submit check for the unauthenticated sign-in endpoints."""
+    cookie_csrf = request.cookies.get(_LOGIN_CSRF_COOKIE, "")
+    if not cookie_csrf or not hmac.compare_digest(cookie_csrf, supplied_token):
+        raise HTTPException(status_code=403, detail="Login CSRF validation failed.")
 
 
 def _csrf_cookie_options() -> dict[str, Any]:
@@ -664,6 +824,7 @@ async def auth_config() -> JSONResponse:
             "google_client_id": (
                 app_settings.google_client_id if google_auth_configured() else ""
             ),
+            "password_enabled": password_auth_configured(),
             "auth_required": app_settings.auth_required,
             "demo_login_enabled": demo_login_enabled,
             "csrf_token": csrf_token,
@@ -687,9 +848,7 @@ async def google_login(
             status_code=503,
             detail="Google authentication is not configured.",
         )
-    cookie_csrf = request.cookies.get(_LOGIN_CSRF_COOKIE, "")
-    if not cookie_csrf or not hmac.compare_digest(cookie_csrf, payload.csrf_token):
-        raise HTTPException(status_code=403, detail="Login CSRF validation failed.")
+    require_login_csrf(request, payload.csrf_token)
     claims = await verify_google_credential(payload.credential)
     try:
         person_id = await upsert_auth_account(claims, reactivate_erased=True)
@@ -728,40 +887,19 @@ async def google_login(
         picture=str(claims.get("picture") or "")[:1024],
         hosted_domain=str(claims.get("hd") or "").strip().lower()[:255],
         identity_epoch=identity_epoch,
+        provider="google",
     )
-    try:
-        token, session_user = create_session_token(user, session_config)
-    except SessionError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Authentication session signing is not configured.",
-        ) from exc
-    response = JSONResponse(
-        {
-            "status": "authenticated",
-            "authenticated": True,
-            "person_id": session_user.person_id,
-            "user": session_user.public_dict(),
-            "csrf_token": session_user.csrf_token,
-            "expires_at": session_user.expires_at,
-        }
+    return issue_browser_session(
+        user,
+        profile_exists=await profile_exists(person_id),
     )
-    set_session_cookie(response, token, session_config)
-    response.delete_cookie(
-        key=_LOGIN_CSRF_COOKIE,
-        httponly=True,
-        secure=session_config.secure_cookie,
-        samesite="lax",
-        path="/",
-    )
-    return response
 
 
 @router.get("/me")
 async def auth_me(request: Request) -> dict[str, Any]:
     user = (
         get_authenticated_user(request, session_config, required=False)
-        if google_auth_configured()
+        if browser_session_configured()
         else None
     )
     if user is None:
@@ -810,13 +948,18 @@ async def auth_me(request: Request) -> dict[str, Any]:
         clear_session_cookie(response, session_config)
         return response
     await _ensure_login_allowed(user.person_id)
-    return {
+    payload: dict[str, Any] = {
         "authenticated": True,
         "person_id": user.person_id,
         "user": user.public_dict(),
         "csrf_token": user.csrf_token,
         "expires_at": user.expires_at,
+        "provider": user.provider,
     }
+    profile_hint = await profile_exists(user.person_id)
+    if profile_hint is not None:
+        payload["profile_exists"] = profile_hint
+    return payload
 
 
 @router.post("/logout")

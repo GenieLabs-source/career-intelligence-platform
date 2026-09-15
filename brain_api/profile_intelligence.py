@@ -84,6 +84,34 @@ def _years_span(roles: list[dict[str, Any]]) -> float:
     return max(0.0, float(latest - min(years)))
 
 
+def _compensation_growth(profile: dict[str, Any]) -> float | None:
+    """Annual pay growth across the current role, as a fraction, or None.
+
+    Needs what the person earns now, what they started on in the role, and
+    when the role began; all three are answers they gave, so the figure is read
+    off their record rather than modelled.
+    """
+    pay = profile.get("salary_expectation")
+    if not isinstance(pay, dict):
+        return None
+    current, start = pay.get("current_lpa"), pay.get("current_role_start_lpa")
+    if not isinstance(current, (int, float)) or not isinstance(start, (int, float)):
+        return None
+    if start <= 0 or current <= 0:
+        return None
+    role = next(
+        (r for r in profile.get("roles") or [] if isinstance(r, dict) and r.get("is_current")),
+        None,
+    )
+    began = _text((role or {}).get("start_date"))[:4]
+    if not began.isdigit():
+        return None
+    from datetime import date
+
+    years = max(1, date.today().year - int(began))
+    return (current / start) ** (1.0 / years) - 1.0
+
+
 def _quantified(achievements: list[dict[str, Any]]) -> int:
     return sum(
         1 for a in achievements
@@ -212,7 +240,14 @@ def scores(profile: dict[str, Any]) -> dict[str, str]:
     )
     readiness = _clamp(100 * (0.50 * seniority + 0.30 * breadth + 0.20 * documented))
     role_fit = _clamp(100 * (0.55 * breadth + 0.45 * seniority))
-    growth_speed = velocity
+    # Pay is the one growth signal the person can state outright; roles per
+    # year is only the shape of the history. When the pay figures exist they
+    # carry half the weight, with a quarter a year reading as the ceiling.
+    pay_growth = _compensation_growth(profile)
+    growth_speed = (
+        velocity if pay_growth is None
+        else _clamp(0.5 * velocity + 0.5 * min(100.0, 100.0 * pay_growth / 0.25))
+    )
     # Where the record would sit if it kept its current shape.
     projection = _clamp(
         (growth_health + readiness) / 2 - growth_health, low=1, high=25,
@@ -334,10 +369,16 @@ def derived_facts(profile: dict[str, Any]) -> dict[str, Any]:
 
     appetite = _text(style.get("leadership_appetite")).lower()
 
+    pay_growth = _compensation_growth(profile)
+
     return {
         "next_role": _text(goal.get("target_role")) or None,
         "growth_timeline": timeline,
         "leadership": _LEADERSHIP_LABELS.get(appetite),
+        "compensation_growth": (
+            f"{round(100 * pay_growth)}% a year across the current role"
+            if pay_growth is not None else None
+        ),
     }
 
 

@@ -370,7 +370,18 @@ def test_product_coach_voice_error_tears_down_and_finalizes_once():
             wait_until="domcontentloaded",
         )
 
-        page.locator("#mic").click()
+        mic = page.locator("#mic")
+        assert mic.is_disabled()
+        assert mic.get_attribute("aria-disabled") == "true"
+        assert "coming soon" in mic.inner_text().lower()
+
+        # A normal DOM click on a disabled button must not start voice. Invoke
+        # the dormant handler directly afterwards so its teardown guarantees
+        # remain covered while voice is unavailable in the product UI.
+        mic.evaluate("element => element.click()")
+        page.wait_for_timeout(50)
+        assert not page.evaluate("Boolean(window.__voiceOptions)")
+        mic.evaluate("element => element.onclick()")
         page.wait_for_function("Boolean(window.__voiceOptions)")
         with page.expect_response(lambda response: response.url.endswith("/voice/session/end")):
             page.evaluate("window.__voiceOptions.onError(new Error('provider failed'))")

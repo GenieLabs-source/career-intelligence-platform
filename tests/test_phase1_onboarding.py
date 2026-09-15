@@ -497,15 +497,19 @@ def test_signup_questions_match_the_required_multiselect_contract():
     assert "caStep++;" in page[page.index("await persistPhase1Answer(q);"):]
 
 
-def test_signup_exposes_only_the_supported_google_authentication():
+def test_signup_exposes_only_server_verified_authentication():
+    """Google and the email form both go through the server; the old
+    localStorage-only email sign-up that the backend never honoured is gone."""
     page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
 
     assert "Continue with Google" in page
     assert "_adoptSessionUser(user);" in page
     assert "_adoptSessionUser(me.user" in page
-    assert 'id="signup-email"' not in page
-    assert 'id="signup-pass"' not in page
+    assert 'id="signup-email"' in page
+    assert 'id="signup-password"' in page
+    assert "'/auth/signup' : '/auth/login'" in page
     assert "handleEmailSignup" not in page
+    assert "crypto.randomUUID()" not in page[page.index("// ── Auth ──"):page.index("function _adoptPersonId(")]
 
 
 def test_profile_consumers_preserve_multiselect_work_preferences():
@@ -524,3 +528,63 @@ def test_profile_consumers_preserve_multiselect_work_preferences():
             "if (!preferredRow || preferredRow.source !== preferredSource) continue;"
             in page
         )
+
+
+# ── Current pay ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_phase1_writes_current_pay_on_its_own_field(monkeypatch):
+    captured = []
+
+    async def capture(statements):
+        captured.extend(statements)
+
+    monkeypatch.setattr(phase1_pipeline, "run_write_batch", capture)
+
+    result = await phase1_pipeline.ingest_phase1(
+        person_id="paid-person",
+        current_salary=12,
+        source_interaction_id="interaction-event-9",
+    )
+
+    query, params = next(
+        (query, params) for query, params in captured if "current_lpa" in query
+    )
+    assert "se.current_lpa = $current" in query
+    assert "se.target_lpa" not in query
+    assert params["current"] == 12.0
+    assert params["source_interaction_id"] == "interaction-event-9"
+    assert result["nodes_written"] == ["SalaryExpectation"]
+
+
+@pytest.mark.asyncio
+async def test_clearing_current_pay_leaves_the_target_in_place(monkeypatch):
+    captured = []
+
+    async def capture(statements):
+        captured.extend(statements)
+
+    monkeypatch.setattr(phase1_pipeline, "run_write_batch", capture)
+
+    await phase1_pipeline.ingest_phase1(
+        person_id="cleared-person",
+        submitted_fields={"current_salary"},
+    )
+
+    queries = "\n".join(query for query, _params in captured)
+    assert "REMOVE se.current_lpa" in queries
+    assert "DETACH DELETE se" not in queries
+
+
+def test_phase1_request_and_signup_carry_current_pay():
+    request = Phase1Request(
+        person_id="pay-person", answer_key="current_salary", current_salary=12,
+    )
+    assert request.current_salary == 12
+    with pytest.raises(ValidationError):
+        Phase1Request(person_id="pay-person", current_salary=0)
+
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+    assert "key: 'current_salary'" in page
+    assert "current_salary" in career_main._PHASE1_ANSWER_FIELDS

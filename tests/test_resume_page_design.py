@@ -345,11 +345,17 @@ def test_the_loader_moves():
     assert 'id="resume-loading"><span class="spinner"' in SOURCE
     assert ".spinner{" in SOURCE
     assert "@keyframes spin{" in SOURCE
-    # ...and it is static markup, so it is on screen before any script runs.
-    # The first <script> is in the head, so search from <body> onward.
+    # ...and it is static markup, so it is on screen before the page's own
+    # logic runs rather than being written by it.
     body_start = SOURCE.index("<body>")
-    body = SOURCE[body_start:SOURCE.index("<script", body_start)]
+    body = SOURCE[body_start:SOURCE.index("window.StarityAPI.withLoading(")]
     assert 'id="resume-loading"' in body
+    # The shared cover goes up ahead of all of it, on the first line after
+    # <body>, so the layout is never painted mid-fill. This static loader is
+    # what sits behind that cover, inside the paper it belongs to.
+    assert body.index("window.StarityAPI.showLoading(") < body.index(
+        'id="resume-loading"'
+    )
 
 
 def test_motion_respects_the_reduced_motion_preference():

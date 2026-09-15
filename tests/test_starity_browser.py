@@ -1363,9 +1363,11 @@ def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
         )
         browser.close()
 
+    # Card indices moved by one when Current compensation was added to the
+    # onboarding run; locations is the last question either way.
     assert result == {
         "failed": {
-            "step": 6,
+            "step": 7,
             "phase1Visible": True,
             "introVisible": False,
             "error": "Career graph is temporarily unavailable",
@@ -1376,7 +1378,7 @@ def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
         "graphAttempts": 3,
         "graphAnswerKeys": ["locations", "locations", "completed"],
         "brainAttempts": 1,
-        "step": 7,
+        "step": 8,
         "phase1Visible": False,
         "introVisible": True,
         "storedLocations": ["Bengaluru"],

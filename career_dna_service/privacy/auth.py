@@ -169,10 +169,32 @@ def google_session_configured() -> bool:
     return configured
 
 
+def password_session_configured() -> bool:
+    """Mirror of Brain's password_auth_configured, minus the hashing library.
+
+    Career DNA never hashes a password; it only has to know whether a session
+    minted by email/password sign-in is one this deployment honours.
+    """
+    if not getattr(app_settings, "auth_password_enabled", False):
+        return False
+    if getattr(app_settings, "auth_allowed_google_domains", ()):
+        return False
+    if not _session_config.configured:
+        return False
+    if _environment() in {"staging", "production"}:
+        return bool(_session_config.required and _session_config.secure_cookie)
+    return True
+
+
+def browser_session_configured() -> bool:
+    """Whether any sign-in method can mint the shared browser session."""
+    return google_session_configured() or password_session_configured()
+
+
 def _google_session_allowed() -> bool:
     if _environment() not in {"staging", "production"}:
         return _session_config.configured
-    return google_session_configured()
+    return browser_session_configured()
 
 
 def auth_readiness() -> dict[str, Any]:
@@ -187,7 +209,7 @@ def auth_readiness() -> dict[str, Any]:
     missing = [name for name, configured in oidc_env.items() if not configured]
     production = environment in {"staging", "production"}
     oidc_ready = not missing
-    session_ready = google_session_configured()
+    session_ready = browser_session_configured()
 
     if policy == "oidc":
         ready = oidc_ready
@@ -220,7 +242,10 @@ def auth_readiness() -> dict[str, Any]:
             "missing_env": missing,
         },
         "google_session": {
-            "configured": session_ready,
+            "configured": google_session_configured(),
+        },
+        "password_session": {
+            "configured": password_session_configured(),
         },
     }
 

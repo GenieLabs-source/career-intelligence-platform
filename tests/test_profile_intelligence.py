@@ -333,3 +333,37 @@ async def test_the_ceiling_fits_the_schema_it_asks_for(monkeypatch):
     await pi.narrative(_profile())
 
     assert seen["max_tokens"] >= 1500
+
+
+# -- Growth speed reads the pay figures when the person has given them -------
+
+
+def _paid_profile(**pay):
+    return _profile(
+        roles=[{
+            "title": "Staff Engineer", "employer": "Acme",
+            "start_date": "2022-01", "is_current": True,
+        }],
+        salary_expectation={"target_lpa": 40, **pay},
+    )
+
+
+def test_pay_growth_lifts_growth_speed_and_is_reported_as_a_fact():
+    without = pi.scores(_paid_profile())
+    with_pay = pi.scores(_paid_profile(current_lpa=30, current_role_start_lpa=12))
+
+    assert without["growth_speed"] == without["career_velocity"]
+    assert int(with_pay["growth_speed"].rstrip("%")) > int(without["growth_speed"].rstrip("%"))
+    fact = pi.derived_facts(_paid_profile(current_lpa=30, current_role_start_lpa=12))
+    assert fact["compensation_growth"].endswith("% a year across the current role")
+
+
+def test_pay_growth_needs_both_figures_and_a_dated_current_role():
+    assert pi._compensation_growth(_paid_profile(current_lpa=30)) is None
+    assert pi._compensation_growth(_paid_profile(current_lpa=30, current_role_start_lpa=0)) is None
+    undated = _profile(
+        roles=[{"title": "Staff Engineer", "is_current": True}],
+        salary_expectation={"current_lpa": 30, "current_role_start_lpa": 12},
+    )
+    assert pi._compensation_growth(undated) is None
+    assert pi.derived_facts(_paid_profile())["compensation_growth"] is None

@@ -50,6 +50,19 @@ sessions have candidate permissions only. Existing bearer OIDC remains the
 source of recruiter/admin roles, and `BRAIN_INTERNAL_SHARED_SECRET` remains a
 separate server-to-server credential.
 
+Email/password sign-up and sign-in (`POST /auth/signup`, `POST /auth/login`)
+are on whenever the session secret is configured and `AUTH_PASSWORD_ENABLED`
+is not `false`; they need no Google client. Passwords are hashed with Argon2id
+at the OWASP-recommended cost and stored in `auth_accounts.password_hash`;
+sign-in attempts are rate limited per address (in Redis when `REDIS_URL` is
+set, keyed on the client address `AUTH_TRUSTED_PROXY_HOPS` selects). A typed
+email is unverified, so a password account is always its own identity: it
+never joins a Google account's profile by email, and a Google sign-in never
+joins a password account. Setting `AUTH_ALLOWED_GOOGLE_DOMAINS` switches
+password sign-in off, because a typed address cannot satisfy a Workspace
+allowlist. There is no password-reset flow yet: it needs outbound email,
+which this stack does not send.
+
 For production, also set `BRAIN_ENV=production`,
 `CAREER_DNA_ENV=production`, `AUTH_COOKIE_SECURE=true`, and
 `AUTH_REQUIRED=true`. Use a new random session secret and the production HTTPS
@@ -104,6 +117,13 @@ the authenticated Brain API; `VOICE_SESSION_SHARED_SECRET` is used only between
 Brain and the voice service. Ending a call atomically revokes the browser token and
 stores a Redis-backed usage-finalization record. The voice service retries delivery
 to Brain until its session-idempotent accounting endpoint accepts it.
+
+In production, voice additionally depends on two things outside this
+repository's code: the CloudFront CSP must allow `blob:` in `script-src`
+(the ElevenLabs client loads its AudioWorklets from blob URLs — see
+`docs/architecture.md`, Voice Pipeline), and the ElevenLabs agent must have
+the `custom_llm_extra_body` override enabled and its Custom LLM pointed at the
+bridge (exact settings in `docs/api.md`, Voice Agent Service).
 
 Account deletion establishes the durable Career DNA write barrier before object
 cleanup. It sweeps all per-person R2 prefixes immediately and stores a delayed,
@@ -190,6 +210,10 @@ LLM_API_KEY=<openrouter-key>
 AI_PROVIDER=openrouter
 AI_BASE_URL=https://openrouter.ai/api/v1
 AI_MODEL_TRIAGE=anthropic/claude-haiku-4.5
+AI_MODEL_EXTRACTION=anthropic/claude-sonnet-5
+# Optional: a stronger model for the resume sections that need reasoning
+# (experience, achievements, skills). Unset, one call reads the whole resume.
+# AI_MODEL_EXTRACTION_REASONING=anthropic/claude-opus-4.8
 AI_MODEL_REASONING=anthropic/claude-sonnet-4.6
 AI_MODEL_FRONTIER=anthropic/claude-opus-4.8
 EMBEDDING_PROVIDER=openrouter
@@ -248,13 +272,30 @@ Agent cost reporting then uses the selected model's effective rates.
 
 Generation models are independently configurable for triage, reasoning,
 frontier, extraction, matching, synthesis, audit, recruiter, discovery,
-behavioral inference, and job generation. `GET /health` on each API reports the
+behavioral inference, and job generation. Extraction is deliberately not tied
+to the triage model: it emits roughly two output tokens per input character,
+so it needs a model with a large output ceiling (Sonnet 5 returns 128K;
+Haiku 4.5 returns 64K, which limits a résumé to roughly five dense pages),
+while triage and audit are short calls that gain nothing from it. In
+Terraform this is `ai_model_extraction`; leave it empty to fall back to
+`ai_model_triage`. Every slug in use needs an `ai_model_pricing` entry, or
+spend accounting reports `cost_complete=False`. `GET /health` on each API reports the
 active provider and model IDs without returning credentials.
 
 The Docker health check is a process-liveness check so graph and non-AI APIs can
 still run in a degraded environment. Before accepting AI traffic, deployment
 readiness checks must also require `llm_provider_configured: true` (and
 `embedding_provider_configured: true` where vector writes are required).
+
+**That flag only means a credential is configured, not that the account is
+funded.** An exhausted OpenRouter balance fails every model call with
+`402 Payment Required` while `/ready` and `/health` stay green. Treat a green
+readiness check as necessary, not sufficient, and exercise a real model path
+before declaring a deployment healthy — or watch the service logs for
+`provider_error … status=402`. Note also that OpenRouter checks the *reserved*
+`max_tokens` against the balance, not the eventual usage, so a large
+extraction budget fails on a thin balance even when the actual spend would
+have been small.
 
 Embeddings use a separate OpenAI-compatible contract configured with
 `EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, and
@@ -629,8 +670,9 @@ This gate incurs provider charges and is never enabled by the default suite.
 ## Docs
 
 - [Quickstart](docs/quickstart.md) — first run, résumé ingest, first invoke
-- [API Reference](docs/api.md) — all endpoints and schemas
+- [Infrastructure & Deployment](INFRASTRUCTURE.md) — AWS account and credentials, the manual deploy procedure (and why `terraform apply` alone does not deploy), secrets, scaling
+- [API Reference](docs/api.md) — all endpoints and schemas, the public URL mapping through CloudFront, and the voice/ElevenLabs bridge
 - [Architecture README](docs/architecture/README.md) — diagrams, runtime topology, AI-first system architecture
 - [Component Design README](docs/component-design/README.md) — component-level and low-level design
-- [Architecture Notes](docs/architecture.md) — original system design, agents, privacy model
+- [Architecture Notes](docs/architecture.md) — original system design, agents, privacy model, résumé ingestion pipeline and its limits, voice pipeline, LLM provider traps
 - [Build Phases](docs/phases.md) — what's done, what's next

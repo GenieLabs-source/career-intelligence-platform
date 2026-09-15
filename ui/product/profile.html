@@ -165,6 +165,9 @@
   <script src="/starity-api.js"></script>
 </head>
 <body>
+<!-- Raised before the layout paints, so the page is never shown
+     mid-fill; the render below takes it down. -->
+<script>window.StarityAPI.showLoading('Loading your professional profile...');</script>
 <div class="app">
   <!-- SIDEBAR -->
   <aside class="side">
@@ -396,7 +399,7 @@
   </div>
 </div>
 <script>
-(async function(){
+window.StarityAPI.withLoading('Loading your professional profile...', async function () {
   function storedObject(key) {
     try { return JSON.parse(localStorage.getItem(key) || '{}'); }
     catch (error) { return {}; }
@@ -672,7 +675,11 @@
   var workSetup = workSetupText(graphWorkSetups || dna.work_setup || graphRemotePreference);
 
   document.getElementById('f-stage').textContent = careerStage || '—';
-  document.getElementById('f-salary').textContent = salaryExp.target_lpa ? '₹' + salaryExp.target_lpa + ' LPA' : (salary || '—');
+  var salaryText = salaryExp.target_lpa ? '₹' + salaryExp.target_lpa + ' LPA' : (salary || '—');
+  if (salaryExp.current_lpa) {
+    salaryText = '₹' + salaryExp.current_lpa + ' → ' + (salaryExp.target_lpa ? '₹' + salaryExp.target_lpa : '?') + ' LPA';
+  }
+  document.getElementById('f-salary').textContent = salaryText;
   document.getElementById('f-nextmove').textContent = nextMove || '—';
   document.getElementById('f-worksetup').textContent = workSetup || '—';
   var nodesTile = document.getElementById('f-nodes');
@@ -1105,7 +1112,7 @@
   }());
 
   console.log('Profile loaded. Backend:', !!bp, 'Graph:', !!gp, 'Local:', Object.keys(dna).length, 'keys');
-})();
+});
 </script>
 <script>
 (function () {

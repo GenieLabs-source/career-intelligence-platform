@@ -201,9 +201,15 @@ variable "google_client_id" {
 }
 
 variable "auth_allowed_google_domains" {
-  description = "Optional comma-separated allowlist of Google Workspace domains."
+  description = "Optional comma-separated allowlist of Google Workspace domains. Setting it also disables email/password sign-in."
   type        = string
   default     = ""
+}
+
+variable "auth_password_enabled" {
+  description = "Offer email/password sign-up and sign-in beside Google sign-in."
+  type        = bool
+  default     = true
 }
 
 variable "ai_provider" {
@@ -340,6 +346,18 @@ variable "ai_model_pricing" {
     ])
     error_message = "ai_model_pricing rates cannot be negative."
   }
+}
+
+variable "ai_model_extraction" {
+  description = "Model slug for resume extraction. Extraction emits roughly two output tokens per input character, so it needs a larger output ceiling than the other triage-tier work; an empty value falls back to ai_model_triage."
+  type        = string
+  default     = ""
+}
+
+variable "ai_model_extraction_reasoning" {
+  description = "Model slug for the resume sections that need reasoning rather than transcription (experience, achievements, skills). Empty reads the whole resume on ai_model_extraction in one call; a different slug splits extraction into two calls and routes those sections here."
+  type        = string
+  default     = ""
 }
 
 variable "ai_model_triage" {

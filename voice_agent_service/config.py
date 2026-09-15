@@ -78,6 +78,12 @@ class Config:
     # (fast + low latency). When false, fall back to the full /brain/invoke
     # pipeline (auditor + synthesis) — higher quality, much higher latency.
     VOICE_FAST_PATH = os.environ.get("VOICE_FAST_PATH", "true").lower() == "true"
+    # Spoken at once on streamed turns so the provider hears a first token well
+    # inside its cascade timeout (ElevenLabs: 8 s by default) while Brain
+    # assembles the grounded reply. Empty disables it.
+    VOICE_BUFFER_PHRASE = os.environ.get(
+        "VOICE_BUFFER_PHRASE", "Let me think about that... "
+    )
     # Voice reasoning is exposed by Brain at its chat-completions route.  Keep
     # the provider-facing bridge in this service; this is the private upstream
     # route used after the opaque voice session has been resolved.

@@ -313,6 +313,7 @@ class Settings:
     ai_model_reasoning: str
     ai_model_frontier: str
     ai_model_extraction: str
+    ai_model_extraction_reasoning: str
     ai_model_matching: str
     ai_model_synthesis: str
     ai_model_audit: str
@@ -336,6 +337,15 @@ class Settings:
     auth_required: bool
     auth_allow_demo_login: bool
     auth_allowed_google_domains: tuple[str, ...]
+    # Email/password sign-in. On by default; a Google Workspace domain
+    # allowlist disables it because a typed email cannot satisfy the
+    # allowlist the way a Google-verified hosted domain can.
+    auth_password_enabled: bool
+    # How many trusted proxies append to X-Forwarded-For before a request
+    # reaches this service. 0 uses the socket peer address. CloudFront then the
+    # ALB is 2; the local nginx proxy is 1. Login rate limits key on the
+    # address this selects, so an over-count trusts a client-supplied entry.
+    auth_trusted_proxy_hops: int
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -463,6 +473,9 @@ class Settings:
             ai_model_reasoning=reasoning_model,
             ai_model_frontier=frontier_model,
             ai_model_extraction=_read_env(source, "AI_MODEL_EXTRACTION", triage_model),
+            ai_model_extraction_reasoning=_read_env(
+                source, "AI_MODEL_EXTRACTION_REASONING", ""
+            ),
             ai_model_matching=_read_env(source, "AI_MODEL_MATCHING", reasoning_model),
             ai_model_synthesis=_read_env(source, "AI_MODEL_SYNTHESIS", reasoning_model),
             ai_model_audit=_read_env(source, "AI_MODEL_AUDIT", triage_model),
@@ -535,6 +548,18 @@ class Settings:
                 source,
                 "AUTH_ALLOWED_GOOGLE_DOMAINS",
             ),
+            auth_password_enabled=_read_bool(
+                source,
+                "AUTH_PASSWORD_ENABLED",
+                True,
+            ),
+            auth_trusted_proxy_hops=_read_bounded_int(
+                source,
+                "AUTH_TRUSTED_PROXY_HOPS",
+                0,
+                0,
+                8,
+            ),
         )
 
     def model_for(self, task: str) -> str:
@@ -545,6 +570,11 @@ class Settings:
             "reasoning": self.ai_model_reasoning,
             "frontier": self.ai_model_frontier,
             "extraction": self.ai_model_extraction,
+            # The resume sections that need reasoning rather than transcription.
+            # Unset, they read on the extraction model in the same call.
+            "extraction_reasoning": (
+                self.ai_model_extraction_reasoning or self.ai_model_extraction
+            ),
             "matching": self.ai_model_matching,
             "job_match": self.ai_model_matching,
             "synthesis": self.ai_model_synthesis,

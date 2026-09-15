@@ -469,15 +469,40 @@ async def test_canonical_metadata_is_derived_while_graph_identity_uses_raw_sourc
 # resume.
 
 
-def test_extraction_asks_for_the_same_answer_every_time():
-    """Copying a document into a schema has one right answer."""
-    source = (
-        pathlib.Path(resume_pipeline.__file__).read_text(encoding="utf-8")
-    )
-    call = source[source.index('task="extraction"'):]
-    call = call[: call.index(")\n")]
+@pytest.mark.asyncio
+async def test_extraction_asks_for_the_same_answer_every_time(monkeypatch):
+    """Copying a document into a schema has one right answer.
 
-    assert "temperature=0.0" in call
+    Every reading of a resume - the first pass, a re-read of a section that
+    lost records, and the lines nothing accounted for - goes through one call
+    shape, so the terms that shape holds are asserted once, here.
+    """
+    seen: dict = {}
+
+    class Recording:
+        config = resume_pipeline.gateway.config
+
+        def is_configured(self):
+            return True
+
+        async def generate(self, **kwargs):
+            seen.update(kwargs)
+            return AIResponse(
+                text="{}",
+                provider="test",
+                model="test-model",
+                input_tokens=1,
+                output_tokens=1,
+                metadata={"estimated_cost_usd": 0.0},
+            )
+
+    monkeypatch.setattr(resume_pipeline, "gateway", Recording())
+    await resume_pipeline._extraction_generate("extraction", "prompt", "resume")
+
+    assert seen["temperature"] == 0.0
+    # Thinking is billed as output and drawn from the same ceiling the JSON
+    # needs, so a transcription task asks for none of it.
+    assert seen["reasoning"] is False
 
 
 def test_a_coverage_shortfall_preserves_the_lines_behind_it():

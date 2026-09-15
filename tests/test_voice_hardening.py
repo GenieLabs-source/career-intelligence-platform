@@ -30,7 +30,7 @@ WIDGET_README = ROOT / "voice_agent_service" / "widget" / "README.md"
 )
 def test_bridge_normalizes_only_supported_voice_modes(value, expected):
     assert brain_bridge._extract_mode(
-        {"custom_llm_extra_body": {"mode": value}}
+        {"elevenlabs_extra_body": {"mode": value}}
     ) == expected
 
 
@@ -206,7 +206,7 @@ async def test_streaming_bridge_emits_pre_delta_failure_without_success_finish(
             json={
                 "stream": True,
                 "messages": [{"role": "user", "content": "Unsaved input"}],
-                "custom_llm_extra_body": {"session_token": "opaque-token"},
+                "elevenlabs_extra_body": {"session_token": "opaque-token"},
             },
         )
 
@@ -245,7 +245,7 @@ async def test_streaming_bridge_keeps_retry_identity_for_ambiguous_network_failu
             json={
                 "stream": True,
                 "messages": [{"role": "user", "content": "Keep this input"}],
-                "custom_llm_extra_body": {"session_token": "opaque-token"},
+                "elevenlabs_extra_body": {"session_token": "opaque-token"},
             },
         )
 
@@ -295,7 +295,7 @@ async def test_streaming_bridge_emits_post_delta_storage_failure_without_done(
             json={
                 "stream": True,
                 "messages": [{"role": "user", "content": "Saved input"}],
-                "custom_llm_extra_body": {"session_token": "opaque-token"},
+                "elevenlabs_extra_body": {"session_token": "opaque-token"},
             },
         )
 
@@ -346,7 +346,7 @@ async def test_bridge_uses_opaque_session_identity_and_not_client_person_id(
             json={
                 "stream": True,
                 "messages": [{"role": "user", "content": "My answer"}],
-                "custom_llm_extra_body": {
+                "elevenlabs_extra_body": {
                     "session_token": "opaque-token",
                     "mode": "onboarding",
                 },
@@ -692,7 +692,7 @@ async def test_streaming_discovery_bridge_bypasses_generic_brain(monkeypatch):
             json={
                 "stream": True,
                 "messages": [{"role": "user", "content": "My discovery answer"}],
-                "custom_llm_extra_body": {
+                "elevenlabs_extra_body": {
                     "session_token": "opaque-token",
                     "mode": "discovery",
                 },
@@ -1225,3 +1225,125 @@ async def test_an_erasure_landing_mid_write_withdraws_the_token(monkeypatch):
         await store.mint("person-1", session_id="session-1")
 
     assert redis.values == {}
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["elevenlabs_extra_body", "custom_llm_extra_body", "extra_body", "dynamic_variables"],
+)
+@pytest.mark.asyncio
+async def test_bridge_reads_session_token_from_every_extra_body_key(monkeypatch, key):
+    """ElevenLabs forwards the widget's extra body as `elevenlabs_extra_body`.
+
+    Production never saw a token before this key was read: every call fell
+    through to the `X-Person-Id` header and minted a new session per request.
+    """
+    seen = {}
+
+    async def resolve(token):
+        seen["token"] = token
+        return SimpleNamespace(person_id="person-1", session_id="voice-session-1")
+
+    async def stream_brain(**kwargs):
+        seen["session_id"] = kwargs["session_id"]
+        yield "ok"
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_stream_brain_fast", stream_brain)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "production")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "bridge-secret")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", True)
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            headers={"X-Coach-Secret": "bridge-secret", "X-Person-Id": "header-person"},
+            json={
+                "stream": True,
+                "messages": [{"role": "user", "content": "Hello"}],
+                key: {"session_token": "opaque-token"},
+            },
+        )
+
+    assert response.status_code == 200
+    assert seen == {"token": "opaque-token", "session_id": "voice-session-1"}
+
+
+def _sse_events(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("data: ")]
+
+
+@pytest.mark.asyncio
+async def test_streaming_bridge_speaks_buffer_phrase_before_brain_replies(monkeypatch):
+    async def resolve(_token):
+        return SimpleNamespace(person_id="person-1", session_id="voice-session-1")
+
+    async def stream_brain(**_kwargs):
+        yield "real answer"
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_stream_brain_fast", stream_brain)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "development")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", True)
+    monkeypatch.setattr(brain_bridge.config, "VOICE_BUFFER_PHRASE", "One moment... ")
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "stream": True,
+                "messages": [{"role": "user", "content": "Hello"}],
+                "elevenlabs_extra_body": {"session_token": "opaque-token"},
+            },
+        )
+
+    events = _sse_events(response.text)
+    assert '"role": "assistant"' in events[0]
+    assert '"content": "One moment... "' in events[1]
+    assert '"content": "real answer"' in events[2]
+    assert '"finish_reason": "stop"' in events[3]
+    assert events[4] == "data: [DONE]"
+
+
+@pytest.mark.asyncio
+async def test_streaming_bridge_omits_buffer_phrase_when_disabled(monkeypatch):
+    async def resolve(_token):
+        return SimpleNamespace(person_id="person-1", session_id="voice-session-1")
+
+    async def stream_brain(**_kwargs):
+        yield "real answer"
+
+    monkeypatch.setattr(brain_bridge, "resolve_record", resolve)
+    monkeypatch.setattr(brain_bridge, "_stream_brain_fast", stream_brain)
+    monkeypatch.setattr(brain_bridge.config, "ENVIRONMENT", "development")
+    monkeypatch.setattr(brain_bridge.config, "BRIDGE_SHARED_SECRET", "")
+    monkeypatch.setattr(brain_bridge.config, "VOICE_FAST_PATH", True)
+    monkeypatch.setattr(brain_bridge.config, "VOICE_BUFFER_PHRASE", "")
+
+    transport = httpx.ASGITransport(app=voice_main.app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://voice.test",
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "stream": True,
+                "messages": [{"role": "user", "content": "Hello"}],
+                "elevenlabs_extra_body": {"session_token": "opaque-token"},
+            },
+        )
+
+    events = _sse_events(response.text)
+    assert '"role": "assistant"' in events[0]
+    assert '"content": "real answer"' in events[1]
+    assert "One moment" not in response.text

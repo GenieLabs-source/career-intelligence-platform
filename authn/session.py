@@ -14,6 +14,9 @@ from starlette.responses import Response
 
 _SESSION_ISSUER = "job-genie"
 _SESSION_VERSION = 1
+# Cookies minted before email/password sign-in existed carry "google" and keep
+# verifying; only these two providers ever issue a browser session.
+_SESSION_PROVIDERS = frozenset({"google", "password"})
 _MIN_SECRET_BYTES = 32
 _INTERNAL_SERVICE_CONTEXT = b"job-genie:internal-service:v1"
 
@@ -92,6 +95,9 @@ class AuthenticatedUser:
     # decode as epoch 0, so active pre-rollout sessions remain valid while a
     # delete/reactivate transition (epoch > 0) invalidates every older cookie.
     identity_epoch: int = 0
+    # Which sign-in minted this session: "google" or "password". Read back for
+    # audit and so a password-only policy can be enforced per provider later.
+    provider: str = "google"
 
     def with_session(
         self,
@@ -128,6 +134,8 @@ def create_session_token(
         )
     if type(user.identity_epoch) is not int or user.identity_epoch < 0:
         raise SessionError("Session identity epoch is invalid")
+    if user.provider not in _SESSION_PROVIDERS:
+        raise SessionError("Session provider is invalid")
     issued_at = int(time.time() if now is None else now)
     session_user = user.with_session(
         issued_at=issued_at,
@@ -137,7 +145,7 @@ def create_session_token(
     payload = {
         "v": _SESSION_VERSION,
         "iss": _SESSION_ISSUER,
-        "provider": "google",
+        "provider": session_user.provider,
         "sub": session_user.subject,
         "person_id": session_user.person_id,
         "email": session_user.email,
@@ -191,7 +199,8 @@ def decode_session_token(
         raise SessionError("Session payload is malformed")
     if payload.get("v") != _SESSION_VERSION or payload.get("iss") != _SESSION_ISSUER:
         raise SessionError("Session issuer or version is invalid")
-    if payload.get("provider") != "google":
+    provider = payload.get("provider")
+    if provider not in _SESSION_PROVIDERS:
         raise SessionError("Session provider is invalid")
 
     issued_at = payload.get("iat")
@@ -229,6 +238,7 @@ def decode_session_token(
         issued_at=issued_at,
         expires_at=expires_at,
         identity_epoch=identity_epoch,
+        provider=provider,
     )
 
 

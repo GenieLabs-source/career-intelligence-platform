@@ -138,6 +138,10 @@ async def test_gateway_routes_task_model_and_normalizes_user_message():
         "system": "Return JSON",
         "max_tokens": 321,
         "temperature": None,
+        # Unset: the provider's own default applies. Only a caller with a
+        # reason to care - extraction, which must not spend its ceiling
+        # thinking - says otherwise.
+        "reasoning": None,
     }]
 
 
@@ -1457,3 +1461,85 @@ async def test_embedding_gateway_rejects_vector_index_dimension_mismatch_before_
     with pytest.raises(ProviderConfigurationError, match="Neo4j"):
         await gateway.embed("career")
     assert provider.called is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reasoning", "expected"),
+    [(False, {"enabled": False}), (True, {"enabled": True}), (None, None)],
+)
+async def test_openrouter_adapter_forwards_the_callers_reasoning_choice(
+    reasoning, expected
+):
+    """Thinking is billed as output and drawn from the caller's max_tokens.
+
+    A caller that only wants a document copied into a schema must be able to
+    say so: on a model that thinks by default, the thinking spends the very
+    ceiling the answer needs and the answer is cut off mid-object.
+    """
+    observed: dict = {}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        observed["body"] = json.loads(request.content)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "copied"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 3},
+        })
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    config = Settings.from_env({
+        "AI_PROVIDER": "openrouter",
+        "LLM_API_KEY": "shared-openrouter-key",
+    })
+    provider = OpenAICompatibleProvider(config, client=client)
+    try:
+        await AIGateway(config, provider=provider).generate(
+            model="anthropic/claude-sonnet-5",
+            user="resume text",
+            max_tokens=80,
+            reasoning=reasoning,
+        )
+    finally:
+        await client.aclose()
+
+    assert observed["body"].get("reasoning") == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reasoning", "expected"),
+    [
+        (False, {"type": "disabled"}),
+        (True, {"type": "adaptive"}),
+        (None, None),
+    ],
+)
+async def test_anthropic_adapter_forwards_the_callers_reasoning_choice(
+    reasoning, expected
+):
+    requests: list[dict] = []
+
+    class Messages:
+        async def create(self, **kwargs):
+            requests.append(kwargs)
+            return SimpleNamespace(
+                content=[SimpleNamespace(text="copied")],
+                usage=SimpleNamespace(input_tokens=10, output_tokens=3),
+                stop_reason="end_turn",
+            )
+
+    config = Settings.from_env({
+        "AI_PROVIDER": "anthropic",
+        "AI_API_KEY": "anthropic-unit-key",
+    })
+    provider = AnthropicProvider(config, client=SimpleNamespace(messages=Messages()))
+
+    await provider.generate(
+        model="claude-sonnet-5",
+        messages=[{"role": "user", "content": "resume text"}],
+        system="system",
+        max_tokens=99,
+        reasoning=reasoning,
+    )
+
+    assert requests[0].get("thinking") == expected

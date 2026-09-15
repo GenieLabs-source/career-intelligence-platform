@@ -134,6 +134,8 @@
   .voice-fab{display:inline-flex;align-items:center;gap:6px;padding:8px 18px;border-radius:24px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-size:13px;font-weight:600;cursor:pointer;transition:.15s;box-shadow:0 1px 4px rgba(0,0,0,.06)}
   .voice-fab:hover{border-color:var(--r);color:var(--r);background:var(--r50)}
   .voice-fab.live{background:var(--r);color:#fff;border-color:var(--r);animation:pulse 1.5s infinite}
+  .voice-fab:disabled,.voice-fab:disabled:hover{cursor:not-allowed;opacity:.72;border-color:var(--line);background:var(--line2);color:var(--sub);box-shadow:none}
+  .voice-soon{padding:2px 7px;border-radius:999px;background:var(--r50);color:var(--r-d);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
   .hint{max-width:720px;margin:9px auto 0;text-align:center;font-size:11px;color:var(--faint)}
 
   /* drawers */
@@ -236,9 +238,9 @@
         <button class="cbtn send" id="send" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 11l5-5 5 5M12 6v14"/></svg></button>
       </div>
       <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px">
-        <button class="voice-fab" id="mic" title="Talk to Starity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4"/></svg> <span>Talk to Starity</span></button>
+        <button type="button" class="voice-fab" id="mic" disabled aria-disabled="true" title="Voice coaching is coming soon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4"/></svg> <span>Voice</span><span class="voice-soon">Coming soon</span></button>
       </div>
-      <div class="hint">Voice and text share one memory. We’ll tell you if a turn cannot be saved.</div>
+      <div class="hint">Voice coaching is coming soon. Text coaching is available now.</div>
     </div>
   </div>
 </div>
@@ -432,7 +434,7 @@ function renderEmpty(){ hasMsg=false;
   if(isDiscoveryMode){
     $("#inner").innerHTML=`<div class="empty"><div class="sphere"></div>
       <h2>Career Discovery</h2>
-      <p>I'll ask targeted questions to build on the Career DNA you have saved and uncover strengths, motivators, and aspirations that documents cannot show. Click the mic or type to begin.</p>
+      <p>I'll ask targeted questions to build on the Career DNA you have saved and uncover strengths, motivators, and aspirations that documents cannot show. Type to begin.</p>
       <div id="disc-progress" style="max-width:340px;margin:16px auto 0">
         <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-bottom:6px"><span>Progress</span><span id="disc-pct">0%</span></div>
         <div style="height:6px;border-radius:3px;background:var(--line2);overflow:hidden"><div id="disc-bar" style="height:100%;width:0%;background:var(--r);border-radius:3px;transition:width .4s"></div></div>
@@ -440,7 +442,7 @@ function renderEmpty(){ hasMsg=false;
   } else {
     $("#inner").innerHTML=`<div class="empty"><div class="sphere"></div>
       <h2>Let's build your career, <em>together</em>.</h2>
-      <p>I'm Starity — your AI career coach. Tell me where you're at, and we'll turn it into a clear plan you can actually follow. Talk or type.</p>
+      <p>I'm Starity — your AI career coach. Tell me where you're at, and we'll turn it into a clear plan you can actually follow. Type your message below.</p>
       <div class="starters"><button class="starter">I feel stuck and want a change</button><button class="starter">Help me prep for an interview</button><button class="starter">Build me a 30-day plan</button></div></div>`;
     bindStarters();
   }
@@ -775,7 +777,9 @@ function setSendBusy(busy){
   input.disabled=busy;
   input.readOnly=!busy&&Boolean(pendingSend);
   $("#send").disabled=busy||Boolean(pendingSend)||!input.value.trim();
-  ["newBtn","newBtnTop","mic"].forEach(id=>{ const button=$("#"+id); if(button) button.disabled=busy; });
+  ["newBtn","newBtnTop"].forEach(id=>{ const button=$("#"+id); if(button) button.disabled=busy; });
+  const voiceButton=$("#mic");
+  if(voiceButton) voiceButton.disabled=true;
 }
 
 function abandonPendingSend(){
@@ -990,7 +994,7 @@ function resetVoiceUI(generation){
   voicePendingUserTurn=null;
   voicePendingAssistantTurn=null;
   $("#stage").classList.remove("show");
-  if($("#mic")){ $("#mic").classList.remove("live"); $("#mic").disabled=false; }
+  if($("#mic")){ $("#mic").classList.remove("live"); $("#mic").disabled=true; }
   $("#connText").textContent="Ready";
   if(ampRAF){ cancelAnimationFrame(ampRAF); ampRAF=null; }
   setAmp(0);

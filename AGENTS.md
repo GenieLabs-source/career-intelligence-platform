@@ -13,7 +13,7 @@ generic advice.
 | Career DNA graph | `career_dna_service` + Neo4j | ADR-001 makes Neo4j the primary store |
 | Coaching, plans, follow-ups, billing | `brain_api` + Postgres/Redis | **no Neo4j dependency — keep it that way** |
 | Voice | `voice_agent_service` | opt-in via `enable_voice_service` |
-| Auth | `brain_api/google_auth.py` + `authn/` | Google session; there is **no** email/password auth |
+| Auth | `brain_api/google_auth.py` + `brain_api/password_auth.py` + `authn/` | Google sign-in and email/password sign-in mint the **same** signed session cookie; an unverified (password) email never links to another account's profile |
 | Static UI | S3 + CloudFront | `iac/functions/spa-rewrite.js` decides what `/` serves |
 
 `starity.co` is the marketing website and is **not** served from this repo.

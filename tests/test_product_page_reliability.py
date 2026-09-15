@@ -10,14 +10,92 @@ def _page(name: str) -> str:
     return (PRODUCT / name).read_text(encoding="utf-8")
 
 
-def test_signup_explains_one_google_flow_for_new_and_returning_users():
+def test_voice_controls_are_clearly_unavailable_and_stay_disabled():
+    coach = _page("coach.html")
+    signup = _page("signup.html")
+
+    coach_button = coach[
+        coach.index('<button type="button" class="voice-fab"'):
+        coach.index("</button>", coach.index('<button type="button" class="voice-fab"'))
+    ]
+    assert "disabled" in coach_button
+    assert 'aria-disabled="true"' in coach_button
+    assert "Coming soon" in coach_button
+
+    send_busy = coach[coach.index("function setSendBusy(busy)"):]
+    send_busy = send_busy[:send_busy.index("function abandonPendingSend()")]
+    reset_voice = coach[coach.index("function resetVoiceUI(generation)"):]
+    reset_voice = reset_voice[:reset_voice.index("async function teardownVoice")]
+    assert "voiceButton.disabled=true" in send_busy
+    assert '$("#mic").disabled=true' in reset_voice
+    assert '$("#mic").disabled=false' not in reset_voice
+
+    assert 'var INTERVIEW_VOICE_AVAILABLE = false;' in signup
+    assert "mode === 'voice' && INTERVIEW_VOICE_AVAILABLE" in signup
+    assert "if (!INTERVIEW_VOICE_AVAILABLE) return;" in signup
+    assert 'aria-disabled="true" disabled title="Voice coaching is coming soon"' in signup
+    assert "!INTERVIEW_VOICE_AVAILABLE || !enabled || ivVoiceStarting" in signup
+
+
+def test_signup_offers_google_and_email_password_with_one_landing():
     source = _page("signup.html")
 
     assert "Sign in or create your account" in source
-    assert "same Google button whether you are new or returning" in source
-    assert "No separate password is needed" in source
-    assert "Returning users continue to their saved profile" in source
+    assert "Continue with Google, or use your email and a password" in source
+    assert "Returning users go straight to their saved profile" in source
     assert source.count('class="step-label done">Your account</span>') == 2
+    # Google and the email form both land in the same continuation, so a
+    # person is routed the same way whichever door they came through.
+    assert source.count("await _finishSignIn(result);") == 2
+    assert "await _continueAfterAuthentication(authedId, result);" in source
+
+
+def test_signup_email_form_uses_the_server_session_and_keeps_no_password():
+    source = _page("signup.html")
+    form = source[source.index('<form id="password-form"'):source.index("</form>")]
+    submit = source[
+        source.index("async function _submitPasswordForm()"):
+        source.index("function _initPasswordForm()")
+    ]
+
+    # No native post: the browser session comes back as an HttpOnly cookie
+    # plus a CSRF token through the same client every other call uses.
+    assert "action=" not in form
+    assert 'autocomplete="email"' in form
+    assert 'type="password"' in form
+    assert "signup ? 'new-password' : 'current-password'" in source
+    assert "window.StarityAPI.brain(signup ? '/auth/signup' : '/auth/login'" in submit
+    assert "csrf_token: _loginCsrfToken()" in submit
+    assert "localStorage" not in submit
+    assert "sessionStorage" not in submit
+    assert "passwordInput.value = '';" in submit
+    assert 'id="signin-error"' in source
+    assert 'id="signin-status"' in source
+
+
+def test_signup_continuation_needs_one_round_trip_and_shows_progress():
+    """After the credential is accepted the page used to ask for the unfinished
+    discovery, wait, then ask for the profile, wait again, and only then move
+    on, with nothing on screen saying anything was happening."""
+    source = _page("signup.html")
+    body = source[
+        source.index("async function _continueAfterAuthentication(id, hints)"):
+        source.index("function _postOnboardingDestination()")
+    ]
+
+    assert "typeof hints.profile_exists === 'boolean'" in body
+    assert "var discoveryLookup = resumeDiscoveryAfterAuthentication(id);" in body
+    assert "_profileLookupState(id)" in body
+    # Both lookups are in flight before either is awaited.
+    assert body.index("var discoveryLookup") < body.index("var profileLookup")
+    assert body.index("var profileLookup") < body.index("await discoveryLookup")
+    # The hint from /auth/me routes a returning visitor the same way.
+    assert "await _continueAfterAuthentication(restoredId, me);" in source
+    # Something is on screen for the whole wait, and cleared on every retry
+    # path that returns to the card.
+    assert "_setAuthBusy(true, 'Signing you in with Google" in source
+    assert "_setAuthBusy(true, signup ? 'Creating your account" in source
+    assert source.count("_setAuthBusy(false);") >= 4
 
 
 def test_signup_resume_upload_is_bound_to_the_reserved_identity_epoch():
@@ -497,3 +575,29 @@ def test_signup_progress_bar_follows_the_planned_question_count():
     ]
     assert "ivQCount / planned" in progress
     assert "ivQCount / 10" not in progress
+
+
+def test_a_slider_that_opens_on_a_value_does_not_demand_a_drag():
+    """A shown value is an answer, except where nobody could have guessed it.
+
+    Risk appetite opens at the midpoint of a ten-point scale and salary
+    expectation at a figure; both are legible answers, and blocking Next until
+    the control is dragged asked people to restate what the screen already
+    said. Current compensation is excluded on purpose: a defaulted figure there
+    enters the profile as a stated salary and feeds the growth read.
+    """
+    source = _page("signup.html")
+    gate = source[
+        source.index("var sliderStart ="):
+        source.index("var optionQuestion =")
+    ]
+
+    assert "q.defaultIsAnswer && sliderStart > 0" in gate
+    for key, expected in (
+        ("risk_tolerance", True),
+        ("salary_target", True),
+        ("current_salary", False),
+    ):
+        definition = source[source.index(f"key: '{key}'"):]
+        definition = definition[: definition.index("},")]
+        assert ("defaultIsAnswer: true" in definition) is expected, key

@@ -9,22 +9,29 @@ EXCEPTION
 END
 $$;
 
--- ── AUTHENTICATED GOOGLE ACCOUNTS ─────────────────────────────────────────
+-- ── AUTHENTICATED ACCOUNTS (Google sign-in and email/password) ─────────────
 CREATE TABLE IF NOT EXISTS auth_accounts (
-    provider          TEXT        NOT NULL,
-    provider_subject  TEXT        NOT NULL,
-    person_id         TEXT        NOT NULL UNIQUE,
-    email             TEXT        NOT NULL,
-    display_name      TEXT        NOT NULL,
-    picture_url       TEXT,
-    hosted_domain     TEXT,
-    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    last_login_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    provider            TEXT        NOT NULL,
+    provider_subject    TEXT        NOT NULL,
+    person_id           TEXT        NOT NULL UNIQUE,
+    email               TEXT        NOT NULL,
+    display_name        TEXT        NOT NULL,
+    picture_url         TEXT,
+    hosted_domain       TEXT,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_login_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deactivated_at      TIMESTAMPTZ,
+    password_hash       TEXT,
+    password_updated_at TIMESTAMPTZ,
+    email_verified      BOOLEAN     NOT NULL DEFAULT FALSE,
     PRIMARY KEY (provider, provider_subject)
 );
 
 CREATE INDEX IF NOT EXISTS auth_accounts_email_idx ON auth_accounts (email);
+CREATE UNIQUE INDEX IF NOT EXISTS auth_accounts_password_email_active_idx
+    ON auth_accounts (lower(email))
+ WHERE provider = 'password' AND deactivated_at IS NULL;
 
 -- ── EVENT LOG (immutable audit trail, 7-year retention) ────────────────────
 CREATE TABLE IF NOT EXISTS event_log (

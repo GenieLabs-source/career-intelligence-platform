@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import math
 import os
 import re
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -168,6 +170,177 @@ _RESUME_EXTRACTION_CAP = 80000
 _DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 32000
 
 
+# Which schema sections need a model that reasons about the text and which
+# only need it transcribed. Experience and achievements travel together because
+# an achievement points at the role it sits under; skills need a proficiency
+# inferred from context. Education, certifications and the residue are copying.
+# The split only happens when a separate model is configured for the reasoning
+# sections (AI_MODEL_EXTRACTION_REASONING); otherwise the resume is read once,
+# exactly as before.
+_EXTRACTION_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("extraction_reasoning", ("work_history", "achievements", "skills")),
+    ("extraction", ("education", "certifications", "additional_evidence")),
+)
+
+
+def _extraction_passes() -> tuple[tuple[str, tuple[str, ...] | None], ...]:
+    """The model calls one extraction makes: (task, sections or None for all)."""
+    model_for = getattr(getattr(gateway, "config", None), "model_for", None)
+    if model_for is None or model_for("extraction_reasoning") == model_for("extraction"):
+        return (("extraction", None),)
+    return _EXTRACTION_GROUPS
+
+
+def _task_for_section(section: str) -> str:
+    for task, sections in _extraction_passes():
+        if sections is None or section in sections:
+            return task
+    return "extraction"
+
+
+def _extraction_user_prompt(
+    resume_text: str,
+    sections: tuple[str, ...] | None,
+) -> str:
+    prompt = f"Resume text:\n\n{resume_text}"
+    if sections is None:
+        return prompt
+    named = ", ".join(f'"{section}"' for section in sections)
+    return (
+        f"{prompt}\n\n"
+        f"Return only the {named} section(s) of the schema, as complete and "
+        "as literally copied as you can make it. Every other section must be "
+        "an empty list."
+    )
+
+
+def _combine_usages(usages: list[dict[str, Any]]) -> dict[str, Any]:
+    """One usage record for however many calls read the resume."""
+    first = usages[0]
+    return {
+        "provider": first["provider"],
+        "model": " + ".join(dict.fromkeys(str(u["model"]) for u in usages)),
+        "input_tokens": sum(int(u["input_tokens"]) for u in usages),
+        "output_tokens": sum(int(u["output_tokens"]) for u in usages),
+        "total_tokens": sum(int(u["total_tokens"]) for u in usages),
+        "estimated_cost_usd": sum(float(u["estimated_cost_usd"]) for u in usages),
+        "usage_source": first["usage_source"],
+        "usage_estimated": any(bool(u["usage_estimated"]) for u in usages),
+    }
+
+
+@dataclass
+class _ExtractionRead:
+    """What the model calls returned, merged back into one extraction."""
+
+    extraction: dict[str, Any] | None
+    raw: str
+    usage: dict[str, Any]
+    truncated: bool
+
+
+async def _extraction_generate(task: str, user: str, resume_text: str) -> Any:
+    """One reading of a resume by the model, on the terms extraction needs.
+
+    Every call that reads a resume into the schema wants the same terms, so
+    they are stated once here instead of at each call site.
+    """
+    return await gateway.generate(
+        task=task,
+        max_tokens=_resume_extraction_max_tokens(resume_text),
+        system=EXTRACTION_SYSTEM,
+        user=user,
+        # Copying a document into a schema has one right answer. Sampling
+        # returned a different set of records each run, so the same resume
+        # was accepted once and refused the next time; at zero a fix can be
+        # told from a lucky draw. A model that has removed sampling control
+        # ignores this, and extraction is not reproducible on that model.
+        temperature=0.0,
+        # Extraction transcribes a document; it does not reason about one.
+        # Where the model thinks by default, the thinking is billed as output
+        # and drawn from the very ceiling the JSON needs - which cut real
+        # resumes off mid-object while the ceiling still looked generous.
+        reasoning=False,
+    )
+
+
+async def _run_extraction_passes(
+    passes: tuple[tuple[str, tuple[str, ...] | None], ...],
+    resume_text: str,
+) -> _ExtractionRead:
+    """Run the given passes together and merge the sections each one owns."""
+    responses = await asyncio.gather(*(
+        _extraction_generate(
+            task,
+            _extraction_user_prompt(resume_text, sections),
+            resume_text,
+        )
+        for task, sections in passes
+    ))
+    usage = _combine_usages([_response_usage(r) for r in responses])
+    truncated = any(_extraction_was_truncated(r) for r in responses)
+    raws = [r.text.strip() for r in responses]
+    raw = "\n".join(raws)
+    merged: dict[str, Any] | None = None
+    for (_task, sections), text in zip(passes, raws):
+        try:
+            parsed = extract_json(text)
+        except ProviderResponseError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            return _ExtractionRead(None, raw, usage, truncated)
+        if sections is None:
+            merged = parsed
+            continue
+        if merged is None:
+            merged = {k: v for k, v in parsed.items() if k not in SECTION_ALLOWED_KEYS}
+        merged.update({section: parsed.get(section) or [] for section in sections})
+    return _ExtractionRead(merged, raw, usage, truncated)
+
+
+async def _read_resume(resume_text: str) -> _ExtractionRead:
+    """Read the resume, splitting the reading when one answer cannot hold it.
+
+    A pass that runs out of output budget has not met a resume that is too
+    long. It has met a schema too large to emit in a single answer: the v2
+    contract quotes the document back inside every record, so the JSON is a
+    multiple of the resume and one cut-off object voids all of it.
+
+    Asking for one section group at a time gives each answer the whole ceiling
+    for a fraction of the schema. That is the difference between a retry that
+    works and telling a candidate to shorten their CV. The split machinery is
+    the same one a separate reasoning model uses, so there is one way to read
+    a resume in parts, not two.
+    """
+    passes = _extraction_passes()
+    read = await _run_extraction_passes(passes, resume_text)
+    if not read.truncated or len(passes) > 1:
+        return read
+
+    logger.warning(
+        "resume_extraction_truncated chars=%d ceiling=%d output_tokens=%s "
+        "model=%s action=split_by_section",
+        len(resume_text),
+        _resume_extraction_max_tokens(resume_text),
+        read.usage["output_tokens"],
+        read.usage["model"],
+    )
+    split = await _run_extraction_passes(_EXTRACTION_GROUPS, resume_text)
+    if split.truncated:
+        logger.warning(
+            "resume_extraction_truncated_after_split chars=%d ceiling=%d",
+            len(resume_text),
+            _resume_extraction_max_tokens(resume_text),
+        )
+    return _ExtractionRead(
+        split.extraction,
+        split.raw,
+        # Both readings were billed, so both have to reach the spend log.
+        _combine_usages([read.usage, split.usage]),
+        split.truncated,
+    )
+
+
 def _resume_extraction_max_tokens(resume_text: str = "") -> int:
     """Room for the extraction this resume should produce, and no more.
 
@@ -326,17 +499,10 @@ async def _retry_dropped_sections(
     for section in sections:
         before = len(extraction.get(section) or [])
         try:
-            response = await gateway.generate(
-                task="extraction",
-                max_tokens=_resume_extraction_max_tokens(resume_text),
-                system=EXTRACTION_SYSTEM,
-                user=(
-                    f"Resume text:\n\n{resume_text}\n\n"
-                    f"Return only the \"{section}\" section of the schema, as "
-                    f"complete and as literally copied as you can make it. "
-                    f"Every other section must be an empty list."
-                ),
-                temperature=0.0,
+            response = await _extraction_generate(
+                _task_for_section(section),
+                _extraction_user_prompt(resume_text, (section,)),
+                resume_text,
             )
             candidate = _normalize_extraction(extract_json(response.text))
         except Exception as exc:  # noqa: BLE001 - a failed retry is not a failed ingest
@@ -431,18 +597,16 @@ async def _structure_uncovered_lines(
         return extraction, None, []
     excerpt = "\n".join(lines)
     try:
-        response = await gateway.generate(
-            task="extraction",
-            max_tokens=_resume_extraction_max_tokens(resume_text),
-            system=EXTRACTION_SYSTEM,
-            user=(
+        response = await _extraction_generate(
+            "extraction",
+            (
                 f"Resume text:\n\n{resume_text}\n\n"
                 f"These lines of that resume are not represented in any record "
                 f"yet:\n\n{excerpt}\n\n"
                 f"Return records covering only those lines. Every other part of "
                 f"the resume is already extracted - do not return it again."
             ),
-            temperature=0.0,
+            resume_text,
         )
         candidate = _normalize_extraction(extract_json(response.text))
     except Exception as exc:  # noqa: BLE001 - a failed reading is not a failed ingest
@@ -672,7 +836,78 @@ def _quarantine_unsupported_records(
     if dropped:
         report = dict(report)
         report["quarantined_records"] = sorted(dropped)
+    # Quarantine is meant to drop a bad record, never the whole document. On a
+    # metric-dense resume the verifier can reject enough claims that nothing
+    # material survives, and the completeness gate then reads the empty result
+    # as "the model omitted the resume" - so a candidate whose CV is all
+    # numbers is the one who cannot upload it. Keep what the model found when
+    # dropping would leave nothing, and let it travel marked unverified rather
+    # than not at all.
+    if _material_record_total(extraction) and not _material_record_total(survivor):
+        report = dict(report)
+        # Recorded, not restored. Handing these back here would walk them into
+        # canonicalisation and the graph, which is the one thing quarantine
+        # exists to prevent: an ungrounded claim must never be written as a
+        # fact. Persisting them as unverified needs a filter at every write
+        # site, so until that exists the report carries them and the graph
+        # does not.
+        report["quarantine_reverted"] = True
+        report["quarantine_reverted_paths"] = sorted(dropped)
+        report["preserved_unverified"] = _mark_unverified(extraction, dropped)
     return survivor, report, dropped
+
+
+_MATERIAL_RECORD_SECTIONS = (
+    "work_history",
+    "education",
+    "skills",
+    "achievements",
+    "certifications",
+    "additional_evidence",
+)
+
+
+def _material_record_total(extraction: dict[str, Any]) -> int:
+    """How many records this extraction is actually carrying."""
+    total = 0
+    for section in _MATERIAL_RECORD_SECTIONS:
+        value = extraction.get(section)
+        if isinstance(value, list):
+            total += len(value)
+    return total
+
+
+def _mark_unverified(
+    extraction: dict[str, Any],
+    dropped: list[str],
+) -> dict[str, Any]:
+    """Flag the records provenance could not confirm, without removing them.
+
+    Downstream can then show a figure as unconfirmed instead of the page - and
+    anything reading the graph can still tell verified from merely extracted.
+    """
+    if not dropped:
+        return extraction
+    flagged_indexes: dict[str, set[int]] = {}
+    for path in dropped:
+        match = re.match(r"^\$\.([A-Za-z_]+)\[(\d+)\]", path)
+        if match:
+            flagged_indexes.setdefault(match.group(1), set()).add(int(match.group(2)))
+    if not flagged_indexes:
+        return extraction
+    marked = dict(extraction)
+    for section, indexes in flagged_indexes.items():
+        records = marked.get(section)
+        if not isinstance(records, list):
+            continue
+        updated = list(records)
+        for index in indexes:
+            if 0 <= index < len(updated) and isinstance(updated[index], dict):
+                record = dict(updated[index])
+                record["provenance_verified"] = False
+                updated[index] = record
+        marked[section] = updated
+    return marked
 
 
 def _quarantine_once(
@@ -908,35 +1143,15 @@ async def ingest_resume(
         extraction_usage = _reused_snapshot_ai_usage()["extraction"]
     else:
         try:
-            response = await gateway.generate(
-                task="extraction",
-                max_tokens=_resume_extraction_max_tokens(resume_text),
-                system=EXTRACTION_SYSTEM,
-                user=f"Resume text:\n\n{resume_text}",
-                # Copying a document into a schema has one right answer, and no
-                # temperature was being sent at all, so extraction ran at
-                # whatever the provider defaults to. The same resume came back
-                # with a different set of records each time: accepted on one
-                # run, refused on the next for a number the model happened not
-                # to carry through. Sampling bought nothing here and cost
-                # reproducibility, including the ability to tell a fix from a
-                # lucky draw.
-                temperature=0.0,
-            )
+            read = await _read_resume(resume_text)
         except ProviderError as exc:
             return _provider_failure_response(exc)
-        raw = response.text.strip()
-        tokens_used = response.total_tokens
-        extraction_usage = _response_usage(response)
+        raw = read.raw
+        tokens_used = read.usage["total_tokens"]
+        extraction_usage = read.usage
 
-        try:
-            extraction = extract_json(raw)
-            if not isinstance(extraction, dict):
-                raise ProviderResponseError(
-                    "Resume extraction must be a JSON object"
-                )
-        except ProviderResponseError:
-            truncated = _extraction_was_truncated(response)
+        if read.extraction is None:
+            truncated = read.truncated
             return {
                 "status": "error",
                 "reason": (
@@ -944,10 +1159,10 @@ async def ingest_resume(
                     else "extraction_parse_failed"
                 ),
                 "message": (
-                    "This resume is longer than one extraction pass allows, so "
-                    "the analysis was cut off before it finished. Your saved "
-                    "resume data was not changed. Shorten the resume, or raise "
-                    "RESUME_EXTRACTION_MAX_TOKENS, and retry."
+                    "Reading this resume was cut off before it finished, even "
+                    "after splitting it into smaller passes. Your saved resume "
+                    "data was not changed. Please try again with a shorter "
+                    "resume."
                     if truncated
                     else "Resume analysis returned a response that could not be "
                     "read. Your saved resume data was not changed. Please retry."
@@ -958,6 +1173,7 @@ async def ingest_resume(
                 "estimated_cost_usd": extraction_usage["estimated_cost_usd"],
                 "ai_usage": _resume_ai_usage(extraction_usage),
             }
+        extraction = read.extraction
 
     extraction = _normalize_extraction(extraction, resume_text)
     extraction = _recover_named_resume_sections(extraction, resume_text)
@@ -1029,7 +1245,13 @@ async def ingest_resume(
         correlation,
     )
     validation = _runtime_validation(contract_validation, correlation)
-    if not correlation["passed"]:
+    # Refuse the document only when there is nothing to keep. A resume we did
+    # read, whose records we did extract, is not improved by being rejected:
+    # the candidate cannot act on "upload failed", and every downstream feature
+    # - profile, coaching, roadmap - is gated behind having any Career DNA at
+    # all. Provenance still decides what is marked verified; it no longer
+    # decides whether the upload is allowed to exist.
+    if not correlation["passed"] and not _material_record_total(extraction):
         # A quarantined record is the cause even when the symptom is thin
         # coverage: dropping an ungrounded claim is what removed the content.
         # Reporting "you omitted part of your resume" there would blame the
@@ -2965,6 +3187,17 @@ def _quality_failure_response(
 ) -> dict[str, Any]:
     """Return a billed, serializable rejection without mutating the career graph."""
 
+    # An async upload that fails leaves no trace of what the model actually
+    # returned: the diagnostics below travel in the HTTP response, and the
+    # polling state deliberately drops them rather than cache resume content.
+    # Counts carry no resume text, so they can be logged, and they are what
+    # separates "the model returned nothing" from "the gate rejected it all".
+    logger.warning(
+        "resume_quality_failure reason=%s records=%s raw_chars=%d",
+        reason,
+        _section_record_counts(extraction),
+        len(raw_extraction),
+    )
     return {
         "status": "error",
         "reason": reason,
@@ -2985,6 +3218,16 @@ def _quality_failure_response(
         "estimated_cost_usd": float(extraction_usage["estimated_cost_usd"]),
         "ai_usage": _resume_ai_usage(extraction_usage),
     }
+
+
+def _section_record_counts(extraction: Any) -> str:
+    """How many records each section holds, with none of what they say."""
+    if not isinstance(extraction, dict):
+        return "unparsed"
+    return ",".join(
+        f"{section}={len(extraction.get(section) or [])}"
+        for section in SECTION_ALLOWED_KEYS
+    )
 
 
 def _json_safe(value: Any) -> Any:

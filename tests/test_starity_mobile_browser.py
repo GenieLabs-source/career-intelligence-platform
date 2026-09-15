@@ -640,7 +640,12 @@ def test_signup_visible_controls_complete_career_dna_journey():
         assert "selected" in (hybrid.get_attribute("class") or "")
         page.locator("#ca-next-btn").click()
 
+        # Risk appetite opens on 5, which is an answer, so Next is live before
+        # the slider is touched. Wait for the card first: the previous Next is
+        # still on screen, disabled, while its save is in flight.
+        page.get_by_role("heading", name="Risk appetite").wait_for()
         risk_slider = page.locator("#ca-slider")
+        assert page.locator("#ca-next-btn").is_enabled()
         risk_slider.click()
         risk_slider.press("ArrowRight")
         risk_slider.press("ArrowRight")
@@ -648,7 +653,7 @@ def test_signup_visible_controls_complete_career_dna_journey():
 
         page.get_by_role("heading", name="Salary expectation").wait_for()
         salary_slider = page.locator("#ca-slider")
-        assert page.locator("#ca-next-btn").is_disabled()
+        assert page.locator("#ca-next-btn").is_enabled()
         assert salary_slider.get_attribute("aria-labelledby") == "ca-question-title"
         # Setting the range through Playwright's form control path dispatches
         # the same input event without occasionally losing a rapid key repeat
@@ -661,6 +666,17 @@ def test_signup_visible_controls_complete_career_dna_journey():
         # click against the newly rendered card's button with the same id.
         page.locator("#ca-next-btn").focus()
         page.keyboard.press("Enter")
+
+        # Current compensation is the one slider that still asks to be set: a
+        # figure nobody typed would enter the profile as a stated salary.
+        page.get_by_role("heading", name="Current compensation").wait_for()
+        current_slider = page.locator("#ca-slider")
+        assert page.locator("#ca-next-btn").is_disabled()
+        current_slider.fill("14")
+        assert page.locator("#ca-next-btn").is_enabled()
+        page.locator("#ca-next-btn").focus()
+        page.keyboard.press("Enter")
+
         page.locator("#ca-city-toggle").wait_for()
 
         page.locator("#ca-city-toggle").click()
@@ -688,9 +704,11 @@ def test_signup_visible_controls_complete_career_dna_journey():
         assert page.get_by_role("button", name="Text").get_attribute(
             "aria-pressed"
         ) == "true"
-        assert page.get_by_role("button", name="Voice", exact=True).get_attribute(
-            "aria-pressed"
-        ) == "false"
+        voice_mode = page.locator(".iv-mode-btn").filter(has_text="Voice")
+        assert voice_mode.get_attribute("aria-pressed") == "false"
+        assert voice_mode.get_attribute("aria-disabled") == "true"
+        assert voice_mode.is_disabled()
+        assert "coming soon" in voice_mode.inner_text().lower()
         page.locator(".iv-msg.ai").filter(
             has_text="Hi Aditi, welcome."
         ).wait_for()
@@ -780,6 +798,7 @@ def test_signup_visible_controls_complete_career_dna_journey():
         "work_setup",
         "risk_tolerance",
         "salary_target",
+        "current_salary",
         "locations",
         "completed",
     ]

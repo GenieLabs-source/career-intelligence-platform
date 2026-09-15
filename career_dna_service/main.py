@@ -75,8 +75,10 @@ from .privacy.auth import (
     auth_readiness,
     authorize_person,
     canonical_person_id,
+    browser_session_configured,
     ensure_person_not_erased,
     google_session_configured,
+    password_session_configured,
     require_authenticated,
     require_internal,
     require_privileged,
@@ -204,7 +206,13 @@ logging.basicConfig(
 logging.getLogger().setLevel(_LOG_LEVEL)
 
 async def _session_identity_is_current(user: AuthenticatedUser) -> bool:
-    """Reject a Google session issued before this identity was deleted."""
+    """Reject a session issued before this identity was deleted.
+
+    A session minted by a sign-in method that has since been switched off is
+    treated the same way: it is no longer a session this deployment honours.
+    """
+    if user.provider == "password" and not password_session_configured():
+        return False
     try:
         current_epoch = await semantic_memory.person_identity_epoch(user.person_id)
     except semantic_memory.PersonErasedError:
@@ -225,7 +233,7 @@ _cors_origins = [
 app.add_middleware(
     SessionAuthMiddleware,
     config=auth_session_config,
-    session_allowed=google_session_configured,
+    session_allowed=browser_session_configured,
     session_validator=_session_identity_is_current,
     public_paths={"/health", "/ready", "/openapi.json"},
     public_prefixes={"/docs", "/redoc"},
@@ -3725,6 +3733,7 @@ class Phase1Request(BaseModel):
     work_setup: str | list[str] = ""
     risk_tolerance: float | None = Field(default=None, ge=1, le=10)
     salary_target: float | None = Field(default=None, ge=5, le=100)
+    current_salary: float | None = Field(default=None, ge=1, le=100)
     locations: str | list[str] = ""
     name: str = Field(default="", max_length=200)
     title: str = Field(default="", max_length=200)
@@ -3736,6 +3745,7 @@ class Phase1Request(BaseModel):
         "work_setup",
         "risk_tolerance",
         "salary_target",
+        "current_salary",
         "locations",
         "completed",
     ] | None = None
@@ -3760,6 +3770,7 @@ _PHASE1_ANSWER_FIELDS = (
     "work_setup",
     "risk_tolerance",
     "salary_target",
+    "current_salary",
     "locations",
 )
 
@@ -3875,6 +3886,7 @@ async def ingest_phase1_endpoint(
             work_setup=selected("work_setup", ""),
             risk_tolerance=selected("risk_tolerance", None),
             salary_target=selected("salary_target", None),
+            current_salary=selected("current_salary", None),
             locations=selected("locations", ""),
             name=req.name if selected_key is None else "",
             title=req.title if selected_key is None else "",

@@ -264,6 +264,7 @@ async def get_full_profile(person_id: str) -> dict:
              AND trim(coalesce(gp['evidence_json'], '')) <> ''
            )
         RETURN gp['description'] AS description, gp['target_role'] AS target_role,
+               gp['direction_status'] AS direction_status,
                gp['next_move'] AS next_move,
                gp['timeline_years'] AS timeline_years,
                gp['target_timeline_months'] AS target_timeline_months,
@@ -448,7 +449,19 @@ async def get_full_profile(person_id: str) -> dict:
     """, {"pid": person_id}),
         ("salary_rows", """
         MATCH (p:Person {id: $pid})-[:HAS_SALARY_EXPECTATION]->(se:SalaryExpectation)
-        RETURN se.target_lpa AS target_lpa, se.currency AS currency, se.source AS source
+        RETURN se.target_lpa AS target_lpa, se.current_lpa AS current_lpa,
+               se.currency AS currency, se.source AS source
+    """, {"pid": person_id}),
+        ("compensation_rows", """
+        MATCH (p:Person {id: $pid})-[:HAS_COMPENSATION]->(c:Compensation)
+        WITH properties(c) AS cp
+        WHERE cp['profile_eligible'] = true
+          AND cp['assertion_status'] = 'grounded_ai_extracted'
+          AND size(coalesce(cp['source_interaction_ids'], [])) > 0
+          AND trim(coalesce(cp['evidence_json'], '')) <> ''
+        RETURN cp['current_lpa'] AS current_lpa,
+               cp['current_role_start_lpa'] AS current_role_start_lpa,
+               cp['source'] AS source
     """, {"pid": person_id}),
     )
     _rows = dict(
@@ -539,8 +552,9 @@ async def get_full_profile(person_id: str) -> dict:
     career_stage = career_stage_rows[0]["stage"] if career_stage_rows else None
 
     # ── Salary Expectation (Phase 1) ──────────────────────────────────────────
-    salary_rows = _rows["salary_rows"]
-    salary_expectation = salary_rows[0] if salary_rows else None
+    salary_expectation = _salary_expectation(
+        _rows["salary_rows"], _rows["compensation_rows"],
+    )
 
     # ── DNA score summary ──────────────────────────────────────────────────────
     total_nodes = (
@@ -900,6 +914,24 @@ def _normalize_additional_evidence_row(row: dict) -> dict:
         except (TypeError, json.JSONDecodeError):
             normalized["data"] = data_json
     return normalized
+
+
+def _salary_expectation(
+    salary_rows: list[dict],
+    compensation_rows: list[dict],
+) -> dict | None:
+    """One pay record from the onboarding sliders and the discovery answers.
+
+    Onboarding supplies the target and, optionally, current pay; discovery
+    supplies what the person earns now and what they started on, quoted from
+    their own words, so where both name the current figure the quoted one wins.
+    """
+    record = dict(salary_rows[0]) if salary_rows else {}
+    quoted = compensation_rows[0] if compensation_rows else {}
+    for key in ("current_lpa", "current_role_start_lpa"):
+        if quoted.get(key) is not None:
+            record[key] = quoted[key]
+    return record or None
 
 
 def _merge_achievement_rows(role_rows: list[dict], legacy_rows: list[dict]) -> list[dict]:
