@@ -5646,6 +5646,8 @@ async def followup_run(request: _BReq):
 from fastapi import Request as _Request
 from fastapi.responses import PlainTextResponse as _PlainText
 
+_whatsapp_logger = logging.getLogger("brain_api.whatsapp")
+
 
 @app.get("/whatsapp/webhook")
 async def whatsapp_verify(request: _Request):
@@ -5709,9 +5711,23 @@ async def whatsapp_inbound(
                             person_id=person_id, message=text, surface="whatsapp",
                         )
                         await _ensure_person_active(person_id)
-                        await get_messaging_provider().send(to=from_number, body=reply)
+                        result = await get_messaging_provider().send(
+                            to=from_number, body=reply,
+                        )
+                        if not result.ok:
+                            # The provider catches its own transport errors and
+                            # reports them in the result rather than raising, so
+                            # an unchecked result is the only trace a failed
+                            # reply leaves behind.
+                            _whatsapp_logger.error(
+                                "WhatsApp reply not delivered (provider=%s): %s",
+                                result.provider,
+                                result.detail,
+                            )
         except Exception:
-            pass  # never fail the webhook — Meta retries on non-200
+            # Never fail the webhook - Meta retries on non-200 - but do not lose
+            # the reason the reply never went out.
+            _whatsapp_logger.exception("WhatsApp inbound handling failed")
 
     # Ack immediately (Meta requires a fast 200), handle in the background.
     _asyncio.create_task(_handle())
