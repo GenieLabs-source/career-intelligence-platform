@@ -111,7 +111,11 @@ async def test_resume_discovery_jobs_and_embeddings_use_real_provider_http(monke
         ]
 
     @asynccontextmanager
-    async def allow_active_test_person(_person_id):
+    async def allow_active_test_person(
+        _person_id, *, expected_identity_epoch=None
+    ):
+        if expected_identity_epoch is not None:
+            assert expected_identity_epoch == 0
         yield
 
     with _fake_provider_config() as (config, provider_server):

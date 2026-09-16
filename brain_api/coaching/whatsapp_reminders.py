@@ -302,8 +302,7 @@ def _whatsapp_entitled(row: dict[str, Any], now: datetime) -> bool:
     expires_at = _as_utc(row.get("subscription_expires_at"))
     if expires_at is not None and expires_at <= now.astimezone(timezone.utc):
         return False
-    plan = str(row.get("subscription_plan") or "free").removesuffix("_annual")
-    return bool(limit_for(plan, "whatsapp"))
+    return bool(limit_for(row.get("subscription_plan"), "whatsapp"))
 
 
 def _build_candidates(

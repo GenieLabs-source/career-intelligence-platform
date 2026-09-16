@@ -59,8 +59,11 @@ def test_coach_loads_accountability_data_for_the_authenticated_owner():
     assert "renderRecentCheckins(response.outbox)" in source
     assert "loadRoadmapAccountability()" in source
     assert '"/brain/history/"+encodeURIComponent(uid())' in source
-    assert "conversation_history:context.conversation_history" in source
-    assert "session_id:context.session_id" in source
+    assert "conversation_history:history" in source
+    assert "const sessionId=currentSessionId" in source
+    assert "session_id:sessionId" in source
+    assert "starity_plan_context:coach:" in source
+    assert 'await jpost("brain","/brain/plan/generate",body)' in source
     assert "conversation_history:[]" not in source
     assert 'career_dna_summary:$("#dna")' not in source
     assert 'p.title||"Your plan"' not in source
@@ -111,11 +114,20 @@ def test_coach_roadmap_drawer_renders_saved_dynamic_data_after_identity():
             )
             route.fulfill(
                 json={
-                    "plan": {
-                        "title": "Fresh server roadmap",
-                        "horizon": "30 days",
-                        "summary": "Generated from current history",
-                        "action_points": [],
+                        "plan": {
+                            "title": "Fresh server roadmap",
+                            "horizon": "30 days",
+                            "summary": "Generated from current history",
+                            "action_points": [
+                                {
+                                    "title": "Document the target role",
+                                    "why": "The current goal needs a clear target.",
+                                    "how": "Write a one-page brief in one hour.",
+                                    "done_when": "The brief is reviewed.",
+                                    "due_date": "2026-10-01",
+                                    "status": "pending",
+                                }
+                            ],
                     }
                 }
             )

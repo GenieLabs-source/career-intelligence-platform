@@ -73,6 +73,7 @@ jobs:
             tests/test_starity_browser.py \
             tests/test_starity_mobile_browser.py \
             tests/test_product_coach_pricing_reliability.py \
+            tests/test_legacy_roadmap_pricing_reliability.py \
             tests/test_product_hardening_browser.py
 
   service-matrix:

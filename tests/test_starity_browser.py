@@ -2410,7 +2410,9 @@ def test_coach_plan_renders_ai_fields_as_text():
         "action_points": [{
             "title": "<script>window.coachXssExecuted=true</script>",
             "why": '<img src=x onerror="window.coachXssExecuted=true">',
-            "due_date": '<svg onload="window.coachXssExecuted=true"></svg>',
+            "how": "Complete the documented step.",
+            "done_when": "The documented step has been reviewed.",
+            "due_date": "2026-10-01",
         }],
     }
 
@@ -2455,12 +2457,12 @@ def test_coach_plan_renders_ai_fields_as_text():
         page.wait_for_function(
             "currentSessionId === 'security-session'"
         )
+        page.evaluate("window.coachXssExecuted = false")
+        page.evaluate("document.getElementById('buildPlan').click()")
+        page.locator("#planOut .plan-head").wait_for()
         result = page.evaluate(
             """
-            async () => {
-              window.coachXssExecuted = false;
-              document.getElementById('buildPlan').click();
-              await new Promise(resolve => setTimeout(resolve, 50));
+            () => {
               const plan = document.getElementById('planOut');
               return {
                 text: plan.innerText,

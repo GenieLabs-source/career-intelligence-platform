@@ -70,6 +70,10 @@
   .empty-state h2{font-size:20px;margin:12px 0 8px;color:var(--ink)}
   .empty-state p{font-size:14px;max-width:460px;margin:0 auto 20px;line-height:1.6}
   .empty-state .icon{font-size:48px;opacity:.5}
+  .generation-status{margin:-12px 0 18px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:13px;line-height:1.45}
+  .generation-status.info{background:var(--line2);color:var(--sub)}
+  .generation-status.success{background:var(--green-soft);border-color:var(--green);color:var(--green)}
+  .generation-status.error{background:var(--red-soft);border-color:var(--red);color:var(--red)}
 
   .follow-section{margin-top:24px}
   .follow-section h2{font-size:16px;font-weight:700;margin:0 0 14px}
@@ -108,6 +112,7 @@
         <button class="btn primary" id="newPlan">✦ Build from conversation</button>
       </div>
     </div>
+    <div class="generation-status" id="planGenerationStatus" role="status" aria-live="polite" hidden></div>
 
     <div class="tabs-bar">
       <button class="tab-btn on" data-status="active">Active</button>
@@ -162,11 +167,33 @@ async function _bootstrapIdentity() {
   return true;
 }
 
+function responseError(payload, label, status) {
+  const detail = payload && payload.detail;
+  const structuredDetail = detail && typeof detail === "object" ? detail : {};
+  const code = String(structuredDetail.error || (payload && payload.error) || "");
+  const plan = String(structuredDetail.plan || (payload && payload.plan) || "");
+  const metric = String(structuredDetail.metric || (payload && payload.metric) || "");
+  const quotaMessage = code === "quota_exceeded"
+    ? "You have reached your roadmap limit" + (plan ? ` for the ${plan} plan.` : ".")
+    : "";
+  const message = typeof detail === "string" ? detail
+    : (typeof structuredDetail.message === "string" ? structuredDetail.message
+    : (typeof structuredDetail.reason === "string" ? structuredDetail.reason
+    : (payload && typeof payload.message === "string" ? payload.message
+    : (payload && typeof payload.reason === "string" ? payload.reason : ""))));
+  const error = new Error(message || quotaMessage || label + " failed (" + status + ")");
+  error.status = status;
+  error.code = code;
+  error.plan = plan;
+  error.metric = metric;
+  error.retryable = Boolean(structuredDetail.retryable || (payload && payload.retryable));
+  error.upgrade = Boolean(structuredDetail.upgrade || (payload && payload.upgrade));
+  return error;
+}
 async function responseJson(response, label) {
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    const detail = payload && typeof payload.detail === "string" ? payload.detail : "";
-    throw new Error(detail || label + " failed (" + response.status + ")");
+    throw responseError(payload, label, response.status);
   }
   return payload || {};
 }
@@ -295,13 +322,16 @@ function wirePlanActions(plans) {
   });
 }
 
-async function loadPlans() {
+async function loadPlans(options = {}) {
   const url = currentFilter
     ? `/brain/plans/${encodeURIComponent(uid())}?status=${currentFilter}`
     : `/brain/plans/${encodeURIComponent(uid())}`;
   try {
     const r = await jget(url);
-    const plans = Array.isArray(r.plans) ? r.plans : [];
+    if (!Array.isArray(r.plans)) {
+      throw new Error("Roadmap list response was incomplete");
+    }
+    const plans = r.plans;
     if (plans.length === 0) {
       $("#plans").innerHTML = `
         <div class="empty-state">
@@ -313,8 +343,13 @@ async function loadPlans() {
       $("#plans").innerHTML = plans.map(renderPlan).join("");
       wirePlanActions(plans);
     }
+    return plans;
   } catch(e) {
     $("#plans").innerHTML = `<div class="empty-state"><p>Could not load plans. Please try again.</p></div>`;
+    if (options.propagateError) {
+      throw new Error("Your roadmap may have been saved, but the list could not be refreshed. Check your connection and try again.");
+    }
+    return [];
   }
 }
 
@@ -339,41 +374,183 @@ async function archivePlan(id) {
   }
 }
 
-let planGenerationRequestId = null;
-$("#newPlan").onclick = async () => {
-  $("#newPlan").disabled = true;
-  $("#newPlan").textContent = "Building…";
-  const planRequestKey = `starity_plan_request:${uid()}`;
-  if (!planGenerationRequestId) {
-    planGenerationRequestId = sessionStorage.getItem(planRequestKey) || crypto.randomUUID();
-    sessionStorage.setItem(planRequestKey, planGenerationRequestId);
-  }
+const PLAN_GENERATION_MESSAGE = "Build a roadmap from our latest coaching conversation.";
+let planGenerationInFlight = false;
+let planGenerationBody = null;
+function planContextKey() { return `starity_plan_context:roadmap:${uid()}`; }
+function immutablePlanGenerationBody(value) {
+  if (
+    !value || typeof value !== "object" || Array.isArray(value) ||
+    value.user_id !== uid() || value.message !== PLAN_GENERATION_MESSAGE ||
+    typeof value.request_id !== "string" || value.request_id.length < 8 || value.request_id.length > 100 ||
+    !(value.session_id === null || (typeof value.session_id === "string" && value.session_id.trim())) ||
+    !Array.isArray(value.conversation_history) ||
+    !value.conversation_history.every(turn => (
+      turn && typeof turn === "object" && !Array.isArray(turn) &&
+      (turn.role === "user" || turn.role === "assistant") &&
+      typeof turn.content === "string" && Boolean(turn.content.trim())
+    ))
+  ) return null;
+  const history = Object.freeze(value.conversation_history.map(turn => Object.freeze({
+    role: turn.role,
+    content: turn.content
+  })));
+  return Object.freeze({
+    user_id: value.user_id,
+    message: value.message,
+    conversation_history: history,
+    session_id: value.session_id,
+    request_id: value.request_id
+  });
+}
+function readStoredPlanBody() {
+  let serialized;
   try {
-    const profile = await jget(`/brain/profile/${encodeURIComponent(uid())}`);
-    const sessions = await jget(`/brain/sessions/${encodeURIComponent(uid())}`);
-    const latestSession = (sessions.sessions || [])[0];
-    let history = [];
-    if (latestSession) {
-      const h = await jget(`/brain/history/${encodeURIComponent(uid())}?session_id=${encodeURIComponent(latestSession.session_id)}`);
-      history = (h.turns || []).map(t => ({ role: t.role, content: t.text }));
-    }
-    await jpost("/brain/plan/generate", {
-      user_id: uid(),
-      message: "Build a roadmap from our latest coaching conversation.",
-      conversation_history: history,
-      career_dna_summary: profile.summary || "",
-      session_id: latestSession ? latestSession.session_id : null,
-      request_id: planGenerationRequestId,
-    });
-    planGenerationRequestId = null;
-    sessionStorage.removeItem(planRequestKey);
-    toast("Roadmap created!");
-    loadPlans();
-  } catch(e) {
-    toast("Failed to build roadmap");
+    serialized = sessionStorage.getItem(planContextKey());
+  } catch (error) {
+    throw new Error("This browser could not read your saved roadmap retry details. Enable session storage and try again.");
   }
-  $("#newPlan").disabled = false;
-  $("#newPlan").textContent = "✦ Build from conversation";
+  if (!serialized) return null;
+  let parsed;
+  try { parsed = JSON.parse(serialized); }
+  catch (error) { parsed = null; }
+  const body = immutablePlanGenerationBody(parsed);
+  if (body) return body;
+  try { sessionStorage.removeItem(planContextKey()); }
+  catch (error) {
+    throw new Error("This browser could not reset invalid roadmap retry details. Clear this site's session data and try again.");
+  }
+  return null;
+}
+function storePlanGenerationBody(body) {
+  try { sessionStorage.setItem(planContextKey(), JSON.stringify(body)); }
+  catch (error) {
+    throw new Error("This browser could not save the roadmap retry details. Enable session storage and try again.");
+  }
+}
+function clearPlanGenerationBody() {
+  planGenerationBody = null;
+  try {
+    sessionStorage.removeItem(planContextKey());
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+async function preparePlanGenerationBody() {
+  if (planGenerationBody) return planGenerationBody;
+  const stored = readStoredPlanBody();
+  if (stored) {
+    planGenerationBody = stored;
+    return stored;
+  }
+  if (!uid()) throw new Error("Your sign-in is still loading. Please wait and try again.");
+  const sessions = await jget(`/brain/sessions/${encodeURIComponent(uid())}`);
+  if (!Array.isArray(sessions.sessions)) {
+    throw new Error("Your coaching conversations could not be loaded. Please try again.");
+  }
+  const latestSession = sessions.sessions[0] || null;
+  let sessionId = null;
+  let history = [];
+  if (latestSession) {
+    if (typeof latestSession.session_id !== "string" || !latestSession.session_id.trim()) {
+      throw new Error("Your latest coaching conversation was incomplete. Please try again.");
+    }
+    sessionId = latestSession.session_id;
+    const historyResponse = await jget(
+      `/brain/history/${encodeURIComponent(uid())}?session_id=${encodeURIComponent(sessionId)}`
+    );
+    if (!Array.isArray(historyResponse.turns)) {
+      throw new Error("Your coaching conversation history could not be loaded. Please try again.");
+    }
+    history = historyResponse.turns.filter(turn => (
+      turn && (turn.role === "user" || turn.role === "assistant") &&
+      typeof turn.text === "string" && turn.text.trim()
+    )).map(turn => ({role: turn.role, content: turn.text}));
+  }
+  const body = immutablePlanGenerationBody({
+    user_id: uid(),
+    message: PLAN_GENERATION_MESSAGE,
+    conversation_history: history,
+    session_id: sessionId,
+    request_id: crypto.randomUUID()
+  });
+  if (!body) throw new Error("Roadmap retry details could not be prepared. Please try again.");
+  storePlanGenerationBody(body);
+  planGenerationBody = body;
+  return body;
+}
+function validatePlanGenerationResponse(value) {
+  const actions = value && value.plan && value.plan.action_points;
+  if (
+    !value || typeof value !== "object" || Array.isArray(value) ||
+    !value.plan || typeof value.plan !== "object" || Array.isArray(value.plan) ||
+    typeof value.plan.title !== "string" || !value.plan.title.trim() ||
+    typeof value.plan.horizon !== "string" || !value.plan.horizon.trim() ||
+    typeof value.plan.summary !== "string" || !value.plan.summary.trim() ||
+    !Array.isArray(actions) || actions.length < 1 || actions.length > 8 ||
+    !actions.every(action => (
+      action && typeof action === "object" && !Array.isArray(action) &&
+      ["title", "why", "how", "done_when", "due_date"].every(field => (
+        typeof action[field] === "string" && Boolean(action[field].trim())
+      ))
+    ))
+  ) throw new Error("The roadmap service returned an incomplete result. Please retry.");
+  return value;
+}
+function planGenerationErrorMessage(error) {
+  const fallback = "Could not build your roadmap. Check your connection and try again.";
+  const message = error && typeof error.message === "string" && error.message.trim()
+    ? error.message.trim() : fallback;
+  if (error && error.upgrade && message.toLowerCase().indexOf("upgrade") < 0) {
+    return message + " Upgrade your plan to build another roadmap.";
+  }
+  return message;
+}
+function showPlanGenerationStatus(message, tone) {
+  const status = $("#planGenerationStatus");
+  status.textContent = message;
+  status.className = "generation-status " + tone;
+  status.hidden = !message;
+}
+const newPlanButton = $("#newPlan");
+newPlanButton.onclick = async () => {
+  if (planGenerationInFlight) return;
+  planGenerationInFlight = true;
+  let roadmapSaved = false;
+  newPlanButton.disabled = true;
+  newPlanButton.textContent = "Building…";
+  showPlanGenerationStatus("Building your roadmap from the latest coaching conversation…", "info");
+  try {
+    const body = await preparePlanGenerationBody();
+    validatePlanGenerationResponse(await jpost("/brain/plan/generate", body));
+    roadmapSaved = true;
+    await loadPlans({propagateError: true});
+    const retryContextCleared = clearPlanGenerationBody();
+    showPlanGenerationStatus(
+      retryContextCleared
+        ? "Your roadmap was created and saved."
+        : "Your roadmap was created and saved. Refresh before building another roadmap.",
+      "success"
+    );
+    toast(retryContextCleared ? "Roadmap created!" : "Roadmap saved. Refresh before building another.");
+  } catch(error) {
+    const message = roadmapSaved
+      ? "Your roadmap was saved, but the list could not be refreshed. Refresh this page to see it."
+      : planGenerationErrorMessage(error);
+    showPlanGenerationStatus(message, "error");
+    toast(
+      roadmapSaved
+        ? "Roadmap saved. Refresh to see it."
+        : (error && error.upgrade
+          ? "Upgrade your plan to build another roadmap."
+          : "Roadmap was not confirmed. Retry safely.")
+    );
+  } finally {
+    planGenerationInFlight = false;
+    newPlanButton.disabled = false;
+    newPlanButton.textContent = "✦ Build from conversation";
+  }
 };
 
 // Follow-up

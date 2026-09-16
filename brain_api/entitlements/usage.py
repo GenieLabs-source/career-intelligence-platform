@@ -6,7 +6,7 @@ import os
 from datetime import datetime, timezone
 
 from ..billing.store import get_status
-from .limits import METERED, PLAN_LIMITS, limit_for, model_for_plan
+from .limits import METERED, limit_for, model_for_plan
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 
@@ -369,7 +369,11 @@ async def get_usage(person_id: str) -> dict:
     finally:
         if r is not None:
             await r.aclose()
-    return {"plan": plan, "usage": out, "whatsapp": bool(PLAN_LIMITS.get(plan, {}).get("whatsapp"))}
+    return {
+        "plan": plan,
+        "usage": out,
+        "whatsapp": bool(limit_for(plan, "whatsapp")),
+    }
 
 
 async def _person_usage_keys(r, person_id: str) -> set[str]:

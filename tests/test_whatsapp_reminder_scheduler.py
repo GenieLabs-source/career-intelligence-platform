@@ -284,6 +284,14 @@ def test_whatsapp_entitlement_is_required_at_candidate_time(monkeypatch):
     assert annual_candidates == []
 
 
+def test_whatsapp_entitlement_accepts_exact_annual_plan():
+    now = datetime(2026, 9, 1, 9, tzinfo=timezone.utc)
+
+    assert reminders._whatsapp_entitled(
+        _preference(subscription_plan="premium_annual"), now
+    ) is True
+
+
 def test_missing_approved_template_metadata_fails_before_enqueue(monkeypatch):
     monkeypatch.setenv("WHATSAPP_TEMPLATE_CONFIG_JSON", "{}")
     now = datetime(2026, 9, 1, 9, tzinfo=timezone.utc)

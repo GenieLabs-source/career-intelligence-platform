@@ -165,13 +165,52 @@ const $=s=>document.querySelector(s);
 const api=()=>StarityAPI.base("brain");
 const IS_LOCAL_DEMO=StarityAPI.isLocalDemo();
 const uid=()=>localStorage.getItem("starity_person_id")||localStorage.getItem("gc_uid")||(IS_LOCAL_DEMO?"demo-junior-1":"");
-async function jsonResponse(r){
-  const data=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(data.detail||data.error||`Request failed (${r.status})`);
-  return data;
+function responseError(payload, label, status) {
+  const detail = payload && payload.detail;
+  const structured = detail && typeof detail === "object" ? detail : {};
+  const code = String(structured.error || (payload && payload.error) || "");
+  const plan = String(structured.plan || (payload && payload.plan) || "");
+  const metric = String(structured.metric || (payload && payload.metric) || "");
+  const message = [
+    typeof detail === "string" ? detail : "",
+    structured.message,
+    structured.reason,
+    structured.detail,
+    payload && payload.message,
+    payload && payload.reason,
+  ].find(value => typeof value === "string" && value.trim());
+  const quotaMessage = code === "quota_exceeded"
+    ? `The ${metric || "roadmap"} limit has been reached${plan ? ` for your ${plan} plan.` : "."}`
+    : "";
+  const error = new Error(
+    String(message || quotaMessage || (code && !code.includes("_") ? code : "") || `${label} failed (${status})`).trim()
+  );
+  error.status = status;
+  error.code = code;
+  error.plan = plan;
+  error.metric = metric;
+  error.upgrade = Boolean(structured.upgrade || (payload && payload.upgrade));
+  error.retryable = Boolean(structured.retryable || (payload && payload.retryable));
+  return error;
 }
-async function jpost(b,p,x){return jsonResponse(await StarityAPI.request((b||api())+p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(x)}));}
-async function jget(p){return jsonResponse(await StarityAPI.request(api()+p));}
+async function jsonResponse(response, label = "Request") {
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw responseError(payload, label, response.status);
+  return payload || {};
+}
+async function jpost(base, path, payload, label = "Request") {
+  return jsonResponse(
+    await StarityAPI.request((base || api()) + path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+    label
+  );
+}
+async function jget(path, label = "Request") {
+  return jsonResponse(await StarityAPI.request(api() + path), label);
+}
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2200);}
 function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
 $("#logout").onclick = async event => {
@@ -264,17 +303,18 @@ function renderPlan(p) {
     </div>`;
 }
 
-async function loadPlans() {
+async function loadPlans({ throwOnError = false } = {}) {
   if(!uid()){
     renderIdentityRequired();
-    return;
+    return [];
   }
   const url = currentFilter
     ? `/brain/plans/${encodeURIComponent(uid())}?status=${currentFilter}`
     : `/brain/plans/${encodeURIComponent(uid())}`;
   try {
-    const r = await jget(url);
-    const plans = r.plans || [];
+    const r = await jget(url, "Roadmap list");
+    if (!Array.isArray(r.plans)) throw new Error("Roadmap list response was incomplete");
+    const plans = r.plans;
     if (plans.length === 0) {
       $("#plans").innerHTML = `
         <div class="empty-state">
@@ -285,8 +325,11 @@ async function loadPlans() {
     } else {
       $("#plans").innerHTML = plans.map(renderPlan).join("");
     }
+    return plans;
   } catch(e) {
-    $("#plans").innerHTML = `<div class="empty-state"><p>Could not load plans. Is the Brain API running?</p></div>`;
+    $("#plans").innerHTML = `<div class="empty-state"><p>Could not load plans. Please try again.</p></div>`;
+    if (throwOnError) throw e;
+    return null;
   }
 }
 
@@ -301,40 +344,178 @@ async function archivePlan(id) {
   loadPlans();
 }
 
-let planGenerationRequestId = null;
-$("#newPlan").onclick = async () => {
-  if(!uid()){ renderIdentityRequired(); return; }
-  $("#newPlan").disabled = true;
-  $("#newPlan").textContent = "Building…";
-  const planRequestKey = `starity_plan_request:${uid()}`;
-  if (!planGenerationRequestId) {
-    planGenerationRequestId = sessionStorage.getItem(planRequestKey) || crypto.randomUUID();
-    sessionStorage.setItem(planRequestKey, planGenerationRequestId);
-  }
+let planGenerationInFlight = false;
+let planGenerationContext = null;
+function planContextKey(ownerId = uid()) {
+  return `starity_plan_context:legacy-roadmap:${ownerId}`;
+}
+function isPlanGenerationContext(value, ownerId = uid()) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (value.user_id !== ownerId) return false;
+  if (value.message !== "Build a roadmap from our latest coaching conversation.") return false;
+  if (typeof value.request_id !== "string" || value.request_id.length < 8 || value.request_id.length > 100) return false;
+  if (
+    value.session_id !== null &&
+    (typeof value.session_id !== "string" || !value.session_id.trim())
+  ) return false;
+  if (!Array.isArray(value.conversation_history)) return false;
+  return value.conversation_history.every(turn => (
+    turn && typeof turn === "object" &&
+    (turn.role === "user" || turn.role === "assistant") &&
+    typeof turn.content === "string" && turn.content.trim()
+  ));
+}
+function readStoredPlanContext(ownerId) {
+  let serialized;
   try {
-    const sessions = await jget(`/brain/sessions/${encodeURIComponent(uid())}`);
-    const latestSession = (sessions.sessions || [])[0];
-    let history = [];
-    if (latestSession) {
-      const h = await jget(`/brain/history/${encodeURIComponent(uid())}?session_id=${encodeURIComponent(latestSession.session_id)}`);
-      history = (h.turns || []).map(t => ({ role: t.role, content: t.text }));
-    }
-    const r = await jpost(null, "/brain/plan/generate", {
-      user_id: uid(),
-      message: "Build a roadmap from our latest coaching conversation.",
-      conversation_history: history,
-      session_id: latestSession ? latestSession.session_id : null,
-      request_id: planGenerationRequestId,
-    });
-    planGenerationRequestId = null;
-    sessionStorage.removeItem(planRequestKey);
-    toast("Roadmap created!");
-    loadPlans();
-  } catch(e) {
-    toast("Failed to build roadmap");
+    serialized = sessionStorage.getItem(planContextKey(ownerId));
+  } catch (error) {
+    throw new Error("This browser could not read your saved roadmap retry details. Enable session storage and try again.");
   }
-  $("#newPlan").disabled = false;
-  $("#newPlan").textContent = "✦ Build from conversation";
+  if (!serialized) return null;
+  let value;
+  try {
+    value = JSON.parse(serialized);
+  } catch (error) {
+    value = null;
+  }
+  if (isPlanGenerationContext(value, ownerId)) return value;
+  try {
+    sessionStorage.removeItem(planContextKey(ownerId));
+  } catch (error) {
+    throw new Error("This browser could not reset invalid roadmap retry details. Clear this site's session data and try again.");
+  }
+  return null;
+}
+function storePlanContext(context) {
+  try {
+    sessionStorage.setItem(planContextKey(context.user_id), JSON.stringify(context));
+  } catch (error) {
+    throw new Error("This browser could not save the roadmap retry details. Enable session storage and try again.");
+  }
+  planGenerationContext = context;
+}
+function clearPlanContext(ownerId) {
+  planGenerationContext = null;
+  try {
+    sessionStorage.removeItem(planContextKey(ownerId));
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+async function preparePlanGenerationContext() {
+  const ownerId = uid();
+  if (!ownerId) throw new Error("Sign in before building a roadmap.");
+  if (isPlanGenerationContext(planGenerationContext, ownerId)) return planGenerationContext;
+  const stored = readStoredPlanContext(ownerId);
+  if (stored) {
+    planGenerationContext = stored;
+    return stored;
+  }
+
+  const sessions = await jget(
+    `/brain/sessions/${encodeURIComponent(ownerId)}`,
+    "Coaching sessions"
+  );
+  if (uid() !== ownerId) {
+    throw new Error("Your account changed while the roadmap was being prepared. Reload and try again.");
+  }
+  if (!Array.isArray(sessions.sessions)) {
+    throw new Error("Coaching sessions response was incomplete");
+  }
+  const latestSession = sessions.sessions[0] || null;
+  if (
+    latestSession &&
+    (typeof latestSession !== "object" || typeof latestSession.session_id !== "string" || !latestSession.session_id.trim())
+  ) {
+    throw new Error("Coaching session response was incomplete");
+  }
+  let history = [];
+  if (latestSession) {
+    const response = await jget(
+      `/brain/history/${encodeURIComponent(ownerId)}?session_id=${encodeURIComponent(latestSession.session_id)}`,
+      "Coaching history"
+    );
+    if (uid() !== ownerId) {
+      throw new Error("Your account changed while the roadmap was being prepared. Reload and try again.");
+    }
+    if (!Array.isArray(response.turns)) {
+      throw new Error("Coaching history response was incomplete");
+    }
+    history = response.turns.filter(turn => (
+      turn &&
+      (turn.role === "user" || turn.role === "assistant") &&
+      typeof turn.text === "string" && turn.text.trim()
+    )).map(turn => ({ role: turn.role, content: turn.text }));
+  }
+  const context = {
+    user_id: ownerId,
+    message: "Build a roadmap from our latest coaching conversation.",
+    conversation_history: history,
+    session_id: latestSession ? latestSession.session_id : null,
+    request_id: crypto.randomUUID(),
+  };
+  storePlanContext(context);
+  return context;
+}
+
+$("#newPlan").onclick = async () => {
+  if (planGenerationInFlight) return;
+  if(!uid()){ renderIdentityRequired(); return; }
+  planGenerationInFlight = true;
+  let roadmapSaved = false;
+  const button = $("#newPlan");
+  button.disabled = true;
+  button.textContent = "Building…";
+  try {
+    const context = await preparePlanGenerationContext();
+    if (uid() !== context.user_id) {
+      throw new Error("Your account changed while the roadmap was being prepared. Reload and try again.");
+    }
+    const response = await jpost(
+      null,
+      "/brain/plan/generate",
+      context,
+      "Roadmap generation"
+    );
+    const actions = response && response.plan && response.plan.action_points;
+    if (
+      !response.plan || typeof response.plan !== "object" || Array.isArray(response.plan) ||
+      typeof response.plan.title !== "string" || !response.plan.title.trim() ||
+      typeof response.plan.horizon !== "string" || !response.plan.horizon.trim() ||
+      typeof response.plan.summary !== "string" || !response.plan.summary.trim() ||
+      !Array.isArray(actions) || actions.length < 1 || actions.length > 8 ||
+      !actions.every(action => (
+        action && typeof action === "object" && !Array.isArray(action) &&
+        ["title", "why", "how", "done_when", "due_date"].every(field => (
+          typeof action[field] === "string" && Boolean(action[field].trim())
+        ))
+      ))
+    ) {
+      throw new Error("Roadmap response was incomplete");
+    }
+    roadmapSaved = true;
+    await loadPlans({ throwOnError: true });
+    const retryContextCleared = clearPlanContext(context.user_id);
+    toast(
+      retryContextCleared
+        ? "Roadmap created!"
+        : "Roadmap saved. Refresh before building another."
+    );
+  } catch(error) {
+    toast(
+      roadmapSaved
+        ? "Roadmap saved. Refresh to see it."
+        : (error && error.upgrade
+          ? "Upgrade your plan to build another roadmap."
+          : (error && error.message) || "Failed to build roadmap")
+    );
+  } finally {
+    planGenerationInFlight = false;
+    button.disabled = false;
+    button.textContent = "✦ Build from conversation";
+  }
 };
 
 // Follow-up

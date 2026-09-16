@@ -6,7 +6,7 @@ from settings import settings as app_settings
 PLAN_LIMITS: dict[str, dict[str, object]] = {
     "free": {
         "chat_daily": 10,
-        "roadmaps_total": 0,
+        "roadmaps_total": 1,
         "voice_minutes_monthly": 15,
         "whatsapp": False,
         "coaching_model": "haiku",
@@ -103,10 +103,28 @@ FEATURE_FLAGS = tuple(sorted(
     if isinstance(value, bool)
 ))
 
+ANNUAL_PLAN_TIERS = {
+    "starter_annual": "starter",
+    "premium_annual": "premium",
+    "pro_annual": "pro",
+}
 
-def features_for(plan: str) -> dict[str, bool]:
+
+def normalize_plan(plan: object) -> str:
+    """Resolve stored plan IDs to a known entitlement tier, failing closed."""
+    if not isinstance(plan, str):
+        return "free"
+    annual_tier = ANNUAL_PLAN_TIERS.get(plan)
+    if annual_tier is not None:
+        return annual_tier
+    if plan in PLAN_LIMITS:
+        return plan
+    return "free"
+
+
+def features_for(plan: object) -> dict[str, bool]:
     """Every capability flag resolved for one plan."""
-    limits = PLAN_LIMITS.get(plan, PLAN_LIMITS["free"])
+    limits = PLAN_LIMITS.get(normalize_plan(plan), PLAN_LIMITS["free"])
     return {name: bool(limits.get(name)) for name in FEATURE_FLAGS}
 
 
@@ -122,14 +140,16 @@ def unlocks_at(feature: str) -> str | None:
     return None
 
 
-def limit_for(plan: str, metric: str):
-    return PLAN_LIMITS.get(plan, PLAN_LIMITS["free"]).get(metric)
+def limit_for(plan: object, metric: str):
+    return PLAN_LIMITS.get(normalize_plan(plan), PLAN_LIMITS["free"]).get(metric)
 
 
 # ── Ported from Updated-Starity-Merged ──
 
-def model_for_plan(plan: str) -> str:
-    tier = PLAN_LIMITS.get(plan, PLAN_LIMITS["free"]).get("coaching_model", "haiku")
+def model_for_plan(plan: object) -> str:
+    tier = PLAN_LIMITS.get(normalize_plan(plan), PLAN_LIMITS["free"]).get(
+        "coaching_model", "haiku"
+    )
     task_for_tier = {
         "haiku": "triage",
         "sonnet": "reasoning",

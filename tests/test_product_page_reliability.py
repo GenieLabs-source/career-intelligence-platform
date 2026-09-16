@@ -340,9 +340,20 @@ def test_roadmap_actions_fail_closed_and_preview_is_owner_scoped():
     assert "Could not archive the plan" in source
     assert "Could not save follow-up preferences" in source
     assert "window.StarityAPI.clearIdentity();" in source
-    assert "starity_plan_request:" in source
-    assert "request_id: planGenerationRequestId" in source
-    assert "sessionStorage.removeItem(planRequestKey)" in source
+    assert "starity_plan_context:roadmap:" in source
+    assert "let planGenerationInFlight = false" in source
+    assert "if (planGenerationInFlight) return" in source
+    assert "const body = await preparePlanGenerationBody()" in source
+    assert 'jpost("/brain/plan/generate", body)' in source
+    assert "await loadPlans({propagateError: true})" in source
+    assert "sessionStorage.removeItem(planContextKey())" in source
+    assert "finally {" in source
+    generation = source[source.index("const PLAN_GENERATION_MESSAGE") :]
+    generation = generation[:generation.index("// Follow-up")]
+    assert 'jget(`/brain/profile/' not in generation
+    assert "career_dna_summary" not in generation
+    assert "function responseError(payload, label, status)" in source
+    assert 'id="planGenerationStatus" role="status" aria-live="polite"' in source
 
 
 def test_coach_has_one_backend_writer_and_retries_only_ui_owned_voice_turns():

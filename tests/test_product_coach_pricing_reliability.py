@@ -48,6 +48,17 @@ def _serve_ui():
             thread.join(timeout=5)
 
 
+def _complete_roadmap_action(title: str = "Complete the first step") -> dict[str, str]:
+    return {
+        "title": title,
+        "why": "This follows from the coaching goal.",
+        "how": "Spend one focused hour completing the documented step.",
+        "done_when": "The result is written down and reviewed.",
+        "due_date": "2026-10-01",
+        "status": "pending",
+    }
+
+
 def test_product_coach_uses_owned_session_and_fail_closed_service_contracts():
     source = _page("coach.html")
 
@@ -79,8 +90,16 @@ def test_product_coach_uses_owned_session_and_fail_closed_service_contracts():
     assert "await teardownVoice(generation,true)" in error_handler
     assert "voiceTeardownStarted" in source
     assert "await Promise.allSettled(tasks)" in source
-    assert "starity_plan_request:" in source
-    assert "request_id:planGenerationRequestId" in source
+    assert "starity_plan_context:coach:" in source
+    assert "let planGenerationInFlight=false" in source
+    assert "if(planGenerationInFlight) return" in source
+    assert "const body=await preparePlanGenerationBody()" in source
+    assert "const sessionId=currentSessionId" in source
+    assert 'await jpost("brain","/brain/plan/generate",body)' in source
+    assert "await renderPlan(result.plan" in source
+    assert "clearPlanGenerationBody();" in source
+    assert "Roadmap was not confirmed. Retry safely." in source
+    assert "finally{" in source
 
     logout = source[source.index('$("#logout").onclick') :]
     assert logout.index("if(!response.ok)") < logout.index(
@@ -240,6 +259,436 @@ def test_product_coach_chat_retry_reuses_request_without_duplicate_bubble():
         assert page.locator(".turn.you .bubble").count() == 1
         assert page.locator("#input").input_value() == ""
         assert page.get_by_role("button", name="Retry message").count() == 0
+        browser.close()
+
+
+def test_product_coach_roadmap_retry_reuses_the_complete_persisted_body():
+    sync_api = _browser_api()
+    generated_bodies: list[dict[str, object]] = []
+
+    def handle_brain(route):
+        path = urlparse(route.request.url).path
+        if path.endswith("/auth/me"):
+            route.fulfill(status=401, json={"detail": "local demo"})
+        elif "/brain/sessions/" in path:
+            session_id = "session-2" if generated_bodies else "session-1"
+            route.fulfill(
+                json={
+                    "sessions": [
+                        {
+                            "session_id": session_id,
+                            "title": "Roadmap conversation",
+                            "started_at": "2026-09-16T08:00:00Z",
+                        }
+                    ]
+                }
+            )
+        elif "/brain/history/" in path:
+            session_id = route.request.url.split("session_id=", 1)[-1]
+            route.fulfill(
+                json={
+                    "turns": [
+                        {"role": "user", "text": f"Goal from {session_id}"},
+                        {"role": "assistant", "text": "Coach response"},
+                    ]
+                }
+            )
+        elif path.endswith("/brain/plan/generate"):
+            generated_bodies.append(json.loads(route.request.post_data or "{}"))
+            if len(generated_bodies) == 1:
+                route.fulfill(
+                    status=503,
+                    json={
+                        "detail": {
+                            "error": "plan_persistence_unavailable",
+                            "message": "Your roadmap could not be saved. Please retry.",
+                            "retryable": True,
+                        }
+                    },
+                )
+            else:
+                route.fulfill(
+                    json={
+                        "plan": {
+                            "title": "Recovered coach roadmap",
+                            "horizon": "30 days",
+                            "summary": "Recovered safely",
+                            "action_points": [_complete_roadmap_action()],
+                        }
+                    }
+                )
+        else:
+            route.fulfill(json={})
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.route("https://**/*", lambda route: route.abort())
+        page.route("http://localhost:8000/**", handle_brain)
+        page.route("http://localhost:8001/**", lambda route: route.fulfill(json={}))
+        page.goto(
+            f"{base_url}/product/coach.html?panel=roadmap&user=owner-1",
+            wait_until="domcontentloaded",
+        )
+        page.wait_for_function("currentSessionId === 'session-1'")
+        page.evaluate(
+            """
+            window.__roadmapOriginalJget = jget;
+            jget = async function (path) {
+              const result = await window.__roadmapOriginalJget(path);
+              if (typeof path === 'string' && path.includes('/brain/history/')) {
+                currentSessionId = 'session-2';
+              }
+              return result;
+            };
+            """
+        )
+
+        page.evaluate(
+            "document.getElementById('buildPlan').onclick(); "
+            "document.getElementById('buildPlan').onclick();"
+        )
+        page.get_by_text(
+            "Your roadmap could not be saved. Please retry.", exact=True
+        ).wait_for()
+
+        assert len(generated_bodies) == 1
+        first_body = generated_bodies[0]
+        assert first_body["session_id"] == "session-1"
+        assert first_body["conversation_history"][0]["content"].startswith(
+            "Goal from session-1"
+        )
+        assert page.evaluate(
+            "JSON.parse(sessionStorage.getItem("
+            "'starity_plan_context:coach:owner-1'))"
+        ) == first_body
+        assert page.locator("#buildPlan").is_enabled()
+
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("currentSessionId === 'session-2'")
+        page.locator("#buildPlan").click()
+        page.get_by_text("Recovered coach roadmap", exact=True).wait_for()
+
+        assert len(generated_bodies) == 2
+        assert generated_bodies[1] == first_body
+        assert page.evaluate(
+            "sessionStorage.getItem('starity_plan_context:coach:owner-1')"
+        ) is None
+        assert page.locator("#buildPlan").is_enabled()
+        assert page.locator("#buildPlan").text_content() == (
+            "✦ Build my roadmap & timeline"
+        )
+        browser.close()
+
+
+def test_product_roadmap_saved_result_survives_list_refresh_failure():
+    sync_api = _browser_api()
+    generated_bodies: list[dict[str, object]] = []
+    plan_list_calls = 0
+
+    def handle_brain(route):
+        nonlocal plan_list_calls
+        path = urlparse(route.request.url).path
+        if path.endswith("/auth/me"):
+            route.fulfill(status=401, json={"detail": "local demo"})
+        elif "/brain/plans/" in path:
+            plan_list_calls += 1
+            route.fulfill(json={"plans": []} if plan_list_calls == 1 else {})
+        elif "/brain/sessions/" in path:
+            route.fulfill(json={"sessions": []})
+        elif path.endswith("/brain/plan/generate"):
+            generated_bodies.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(
+                json={
+                    "plan": {
+                        "title": "Durably saved roadmap",
+                        "horizon": "30 days",
+                        "summary": "The save succeeded before refresh failed.",
+                        "action_points": [_complete_roadmap_action()],
+                    }
+                }
+            )
+        else:
+            route.fulfill(json={})
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.add_init_script("localStorage.setItem('gc_uid', 'refresh-owner');")
+        page.route("https://**/*", lambda route: route.abort())
+        page.route("http://localhost:8000/**", handle_brain)
+        page.goto(f"{base_url}/product/roadmap.html", wait_until="domcontentloaded")
+        page.get_by_text("No active roadmaps yet", exact=True).wait_for()
+
+        page.locator("#newPlan").click()
+        page.get_by_text(
+            "Your roadmap was saved, but the list could not be refreshed. "
+            "Refresh this page to see it.",
+            exact=True,
+        ).wait_for()
+
+        assert len(generated_bodies) == 1
+        assert plan_list_calls == 2
+        assert page.locator("#toast").text_content() == (
+            "Roadmap saved. Refresh to see it."
+        )
+        assert page.evaluate(
+            "sessionStorage.getItem("
+            "'starity_plan_context:roadmap:refresh-owner') !== null"
+        )
+        assert page.locator("#newPlan").is_enabled()
+        browser.close()
+
+
+def test_product_roadmap_ambiguous_transport_failure_keeps_safe_retry():
+    sync_api = _browser_api()
+    generated_bodies: list[dict[str, object]] = []
+
+    def handle_brain(route):
+        path = urlparse(route.request.url).path
+        if path.endswith("/auth/me"):
+            route.fulfill(status=401, json={"detail": "local demo"})
+        elif "/brain/plans/" in path:
+            route.fulfill(json={"plans": []})
+        elif "/brain/sessions/" in path:
+            route.fulfill(json={"sessions": []})
+        elif path.endswith("/brain/plan/generate"):
+            generated_bodies.append(json.loads(route.request.post_data or "{}"))
+            route.abort("connectionfailed")
+        else:
+            route.fulfill(json={})
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.add_init_script("localStorage.setItem('gc_uid', 'ambiguous-owner');")
+        page.route("https://**/*", lambda route: route.abort())
+        page.route("http://localhost:8000/**", handle_brain)
+        page.goto(f"{base_url}/product/roadmap.html", wait_until="domcontentloaded")
+        page.get_by_text("No active roadmaps yet", exact=True).wait_for()
+
+        page.locator("#newPlan").click()
+        page.get_by_text(
+            "Roadmap was not confirmed. Retry safely.", exact=True
+        ).wait_for()
+
+        assert len(generated_bodies) == 1
+        assert page.evaluate(
+            "JSON.parse(sessionStorage.getItem("
+            "'starity_plan_context:roadmap:ambiguous-owner'))"
+        ) == generated_bodies[0]
+        assert page.locator("#newPlan").is_enabled()
+        browser.close()
+
+
+def test_product_roadmap_retry_skips_profile_and_reuses_persisted_body():
+    sync_api = _browser_api()
+    generated_bodies: list[dict[str, object]] = []
+    requested_paths: list[str] = []
+    sessions_calls = 0
+    history_calls = 0
+
+    def handle_brain(route):
+        nonlocal sessions_calls, history_calls
+        path = urlparse(route.request.url).path
+        requested_paths.append(path)
+        if path.endswith("/auth/me"):
+            route.fulfill(status=401, json={"detail": "local demo"})
+        elif "/brain/plans/" in path:
+            plans = []
+            if len(generated_bodies) > 1:
+                plans = [
+                    {
+                        "id": "11111111-1111-4111-8111-111111111111",
+                        "status": "active",
+                        "title": "Recovered standalone roadmap",
+                        "summary": "Loaded after the idempotent retry",
+                        "action_points": [],
+                    }
+                ]
+            route.fulfill(json={"plans": plans})
+        elif "/brain/sessions/" in path:
+            sessions_calls += 1
+            route.fulfill(
+                json={
+                    "sessions": [
+                        {
+                            "session_id": "latest-session",
+                            "title": "Latest coaching conversation",
+                        }
+                    ]
+                }
+            )
+        elif "/brain/history/" in path:
+            history_calls += 1
+            route.fulfill(
+                json={
+                    "turns": [
+                        {"role": "user", "text": "Move into product leadership"},
+                        {"role": "assistant", "text": "Build evidence first"},
+                    ]
+                }
+            )
+        elif path.endswith("/brain/plan/generate"):
+            generated_bodies.append(json.loads(route.request.post_data or "{}"))
+            if len(generated_bodies) == 1:
+                route.fulfill(
+                    status=503,
+                    json={
+                        "detail": {
+                            "error": "plan_generation_unavailable",
+                            "message": "Your roadmap could not be generated. Please retry.",
+                            "retryable": True,
+                        }
+                    },
+                )
+            else:
+                route.fulfill(
+                    json={
+                        "plan": {
+                            "title": "Recovered standalone roadmap",
+                            "horizon": "90 days",
+                            "summary": "Recovered safely",
+                            "action_points": [_complete_roadmap_action()],
+                        }
+                    }
+                )
+        else:
+            route.fulfill(json={})
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.add_init_script("localStorage.setItem('gc_uid', 'roadmap-owner');")
+        page.route("https://**/*", lambda route: route.abort())
+        page.route("http://localhost:8000/**", handle_brain)
+        page.goto(
+            f"{base_url}/product/roadmap.html",
+            wait_until="domcontentloaded",
+        )
+        page.get_by_text("No active roadmaps yet", exact=True).wait_for()
+
+        page.evaluate(
+            "document.getElementById('newPlan').onclick(); "
+            "document.getElementById('newPlan').onclick();"
+        )
+        page.get_by_text(
+            "Your roadmap could not be generated. Please retry.", exact=True
+        ).wait_for()
+
+        assert len(generated_bodies) == 1
+        first_body = generated_bodies[0]
+        assert first_body == page.evaluate(
+            "JSON.parse(sessionStorage.getItem("
+            "'starity_plan_context:roadmap:roadmap-owner'))"
+        )
+        assert first_body["conversation_history"] == [
+            {"role": "user", "content": "Move into product leadership"},
+            {"role": "assistant", "content": "Build evidence first"},
+        ]
+        assert "career_dna_summary" not in first_body
+        assert not any("/brain/profile/" in path for path in requested_paths)
+        assert page.locator("#newPlan").is_enabled()
+
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_text("No active roadmaps yet", exact=True).wait_for()
+        page.locator("#newPlan").click()
+        page.get_by_text("Recovered standalone roadmap", exact=True).wait_for()
+        page.get_by_text("Your roadmap was created and saved.", exact=True).wait_for()
+
+        assert len(generated_bodies) == 2
+        assert generated_bodies[1] == first_body
+        assert sessions_calls == 1
+        assert history_calls == 1
+        assert page.evaluate(
+            "sessionStorage.getItem("
+            "'starity_plan_context:roadmap:roadmap-owner')"
+        ) is None
+        assert page.locator("#newPlan").is_enabled()
+        assert page.locator("#newPlan").text_content() == (
+            "✦ Build from conversation"
+        )
+        browser.close()
+
+
+def test_product_roadmap_cleanup_failure_does_not_turn_save_into_failure():
+    sync_api = _browser_api()
+    generated_bodies: list[dict[str, object]] = []
+
+    def handle_brain(route):
+        path = urlparse(route.request.url).path
+        if path.endswith("/auth/me"):
+            route.fulfill(status=401, json={"detail": "local demo"})
+        elif "/brain/plans/" in path:
+            plans = []
+            if generated_bodies:
+                plans = [
+                    {
+                        "id": "22222222-2222-4222-8222-222222222222",
+                        "status": "active",
+                        "title": "Saved despite cleanup failure",
+                        "action_points": [],
+                    }
+                ]
+            route.fulfill(json={"plans": plans})
+        elif "/brain/sessions/" in path:
+            route.fulfill(json={"sessions": []})
+        elif path.endswith("/brain/plan/generate"):
+            generated_bodies.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(
+                json={
+                    "plan": {
+                        "title": "Saved despite cleanup failure",
+                        "horizon": "30 days",
+                        "summary": "The save completed before cleanup",
+                        "action_points": [_complete_roadmap_action()],
+                    }
+                }
+            )
+        else:
+            route.fulfill(json={})
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.add_init_script("localStorage.setItem('gc_uid', 'cleanup-owner');")
+        page.route("https://**/*", lambda route: route.abort())
+        page.route("http://localhost:8000/**", handle_brain)
+        page.goto(
+            f"{base_url}/product/roadmap.html",
+            wait_until="domcontentloaded",
+        )
+        page.get_by_text("No active roadmaps yet", exact=True).wait_for()
+        page.evaluate(
+            """
+            window.__originalSessionRemoveItem =
+              sessionStorage.removeItem.bind(sessionStorage);
+            Object.defineProperty(sessionStorage, 'removeItem', {
+              configurable: true,
+              value: function (key) {
+                if (key === 'starity_plan_context:roadmap:cleanup-owner') {
+                  throw new DOMException('storage unavailable', 'SecurityError');
+                }
+                return window.__originalSessionRemoveItem(key);
+              }
+            });
+            """
+        )
+
+        page.locator("#newPlan").click()
+        page.get_by_text("Saved despite cleanup failure", exact=True).wait_for()
+        page.get_by_text(
+            "Your roadmap was created and saved. Refresh before building another roadmap.",
+            exact=True,
+        ).wait_for()
+
+        assert len(generated_bodies) == 1
+        assert page.evaluate(
+            "sessionStorage.getItem("
+            "'starity_plan_context:roadmap:cleanup-owner') !== null"
+        )
+        assert page.locator("#newPlan").is_enabled()
+        assert "not created" not in page.locator("#toast").text_content().lower()
         browser.close()
 
 

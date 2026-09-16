@@ -1160,13 +1160,13 @@ async function loadPlan(){
     if(!Object.prototype.hasOwnProperty.call(response,"plan")){
       throw new Error("Roadmap response was incomplete");
     }
-    if(response.plan) renderPlan(response.plan,null);
+    if(response.plan) await renderPlan(response.plan,null);
     else renderPlanUnavailable("Your dated action plan will appear here once we build it together.");
   }catch(error){
     renderPlanUnavailable("Your roadmap is temporarily unavailable. Reopen this panel to retry.");
   }
 }
-function renderPlan(p,sugg){
+async function renderPlan(p,sugg){
   if(!p||typeof p!=="object") throw new Error("Roadmap response was incomplete");
   let h="";
   if(p.title) h+=`<div class="plan-head">${esc(p.title)}</div>`;
@@ -1320,45 +1320,82 @@ async function loadRoadmapAccountability(){
     loadRecentCheckins()
   ]);
 }
-let planGenerationRequestId=null;
-let planGenerationContext=null;
-function planRequestKey(){return `starity_plan_request:${uid()}`;}
-function planContextKey(){return `starity_plan_context:${uid()}`;}
-function readStoredPlanContext(){
-  try{
-    const value=JSON.parse(sessionStorage.getItem(planContextKey())||"null");
-    if(
-      !value||typeof value!=="object"||
-      typeof value.request_id!=="string"||value.request_id.length<8||
-      value.session_id!==currentSessionId||!Array.isArray(value.conversation_history)
-    ) return null;
-    return value;
-  }catch(error){return null;}
-}
-function clearPlanGenerationContext(){
-  planGenerationRequestId=null;
-  planGenerationContext=null;
-  try{
-    sessionStorage.removeItem(planRequestKey());
-    sessionStorage.removeItem(planContextKey());
-  }catch(error){}
-}
-async function preparePlanGenerationContext(){
-  if(!currentSessionId) throw new Error("Start a coaching conversation before building a roadmap");
+const PLAN_GENERATION_MESSAGE="Build my roadmap from our conversation.";
+let planGenerationInFlight=false;
+let planGenerationBody=null;
+function planContextKey(){return `starity_plan_context:coach:${uid()}`;}
+function immutablePlanGenerationBody(value){
   if(
-    planGenerationContext&&
-    planGenerationContext.request_id===planGenerationRequestId&&
-    planGenerationContext.session_id===currentSessionId
-  ) return planGenerationContext;
-  const stored=readStoredPlanContext();
+    !value||typeof value!=="object"||Array.isArray(value)||
+    value.user_id!==uid()||value.message!==PLAN_GENERATION_MESSAGE||
+    typeof value.request_id!=="string"||value.request_id.length<8||value.request_id.length>100||
+    typeof value.session_id!=="string"||!value.session_id.trim()||
+    !Array.isArray(value.conversation_history)||
+    !value.conversation_history.every(turn=>(
+      turn&&typeof turn==="object"&&!Array.isArray(turn)&&
+      (turn.role==="user"||turn.role==="assistant")&&
+      typeof turn.content==="string"&&Boolean(turn.content.trim())
+    ))
+  ) return null;
+  const history=Object.freeze(value.conversation_history.map(turn=>Object.freeze({
+    role:turn.role,
+    content:turn.content
+  })));
+  return Object.freeze({
+    user_id:value.user_id,
+    message:value.message,
+    conversation_history:history,
+    session_id:value.session_id,
+    request_id:value.request_id
+  });
+}
+function readStoredPlanBody(){
+  let serialized;
+  try{
+    serialized=sessionStorage.getItem(planContextKey());
+  }catch(error){
+    throw new Error("This browser could not read your saved roadmap retry details. Enable session storage and try again.");
+  }
+  if(!serialized) return null;
+  let parsed;
+  try{ parsed=JSON.parse(serialized); }
+  catch(error){ parsed=null; }
+  const body=immutablePlanGenerationBody(parsed);
+  if(body) return body;
+  try{ sessionStorage.removeItem(planContextKey()); }
+  catch(error){
+    throw new Error("This browser could not reset invalid roadmap retry details. Clear this site's session data and try again.");
+  }
+  return null;
+}
+function storePlanGenerationBody(body){
+  try{
+    sessionStorage.setItem(planContextKey(),JSON.stringify(body));
+  }catch(error){
+    throw new Error("This browser could not save the roadmap retry details. Enable session storage and try again.");
+  }
+}
+function clearPlanGenerationBody(){
+  planGenerationBody=null;
+  try{
+    sessionStorage.removeItem(planContextKey());
+    return true;
+  }catch(error){
+    return false;
+  }
+}
+async function preparePlanGenerationBody(){
+  if(planGenerationBody) return planGenerationBody;
+  const stored=readStoredPlanBody();
   if(stored){
-    planGenerationRequestId=stored.request_id;
-    planGenerationContext=stored;
+    planGenerationBody=stored;
     return stored;
   }
+  const sessionId=currentSessionId;
+  if(!sessionId) throw new Error("Start a coaching conversation before building a roadmap.");
   const historyResponse=await jget(
     "/brain/history/"+encodeURIComponent(uid())+
-    "?session_id="+encodeURIComponent(currentSessionId)
+    "?session_id="+encodeURIComponent(sessionId)
   );
   if(!Array.isArray(historyResponse.turns)){
     throw new Error("Conversation history response was incomplete");
@@ -1368,43 +1405,75 @@ async function preparePlanGenerationContext(){
     (turn.role==="user"||turn.role==="assistant")&&
     typeof turn.text==="string"&&turn.text.trim()
   )).map(turn=>({role:turn.role,content:turn.text}));
-  planGenerationRequestId=crypto.randomUUID();
-  planGenerationContext={
-    request_id:planGenerationRequestId,
-    session_id:currentSessionId,
-    conversation_history:history
-  };
-  try{
-    sessionStorage.setItem(planRequestKey(),planGenerationRequestId);
-    sessionStorage.setItem(planContextKey(),JSON.stringify(planGenerationContext));
-  }catch(error){}
-  return planGenerationContext;
+  const body=immutablePlanGenerationBody({
+    user_id:uid(),
+    message:PLAN_GENERATION_MESSAGE,
+    conversation_history:history,
+    session_id:sessionId,
+    request_id:crypto.randomUUID()
+  });
+  if(!body) throw new Error("Roadmap retry details could not be prepared. Please try again.");
+  storePlanGenerationBody(body);
+  planGenerationBody=body;
+  return body;
 }
-$("#buildPlan").onclick=async()=>{ $("#planOut").innerHTML=`<div class="mut">Building your roadmap…</div>`;
+function validatePlanGenerationResponse(value){
+  const actions=value&&value.plan&&value.plan.action_points;
+  if(
+    !value||typeof value!=="object"||Array.isArray(value)||
+    !value.plan||typeof value.plan!=="object"||Array.isArray(value.plan)||
+    typeof value.plan.title!=="string"||!value.plan.title.trim()||
+    typeof value.plan.horizon!=="string"||!value.plan.horizon.trim()||
+    typeof value.plan.summary!=="string"||!value.plan.summary.trim()||
+    !Array.isArray(actions)||actions.length<1||actions.length>8||
+    !actions.every(action=>(
+      action&&typeof action==="object"&&!Array.isArray(action)&&
+      ["title","why","how","done_when","due_date"].every(field=>(
+        typeof action[field]==="string"&&Boolean(action[field].trim())
+      ))
+    ))
+  ) throw new Error("The roadmap service returned an incomplete result. Please retry.");
+  return value;
+}
+function planGenerationErrorMessage(error){
+  const fallback="Could not build your roadmap. Check your connection and try again.";
+  const message=error&&typeof error.message==="string"&&error.message.trim()
+    ?error.message.trim():fallback;
+  if(error&&error.upgrade&&message.toLowerCase().indexOf("upgrade")<0){
+    return message+" Upgrade your plan to build another roadmap.";
+  }
+  return message;
+}
+const buildPlanButton=$("#buildPlan");
+buildPlanButton.onclick=async()=>{
+  if(planGenerationInFlight) return;
+  planGenerationInFlight=true;
+  buildPlanButton.disabled=true;
+  buildPlanButton.textContent="Building…";
+  renderPlanUnavailable("Building your roadmap…");
   try{
-    const context=await preparePlanGenerationContext();
-    const r=await jpost("brain","/brain/plan/generate",{
-      user_id:uid(),
-      message:"Build my roadmap from our conversation.",
-      conversation_history:context.conversation_history,
-      session_id:context.session_id,
-      request_id:context.request_id
-    });
-    if(!r.plan) throw new Error("Roadmap response was incomplete");
-    renderPlan(r.plan,r.suggested_followup_frequency);
-    clearPlanGenerationContext();
-    toast("Roadmap saved");
-  }catch(error){
-    renderPlanUnavailable(
-      error&&error.message
-        ? error.message
-        : "Could not build your roadmap. Please try again."
+    const body=await preparePlanGenerationBody();
+    const result=validatePlanGenerationResponse(
+      await jpost("brain","/brain/plan/generate",body)
     );
+    await renderPlan(result.plan,result.suggested_followup_frequency);
+    const retryContextCleared=clearPlanGenerationBody();
+    toast(
+      retryContextCleared
+        ?"Roadmap saved"
+        :"Roadmap saved. Refresh before building another."
+    );
+  }catch(error){
+    renderPlanUnavailable(planGenerationErrorMessage(error));
     toast(
       error&&error.upgrade
         ? "Upgrade your plan to build another roadmap."
-        : "Roadmap was not saved"
+        : "Roadmap was not confirmed. Retry safely."
     );
+  }finally{
+    planGenerationInFlight=false;
+    buildPlanButton.disabled=false;
+    buildPlanButton.textContent="✦ Build my roadmap & timeline";
   }
 };
 $("#channel").onchange=e=>{ $("#waWrap").style.display=e.target.value==="whatsapp"?"block":"none"; };

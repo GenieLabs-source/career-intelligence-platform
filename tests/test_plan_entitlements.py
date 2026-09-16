@@ -23,9 +23,13 @@ import pytest
 
 from brain_api.entitlements.limits import (
     FEATURE_FLAGS,
+    METERED,
     PLAN_LIMITS,
     PLAN_ORDER,
     features_for,
+    limit_for,
+    model_for_plan,
+    normalize_plan,
     unlocks_at,
 )
 
@@ -77,6 +81,69 @@ def test_a_higher_plan_includes_everything_lower():
         lower = {f for f, on in features_for(cheaper).items() if on}
         higher = {f for f, on in features_for(dearer).items() if on}
         assert lower <= higher, f"{dearer} lost {lower - higher} relative to {cheaper}"
+
+
+@pytest.mark.parametrize("plan", ["starter", "premium", "pro"])
+def test_annual_plans_have_the_same_entitlements_as_their_base_tier(plan):
+    annual_plan = f"{plan}_annual"
+
+    assert normalize_plan(annual_plan) == plan
+    assert features_for(annual_plan) == features_for(plan)
+    for metric in METERED:
+        assert limit_for(annual_plan, metric) == limit_for(plan, metric)
+    assert model_for_plan(annual_plan) == model_for_plan(plan)
+
+
+def test_free_includes_one_roadmap():
+    assert limit_for("free", "roadmaps_total") == 1
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        None,
+        "",
+        "unknown",
+        "not-a-plan_annual",
+        "premium_annual_annual",
+        " premium_annual",
+        "premium_annual ",
+        "PREMIUM_ANNUAL",
+    ],
+)
+def test_invalid_plan_values_fail_closed_to_free(plan):
+    assert normalize_plan(plan) == "free"
+    assert features_for(plan) == features_for("free")
+    for metric in METERED:
+        assert limit_for(plan, metric) == limit_for("free", metric)
+    assert model_for_plan(plan) == model_for_plan("free")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("plan", "whatsapp"),
+    [
+        ("starter_annual", False),
+        ("premium_annual", True),
+        ("pro_annual", True),
+    ],
+)
+async def test_usage_reports_annual_plan_whatsapp_entitlement(
+    monkeypatch, plan, whatsapp
+):
+    from brain_api.entitlements import usage
+
+    async def annual_plan(_person_id):
+        return plan
+
+    monkeypatch.setenv("BRAIN_ENV", "development")
+    monkeypatch.setattr(usage, "current_plan", annual_plan)
+    monkeypatch.setattr(usage, "_redis", lambda: None)
+
+    result = await usage.get_usage("person-1")
+
+    assert result["plan"] == plan
+    assert result["whatsapp"] is whatsapp
 
 
 # -- The pricing page must say what the code enforces -------------------------
