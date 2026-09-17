@@ -70,9 +70,47 @@ def test_product_coach_uses_owned_session_and_fail_closed_service_contracts():
     assert "window.StarityAPI.careerDna" in source
     assert "if(!response.ok)" in source
     assert 'encodeURIComponent(discoverySessionId)+"/complete"' in source
-    assert 'result.status!=="completed"' in source
+    # /complete answers 202 while extraction continues; that is a wait, not an
+    # error, and the page reaches 100% only once /status settles.
+    assert 'result.status==="in_progress"' in source
+    assert "await awaitDiscoveryCompletion()" in source
+    assert 'status.completion_state==="completed"' in source
+    assert 'status.completion_state==="failed"' in source
     assert 'retry.id="discoveryCompleteRetry"' in source
+    # The 95% cap is correct for an in-flight interview -- the bug was that
+    # 100% never arrived, not the cap itself.
     assert "Math.min(95" in source
+    # /discovery/active answers active:false for a COMPLETED session. Only a
+    # 404 from /status justifies starting a new interview.
+    assert "async function readStoredDiscoveryStatus(sessionId)" in source
+    assert "if(response.status===404) return null;" in source
+    assert "await adoptDiscoveryStatus(stored)" in source
+    # interaction_stored is tri-state: absent means unknown, never false.
+    assert "function firstBoolean(" in source
+    assert "function mergeInteractionStored(" in source
+    assert "error.retryable===false" in source
+    assert 'upgrade.id="sendQuotaUpgrade"' in source
+    # A terminal failure locks the composer instead of freeing it to re-post
+    # the same doomed message under a fresh request_id.
+    assert "let pendingSendTerminal=false" in source
+    assert "if(sendInFlight||pendingSendTerminal||pendingSend!==attempt) return" in source
+    # The raw entitlement key from limits.py never reaches a customer.
+    assert "const QUOTA_METRIC_LABELS=" in source
+    assert 'chat_daily:"daily coaching messages"' in source
+    assert 'roadmaps_total:"roadmaps"' in source
+    assert 'voice_minutes_monthly:"monthly voice minutes"' in source
+    assert '||"credits"' in source
+    # markDiscoveryComplete removes the failure turn; .turn is display:flex,
+    # so [hidden] never hid it.
+    assert '(retry.closest(".turn")||retry).remove()' in source
+    assert '.hidden=true' not in source
+    # The bottom tab bar is the one shared asset, never pasted in.
+    assert (
+        '<script src="starity-mobile-nav.js" data-starity-mobile-nav '
+        'data-breakpoint="820"></script>'
+    ) in source
+    assert '<link rel="stylesheet" href="starity-mobile-nav.css"/>' in source
+    assert 'class="mobile-nav"' not in source
     assert '"/billing/voice-usage"' not in source
     assert '"/voice/session/end"' in source
     assert "session_token:token" in source
@@ -129,28 +167,46 @@ def test_product_pricing_keeps_checkout_bound_to_authenticated_owner():
     )
 
 
-def test_product_coach_completion_failure_stays_retryable_until_completed():
-    sync_api = _browser_api()
-    completion_calls = 0
-    career_urls: list[str] = []
+SESSION_ID = "session /?1"
+ENCODED_SESSION_ID = "session%20%2F%3F1"
 
-    def handle_brain(route):
-        path = urlparse(route.request.url).path
-        if path.endswith("/auth/me"):
-            route.fulfill(status=401, json={"detail": "local demo"})
-        elif "/brain/sessions/" in path:
-            route.fulfill(json={"sessions": []})
-        else:
-            route.fulfill(json={})
+# POST /complete answers 202 once its own wait passes 25s. The extraction is
+# still running; the body is exactly these three keys.
+COMPLETE_IN_PROGRESS = {
+    "status": "in_progress",
+    "session_id": SESSION_ID,
+    "poll": f"/career-dna/discovery/{ENCODED_SESSION_ID}/status",
+}
 
-    def handle_career_dna(route):
-        nonlocal completion_calls
-        career_urls.append(route.request.url)
+
+def _discovery_status(completion_state: str, reason: str | None = None) -> dict:
+    return {
+        "session_id": SESSION_ID,
+        "person_id": "owner /1",
+        "turn_count": 2,
+        "phase": "wrap_up",
+        "min_turns": 2,
+        "max_turns": 2,
+        "planned_questions": 2,
+        "status": "ready_to_complete",
+        "extraction_ready": True,
+        "can_complete": True,
+        "completion_state": completion_state,
+        "completion_error_reason": reason,
+    }
+
+
+def _discovery_routes(on_complete, on_status):
+    """The start/message legs are identical across the completion tests."""
+    urls: list[str] = []
+
+    def handle(route):
+        urls.append(route.request.url)
         path = urlparse(route.request.url).path
         if path.endswith("/career-dna/discovery/start"):
             route.fulfill(
                 json={
-                    "session_id": "session /?1",
+                    "session_id": SESSION_ID,
                     "message": "Opening discovery question",
                     "turn": 1,
                     "max_turns": 2,
@@ -166,49 +222,546 @@ def test_product_coach_completion_failure_stays_retryable_until_completed():
                 }
             )
         elif path.endswith("/complete"):
-            completion_calls += 1
-            if completion_calls == 1:
-                route.fulfill(
-                    status=502,
-                    json={
-                        "detail": {
-                            "reason": "temporary extraction failure",
-                            "retryable": True,
-                        }
-                    },
-                )
-            else:
-                route.fulfill(json={"status": "completed"})
+            on_complete(route)
+        elif path.endswith("/status"):
+            on_status(route)
         else:
             route.fulfill(json={})
 
-    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+    return handle, urls
+
+
+def _handle_brain_signed_in(route):
+    path = urlparse(route.request.url).path
+    if path.endswith("/auth/me"):
+        route.fulfill(status=401, json={"detail": "local demo"})
+    elif "/brain/sessions/" in path:
+        route.fulfill(json={"sessions": []})
+    else:
+        route.fulfill(json={})
+
+
+@contextmanager
+def _coach_page(sync_api, base_url, query, brain=None, career_dna=None, seed=None):
+    with sync_api.sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.route("https://**/*", lambda route: route.abort())
-        page.route("http://localhost:8000/**", handle_brain)
-        page.route("http://localhost:8001/**", handle_career_dna)
-        page.goto(
-            f"{base_url}/product/coach.html?mode=discovery&user=owner%20%2F1",
-            wait_until="domcontentloaded",
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            if seed:
+                # Before the page's own scripts, so the state under test is
+                # already there on the very first load.
+                page.add_init_script(seed)
+            page.route("https://**/*", lambda route: route.abort())
+            page.route("http://localhost:8000/**", brain or _handle_brain_signed_in)
+            page.route(
+                "http://localhost:8001/**",
+                career_dna or (lambda route: route.fulfill(json={})),
+            )
+            page.goto(
+                f"{base_url}/product/coach.html{query}",
+                wait_until="domcontentloaded",
+            )
+            yield page
+        finally:
+            browser.close()
+
+
+def _answer_final_discovery_turn(page):
+    page.get_by_text("Opening discovery question", exact=True).wait_for()
+    page.locator("#input").fill("My final answer")
+    page.locator("#send").click()
+
+
+# The progress label while the server-side extraction runs. The page used to
+# freeze at its 95% cap here with no explanation, which is why the old version
+# of this test asserted "95%" and so pinned the stall as correct behaviour.
+BUILDING_LABEL = "Building\u2026"
+BUILDING_SHOWN = (
+    "() => document.getElementById('disc-pct').textContent === 'Building\u2026'"
+)
+
+
+def test_product_coach_completion_polls_the_202_wait_through_to_completed():
+    sync_api = _browser_api()
+    completion_calls = 0
+    status_calls = 0
+
+    def on_complete(route):
+        nonlocal completion_calls
+        completion_calls += 1
+        route.fulfill(status=202, json=COMPLETE_IN_PROGRESS)
+
+    def on_status(route):
+        nonlocal status_calls
+        status_calls += 1
+        route.fulfill(
+            json=_discovery_status(
+                "completed" if status_calls > 1 else "in_progress"
+            )
         )
 
-        page.get_by_text("Opening discovery question", exact=True).wait_for()
-        page.locator("#input").fill("My final answer")
-        page.locator("#send").click()
+    handle_career_dna, career_urls = _discovery_routes(on_complete, on_status)
+
+    with _serve_ui() as base_url, _coach_page(
+        sync_api,
+        base_url,
+        "?mode=discovery&user=owner%20%2F1",
+        career_dna=handle_career_dna,
+    ) as page:
+        _answer_final_discovery_turn(page)
+
+        # A 202 is a wait, not a failure: no error surface, and the bar says so.
+        page.wait_for_function(BUILDING_SHOWN)
+        assert page.locator("#disc-bar").get_attribute("class") == "building"
+        assert page.get_by_role("button", name="Retry finishing Career DNA").count() == 0
+
+        page.get_by_text("Your Career DNA has been built!", exact=False).wait_for()
+
+        assert page.locator("#disc-pct").text_content() == "100%"
+        assert page.locator("#disc-bar").get_attribute("class") == ""
+        # The client polled rather than re-POSTing /complete for every check.
+        assert completion_calls == 1
+        assert status_calls >= 2
+        assert any(f"{ENCODED_SESSION_ID}/status" in url for url in career_urls)
+
+
+def test_product_coach_completion_failure_stays_retryable_until_completed():
+    sync_api = _browser_api()
+    completion_calls = 0
+    status_calls = 0
+
+    def on_complete(route):
+        nonlocal completion_calls
+        completion_calls += 1
+        route.fulfill(status=202, json=COMPLETE_IN_PROGRESS)
+
+    def on_status(route):
+        nonlocal status_calls
+        status_calls += 1
+        if status_calls == 1:
+            route.fulfill(json=_discovery_status("in_progress"))
+        elif status_calls == 2:
+            route.fulfill(
+                json=_discovery_status("failed", "extraction_parse_failed")
+            )
+        else:
+            route.fulfill(json=_discovery_status("completed"))
+
+    handle_career_dna, career_urls = _discovery_routes(on_complete, on_status)
+
+    with _serve_ui() as base_url, _coach_page(
+        sync_api,
+        base_url,
+        "?mode=discovery&user=owner%20%2F1",
+        career_dna=handle_career_dna,
+    ) as page:
+        _answer_final_discovery_turn(page)
+
+        page.wait_for_function(BUILDING_SHOWN)
 
         retry = page.get_by_role("button", name="Retry finishing Career DNA")
         retry.wait_for()
-        assert page.locator("#disc-pct").text_content() == "95%"
+
+        # The reason the server gave, not a bare apology.
+        assert page.get_by_text("extraction_parse_failed", exact=False).count() >= 1
         assert page.get_by_text("Your Career DNA has been built!", exact=False).count() == 0
+        assert page.locator("#disc-pct").text_content() != "100%"
+        # The pulse stops with the wait -- an animating bar beside a failure
+        # message says two different things at once.
+        assert page.locator("#disc-pct").text_content() != BUILDING_LABEL
+        assert page.locator("#disc-bar").get_attribute("class") == ""
 
         retry.click()
         page.get_by_text("Your Career DNA has been built!", exact=False).wait_for()
 
         assert page.locator("#disc-pct").text_content() == "100%"
+        # The failure turn is removed, not hidden: .turn is display:flex, which
+        # beats the UA [hidden] rule, so the apology and its dead button sat on
+        # screen directly above the success message.
+        assert page.get_by_text(
+            "I couldn't finish building your Career DNA", exact=False
+        ).count() == 0
+        assert page.get_by_text("extraction_parse_failed", exact=False).count() == 0
+        assert page.locator("#discoveryCompleteRetry").count() == 0
+        # The retry re-POSTed /complete against the same encoded session id.
         assert completion_calls == 2
-        assert any("session%20%2F%3F1/complete" in url for url in career_urls)
-        browser.close()
+        assert any(f"{ENCODED_SESSION_ID}/complete" in url for url in career_urls)
+
+
+def test_product_coach_discovery_consults_status_before_a_new_interview():
+    """A completed session reports active:false. That is not permission to
+    start over -- doing so is what destroyed a finished Career DNA."""
+    sync_api = _browser_api()
+    starts = 0
+    status_calls = 0
+
+    def handle_career_dna(route):
+        nonlocal starts, status_calls
+        path = urlparse(route.request.url).path
+        if path.endswith("/career-dna/discovery/start"):
+            starts += 1
+            route.fulfill(
+                json={
+                    "session_id": "a brand new session",
+                    "message": "Opening discovery question",
+                    "turn": 1,
+                    "max_turns": 2,
+                }
+            )
+        elif "/discovery/active/" in path:
+            route.fulfill(json={"active": False})
+        elif path.endswith("/status"):
+            status_calls += 1
+            route.fulfill(json=_discovery_status("completed"))
+        else:
+            route.fulfill(json={})
+
+    with _serve_ui() as base_url, _coach_page(
+        sync_api,
+        base_url,
+        "?mode=discovery&user=owner%20%2F1",
+        career_dna=handle_career_dna,
+        # A session id left behind by the interview that already finished.
+        seed=(
+            "sessionStorage.setItem("
+            "'starity_discovery_session:owner /1', 'session /?1')"
+        ),
+    ) as page:
+        page.get_by_text("Your Career DNA has been built!", exact=False).wait_for()
+
+        assert status_calls >= 1
+        assert starts == 0
+        assert page.locator("#disc-pct").text_content() == "100%"
+
+
+@contextmanager
+def _chat_coach_page(sync_api, base_url, on_chat):
+    bodies: list[dict[str, object]] = []
+
+    def handle_brain(route):
+        path = urlparse(route.request.url).path
+        if path.endswith("/brain/chat"):
+            bodies.append(json.loads(route.request.post_data or "{}"))
+            on_chat(route, len(bodies))
+        else:
+            _handle_brain_signed_in(route)
+
+    with _coach_page(sync_api, base_url, "?user=owner-1", brain=handle_brain) as page:
+        yield page, bodies
+
+
+def _send_chat_message(page, text="Please review my plan"):
+    page.locator("#input").fill(text)
+    page.locator("#send").click()
+
+
+def test_product_coach_quota_failure_offers_an_upgrade_not_a_dead_retry():
+    """402 quota is flat-bodied and retryable:false -- the server re-evaluates
+    the same request_id identically, so a retry button cannot succeed."""
+    sync_api = _browser_api()
+
+    def on_chat(route, call):
+        route.fulfill(
+            status=402,
+            json={
+                "error": "quota_exceeded",
+                # The value brain_api/main.py actually sends: the raw
+                # entitlement key from limits.py METERED, not a prose label.
+                "metric": "chat_daily",
+                "limit": 20,
+                "plan": "free",
+                "upgrade": True,
+                "interaction_stored": True,
+                "retryable": False,
+            },
+        )
+
+    with _serve_ui() as base_url, _chat_coach_page(
+        sync_api, base_url, on_chat
+    ) as (page, bodies):
+        _send_chat_message(page)
+
+        upgrade = page.locator("#sendQuotaUpgrade")
+        upgrade.wait_for()
+
+        assert upgrade.get_attribute("href") == "pricing.html"
+        assert page.get_by_role("button", name="Retry message").count() == 0
+        # The server stored the turn before doing any model work, and said so.
+        assert page.get_by_text(
+            "Your message is saved, but I couldn't reply.", exact=False
+        ).count() == 1
+        assert page.get_by_text("wasn't saved", exact=False).count() == 0
+        assert page.get_by_text("all 20", exact=False).count() == 1
+        assert page.get_by_text("free", exact=False).count() >= 1
+        # A machine token is never rendered to a customer.
+        assert page.get_by_text("chat_daily", exact=False).count() == 0
+        assert page.get_by_text(
+            "You have used all 20 of your daily coaching messages "
+            "on the free plan for now.",
+            exact=False,
+        ).count() == 1
+        # The composer is locked, not freed: Send cannot re-post a message the
+        # server has already refused. The text stays put so it can be copied.
+        assert page.locator("#input").get_attribute("readonly") is not None
+        assert page.locator("#send").is_disabled()
+        assert page.locator("#input").input_value() == "Please review my plan"
+        assert len(bodies) == 1
+
+
+def test_product_coach_terminal_quota_cannot_be_re_sent_from_the_composer():
+    """The point of removing the Retry button is that the send provably cannot
+    succeed. Leaving Send live defeated that: it re-posted the same text under
+    a FRESH request_id -- so not even idempotent -- and appended a second
+    element with id="sendQuotaUpgrade"."""
+    sync_api = _browser_api()
+
+    def on_chat(route, call):
+        route.fulfill(
+            status=402,
+            json={
+                "error": "quota_exceeded",
+                "metric": "chat_daily",
+                "limit": 20,
+                "plan": "free",
+                "upgrade": True,
+                "interaction_stored": True,
+                "retryable": False,
+            },
+        )
+
+    with _serve_ui() as base_url, _chat_coach_page(
+        sync_api, base_url, on_chat
+    ) as (page, bodies):
+        _send_chat_message(page)
+        page.locator("#sendQuotaUpgrade").wait_for()
+
+        # force=True: a disabled button ignores a real click, and the defect
+        # was that it was not disabled at all.
+        page.locator("#send").click(force=True)
+        page.locator("#input").press("Enter")
+        page.wait_for_timeout(500)
+
+        assert len(bodies) == 1
+        assert len({body["request_id"] for body in bodies}) == 1
+        # An id is unique or the markup is invalid -- and strict-mode locators
+        # in this very file break the moment there are two.
+        assert page.locator("#sendQuotaUpgrade").count() == 1
+        assert page.get_by_role("button", name="Retry message").count() == 0
+
+        # The lock is not a dead end: starting a new chat releases it.
+        page.locator("#newBtn").click()
+        assert page.locator("#input").get_attribute("readonly") is None
+        assert page.locator("#sendQuotaUpgrade").count() == 0
+
+
+def test_product_coach_bodyless_gateway_error_never_claims_the_message_was_lost():
+    """A 504 from the CDN carries no body, so interaction_stored is unknown.
+    Boolean() used to collapse that to false and accuse the server of losing a
+    turn it had in fact written."""
+    sync_api = _browser_api()
+
+    def on_chat(route, call):
+        route.fulfill(
+            status=504,
+            body="<html><body>gateway timeout</body></html>",
+            headers={"content-type": "text/html"},
+        )
+
+    with _serve_ui() as base_url, _chat_coach_page(
+        sync_api, base_url, on_chat
+    ) as (page, bodies):
+        _send_chat_message(page)
+
+        retry = page.get_by_role("button", name="Retry message")
+        retry.wait_for()
+
+        assert page.get_by_text(
+            "I couldn't confirm whether your message was saved.", exact=False
+        ).count() == 1
+        assert page.get_by_text("wasn't saved", exact=False).count() == 0
+        assert page.get_by_text("is saved", exact=False).count() == 0
+        # Unknown is retryable: the button stays.
+        assert page.locator("#sendQuotaUpgrade").count() == 0
+        assert len(bodies) == 1
+
+
+def test_product_coach_stored_turn_wording_survives_a_later_silent_failure():
+    """Sticky: once a body has told us the turn is stored, a later failure that
+    says nothing must not regress the wording to "wasn't saved"."""
+    sync_api = _browser_api()
+
+    def on_chat(route, call):
+        if call == 1:
+            route.fulfill(
+                status=503,
+                json={
+                    "detail": {
+                        "error": "chat_timed_out",
+                        "message": "The coach took too long to reply.",
+                        "interaction_stored": True,
+                        "retryable": True,
+                    }
+                },
+                headers={"retry-after": "5"},
+            )
+        else:
+            route.fulfill(
+                status=504,
+                body="<html><body>gateway timeout</body></html>",
+                headers={"content-type": "text/html"},
+            )
+
+    with _serve_ui() as base_url, _chat_coach_page(
+        sync_api, base_url, on_chat
+    ) as (page, bodies):
+        _send_chat_message(page)
+
+        retry = page.get_by_role("button", name="Retry message")
+        retry.wait_for()
+
+        assert page.get_by_text(
+            "Your message is saved, but I couldn't reply.", exact=False
+        ).count() == 1
+        # The server's own reason is surfaced, not swallowed.
+        assert page.get_by_text(
+            "The coach took too long to reply.", exact=False
+        ).count() == 1
+        assert page.get_by_text("wasn't saved", exact=False).count() == 0
+
+        retry.click()
+        page.get_by_role("button", name="Retry message").wait_for()
+        page.wait_for_function("() => document.querySelectorAll('.turn').length >= 2")
+
+        assert len(bodies) == 2
+        assert bodies[0]["request_id"] == bodies[1]["request_id"]
+        # The bodyless second failure knows nothing; the earlier "stored" wins.
+        assert page.get_by_text("wasn't saved", exact=False).count() == 0
+        assert page.get_by_text(
+            "Your message is saved, but I couldn't reply.", exact=False
+        ).count() == 1
+
+
+def test_product_coach_uses_the_shared_bottom_bar_and_clears_the_composer():
+    """coach.html carried its own inline top-strip nav. It now includes the one
+    shared asset, and the composer -- absolutely positioned, so the shared
+    host padding does not move it -- has to clear the bar."""
+    sync_api = _browser_api()
+
+    def handle_brain(route):
+        path = urlparse(route.request.url).path
+        if "/brain/sessions/" in path:
+            route.fulfill(
+                json={
+                    "sessions": [
+                        {
+                            "session_id": "session-1",
+                            "title": "Coaching conversation",
+                            "started_at": "2026-09-16T08:00:00Z",
+                        }
+                    ]
+                }
+            )
+        elif "/brain/history/" in path:
+            route.fulfill(
+                json={
+                    "turns": [
+                        {"role": "user", "text": f"Message {index}"}
+                        if index % 2
+                        else {"role": "assistant", "text": f"Reply {index}"}
+                        for index in range(1, 25)
+                    ]
+                }
+            )
+        else:
+            _handle_brain_signed_in(route)
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            for width, phone in ((390, True), (821, False)):
+                page = browser.new_page(viewport={"width": width, "height": 844})
+                page.route("https://**/*", lambda route: route.abort())
+                page.route("http://localhost:8000/**", handle_brain)
+                page.route("http://localhost:8001/**", lambda route: route.fulfill(json={}))
+                # "load", not "domcontentloaded": the aborted Google Fonts
+                # sheet is render-blocking, and Chromium hands back stale
+                # computed styles while one is in flight.
+                page.goto(f"{base_url}/product/coach.html?user=owner-1", wait_until="load")
+                page.get_by_text("Message 1", exact=True).wait_for()
+
+                measured = page.evaluate(
+                    """
+                    () => {
+                      const nav = document.querySelector('nav.mobile-nav');
+                      const thread = document.querySelector('.thread');
+                      thread.scrollTop = thread.scrollHeight;
+                      const turns = document.querySelectorAll('#inner .turn');
+                      const last = turns[turns.length - 1];
+                      const composer = document.querySelector('.composer');
+                      const cwrap = document.querySelector('.cwrap');
+                      return {
+                        viewportWidth: window.innerWidth,
+                        documentWidth: document.documentElement.scrollWidth,
+                        railDisplay: getComputedStyle(
+                          document.querySelector('.rail')
+                        ).display,
+                        navDisplay: nav ? getComputedStyle(nav).display : 'missing',
+                        navTop: nav ? Math.round(nav.getBoundingClientRect().top) : -1,
+                        navBottom: nav
+                          ? Math.round(nav.getBoundingClientRect().bottom) : -1,
+                        navLinks: nav ? nav.querySelectorAll('a').length : 0,
+                        linkHeight: nav ? Math.round(
+                          nav.querySelector('a').getBoundingClientRect().height
+                        ) : -1,
+                        activeLabel: nav ? (
+                          nav.querySelector('a[aria-current="page"]') || {}
+                        ).textContent : '',
+                        composerBottom: Math.round(
+                          composer.getBoundingClientRect().bottom
+                        ),
+                        cwrapTop: Math.round(cwrap.getBoundingClientRect().top),
+                        lastTurnBottom: Math.round(
+                          last.getBoundingClientRect().bottom
+                        ),
+                        smallControls: Array.from(
+                          document.querySelectorAll('input, select, textarea')
+                        ).filter((control) => (
+                          control.type !== 'checkbox'
+                          && control.type !== 'radio'
+                          && control.type !== 'hidden'
+                          && parseFloat(getComputedStyle(control).fontSize) < 16
+                        )).length
+                      };
+                    }
+                    """
+                )
+
+                if not phone:
+                    # Just above this page's 820px sidebar breakpoint the rail
+                    # is back and the bar is gone. Never both, never neither.
+                    assert measured["railDisplay"] != "none"
+                    assert measured["navDisplay"] == "none"
+                    page.close()
+                    continue
+
+                assert measured["railDisplay"] == "none"
+                assert measured["navDisplay"] == "grid"
+                # Six destinations plus Sign out, which otherwise only exists
+                # inside the hidden rail.
+                assert measured["navLinks"] == 7
+                assert measured["activeLabel"] == "Coach"
+                assert measured["navBottom"] == 844
+                assert measured["linkHeight"] >= 44
+                # The composer is not hidden behind the bar...
+                assert measured["composerBottom"] <= measured["navTop"]
+                # ...and the last message is reachable above the composer.
+                assert measured["lastTurnBottom"] <= measured["cwrapTop"]
+                # iOS Safari zooms the page when a focused control is under 16px.
+                assert measured["smallControls"] == 0
+                assert measured["documentWidth"] <= measured["viewportWidth"]
+                page.close()
+        finally:
+            browser.close()
 
 
 def test_product_coach_chat_retry_reuses_request_without_duplicate_bubble():

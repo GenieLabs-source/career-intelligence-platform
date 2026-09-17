@@ -24,7 +24,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from ai_gateway import EmbeddingGateway, gateway
 from authn import (
     AuthenticatedUser,
@@ -2913,7 +2913,32 @@ async def discovery_complete(
         status = await get_session_status(session_id)
         await authorize_person(request, status["person_id"])
         await _require_graph_person_active(status["person_id"])
-        result = await complete_discovery(session_id)
+        # Building the Career DNA can outlast the CloudFront origin read
+        # timeout (iac/cloudfront.tf origin_read_timeout = 60). Holding the
+        # connection for it means the browser gets an edge 504 with no body and
+        # the progress bar stops wherever it was. Wait for a bounded slice of
+        # that budget, then hand back a poll URL; the completion itself is
+        # shielded and keeps running.
+        completion = asyncio.ensure_future(complete_discovery(session_id))
+        try:
+            result = await asyncio.wait_for(
+                asyncio.shield(completion),
+                timeout=app_settings.discovery_completion_budget_seconds,
+            )
+        except asyncio.TimeoutError:
+            if completion.done():
+                # A timeout raised by the completion itself, not our budget.
+                result = completion.result()
+            else:
+                completion.add_done_callback(_log_detached_completion)
+                return JSONResponse(
+                    status_code=202,
+                    content={
+                        "status": "in_progress",
+                        "session_id": session_id,
+                        "poll": _discovery_status_poll_path(session_id),
+                    },
+                )
         if result.get("status") != "completed":
             # An invalid extraction is an upstream AI failure, not a successful
             # completion. Keep the response retryable and structured without
@@ -2988,6 +3013,27 @@ async def discovery_complete(
                 "retryable": True,
             },
         ) from exc
+
+
+def _log_detached_completion(task: asyncio.Task) -> None:
+    """Collect the outcome of a completion the caller stopped waiting for.
+
+    The reason is already recorded on the session for the status endpoint to
+    report; this only keeps the outcome from surfacing as an unretrieved task
+    exception.
+    """
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logging.getLogger(__name__).warning(
+            "Detached discovery completion failed (%s)",
+            type(exc).__name__,
+        )
+
+
+def _discovery_status_poll_path(session_id: str) -> str:
+    return f"/career-dna/discovery/{quote(session_id, safe='')}/status"
 
 
 @app.get("/career-dna/discovery/{session_id}/status")
@@ -3725,6 +3771,63 @@ async def tombstone_person(
 # ui/product/coach.html posts to /career-dna/discovery/{id}/redo. Both pages
 # ship on this branch, so without these two endpoints they 404 at runtime.
 
+# The onboarding cards that feed these three fields now include free-text
+# entry, and every value lands in Neo4j as-is. Bound them where they arrive.
+# Generously: the widest card offers a handful of options, so twelve entries of
+# eighty characters cannot be reached by any answer a person actually gives.
+_PHASE1_MULTI_ANSWER_MAX_ENTRIES = 12
+_PHASE1_MULTI_ANSWER_MAX_LENGTH = 80
+# A scalar answer is stored exactly as it was written, separators included, so
+# it is bounded as a whole too: the widest list that could have produced it.
+_PHASE1_MULTI_ANSWER_MAX_TOTAL = _PHASE1_MULTI_ANSWER_MAX_ENTRIES * (
+    _PHASE1_MULTI_ANSWER_MAX_LENGTH + 1
+)
+
+
+def _bounded_multi_answer(
+    value: str | list[str],
+    field_name: str,
+) -> str | list[str]:
+    """Bound a multi-answer onboarding field without changing a valid one.
+
+    Blank entries are dropped rather than rejected — the ingestion normaliser
+    already discards them, so rejecting one would fail a payload that means
+    exactly what it did before.
+
+    Every bound is measured on the text as written rather than on its stripped
+    form, because stripping is not what the stores do: the graph normaliser
+    strips, but the interaction ledger and the idempotency key take this value
+    verbatim. Measuring the stripped length and keeping the raw one would leave
+    padding unbounded in two stores out of three. A list answer is returned
+    stripped, which is what the graph records anyway.
+    """
+    entries = value.split(",") if isinstance(value, str) else list(value)
+    kept = [stripped for entry in entries if (stripped := entry.strip())]
+    if len(kept) > _PHASE1_MULTI_ANSWER_MAX_ENTRIES:
+        raise ValueError(
+            f"{field_name} accepts at most "
+            f"{_PHASE1_MULTI_ANSWER_MAX_ENTRIES} entries"
+        )
+    for entry in entries:
+        if len(entry) > _PHASE1_MULTI_ANSWER_MAX_LENGTH:
+            raise ValueError(
+                f"each {field_name} entry must be at most "
+                f"{_PHASE1_MULTI_ANSWER_MAX_LENGTH} characters"
+            )
+    if not isinstance(value, str):
+        return kept
+    # A scalar answer keeps its exact wording: it is copied verbatim into the
+    # interaction ledger, and the comma split above is only for counting. That
+    # verbatim copy is why its overall length has to be bounded here — blank
+    # segments carry no entry to reject, but they are still stored.
+    if len(value) > _PHASE1_MULTI_ANSWER_MAX_TOTAL:
+        raise ValueError(
+            f"{field_name} must be at most "
+            f"{_PHASE1_MULTI_ANSWER_MAX_TOTAL} characters"
+        )
+    return value
+
+
 class Phase1Request(BaseModel):
     person_id: str = Field(min_length=1, max_length=200)
     career_stage: str = Field(default="", max_length=200)
@@ -3751,6 +3854,15 @@ class Phase1Request(BaseModel):
     ] | None = None
     question: str = Field(default="", max_length=300)
     request_id: str | None = Field(default=None, min_length=8, max_length=100)
+
+    @field_validator("motivators", "work_setup", "locations", mode="after")
+    @classmethod
+    def bound_multi_answers(
+        cls,
+        value: str | list[str],
+        info: ValidationInfo,
+    ) -> str | list[str]:
+        return _bounded_multi_answer(value, info.field_name or "answer")
 
     @field_validator("request_id")
     @classmethod

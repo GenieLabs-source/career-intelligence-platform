@@ -72,7 +72,13 @@
   .sec-h{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:700}
 
   /* header block */
-  .hero{display:grid;grid-template-columns:1fr 360px;gap:16px;margin-bottom:16px}
+  /* minmax(0,1fr), not 1fr: a `1fr` track still refuses to shrink below its
+     item's min-content width, so between 1001px (just above the breakpoint
+     below) and ~1280px the hero stayed 889px wide in a 711px column. .app
+     is height:100vh;overflow:hidden, so the excess was not merely off-screen
+     -- the right-hand ~148px, including the primary action button, was
+     clipped and unreachable while documentWidth still read clean. */
+  .hero{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;margin-bottom:16px}
   .idcard{display:flex;flex-direction:column;gap:16px}
   .idtop{display:flex;gap:16px;align-items:center}
   .photo{width:76px;height:76px;border-radius:16px;background:linear-gradient(135deg,#7D1739,#93274C);flex:none;position:relative}
@@ -97,6 +103,29 @@
   /* generic 2-col & 3-col */
   .c2{grid-template-columns:1fr 1fr} .c3{grid-template-columns:repeat(3,1fr)}
   @media(max-width:1000px){ .hero,.c2,.c3{grid-template-columns:1fr} .metrics{grid-template-columns:repeat(3,1fr)} .app{grid-template-columns:1fr} .side{display:none} }
+  /* Phone: the 56px top bar cannot hold three tabs, a 230px search box and
+     an avatar side by side, and five metric tiles become unreadable. */
+  @media(max-width:620px){
+    .top{height:auto;min-height:56px;flex-wrap:wrap;gap:0 16px;padding:8px 16px}
+    .tabs{order:3;width:100%;height:42px;gap:18px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+    .tabs a{white-space:nowrap}
+    .search{margin-left:0;width:auto;flex:1 1 auto;min-width:0}
+    .av{margin-left:auto}
+    .metrics{grid-template-columns:repeat(2,1fr)}
+    .main{padding:18px 16px 60px}
+    /* .app is height:100vh;overflow:hidden, so anything wider than the column
+       is not merely off-screen, it cannot be scrolled to. The page header and
+       the identity card were 424px wide on a 390px screen: the action buttons
+       refused to wrap, and flex/grid children default to min-width:auto, which
+       stops them shrinking to their column. */
+    .ph{flex-wrap:wrap}
+    .ph .acts{margin-left:0;width:100%}
+    .ph .acts .btn{flex:1 1 auto;justify-content:center;white-space:nowrap}
+    .idtop{flex-wrap:wrap}
+    .grid,.grid>*,.hero>*,.c2>*,.c3>*,.idtop>*,.metric,.exec>*,.cols3>*{min-width:0}
+    .exec{grid-template-columns:repeat(2,1fr)}
+    .cols3{grid-template-columns:1fr}
+  }
 
   .stand{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
   .stand .s{display:flex;gap:10px;align-items:flex-start}
@@ -162,6 +191,7 @@
   .mobile-feedback{display:none}
   @media(max-width:1000px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
+<link rel="stylesheet" href="starity-mobile-nav.css"/>
   <script src="/starity-api.js"></script>
 </head>
 <body>
@@ -1137,5 +1167,6 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
 })();
 </script>
 <a class="mobile-feedback" href="feedback.html" aria-label="Send feedback">Feedback</a>
+<script src="starity-mobile-nav.js" data-starity-mobile-nav data-breakpoint="1000"></script>
 </body>
 </html>

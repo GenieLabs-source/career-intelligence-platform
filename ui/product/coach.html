@@ -162,7 +162,6 @@
   .mut{font-size:11.5px;color:var(--faint);line-height:1.5} .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;border-radius:11px;padding:11px 18px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:60}
   .toast.show{opacity:1;transform:translateX(-50%)}
-  .mobile-nav{display:none}
   svg{stroke-width:1.9}
 
   @media(max-width:820px){
@@ -170,9 +169,6 @@
     .app{grid-template-columns:minmax(0,1fr)}
     .rail{display:none!important}
     .main{width:100%;min-width:0}
-    .mobile-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px;padding:7px 8px;background:var(--card);border-bottom:.5px solid var(--line);flex:none}
-    .mobile-nav a{min-width:0;padding:7px 2px;border-radius:7px;color:var(--sub);font-size:11px;font-weight:600;text-align:center;text-decoration:none;white-space:nowrap}
-    .mobile-nav a[aria-current="page"]{background:var(--r50);color:var(--r-d)}
     .top{padding:11px 14px}
     .top .conn{display:none}
     .thread{padding-top:18px}
@@ -180,7 +176,29 @@
     .cwrap{padding:14px 12px 16px}
     .hint{padding:0 8px}
   }
+
+  /* ── clearance for the shared bottom tab bar ──────────────────────────────
+     starity-mobile-nav.css gives .starity-mnav-host (here .main) a 62px
+     padding-bottom, which pulls the thread's flex box clear of the bar. It
+     does NOT move the composer: .cwrap is absolutely positioned, and an
+     absolute box resolves bottom:0 against its containing block's PADDING
+     box, so it stays pinned to the viewport edge behind the bar. Lift it by
+     the same amount, and give the thread enough internal padding that the
+     last message clears the composer sitting on top of it.
+     Gated on the class the shared script toggles, not a media query, so the
+     offset never applies when the bar is absent. */
+  .starity-mnav-mobile .cwrap{bottom:calc(62px + env(safe-area-inset-bottom))}
+  .starity-mnav-mobile .thread{padding-bottom:210px}
+  .starity-mnav-mobile .toast{bottom:calc(74px + env(safe-area-inset-bottom))}
+  /* The drawer is its own fixed full-height panel and scrolls under the bar. */
+  .starity-mnav-mobile .drawer .body{padding-bottom:calc(74px + env(safe-area-inset-bottom))}
+
+  /* Career DNA extraction continues server-side after /complete answers 202.
+     A frozen bar reads as a hang, so it pulses while we poll. */
+  #disc-bar.building{animation:discBuild 1.25s ease-in-out infinite}
+  @keyframes discBuild{0%,100%{opacity:1}50%{opacity:.45}}
 </style>
+<link rel="stylesheet" href="starity-mobile-nav.css"/>
 </head>
 <body>
 <div class="app">
@@ -205,14 +223,6 @@
   </aside>
 
   <div class="main">
-    <nav class="mobile-nav" aria-label="Primary">
-      <a href="profile.html">Profile</a>
-      <a href="coach.html" aria-current="page">Coach</a>
-      <a href="roadmap.html">Roadmap</a>
-      <a href="settings.html">Settings</a>
-      <a href="pricing.html">Plans</a>
-      <a href="feedback.html">Feedback</a>
-    </nav>
     <div class="top">
       <h1>Starity Coach</h1><span class="conn"><span class="dot"></span><span id="connText">Ready</span></span>
       <div class="right">
@@ -305,16 +315,55 @@ async function _bootstrapIdentity() {
   return true;
 }
 
+/* Tri-state, not Boolean(). The services report whether a turn was persisted
+   with `interaction_stored`, but only on the paths that know; a bodyless
+   gateway error carries no body at all. Boolean() collapses "we were not told"
+   into false, which is how the page came to tell people their message was lost
+   when the server had in fact stored it before doing any model work.
+   null means unknown and must never be worded as a loss. */
+function firstBoolean(...values){
+  for(const value of values){ if(typeof value==="boolean") return value; }
+  return null;
+}
+/* Sticky towards "stored": once any response in an attempt has told us the
+   turn is safe, a later failure that says nothing -- or says no -- must not
+   regress the wording. */
+function mergeInteractionStored(previous,next){
+  if(previous===true||next===true) return true;
+  if(previous===false||next===false) return false;
+  return null;
+}
+
+/* The 402 body carries the raw entitlement key from
+   brain_api/entitlements/limits.py (METERED). Those are machine tokens --
+   "chat_daily" -- and none of them belong in front of a customer. An unmapped
+   one degrades to plain "credits" rather than leaking the next token someone
+   adds to METERED. */
+const QUOTA_METRIC_LABELS={
+  chat_daily:"daily coaching messages",
+  roadmaps_total:"roadmaps",
+  voice_minutes_monthly:"monthly voice minutes"
+};
+function quotaExceededMessage(metric,limit,plan){
+  const allowance=QUOTA_METRIC_LABELS[metric]||"credits";
+  const amount=limit?"all "+limit+" of your ":"your ";
+  return "You have used "+amount+allowance+
+    (plan?" on the "+plan+" plan":"")+" for now.";
+}
+
 function responseError(payload,label,status){
   const detail=payload&&payload.detail;
   const structuredDetail=detail&&typeof detail==="object"?detail:{};
+  /* The 402 quota body is flat; the 409/502/503 bodies nest under `detail`.
+     Every field is read from both shapes so one parser serves both. */
   const code=String(structuredDetail.error||(payload&&payload.error)||"");
   const plan=String(structuredDetail.plan||(payload&&payload.plan)||"");
   const metric=String(structuredDetail.metric||(payload&&payload.metric)||"");
+  const limitValue=structuredDetail.limit!==undefined
+    ?structuredDetail.limit:(payload?payload.limit:undefined);
+  const limit=limitValue===undefined||limitValue===null?"":String(limitValue);
   const quotaMessage=code==="quota_exceeded"
-    ? "The "+(metric||"requested feature")+" limit has been reached"+
-      (plan?" for your "+plan+" plan.":".")
-    : "";
+    ?quotaExceededMessage(metric,limit,plan):"";
   const message=typeof detail==="string"?detail:
     (detail&&typeof detail.message==="string"?detail.message:
     (detail&&typeof detail.reason==="string"?detail.reason:
@@ -325,10 +374,18 @@ function responseError(payload,label,status){
   error.code=code;
   error.plan=plan;
   error.metric=metric;
+  error.limit=limit;
   error.upgrade=Boolean(structuredDetail.upgrade||(payload&&payload.upgrade));
-  error.interactionStored=Boolean(
-    structuredDetail.interaction_stored===true||
-    (payload&&payload.interaction_stored===true)
+  /* Absence of the key means "unknown", not "false". */
+  error.interactionStored=firstBoolean(
+    structuredDetail.interaction_stored,
+    payload?payload.interaction_stored:undefined
+  );
+  /* retryable===false is a promise from the server that the identical request
+     will be re-evaluated identically -- a retry button provably cannot work. */
+  error.retryable=firstBoolean(
+    structuredDetail.retryable,
+    payload?payload.retryable:undefined
   );
   return error;
 }
@@ -559,14 +616,17 @@ function getDiscoveryStartRequestId(){
   writeDiscoveryStorage("start_request",discoveryStartRequestId);
   return discoveryStartRequestId;
 }
-function storeDiscoveryPending(attempt,interactionStored=false){
+function storeDiscoveryPending(attempt,interactionStored=null){
   if(!isDiscoveryMode||!attempt) return;
   try{
     sessionStorage.setItem(discoveryStorageKey("pending"),JSON.stringify({
       session_id:discoverySessionId||"",
       request_id:attempt.requestId,
       text:attempt.text,
-      interaction_stored:Boolean(interactionStored||attempt.interactionStored)
+      // null, not false: an unknown outcome must survive a reload as unknown.
+      interaction_stored:mergeInteractionStored(
+        attempt.interactionStored,interactionStored
+      )
     }));
   }catch(error){}
 }
@@ -581,7 +641,7 @@ function readDiscoveryPending(){
       sessionId:String(value.session_id||"").trim(),
       requestId,
       text,
-      interactionStored:value.interaction_stored===true
+      interactionStored:firstBoolean(value.interaction_stored)
     };
   }catch(error){return null;}
 }
@@ -632,6 +692,55 @@ function renderRecoveredDiscovery(session){
   }
 }
 
+/* GET /discovery/active/{person} answers active:false for a session whose
+   Career DNA was already built -- true, but not a reason to start over. This
+   page used to take that answer as permission to wipe local state and open a
+   fresh interview, destroying a finished Career DNA. /status keeps answering
+   for a completed session, so it is the authority, and only its 404 -- the
+   session genuinely does not exist -- justifies a new interview.
+   A non-404 failure propagates: not knowing is also not permission. */
+async function readStoredDiscoveryStatus(sessionId){
+  if(!sessionId) return null;
+  const response=await window.StarityAPI.careerDna(
+    "/career-dna/discovery/"+encodeURIComponent(sessionId)+"/status"
+  );
+  if(response.status===404) return null;
+  return await responseJson(response,"Discovery status");
+}
+
+async function adoptDiscoveryStatus(status){
+  renderEmpty();
+  const state=String(status.completion_state||"");
+  if(state==="completed"){
+    markDiscoveryComplete();
+    return;
+  }
+  updateDiscoveryProgress(status.turn_count||0,status.max_turns||15);
+  if(state==="in_progress"){
+    // Re-POSTing /complete rejoins the running task rather than starting a
+    // second one, so this resumes the same wait the tab was in before.
+    await completeDiscovery();
+    return;
+  }
+  if(state==="failed"){
+    addDiscoveryCompletionRetry(
+      completionFailure(status.completion_error_reason||"")
+    );
+    return;
+  }
+  if(status.can_complete===true||status.extraction_ready===true||
+     status.status==="ready_to_complete"){
+    await completeDiscovery();
+    return;
+  }
+  addTurn(
+    "assistant",
+    "Picking up your Career DNA interview where you left off. Answer below to continue.",
+    null,
+    false
+  );
+}
+
 async function recoverDiscoverySession(){
   const hint=readDiscoveryStorage("session");
   const query=hint?"?session_id_hint="+encodeURIComponent(hint):"";
@@ -648,6 +757,16 @@ async function recoverDiscoverySession(){
   return true;
 }
 
+/* 400 too few turns, 410 identity erased and 401/403 are settled answers: the
+   same POST will be refused the same way, so they get the reason without a
+   button that cannot work. Everything else on /complete is retryable. */
+const DISCOVERY_TERMINAL_STATUSES=[400,401,403,410];
+function isTerminalCompletionError(error){
+  if(!error) return false;
+  if(error.retryable===false) return true;
+  return DISCOVERY_TERMINAL_STATUSES.indexOf(error.status)!==-1;
+}
+
 function addDiscoveryCompletionRetry(error){
   const existing=document.getElementById("discoveryCompleteRetry");
   if(existing){ existing.disabled=false; return; }
@@ -655,6 +774,7 @@ function addDiscoveryCompletionRetry(error){
   addTurn("assistant","I couldn't finish building your Career DNA."+reason,null,false);
   const turn=document.querySelector("#inner .turn:last-child > div:last-child");
   if(!turn) return;
+  if(isTerminalCompletionError(error)) return;
   const retry=document.createElement("button");
   retry.id="discoveryCompleteRetry";
   retry.className="redo-btn";
@@ -668,23 +788,86 @@ function addDiscoveryCompletionRetry(error){
   turn.appendChild(retry);
 }
 
+const DISCOVERY_POLL_INTERVAL_MS=2000;
+const DISCOVERY_POLL_CEILING_MS=180000;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+
+function discoveryStatusPath(){
+  return "/career-dna/discovery/"+encodeURIComponent(discoverySessionId)+"/status";
+}
+
+function completionFailure(reason,retryable=true){
+  const error=new Error(reason||"The extraction did not finish.");
+  error.retryable=retryable;
+  return error;
+}
+
+/* /complete answers 202 once its own wait passes 25s; the extraction keeps
+   running. Poll /status -- which keeps answering after the session leaves the
+   resumable set -- until it settles, rather than reporting an error for work
+   that is still in flight. Re-POSTing /complete would rejoin the same task,
+   but polling is cheaper and gives a reason on failure. */
+async function awaitDiscoveryCompletion(){
+  showDiscoveryBuilding();
+  const deadline=Date.now()+DISCOVERY_POLL_CEILING_MS;
+  let lastPollError=null;
+  while(Date.now()<deadline){
+    await sleep(DISCOVERY_POLL_INTERVAL_MS);
+    let status;
+    try{
+      status=await careerDnaGet(discoveryStatusPath());
+    }catch(error){
+      // A single failed poll is not a failed extraction; keep waiting.
+      lastPollError=error;
+      continue;
+    }
+    lastPollError=null;
+    if(status.completion_state==="completed") return;
+    if(status.completion_state==="failed"){
+      throw completionFailure(status.completion_error_reason||"");
+    }
+  }
+  throw completionFailure(
+    lastPollError&&lastPollError.message
+      ?lastPollError.message
+      :"Your Career DNA is taking longer than expected."
+  );
+}
+
+function markDiscoveryComplete(){
+  discoveryCompleted=true;
+  clearDiscoveryStorage();
+  const retry=document.getElementById("discoveryCompleteRetry");
+  /* Remove, never hide: .turn is display:flex, which outranks the UA [hidden]
+     rule, so the old failure and its dead button stayed on screen directly
+     above "Your Career DNA has been built!". */
+  if(retry) (retry.closest(".turn")||retry).remove();
+  document.querySelectorAll(".redo-btn:not(#discoveryCompleteRetry)").forEach(button=>button.remove());
+  updateDiscoveryProgress(1,1,true);
+  $("#connText").textContent="Career DNA saved";
+  addTurn("assistant","Your Career DNA has been built! Head to your profile to see the results.",null,false);
+  toast("Career DNA saved");
+}
+
 async function completeDiscovery(){
   if(!discoverySessionId||discoveryCompleted||discoveryCompleting) return discoveryCompleted;
   discoveryCompleting=true;
   try{
     const path="/career-dna/discovery/"+encodeURIComponent(discoverySessionId)+"/complete";
     const result=await jpost("careerDna",path,{});
-    if(result.status!=="completed") throw responseError(result,"Discovery completion",200);
-    discoveryCompleted=true;
-    clearDiscoveryStorage();
-    const retry=document.getElementById("discoveryCompleteRetry");
-    if(retry){ retry.disabled=true; retry.closest(".turn").hidden=true; }
-    document.querySelectorAll(".redo-btn:not(#discoveryCompleteRetry)").forEach(button=>button.remove());
-    updateDiscoveryProgress(1,1,true);
-    addTurn("assistant","Your Career DNA has been built! Head to your profile to see the results.",null,false);
-    toast("Career DNA saved");
+    // 200 carries status "completed"; 202 carries "in_progress" and a poll URL.
+    if(result.status==="in_progress"){
+      await awaitDiscoveryCompletion();
+    }else if(result.status!=="completed"){
+      // A 200 with an unexpected status may still say why; keep that detail
+      // rather than replacing it with a generic sentence.
+      const stated=result&&typeof result.message==="string"?result.message.trim():"";
+      throw completionFailure(stated||"The extraction did not report an outcome.");
+    }
+    markDiscoveryComplete();
     return true;
   }catch(error){
+    stopDiscoveryBuilding();
     addDiscoveryCompletionRetry(error);
     return false;
   }finally{
@@ -697,8 +880,22 @@ async function ensureDiscoverySession(){
   if(discoveryStartPromise) return discoveryStartPromise;
   discoveryStartPromise=(async()=>{
     if(!discoveryRecoveryAttempted){
+      /* The flag is set only once the probe has given a definitive answer.
+         Setting it before the calls meant a transient failure here fell
+         through to POST /start on the next attempt, which is the wipe. */
+      if(await recoverDiscoverySession()){
+        discoveryRecoveryAttempted=true;
+        return discoverySessionId;
+      }
+      const hint=readDiscoveryStorage("session");
+      const stored=hint?await readStoredDiscoveryStatus(hint):null;
+      if(stored){
+        discoveryRecoveryAttempted=true;
+        discoverySessionId=hint;
+        await adoptDiscoveryStatus(stored);
+        return discoverySessionId;
+      }
       discoveryRecoveryAttempted=true;
-      if(await recoverDiscoverySession()) return discoverySessionId;
       writeDiscoveryStorage("session","");
       writeDiscoveryStorage("pending","");
       writeDiscoveryStorage("start_request","");
@@ -726,15 +923,18 @@ async function sendDiscoveryText(msg,requestId,attempt){
   storeDiscoveryPending(attempt||{text:msg,requestId});
   const path="/career-dna/discovery/"+encodeURIComponent(discoverySessionId)+"/message";
   const d=await jpost("careerDna",path,{message:msg,request_id:requestId});
-  if(typeof d.message!=="string"||!d.message.trim()){
+  const reply=typeof d.message==="string"?d.message.trim():"";
+  const ready=d.extraction_ready===true||d.status==="ready_to_complete";
+  /* The final turn can legitimately carry the ready marker with no prose.
+     Throwing on the empty message first stranded that turn: the answer was
+     accepted, the interview was over, and completion never ran. */
+  if(!reply&&!ready){
     throw new Error("Discovery did not return its next question");
   }
   writeDiscoveryStorage("pending","");
-  addTurn("assistant",d.message);
+  if(reply) addTurn("assistant",d.message);
   updateDiscoveryProgress(d.turn||1, d.max_turns||15);
-  if(d.extraction_ready || d.status==="ready_to_complete"){
-    await completeDiscovery();
-  }
+  if(ready) await completeDiscovery();
 }
 
 async function redoLastQuestion(btn){
@@ -758,18 +958,54 @@ async function redoLastQuestion(btn){
   }catch(e){ toast("Could not redo"); btn.disabled = false; }
 }
 
+let lastDiscoveryProgress={turn:0,maxTurns:15};
 function updateDiscoveryProgress(turn, maxTurns, completed=false){
+  if(!completed) lastDiscoveryProgress={turn,maxTurns};
   const safeMax=Math.max(1,Number(maxTurns)||1);
   const pct = completed?100:Math.min(95,Math.round(((Number(turn)||0)/safeMax)*100));
   const bar = document.getElementById("disc-bar");
   const label = document.getElementById("disc-pct");
-  if(bar) bar.style.width = pct+"%";
+  if(bar){ bar.classList.remove("building"); bar.style.width = pct+"%"; }
   if(label) label.textContent = pct+"%";
+}
+
+/* /complete answers 202 while extraction continues server-side. The bar used
+   to sit at its 95% cap with no explanation, which reads as a hang. */
+function showDiscoveryBuilding(){
+  const bar = document.getElementById("disc-bar");
+  const label = document.getElementById("disc-pct");
+  if(bar){ bar.style.width="97%"; bar.classList.add("building"); }
+  if(label) label.textContent="Building…";
+  const conn=$("#connText");
+  if(conn) conn.textContent="Building your Career DNA…";
+}
+
+/* The pulse must not outlive the wait: a bar still animating next to "I
+   couldn't finish building your Career DNA" says two different things. */
+function stopDiscoveryBuilding(){
+  updateDiscoveryProgress(
+    lastDiscoveryProgress.turn,lastDiscoveryProgress.maxTurns
+  );
+  const conn=$("#connText");
+  if(conn) conn.textContent="Ready";
 }
 
 /* ── send ── */
 let sendInFlight=false;
 let pendingSend=null;
+/* True when re-sending pendingSend cannot succeed (402 quota, and anything
+   else the server marks retryable:false). The composer stays LOCKED rather
+   than cleared: the text is still there to copy, and the alternative --
+   leaving Send live -- re-posts the same doomed message under a fresh
+   request_id, so the server is not even protected by idempotency and stores
+   another user turn on every press. Upgrading, "New chat" or opening another
+   session is the way out, exactly as for a retryable failure. */
+let pendingSendTerminal=false;
+
+function clearPendingSend(){
+  pendingSend=null;
+  pendingSendTerminal=false;
+}
 
 function setSendBusy(busy){
   sendInFlight=busy;
@@ -784,7 +1020,7 @@ function setSendBusy(busy){
 
 function abandonPendingSend(){
   if(pendingSend&&pendingSend.retryTurn) pendingSend.retryTurn.remove();
-  pendingSend=null;
+  clearPendingSend();
   if(isDiscoveryMode) writeDiscoveryStorage("pending","");
   const input=$("#input");
   if(!input) return;
@@ -796,39 +1032,91 @@ function abandonPendingSend(){
   if(send) send.disabled=true;
 }
 
+/* Three states. "wasn't saved" is asserted only when a response body actually
+   said interaction_stored:false -- never for a bodyless 502/504, where the
+   truthful answer is that we do not know. */
+function storageWording(isDiscovery,stored){
+  if(stored===true){
+    return isDiscovery
+      ? "Your answer is saved, but I couldn't continue."
+      : "Your message is saved, but I couldn't reply.";
+  }
+  if(stored===false){
+    return isDiscovery
+      ? "Your answer wasn't saved."
+      : "Your message wasn't saved.";
+  }
+  return isDiscovery
+    ? "I couldn't confirm whether your answer was saved."
+    : "I couldn't confirm whether your message was saved.";
+}
+
+function sendFailureMessage(isDiscovery,stored,error,terminal){
+  const parts=[storageWording(isDiscovery,stored)];
+  const reason=error&&typeof error.message==="string"?error.message.trim():"";
+  if(reason) parts.push(reason);
+  parts.push(terminal
+    ?"Retrying won't change this."
+    :"Retry when you're ready.");
+  return parts.join(" ");
+}
+
 function showSendRetry(attempt,isDiscovery,error){
+  /* One failure surface at a time. #sendQuotaUpgrade is an id, so a second
+     one is invalid HTML, and a second dead "Upgrade your plan" is not a
+     second chance. */
+  if(pendingSend&&pendingSend!==attempt&&pendingSend.retryTurn){
+    pendingSend.retryTurn.remove();
+    pendingSend.retryTurn=null;
+  }
   if(attempt.retryTurn) attempt.retryTurn.remove();
+  attempt.interactionStored=mergeInteractionStored(
+    attempt.interactionStored,error?error.interactionStored:null
+  );
+  /* The server re-evaluates the same request_id identically until the counter
+     expires, so a retry button here would be a button that cannot succeed. */
+  const terminal=Boolean(error&&error.retryable===false);
   pendingSend=attempt;
+  pendingSendTerminal=terminal;
   attempt.userTurn.classList.add("failed");
-  const message=isDiscovery
-    ? (error&&error.interactionStored
-      ? "Your answer is saved, but I couldn't continue. Retry when you're ready."
-      : "I couldn't continue. Retry to safely save and process your answer.")
-    : (error&&error.interactionStored
-      ? "Your message is saved, but I couldn't reply. Retry when you're ready."
-      : "Your message wasn't saved. Retry when you're ready.");
-  const turn=addTurn("assistant",message,null,false);
+  const turn=addTurn(
+    "assistant",
+    sendFailureMessage(isDiscovery,attempt.interactionStored,error,terminal),
+    null,
+    false
+  );
   const actions=turn.querySelector("div:last-child");
-  const retry=document.createElement("button");
-  retry.className="redo-btn message-retry-btn";
-  retry.textContent=isDiscovery?"Retry answer":"Retry message";
-  retry.dataset.requestId=attempt.requestId;
-  retry.onclick=()=>retryPendingSend(attempt);
-  actions.appendChild(retry);
+  if(terminal){
+    if(error.upgrade||error.code==="quota_exceeded"){
+      const upgrade=document.createElement("a");
+      upgrade.id="sendQuotaUpgrade";
+      upgrade.className="redo-btn message-upgrade-link";
+      upgrade.href="pricing.html";
+      upgrade.textContent="Upgrade your plan";
+      actions.appendChild(upgrade);
+    }
+  }else{
+    const retry=document.createElement("button");
+    retry.className="redo-btn message-retry-btn";
+    retry.textContent=isDiscovery?"Retry answer":"Retry message";
+    retry.dataset.requestId=attempt.requestId;
+    retry.onclick=()=>retryPendingSend(attempt);
+    actions.appendChild(retry);
+  }
   attempt.retryTurn=turn;
   $("#input").value=attempt.text;
   $("#input").style.height="auto";
 }
 
 async function retryPendingSend(attempt){
-  if(sendInFlight||pendingSend!==attempt) return;
+  if(sendInFlight||pendingSendTerminal||pendingSend!==attempt) return;
   await performSend(attempt);
 }
 
 async function performSend(attempt){
   if(sendInFlight) return;
   if(attempt.retryTurn){ attempt.retryTurn.remove(); attempt.retryTurn=null; }
-  if(pendingSend===attempt) pendingSend=null;
+  if(pendingSend===attempt) clearPendingSend();
   const input=$("#input");
   input.value="";
   input.style.height="auto";
@@ -851,13 +1139,10 @@ async function performSend(attempt){
     }
     attempt.userTurn.classList.remove("failed");
   }catch(error){
-    if(isDiscoveryMode){
-      attempt.interactionStored=Boolean(
-        attempt.interactionStored||(error&&error.interactionStored)
-      );
-      storeDiscoveryPending(attempt,attempt.interactionStored);
-    }
+    // showSendRetry folds the response's interaction_stored into the attempt,
+    // so the record written here carries the merged, sticky value.
     showSendRetry(attempt,isDiscoveryMode,error);
+    if(isDiscoveryMode) storeDiscoveryPending(attempt,attempt.interactionStored);
   }finally{
     hideTyping();
     setSendBusy(false);
@@ -866,7 +1151,12 @@ async function performSend(attempt){
 
 async function sendText(){
   if(sendInFlight) return;
-  if(pendingSend){ await retryPendingSend(pendingSend); return; }
+  // A locked composer still fires Enter; a terminal failure ends here rather
+  // than starting a fresh attempt at the same refusal.
+  if(pendingSend){
+    if(!pendingSendTerminal) await retryPendingSend(pendingSend);
+    return;
+  }
   const t=$("#input").value.trim(); if(!t) return;
   if(!currentSessionId) currentSessionId = newSessionId();
   const attempt={
@@ -875,12 +1165,12 @@ async function sendText(){
     sessionId:currentSessionId,
     userTurn:addTurn("user",t),
     retryTurn:null,
-    interactionStored:false
+    interactionStored:null
   };
   await performSend(attempt);
 }
 $("#send").onclick=sendText;
-$("#input").addEventListener("input",e=>{ e.target.style.height="auto"; e.target.style.height=Math.min(e.target.scrollHeight,150)+"px"; $("#send").disabled=!e.target.value.trim(); });
+$("#input").addEventListener("input",e=>{ e.target.style.height="auto"; e.target.style.height=Math.min(e.target.scrollHeight,150)+"px"; $("#send").disabled=!e.target.value.trim()||Boolean(pendingSend); });
 $("#input").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); sendText(); } });
 
 /* ── voice with centered reactive sphere ── */
@@ -1544,5 +1834,6 @@ $("#logout").onclick=async event=>{
   }
 })();
 </script>
+<script src="starity-mobile-nav.js" data-starity-mobile-nav data-breakpoint="820"></script>
 </body>
 </html>

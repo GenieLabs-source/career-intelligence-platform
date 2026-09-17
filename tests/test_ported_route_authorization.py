@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import json
 
 import pytest
 from fastapi import HTTPException
@@ -594,3 +595,248 @@ async def test_discovery_message_reports_when_answer_survived_provider_failure(
         "retryable": True,
     }
     assert "private provider body" not in str(error.value.detail)
+
+
+def test_discovery_completion_202_survives_the_real_asgi_stack(monkeypatch):
+    """The over-budget handoff reaches the browser intact, not just the caller.
+
+    A direct call on the handler only inspects the object the function
+    returned. This drives the route the way the page does — method, path,
+    middleware, JSON serialization — and pins what actually arrives: status
+    202, the exact body, and the poll URL the page follows. The 202 lives only
+    on the JSONResponse, because the route declares no status_code, so serving
+    the same content some other way would quietly become a 200 here.
+
+    It does not guard against a response_model being added to the route:
+    FastAPI 0.115.5 short-circuits unconditionally on
+    `isinstance(raw_response, Response)` (fastapi/routing.py:306), so a
+    response_model never sees a JSONResponse in the first place.
+    """
+    import asyncio
+    import dataclasses
+
+    from fastapi.testclient import TestClient
+
+    async def status(_session_id):
+        return {"person_id": "owner-person"}
+
+    async def allow(*_args, **_kwargs):
+        return None
+
+    async def never_finishes_in_time(_session_id):
+        await asyncio.sleep(3600)
+        raise AssertionError("completion should still be running")
+
+    monkeypatch.setattr(career_main, "get_session_status", status)
+    monkeypatch.setattr(career_main, "authorize_person", allow)
+    monkeypatch.setattr(career_main, "_require_graph_person_active", allow)
+    monkeypatch.setattr(career_main, "_require_active_person", allow)
+    monkeypatch.setattr(career_main, "complete_discovery", never_finishes_in_time)
+    monkeypatch.setattr(
+        career_main,
+        "app_settings",
+        dataclasses.replace(
+            career_main.app_settings,
+            discovery_completion_budget_seconds=0.05,
+        ),
+    )
+
+    client = TestClient(career_main.app)
+    response = client.post("/career-dna/discovery/session-202/complete")
+
+    assert response.status_code == 202
+    assert response.json() == {
+        "status": "in_progress",
+        "session_id": "session-202",
+        "poll": "/career-dna/discovery/session-202/status",
+    }
+
+
+# ── Onboarding multi-answers are written straight into the graph ──────────────
+#
+# signup.html now offers free-text entry on these cards, so the request model is
+# the only place that bounds what reaches `SET pc.locations = $locations`.
+
+
+def test_phase1_multi_answers_accept_a_realistic_onboarding_payload():
+    """The bound is new; no answer a person actually gives may start failing."""
+    request = career_main.Phase1Request(
+        person_id="person-1",
+        motivators=["Learning and growth", "Compensation"],
+        work_setup=["remote", "hybrid"],
+        locations=["Bengaluru", "Mumbai", "Pune", "Hyderabad", "Delhi NCR"],
+    )
+
+    assert request.locations == [
+        "Bengaluru",
+        "Mumbai",
+        "Pune",
+        "Hyderabad",
+        "Delhi NCR",
+    ]
+    assert request.motivators == ["Learning and growth", "Compensation"]
+    assert request.work_setup == ["remote", "hybrid"]
+
+
+def test_phase1_multi_answers_keep_a_scalar_answer_verbatim():
+    """A comma-joined scalar is copied into the interaction ledger as written."""
+    request = career_main.Phase1Request(
+        person_id="person-1",
+        locations="Bengaluru, Mumbai",
+    )
+
+    assert request.locations == "Bengaluru, Mumbai"
+
+
+def test_phase1_multi_answers_drop_blank_entries_instead_of_rejecting_them():
+    request = career_main.Phase1Request(
+        person_id="person-1",
+        locations=["Bengaluru", "   ", "", "Mumbai"],
+        motivators=["Impact", " "],
+    )
+
+    assert request.locations == ["Bengaluru", "Mumbai"]
+    assert request.motivators == ["Impact"]
+
+
+def test_phase1_blank_entries_do_not_count_towards_the_entry_limit():
+    limit = career_main._PHASE1_MULTI_ANSWER_MAX_ENTRIES
+    padded = []
+    for index in range(limit):
+        padded.extend([f"City {index}", "  "])
+
+    request = career_main.Phase1Request(person_id="person-1", locations=padded)
+
+    assert len(request.locations) == limit
+
+
+@pytest.mark.parametrize("field", ["motivators", "work_setup", "locations"])
+def test_phase1_multi_answers_reject_too_many_entries(field):
+    import pydantic
+
+    too_many = [
+        f"Entry {index}"
+        for index in range(career_main._PHASE1_MULTI_ANSWER_MAX_ENTRIES + 1)
+    ]
+
+    with pytest.raises(pydantic.ValidationError) as error:
+        career_main.Phase1Request(person_id="person-1", **{field: too_many})
+
+    assert f"{field} accepts at most" in str(error.value)
+
+
+@pytest.mark.parametrize("field", ["motivators", "work_setup", "locations"])
+def test_phase1_multi_answers_reject_an_over_long_entry(field):
+    import pydantic
+
+    over_long = "x" * (career_main._PHASE1_MULTI_ANSWER_MAX_LENGTH + 1)
+
+    with pytest.raises(pydantic.ValidationError) as error:
+        career_main.Phase1Request(
+            person_id="person-1",
+            **{field: ["Fine", over_long]},
+        )
+
+    assert f"each {field} entry must be at most" in str(error.value)
+
+
+def test_phase1_scalar_answer_is_bounded_by_its_comma_separated_entries():
+    import pydantic
+
+    too_many = ",".join(
+        f"City {index}"
+        for index in range(career_main._PHASE1_MULTI_ANSWER_MAX_ENTRIES + 1)
+    )
+
+    with pytest.raises(pydantic.ValidationError):
+        career_main.Phase1Request(person_id="person-1", locations=too_many)
+
+
+def test_phase1_over_long_location_is_a_validation_error_not_a_server_error():
+    """The failure has to reach the browser as 422 with a readable message."""
+    from fastapi.testclient import TestClient
+
+    client = TestClient(career_main.app)
+    response = client.post(
+        "/career-dna/ingest/phase1",
+        json={
+            "person_id": "person-1",
+            "locations": ["x" * (career_main._PHASE1_MULTI_ANSWER_MAX_LENGTH + 1)],
+        },
+    )
+
+    assert response.status_code == 422
+    assert "locations" in response.text
+
+
+@pytest.mark.parametrize("field", ["motivators", "work_setup", "locations"])
+def test_phase1_oversized_padded_entry_is_rejected_not_silently_stored(field):
+    """The bound is measured on the text as written, padding included.
+
+    Neo4j is safe either way — the ingestion normaliser strips before it writes
+    — but the interaction ledger and the idempotency key take the answer
+    verbatim. A bound measured on the stripped length while the raw entry is
+    kept leaves 50KB of padding in both of those stores.
+    """
+    import pydantic
+
+    padded = " " * 50_000 + "Pune"
+
+    with pytest.raises(pydantic.ValidationError) as error:
+        career_main.Phase1Request(
+            person_id="person-1",
+            answer_key=field,
+            **{field: [padded]},
+        )
+
+    assert f"each {field} entry must be at most" in str(error.value)
+
+
+@pytest.mark.parametrize("field", ["motivators", "work_setup", "locations"])
+def test_phase1_accepted_entry_reaches_every_store_stripped(field):
+    """What is stored, not merely what is accepted, is what the bound limits."""
+    request = career_main.Phase1Request(
+        person_id="person-1",
+        answer_key=field,
+        **{field: ["  Pune  "]},
+    )
+
+    assert getattr(request, field) == ["Pune"]
+
+    content = career_main._phase1_interaction_content(request)
+    assert content["answers"][field] == ["Pune"]
+    # The ledger envelope and the payload the idempotency key is derived from
+    # are the same object, so padding cannot survive into either one.
+    assert "  Pune" not in json.dumps(content)
+    assert career_main._phase1_idempotency_key(request, content).startswith(
+        "phase1:"
+    )
+
+
+@pytest.mark.parametrize(
+    "oversized",
+    [
+        " " * 50_000 + "Pune",
+        "Pune," + " " * 50_000,
+        "," * 50_000,
+    ],
+    ids=["leading-padding", "trailing-blank-segment", "separators-only"],
+)
+def test_phase1_scalar_answer_cannot_smuggle_an_oversized_string(oversized):
+    """A scalar is stored as written, so no shape of it may exceed the bound."""
+    import pydantic
+
+    with pytest.raises(pydantic.ValidationError):
+        career_main.Phase1Request(person_id="person-1", locations=oversized)
+
+
+def test_phase1_realistic_scalar_answer_still_fits_the_total_bound():
+    """The new total bound must not reject an answer the signup page sends."""
+    widest = ", ".join(
+        "Bengaluru"
+        for _ in range(career_main._PHASE1_MULTI_ANSWER_MAX_ENTRIES)
+    )
+
+    request = career_main.Phase1Request(person_id="person-1", locations=widest)
+
+    assert request.locations == widest

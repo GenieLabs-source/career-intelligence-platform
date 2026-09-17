@@ -99,6 +99,17 @@
   .impact .arrow{color:#c8849a;font-size:22px}
   .impact .pic{border-radius:10px;background:linear-gradient(135deg,#1A3550,#0D1F30);min-height:210px;display:grid;place-items:center;color:#7AA0C4;font-size:12px;text-align:center;padding:20px;line-height:1.6}
   @media(max-width:960px){ .impact{grid-template-columns:1fr} }
+  /* Phone: same top-bar squeeze as profile.html, plus .hd reserves a fixed
+     200px second column that leaves the heading ~170px wide at 390px. */
+  @media(max-width:700px){ .hd{grid-template-columns:1fr} }
+  @media(max-width:620px){
+    .top-bar{height:auto;min-height:56px;flex-wrap:wrap;gap:0 16px;padding:8px 16px}
+    .tabs{order:3;width:100%;height:42px;gap:18px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+    .tabs a{white-space:nowrap}
+    .search{margin-left:0;width:auto;flex:1 1 auto;min-width:0}
+    .av{margin-left:auto}
+    .main{padding:18px 16px 60px}
+  }
 
   .empty-state{text-align:center;padding:60px 30px;color:var(--sub)}
   .empty-state h2{font-size:18px;color:var(--ink);margin:0 0 8px}
@@ -116,6 +127,7 @@
   .mobile-feedback{display:none}
   @media(max-width:960px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
+<link rel="stylesheet" href="starity-mobile-nav.css"/>
   <script src="/starity-api.js"></script>
 </head>
 <body>
@@ -769,5 +781,6 @@ window.StarityAPI.withLoading('Loading your career analytics...', async function
 })();
 </script>
 <a class="mobile-feedback" href="feedback.html" aria-label="Send feedback">Feedback</a>
+<script src="starity-mobile-nav.js" data-starity-mobile-nav data-breakpoint="960"></script>
 </body>
 </html>

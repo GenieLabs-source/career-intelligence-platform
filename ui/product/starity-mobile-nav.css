@@ -1,0 +1,118 @@
+/*
+ * Phone layout for the signed-in product pages. Loaded with
+ * starity-mobile-nav.js, which builds the bar and decides when this applies.
+ *
+ * Everything here is gated on .starity-mnav-mobile, a class the script puts on
+ * <html> exactly while the page's own sidebar breakpoint matches. The pages
+ * disagree about that breakpoint (820px on pricing/settings/feedback/coach,
+ * 900px on roadmap, 960px on analytics, 1000px on profile/resume), so the
+ * decision cannot live in a media query in a shared file.
+ *
+ * This is a linked stylesheet rather than CSS the script injects: Chromium
+ * serves stale computed styles to elements that already existed when a new
+ * stylesheet is appended, which left inputs reporting their old 14px. A sheet
+ * parsed with the document, toggled by a class, invalidates normally.
+ */
+
+/* Chromium and iOS Safari inflate text on a narrow viewport ("font boosting")
+   when this is left at auto, which both overrides the sizes below and caches a
+   per-block multiplier that a later style change does not always clear. The
+   pages are already laid out for the viewport width, so opt out. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.starity-mnav {
+  display: none;
+}
+
+.starity-mnav-mobile .starity-mnav {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  z-index: 60;
+  height: calc(54px + env(safe-area-inset-bottom));
+  padding: 0 4px env(safe-area-inset-bottom);
+  background: #fff;
+  border-top: .5px solid #E8E4DE;
+  box-shadow: 0 -2px 14px rgba(26, 22, 20, .07);
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  /* coach.html and the legacy ui/ pages style a `.mobile-nav` of their own as a
+     top strip. Neutralise the parts of that which would reach this bar. */
+  gap: 0;
+  margin: 0;
+  border-bottom: 0;
+  flex: none;
+}
+
+.starity-mnav-mobile .starity-mnav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  /* 48 + the 6px of vertical margin below is exactly the bar's 54px content
+     box. At 54px the link's margin box was 60px in a 54px bar, so every tab
+     hung 4px past the bottom of the viewport and the active pill's lower
+     rounded corners were clipped off-screen. 48px keeps the tap target well
+     over the 44px minimum. */
+  height: 48px;
+  margin: 3px 1px;
+  padding: 0 2px;
+  border-radius: 9px;
+  color: #5A5653;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: rgba(125, 23, 57, .12);
+}
+
+.starity-mnav-mobile .starity-mnav a[aria-current="page"] {
+  background: #FBF0F3;
+  color: #93274C;
+}
+
+.starity-mnav-mobile .starity-mnav a.starity-mnav-out {
+  color: #9A9490;
+}
+
+/* The content column. A grid item defaults to min-width:auto, so it refuses to
+   narrow past its widest child and drags the whole page sideways; the padding
+   keeps the last line of content clear of the bar. */
+.starity-mnav-mobile .starity-mnav-host {
+  min-width: 0;
+  padding-bottom: calc(62px + env(safe-area-inset-bottom));
+}
+
+/* Each page pins its own floating feedback pill to the bottom-right at
+   z-index 40. Lift it above the bar rather than behind it. */
+.starity-mnav-mobile .mobile-feedback {
+  bottom: calc(66px + env(safe-area-inset-bottom));
+  z-index: 39;
+}
+
+/* iOS Safari zooms the page when a focused control's text is under 16px, and
+   these pages inherit a 14px body font into every control.
+   A plain media query, not the .starity-mnav-mobile hook: a class toggled by
+   script after load did not reliably re-resolve the font size of controls that
+   were already laid out, while a query evaluated with the document always
+   does. A phone width is the right trigger here anyway -- this has nothing to
+   do with where a given page drops its sidebar.
+   `:root` is on the selector purely for specificity: it beats
+   `button,input,textarea` and ties `.search input`, and this sheet is loaded
+   after the page's own. It also has to reach controls outside `.app`, such as
+   the checkout and confirmation <dialog>s. */
+@media (max-width: 620px) {
+  :root input,
+  :root select,
+  :root textarea {
+    font-size: 16px;
+  }
+}

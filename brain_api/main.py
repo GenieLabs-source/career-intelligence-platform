@@ -4744,9 +4744,39 @@ class ChatRequest(_VBaseModel):
     request_id: str = _Field(min_length=8, max_length=100)
 
 
-def _quota_response(q):
+def _quota_response(q, *, interaction_stored: bool = False):
+    # retryable is False on purpose: check_and_consume records the replay key
+    # only when the reservation succeeds, so re-sending the same request_id
+    # after a quota rejection is rejected identically until the daily counter
+    # expires. The browser needs to offer an upgrade here, never a Retry.
     return _BJSON({"error": "quota_exceeded", "metric": q.metric, "limit": q.limit,
-                   "plan": q.plan, "upgrade": True}, status_code=402)
+                   "plan": q.plan, "upgrade": True,
+                   "interaction_stored": interaction_stored,
+                   "retryable": False}, status_code=402)
+
+
+def _chat_failure_detail(
+    code: str,
+    *,
+    stored: bool,
+    stored_text: str,
+    unstored_text: str,
+    retryable: bool,
+) -> dict:
+    """One shape for every /brain/chat failure body.
+
+    The browser branches on exactly these keys: `error` selects its copy,
+    `interaction_stored` decides whether the composer may be cleared, and
+    `retryable` decides whether a Retry button is offered. The only thing that
+    differs between failures is which of two sentences describes it, so the
+    stored/unstored ternary belongs here and not at each raise site.
+    """
+    return {
+        "error": code,
+        "message": stored_text if stored else unstored_text,
+        "interaction_stored": stored,
+        "retryable": retryable,
+    }
 
 
 @app.post("/brain/chat")
@@ -4873,6 +4903,26 @@ async def brain_chat(req: ChatRequest, request: _BReq):
             "body": {"reply": reply, "session_id": sid},
         }
 
+    async def _chat_response_within_budget() -> dict:
+        """Bound one whole reply, not each governed model call.
+
+        The per-call deadlines in models/orchestrator.py apply once per
+        governed call, and coaching/reply.py makes several of them plus web
+        searches, so their worst case runs far past the CloudFront
+        origin_read_timeout of 60s. When the edge cuts the connection first the
+        browser gets no body at all and has to guess what happened to the
+        message. This budget expires first so the origin can answer.
+
+        The timeout is raised inside the operation rather than around run_once
+        so that run_once's failure path abandons the idempotency claim: the
+        retry this 503 invites can claim the request again immediately instead
+        of being told it is still in progress for the next three minutes.
+        """
+        return await asyncio.wait_for(
+            _produce_chat_response(),
+            timeout=app_settings.coaching_request_budget_seconds,
+        )
+
     async def _release_chat_reservation() -> None:
         try:
             await release_consumption(
@@ -4894,30 +4944,66 @@ async def brain_chat(req: ChatRequest, request: _BReq):
             request_type="brain_chat",
             request_id=req.request_id,
             request_hash=request_hash,
-            operation=_produce_chat_response,
+            operation=_chat_response_within_budget,
         )
     except CoachingRequestConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except CoachingOperationUnavailable as exc:
         await _release_chat_reservation()
         if isinstance(exc.__cause__, QuotaExceeded):
-            return _quota_response(exc.__cause__)
+            return _quota_response(
+                exc.__cause__,
+                interaction_stored=user_input_stored,
+            )
         if isinstance(exc.__cause__, MemoryIdempotencyConflict):
-            raise HTTPException(status_code=409, detail=str(exc.__cause__)) from exc
-        interaction_stored = user_input_stored
+            raise HTTPException(
+                status_code=409,
+                detail=_chat_failure_detail(
+                    "request_id_conflict",
+                    stored=user_input_stored,
+                    stored_text=(
+                        "Your message was saved, but this request is already "
+                        "bound to a different reply. Send it again as a new "
+                        "message."
+                    ),
+                    unstored_text=(
+                        "This request is already bound to a different reply. "
+                        "Send it again as a new message."
+                    ),
+                    # Replaying the same request_id conflicts identically.
+                    retryable=False,
+                ),
+            ) from exc
+        if isinstance(exc.__cause__, asyncio.TimeoutError):
+            raise HTTPException(
+                status_code=503,
+                detail=_chat_failure_detail(
+                    "chat_timed_out",
+                    stored=user_input_stored,
+                    stored_text=(
+                        "Your message was saved, but the coach took too long "
+                        "to reply. Please retry."
+                    ),
+                    unstored_text=(
+                        "The coach took too long to reply and your message "
+                        "could not be saved. Please retry."
+                    ),
+                    retryable=True,
+                ),
+                headers={"Retry-After": "5"},
+            ) from exc
         raise HTTPException(
             status_code=503,
-            detail={
-                "error": "chat_unavailable",
-                "message": (
+            detail=_chat_failure_detail(
+                "chat_unavailable",
+                stored=user_input_stored,
+                stored_text=(
                     "Your message was saved, but the coach could not reply. "
                     "Please retry."
-                    if interaction_stored
-                    else "Your message could not be saved. Please retry."
                 ),
-                "interaction_stored": interaction_stored,
-                "retryable": True,
-            },
+                unstored_text="Your message could not be saved. Please retry.",
+                retryable=True,
+            ),
         ) from exc
     except CoachingRequestInProgress as exc:
         raise HTTPException(
@@ -4933,20 +5019,18 @@ async def brain_chat(req: ChatRequest, request: _BReq):
         await _release_chat_reservation()
         raise HTTPException(status_code=410, detail="account has been erased") from exc
     except CoachingRequestStoreUnavailable as exc:
-        message = (
-            "Your message was saved, but its response receipt could not be saved. "
-            "Please retry."
-            if user_input_stored
-            else "Your message could not be saved. Please retry."
-        )
         raise HTTPException(
             status_code=503,
-            detail={
-                "error": "chat_persistence_unavailable",
-                "message": message,
-                "interaction_stored": user_input_stored,
-                "retryable": True,
-            },
+            detail=_chat_failure_detail(
+                "chat_persistence_unavailable",
+                stored=user_input_stored,
+                stored_text=(
+                    "Your message was saved, but its response receipt could "
+                    "not be saved. Please retry."
+                ),
+                unstored_text="Your message could not be saved. Please retry.",
+                retryable=True,
+            ),
         ) from exc
 
     status_code = int(envelope.get("status_code") or 500)

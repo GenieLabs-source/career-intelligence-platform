@@ -1,0 +1,63 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   Starity landing — shared mobile stylesheet.
+
+   Every secondary landing page (blog, FAQ, pricing, contact, guides) ships
+   the same `.pg-nav` and, until this file existed, the same bug: each page
+   carried `@media(max-width:768px){ .pg-nav-links{display:none} }`, which
+   hid the whole link group — Home, Blog, FAQ, Contact AND the primary
+   "Start Free Session" call to action — leaving a phone with nothing but a
+   logo and no way to move between pages. Those fifteen copies have since
+   been deleted; the mobile nav is defined here and nowhere else.
+
+   Link this file AFTER the page's own <style> block: it wins on source
+   order against the per-page desktop `.pg-nav` rules, so the layout below
+   is what a phone gets without editing the same media query in sixteen
+   files.
+
+   index.html does not use `.pg-nav` — its own mobile rules live in the page.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+@media (max-width: 768px) {
+  /* Two rows: logo on top, the links and the CTA underneath, wrapping. */
+  .pg-nav {
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 12px 18px;
+  }
+
+  .pg-nav-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    width: 100%;
+    gap: 8px 16px;
+  }
+
+  /* `:not(.pg-nav-cta)` matters: a bare `.pg-nav-links a` rule outranks
+     `.pg-nav-cta` and would strip the button's padding down to a line of
+     text with a coloured background. */
+  .pg-nav-links a:not(.pg-nav-cta) {
+    font-size: 13px;
+    padding: 4px 0;         /* a comfortable tap target */
+  }
+
+  /* Keep the call to action on the right of its row, never off the edge —
+     and never let flex shrink it into its own label. */
+  .pg-nav-links .pg-nav-cta {
+    margin-left: auto;
+    padding: 9px 18px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .pg-nav-logo { flex: 0 0 auto; }
+  .pg-nav-logo img { height: 30px !important; }
+}
+
+/* Very narrow phones: let the links breathe on their own line. */
+@media (max-width: 380px) {
+  .pg-nav { padding: 10px 14px; }
+  .pg-nav-links { gap: 6px 12px; }
+  .pg-nav-links a:not(.pg-nav-cta) { font-size: 12.5px; }
+  .pg-nav-links .pg-nav-cta { padding: 8px 14px; font-size: 12.5px; }
+}

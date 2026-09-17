@@ -219,6 +219,7 @@
   .mobile-feedback{display:none}
   @media(max-width:1000px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
+<link rel="stylesheet" href="starity-mobile-nav.css"/>
 <script src="/starity-api.js"></script>
 </head>
 <body>
@@ -2391,5 +2392,6 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
 })();
 </script>
 <a class="mobile-feedback" href="feedback.html" aria-label="Send feedback">Feedback</a>
+<script src="starity-mobile-nav.js" data-starity-mobile-nav data-breakpoint="1000"></script>
 </body>
 </html>

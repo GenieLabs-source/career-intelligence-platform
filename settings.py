@@ -346,6 +346,20 @@ class Settings:
     # ALB is 2; the local nginx proxy is 1. Login rate limits key on the
     # address this selects, so an over-count trusts a client-supplied entry.
     auth_trusted_proxy_hops: int
+    # Wall-clock budget for one coaching request (/brain/chat), end to end.
+    # It must stay strictly below the CloudFront origin read timeout
+    # (iac/cloudfront.tf origin_read_timeout = 60) or the edge cuts the
+    # connection first and the browser never receives the structured error the
+    # origin would have returned. Per-call model deadlines are separate and can
+    # sum well past this, so this is the ceiling that actually bounds a reply.
+    coaching_request_budget_seconds: float
+    # How long POST /career-dna/discovery/{id}/complete may hold the connection
+    # waiting for the Career DNA extraction before it hands the caller a poll
+    # URL instead. The extraction itself keeps running; this only bounds the
+    # request. It must stay strictly below the CloudFront origin read timeout
+    # (iac/cloudfront.tf origin_read_timeout = 60), because a 504 from the edge
+    # leaves the browser with no session state and a progress bar stuck at 95%.
+    discovery_completion_budget_seconds: float
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -559,6 +573,20 @@ class Settings:
                 0,
                 0,
                 8,
+            ),
+            coaching_request_budget_seconds=_read_bounded_float(
+                source,
+                "COACHING_REQUEST_BUDGET_SECONDS",
+                45.0,
+                1.0,
+                55.0,
+            ),
+            discovery_completion_budget_seconds=_read_bounded_float(
+                source,
+                "DISCOVERY_COMPLETION_BUDGET_SECONDS",
+                25.0,
+                1.0,
+                55.0,
             ),
         )
 

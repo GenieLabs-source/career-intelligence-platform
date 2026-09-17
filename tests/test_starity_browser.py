@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.server
+import io
 import os
 import socketserver
 import threading
@@ -1328,7 +1330,11 @@ def test_signup_phase1_save_failure_stays_recoverable_until_retry_succeeds():
               caStep = caQuestions.length - 1;
               renderCard(caQuestions[caStep], caStep);
               document.querySelector(
-                '#ca-city-menu .ca-multiselect-option[data-idx="1"]'
+                '#ca-city-menu .ca-multiselect-option[data-idx="'
+                + caQuestions[caStep].options.findIndex(
+                    option => option.value === 'Bengaluru'
+                  )
+                + '"]'
               ).setAttribute('aria-selected', 'true');
               updateCitySelection();
               resumeReady = true;
@@ -1440,7 +1446,11 @@ def test_signup_phase1_retry_stays_locked_until_both_writes_settle():
               caStep = caQuestions.length - 1;
               renderCard(caQuestions[caStep], caStep);
               document.querySelector(
-                '#ca-city-menu .ca-multiselect-option[data-idx="1"]'
+                '#ca-city-menu .ca-multiselect-option[data-idx="'
+                + caQuestions[caStep].options.findIndex(
+                    option => option.value === 'Bengaluru'
+                  )
+                + '"]'
               ).setAttribute('aria-selected', 'true');
               updateCitySelection();
 
@@ -1766,10 +1776,12 @@ def test_signup_completion_http_failure_stays_in_chat_with_retry():
     assert result == {
         "completionCalls": 1,
         "processing": False,
-        "inputDisabled": True,
+        # The composer is handed back. Disabling it and never restoring it
+        # left the person with nothing to type into and nothing to press.
+        "inputDisabled": False,
         "messages": (
             "Thank you. I have enough context to build your Career DNA."
-            "We couldn't finish building your Career DNA.Retry"
+            "graph temporarily unavailableRetry"
         ),
         "retries": ["Retry"],
         "analyzing": False,
@@ -1848,7 +1860,13 @@ def test_signup_completion_error_body_stays_in_chat_and_can_retry():
             "processing": False,
             "progress": "70%",
             "retries": ["Retry"],
-            "messages": "We couldn't finish building your Career DNA.Retry",
+            # The machine reason is translated: nobody reads
+            # "extraction_validation_failed".
+            "messages": (
+                "The summary of your interview came back incomplete."
+                " Retry picks up the same interview \u2014 nothing you said"
+                " is lost.Retry"
+            ),
         },
         "calls": 2,
         "processing": True,
@@ -1859,15 +1877,29 @@ def test_signup_completion_error_body_stays_in_chat_and_can_retry():
 
 
 @pytest.mark.parametrize(
-    ("failure_status", "failure_body"),
+    ("failure_status", "failure_body", "expected_message"),
     [
-        (503, {"detail": "provider unavailable"}),
-        (200, {}),
+        (
+            503,
+            {"detail": "provider unavailable"},
+            # Neither body said interaction_stored, so the honest answer is
+            # that the page does not know - never that the answer was lost.
+            "I couldn't confirm whether your answer was saved."
+            " provider unavailable Retry when you're ready.Retry",
+        ),
+        (
+            200,
+            {},
+            "I couldn't confirm whether your answer was saved."
+            " The interview did not send back a next question."
+            " Retry when you're ready.Retry",
+        ),
     ],
 )
 def test_signup_discovery_message_http_failure_restores_answer_for_retry(
     failure_status,
     failure_body,
+    expected_message,
 ):
     sync_api = _require_browser_tests()
 
@@ -1945,10 +1977,7 @@ def test_signup_discovery_message_http_failure_restores_answer_for_retry(
         "dnaPct": 20,
         "displayedPct": "20%",
         "fillWidth": "20%",
-        "messages": (
-            "The interview could not continue. Retry to safely save and "
-            "process your answer.Retry"
-        ),
+        "messages": expected_message,
     }
     assert len(result["requestBodies"]) == 2
     assert all(
@@ -1967,6 +1996,247 @@ def test_signup_discovery_message_http_failure_restores_answer_for_retry(
     assert result["dnaPct"] == 30
     assert result["displayedPct"] == "30%"
     assert result["retries"] == []
+
+
+_DISCOVERY_SEND_HARNESS = """
+async (fixture) => {
+  const bodies = [];
+  window.fetch = async (url, options = {}) => {
+    bodies.push(options && options.body ? JSON.parse(options.body) : null);
+    const step = fixture.responses[
+      Math.min(bodies.length - 1, fixture.responses.length - 1)
+    ];
+    if (step.unparseable) {
+      return {
+        ok: false,
+        status: step.status,
+        json: async () => { throw new SyntaxError('not json'); }
+      };
+    }
+    return {ok: false, status: step.status, json: async () => step.body};
+  };
+  document.getElementById('phase2').style.display = 'block';
+  ivSessionId = 'discovery-send';
+  ivQCount = 2;
+  updateDnaProgress();
+  const input = document.getElementById('iv-input');
+  input.value = 'I reduced latency by 40%';
+  sendMessage();
+  await new Promise(resolve => setTimeout(resolve, 60));
+  for (let attempt = 1; attempt < (fixture.sends || 1); attempt++) {
+    const retry = document.querySelector('.iv-msg.ai button');
+    if (!retry) break;
+    retry.click();
+    await new Promise(resolve => setTimeout(resolve, 60));
+  }
+  const upgrade = document.getElementById('iv-quota-upgrade');
+  return {
+    messages: document.getElementById('iv-messages').innerText,
+    retryButtons: document.querySelectorAll('.iv-msg.ai button').length,
+    upgradeHref: upgrade ? upgrade.getAttribute('href') : null,
+    input: input.value,
+    inputEnabled: document.getElementById('iv-input').disabled === false,
+    requestIds: bodies.map(body => body && body.request_id),
+    stored: ivPendingAnswer ? ivPendingAnswer.interactionStored : 'no-pending',
+    persisted: JSON.parse(
+      sessionStorage.getItem(discoveryStorageKey('pending')) || 'null'
+    )
+  };
+}
+"""
+
+
+def _discovery_send_failure(fixture, *, without_shared_module=False):
+    """Send one interview answer into a failing backend and read the page."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        if without_shared_module:
+            page.route(
+                "**/starity-interaction-state.js",
+                lambda route: route.fulfill(status=404, body=""),
+            )
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(_DISCOVERY_SEND_HARNESS, fixture)
+        browser.close()
+    return result
+
+
+def test_signup_quota_failure_offers_an_upgrade_not_a_dead_retry():
+    """The 402 quota body is FLAT, and the onboarding interview used to read
+    only detail.interaction_stored - so a turn the server had written was
+    reported to a brand-new user as an answer it had not saved."""
+    result = _discovery_send_failure(
+        {
+            "responses": [
+                {
+                    "status": 402,
+                    "body": {
+                        "error": "quota_exceeded",
+                        "metric": "chat_daily",
+                        "limit": 20,
+                        "plan": "free",
+                        "upgrade": True,
+                        "interaction_stored": True,
+                        "retryable": False,
+                    },
+                }
+            ]
+        }
+    )
+
+    assert "Your answer is saved" in result["messages"]
+    assert "wasn't saved" not in result["messages"]
+    assert result["stored"] is True
+    # retryable:false - the same request_id is re-evaluated identically.
+    assert result["retryButtons"] == 0
+    assert result["upgradeHref"] == "pricing.html"
+    assert "Retrying won't change this." in result["messages"]
+    # The metric is an internal token. Nobody is shown "chat_daily".
+    assert "chat_daily" not in result["messages"]
+    assert "daily coaching messages" in result["messages"]
+    assert "all 20" in result["messages"]
+    # The answer is still in the composer, and the composer still works.
+    assert result["input"] == "I reduced latency by 40%"
+    assert result["inputEnabled"] is True
+
+
+def test_signup_bodyless_gateway_error_never_claims_the_answer_was_lost():
+    """A 502 from the CDN carries no parseable body, so the stored flag is
+    unknown. Boolean() used to collapse that into an accusation."""
+    result = _discovery_send_failure(
+        {"responses": [{"status": 502, "unparseable": True}]}
+    )
+
+    assert "I couldn't confirm whether your answer was saved." in result["messages"]
+    assert "wasn't saved" not in result["messages"]
+    assert "is saved" not in result["messages"]
+    assert result["stored"] is None
+    # Unknown is retryable: the button stays.
+    assert result["retryButtons"] == 1
+    assert result["upgradeHref"] is None
+
+
+def test_signup_says_an_answer_was_lost_only_when_a_body_said_so():
+    result = _discovery_send_failure(
+        {
+            "responses": [
+                {
+                    "status": 503,
+                    "body": {
+                        "detail": {
+                            "error": "discovery_message_unavailable",
+                            "message": "Your answer could not be processed.",
+                            "interaction_stored": False,
+                            "retryable": True,
+                        }
+                    },
+                }
+            ]
+        }
+    )
+
+    assert result["messages"].startswith("Your answer wasn't saved.")
+    assert result["stored"] is False
+    assert result["persisted"]["interaction_stored"] is False
+    assert result["retryButtons"] == 1
+
+
+def test_signup_stored_answer_wording_survives_a_later_silent_failure():
+    """Sticky: once a body has said the answer is safe, a later failure that
+    says nothing must not regress the wording."""
+    result = _discovery_send_failure(
+        {
+            "sends": 2,
+            "responses": [
+                {
+                    "status": 503,
+                    "body": {
+                        "detail": {
+                            "error": "discovery_processing_unavailable",
+                            "message": (
+                                "Your answer was saved, but Career Discovery "
+                                "could not continue. Please retry."
+                            ),
+                            "interaction_stored": True,
+                            "retryable": True,
+                        }
+                    },
+                },
+                {"status": 504, "unparseable": True},
+            ],
+        }
+    )
+
+    assert result["stored"] is True
+    assert result["persisted"]["interaction_stored"] is True
+    assert "wasn't saved" not in result["messages"]
+    assert "couldn't confirm" not in result["messages"]
+    assert "Your answer is saved" in result["messages"]
+    # The same request_id is replayed, so the retry cannot double-write.
+    assert len(result["requestIds"]) == 2
+    assert result["requestIds"][0] == result["requestIds"][1]
+    assert result["requestIds"][0]
+
+
+def test_signup_does_not_state_the_storage_fact_twice():
+    """The service says it itself on this path; repeating it reads as a bug."""
+    result = _discovery_send_failure(
+        {
+            "responses": [
+                {
+                    "status": 503,
+                    "body": {
+                        "detail": {
+                            "message": (
+                                "Your answer was saved, but Career Discovery "
+                                "could not continue. Please retry."
+                            ),
+                            "interaction_stored": True,
+                            "retryable": True,
+                        }
+                    },
+                }
+            ]
+        }
+    )
+
+    assert result["messages"].count("saved") == 1
+    assert "Your answer was saved" in result["messages"]
+
+
+def test_signup_interview_survives_a_missing_shared_interaction_module():
+    """/starity-interaction-state.js is one more request. A 404 must degrade to
+    the honest wording, never throw inside the failure handler."""
+    result = _discovery_send_failure(
+        {
+            "responses": [
+                {
+                    "status": 402,
+                    "body": {
+                        "error": "quota_exceeded",
+                        "metric": "chat_daily",
+                        "interaction_stored": True,
+                        "retryable": False,
+                    },
+                }
+            ]
+        },
+        without_shared_module=True,
+    )
+
+    assert "I couldn't confirm whether your answer was saved." in result["messages"]
+    assert "wasn't saved" not in result["messages"]
+    assert "chat_daily" not in result["messages"]
+    # The composer is handed back either way.
+    assert result["inputEnabled"] is True
+    assert result["input"] == "I reduced latency by 40%"
+    assert result["retryButtons"] == 1
 
 
 def test_api_client_ignores_nonlocal_demo_override_and_blocks_token_exfiltration():
@@ -2869,3 +3139,792 @@ def test_deployed_sample_pages_reject_demo_query_parameter(fixture_page: str):
         browser.close()
 
     assert final_url == "https://app.starity.test/index.html"
+
+
+def _minimal_docx_bytes() -> bytes:
+    """A real .docx: a zip whose first two bytes are ``PK``.
+
+    The fixtures this file used before were ``new File(['plain text'],
+    'x.docx')`` - a text file wearing a .docx name. Reading one as text
+    produces the text back, so it could never have caught the preview showing
+    a resume as ``PK..[Content_Types].xml``.
+    """
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+            "</Types>",
+        )
+        archive.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+            "</Relationships>",
+        )
+        archive.writestr(
+            "word/document.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Priya Ramanathan</w:t></w:r></w:p></w:body>"
+            "</w:document>",
+        )
+    payload = buffer.getvalue()
+    assert payload.startswith(b"PK"), "the fixture must be a real zip container"
+    return payload
+
+
+_RESUME_PREVIEW_HARNESS = """
+async (fixture) => {
+  const paths = [];
+  window.fetch = async (url) => {
+    const path = new URL(String(url), location.origin).pathname;
+    paths.push(path);
+    if (fixture.resume === 'throw') throw new Error('network down');
+    if (fixture.resume === 'error') {
+      return {ok: false, status: 503, json: async () => ({detail: 'busy'})};
+    }
+    if (fixture.resume === 'malformed') {
+      // A 200 whose body is not JSON at all: '<<not json'.
+      return {ok: true, status: 200, json: async () => { throw new SyntaxError('<<not json'); }};
+    }
+    if (fixture.resume === 'absent') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({person_id: 'preview-person', has_resume: false, resume_text: ''})
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        person_id: 'preview-person',
+        has_resume: true,
+        resume_text: 'PRIYA RAMANATHAN\\nStaff Engineer <Payments>\\nBengaluru',
+        resume_fingerprint: 'abc123',
+        upload_order: 1,
+        characters: 52
+      })
+    };
+  };
+  personId = fixture.withPerson === false ? null : 'preview-person';
+  localStorage.removeItem('starity_person_id');
+  if (fixture.withPerson !== false) {
+    localStorage.setItem('starity_person_id', 'preview-person');
+  }
+  document.getElementById('phase2').style.display = 'block';
+  if (fixture.docxBase64) {
+    const bytes = Uint8Array.from(atob(fixture.docxBase64), c => c.charCodeAt(0));
+    handleFile(new File([bytes], 'priya-resume.docx', {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    }));
+  }
+  if (fixture.afterRefresh) showDiscoveryInterviewShell();
+  else loadResumePreview();
+  await new Promise(resolve => setTimeout(resolve, 250));
+  const pages = document.getElementById('rs-pages');
+  return {
+    text: pages ? pages.textContent : null,
+    html: pages ? pages.innerHTML : null,
+    paths
+  };
+}
+"""
+
+
+def _resume_preview_result(fixture: dict):
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(_RESUME_PREVIEW_HARNESS, fixture)
+        browser.close()
+    return result
+
+
+def test_signup_docx_preview_shows_extracted_text_not_zip_bytes():
+    """A .docx used to be read in the browser and painted as its own bytes."""
+    encoded = base64.b64encode(_minimal_docx_bytes()).decode("ascii")
+
+    result = _resume_preview_result({"docxBase64": encoded})
+
+    assert "PRIYA RAMANATHAN" in result["text"]
+    assert "Staff Engineer <Payments>" in result["text"]
+    # The angle brackets are text, not markup: textContent, not innerHTML.
+    assert "<Payments>" not in result["html"]
+    assert "PK" not in result["text"]
+    assert "Content_Types" not in result["text"]
+    assert any("/career-dna/resume/preview-person" in path for path in result["paths"])
+
+
+def test_signup_resume_preview_after_a_refresh_reads_the_stored_text():
+    """showDiscoveryInterviewShell used to say the preview was simply gone."""
+    result = _resume_preview_result({"afterRefresh": True})
+
+    assert "PRIYA RAMANATHAN" in result["text"]
+    assert "local preview is unavailable" not in result["text"]
+
+
+@pytest.mark.parametrize(
+    "fixture,expected",
+    [
+        ({"resume": "error"}, "could not load its text"),
+        ({"resume": "throw"}, "could not load its text"),
+        ({"resume": "absent"}, "No resume is on file"),
+        ({"withPerson": False}, "could not load its text"),
+        # A 200 nobody can parse says nothing about this account.
+        ({"resume": "malformed"}, "could not load its text"),
+    ],
+)
+def test_signup_resume_preview_always_says_something(fixture, expected):
+    """Never an empty panel, and never a spinner nobody ever takes down."""
+    result = _resume_preview_result(fixture)
+
+    assert expected in result["text"]
+    assert result["text"].strip()
+
+
+def test_signup_unreadable_resume_response_is_not_reported_as_no_resume():
+    """An unparseable 200 used to render "No resume is on file for your
+    account yet." - a false statement about the person's own account."""
+    result = _resume_preview_result({"resume": "malformed"})
+
+    assert "No resume is on file" not in result["text"]
+    assert "could not load its text" in result["text"]
+
+
+def test_signup_city_question_survives_a_missing_shared_location_list():
+    """/locations.js is one more request. A 404 must shorten, not break."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.route("**/locations.js", lambda route: route.abort())
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            () => {
+              showPage('page-analysis');
+              caStep = caQuestions.length - 1;
+              renderCard(caQuestions[caStep], caStep);
+              const option = document.querySelector(
+                '#ca-city-menu .ca-multiselect-option[data-idx="'
+                + caQuestions[caStep].options.findIndex(o => o.value === 'Pune')
+                + '"]'
+              );
+              option.click();
+              return {
+                shared: typeof window.StarityLocations,
+                count: cityOptions.length,
+                rendered: document.querySelectorAll(
+                  '#ca-city-menu .ca-multiselect-option'
+                ).length,
+                value: document.getElementById('ca-city-value').textContent
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "shared": "undefined",
+        "count": 25,
+        "rendered": 25,
+        "value": "Pune",
+    }
+
+
+def test_signup_city_question_covers_more_than_the_metros_and_takes_custom_places():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            () => {
+              showPage('page-analysis');
+              caStep = caQuestions.length - 1;
+              renderCard(caQuestions[caStep], caStep);
+              const values = () => cityOptions.map(o => o.value);
+              const selected = () => Array.from(
+                document.querySelectorAll(
+                  '#ca-city-menu .ca-multiselect-option[aria-selected="true"]'
+                ),
+                el => caQuestions[caStep].options[+el.dataset.idx].value
+              );
+              const search = document.getElementById('ca-city-search');
+              const add = document.getElementById('ca-city-add');
+
+              // A place that is genuinely new.
+              search.value = 'Dharamshala';
+              filterCityOptions(search.value);
+              const addLabel = add.textContent;
+              addCustomCity();
+
+              // A place already on the list, typed in a different case, must
+              // select the existing entry rather than store a second one.
+              const before = caQuestions[caStep].options.length;
+              search.value = 'mYsUrU';
+              filterCityOptions(search.value);
+              const addHiddenForExisting = add.hidden;
+              addCustomCity();
+              const after = caQuestions[caStep].options.length;
+
+              return {
+                total: cityOptions.length,
+                keepsOriginals: [
+                  'Bengaluru', 'Gurugram', 'Thiruvananthapuram', 'Visakhapatnam'
+                ].every(value => values().includes(value)),
+                hasTierTwo: ['Mysuru', 'Dehradun', 'Rourkela', 'Siliguri']
+                  .every(value => values().includes(value)),
+                hasFlexible: ['Anywhere in India', 'Open to relocating']
+                  .every(value => values().includes(value)),
+                duplicatesRemote: values().includes('Remote'),
+                addLabel,
+                addHiddenForExisting,
+                grewByOne: after - before,
+                selected: selected()
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result["total"] > 25
+    assert result["keepsOriginals"] is True
+    assert result["hasTierTwo"] is True
+    assert result["hasFlexible"] is True
+    # "Remote" is the work_setup question, not a place.
+    assert result["duplicatesRemote"] is False
+    assert result["addLabel"] == "Add “Dharamshala”"
+    # An existing city offers no "add": it is a selection.
+    assert result["addHiddenForExisting"] is True
+    assert result["grewByOne"] == 0
+    assert result["selected"] == ["Mysuru", "Dharamshala"]
+
+
+def test_signup_city_selection_stops_at_the_server_bound():
+    """The API stores twelve. Refuse the thirteenth here, visibly."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            () => {
+              showPage('page-analysis');
+              caStep = caQuestions.length - 1;
+              renderCard(caQuestions[caStep], caStep);
+              const options = Array.from(
+                document.querySelectorAll('#ca-city-menu .ca-multiselect-option')
+              );
+              options.slice(0, MAX_LOCATION_SELECTIONS + 3).forEach(el => el.click());
+              const note = document.getElementById('ca-city-limit');
+
+              const search = document.getElementById('ca-city-search');
+              search.value = 'x'.repeat(MAX_LOCATION_LENGTH + 1);
+              filterCityOptions(search.value);
+              const tooLongOffersAdd = !document.getElementById('ca-city-add').hidden;
+
+              return {
+                bound: MAX_LOCATION_SELECTIONS,
+                maxLength: MAX_LOCATION_LENGTH,
+                selected: document.querySelectorAll(
+                  '#ca-city-menu .ca-multiselect-option[aria-selected="true"]'
+                ).length,
+                message: note.textContent,
+                visible: getComputedStyle(note).display,
+                tooLongOffersAdd
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result == {
+        "bound": 12,
+        "maxLength": 80,
+        "selected": 12,
+        "message": "You can pick up to 12 places. Remove one to add another.",
+        "visible": "block",
+        "tooLongOffersAdd": False,
+    }
+
+
+def test_signup_completion_polls_a_202_until_the_dna_is_built():
+    """202 means the extraction is still running, not that it failed."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              // Slow enough that the run is still mid-poll when it is
+              // sampled below, fast enough not to pad the suite.
+              DNA_COMPLETION_POLL_INTERVAL_MS = 120;
+              const paths = [];
+              let statusCalls = 0;
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), location.origin).pathname;
+                paths.push((options.method || 'GET') + ' ' + path);
+                if (path.endsWith('/complete')) {
+                  return {
+                    ok: true,
+                    status: 202,
+                    json: async () => ({
+                      status: 'in_progress',
+                      session_id: 'slow-session',
+                      poll: '/career-dna/discovery/slow-session/status'
+                    })
+                  };
+                }
+                statusCalls++;
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => ({
+                    session_id: 'slow-session',
+                    completion_state: statusCalls < 3 ? 'in_progress' : 'completed',
+                    completion_error_reason: null
+                  })
+                };
+              };
+              document.getElementById('phase2').style.display = 'block';
+              ivSessionId = 'slow-session';
+              ivQCount = 7;
+              updateDnaProgress();
+              const before = document.getElementById('dna-pct').textContent;
+
+              const finished = completeInterview();
+              await new Promise(resolve => setTimeout(resolve, 60));
+              const midway = {
+                status: document.getElementById('dna-status').textContent,
+                statusHidden: document.getElementById('dna-status').hidden
+              };
+              await finished;
+
+              return {
+                before,
+                midway,
+                statusCalls,
+                paths,
+                progress: document.getElementById('dna-pct').textContent,
+                retries: document.querySelectorAll('.iv-msg.ai .ca-next').length,
+                messages: document.getElementById('iv-messages').innerText,
+                statusHiddenAfter: document.getElementById('dna-status').hidden,
+                inputDisabled: document.getElementById('iv-input').disabled
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result["before"] == "70%"
+    # The bar does not sit frozen and the panel does not look dead.
+    assert result["midway"]["statusHidden"] is False
+    assert "Building your Career DNA" in result["midway"]["status"]
+    assert result["statusCalls"] == 3
+    assert result["paths"][0] == "POST /career-dna/discovery/slow-session/complete"
+    assert result["paths"][1:] == [
+        "GET /career-dna/discovery/slow-session/status"
+    ] * 3
+    assert result["progress"] == "100%"
+    assert result["retries"] == 0
+    assert "couldn't finish" not in result["messages"]
+    assert "Great work!" in result["messages"]
+    # The crawl is taken down once the answer is known.
+    assert result["statusHiddenAfter"] is True
+
+
+def test_signup_completion_failure_is_plain_language_and_reopens_the_composer():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              DNA_COMPLETION_POLL_INTERVAL_MS = 20;
+              let completeCalls = 0;
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), location.origin).pathname;
+                if (path.endsWith('/complete')) {
+                  completeCalls++;
+                  if (completeCalls > 1) {
+                    return {ok: true, status: 200, json: async () => ({status: 'completed'})};
+                  }
+                  return {
+                    ok: true,
+                    status: 202,
+                    json: async () => ({
+                      status: 'in_progress',
+                      session_id: 'failing-session',
+                      poll: '/career-dna/discovery/failing-session/status'
+                    })
+                  };
+                }
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => ({
+                    session_id: 'failing-session',
+                    completion_state: 'failed',
+                    completion_error_reason: 'extraction_provider_timeout'
+                  })
+                };
+              };
+              document.getElementById('phase2').style.display = 'block';
+              ivSessionId = 'failing-session';
+              ivQCount = 7;
+              updateDnaProgress();
+              await completeInterview();
+
+              const failed = {
+                completeCalls,
+                messages: document.getElementById('iv-messages').innerText,
+                inputDisabled: document.getElementById('iv-input').disabled,
+                sendDisabled: document.getElementById('iv-send').disabled,
+                processing: ivIsProcessing,
+                statusHidden: document.getElementById('dna-status').hidden,
+                progress: document.getElementById('dna-pct').textContent
+              };
+
+              // The retry re-POSTs /complete, which rejoins the same task.
+              document.querySelector('.iv-msg.ai .ca-next').click();
+              await new Promise(resolve => setTimeout(resolve, 80));
+              return {
+                failed,
+                completeCalls,
+                progress: document.getElementById('dna-pct').textContent,
+                retries: document.querySelectorAll('.iv-msg.ai .ca-next').length
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result["failed"]["completeCalls"] == 1
+    assert result["failed"]["messages"] == (
+        "Building your Career DNA took longer than expected."
+        " Retry picks up the same interview — nothing you said is lost.Retry"
+    )
+    # A dead composer after a failed completion left nothing to do at all.
+    assert result["failed"]["inputDisabled"] is False
+    assert result["failed"]["sendDisabled"] is False
+    assert result["failed"]["processing"] is False
+    assert result["failed"]["statusHidden"] is True
+    assert result["failed"]["progress"] == "70%"
+    assert result["completeCalls"] == 2
+    assert result["progress"] == "100%"
+    assert result["retries"] == 0
+
+
+def test_signup_does_not_restart_an_interview_whose_dna_is_already_built():
+    """/active answers false for a COMPLETED session. That is not a reset."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async (completionState) => {
+              const paths = [];
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), location.origin).pathname;
+                paths.push((options.method || 'GET') + ' ' + path);
+                if (path.includes('/discovery/active/')) {
+                  return {ok: true, status: 200, json: async () => ({active: false})};
+                }
+                if (path.endsWith('/status')) {
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                      session_id: 'finished-session',
+                      completion_state: completionState,
+                      completion_error_reason: null
+                    })
+                  };
+                }
+                if (path.endsWith('/complete')) {
+                  return {ok: true, status: 200, json: async () => ({status: 'completed'})};
+                }
+                return {ok: true, status: 200, json: async () => ({})};
+              };
+              personId = 'finished-person';
+              localStorage.setItem('starity_person_id', 'finished-person');
+              writeDiscoveryStorage('session', 'finished-session');
+              document.getElementById('phase2').style.display = 'block';
+              ivRecoveryAttempted = false;
+              await startDiscoverySession();
+              await new Promise(resolve => setTimeout(resolve, 60));
+              return {
+                paths,
+                sessionId: ivSessionId,
+                progress: document.getElementById('dna-pct').textContent,
+                messages: document.getElementById('iv-messages').innerText
+              };
+            }
+            """,
+            "completed",
+        )
+        browser.close()
+
+    assert "GET /career-dna/discovery/finished-session/status" in result["paths"]
+    # The interview is not begun again, so nothing is destroyed.
+    assert not any(path.endswith("/discovery/start") for path in result["paths"])
+    assert result["sessionId"] == "finished-session"
+    assert result["progress"] == "100%"
+    assert "Great work!" in result["messages"]
+
+
+def test_signup_starts_a_new_interview_only_when_the_session_is_unknown():
+    """A 404 is the one answer that justifies asking everything again."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              const paths = [];
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), location.origin).pathname;
+                paths.push((options.method || 'GET') + ' ' + path);
+                if (path.includes('/discovery/active/')) {
+                  return {ok: true, status: 200, json: async () => ({active: false})};
+                }
+                if (path.endsWith('/status')) {
+                  return {ok: false, status: 404, json: async () => ({detail: 'unknown'})};
+                }
+                if (path.endsWith('/discovery/start')) {
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                      session_id: 'fresh-session',
+                      message: 'Tell me about the work you are proudest of.',
+                      planned_questions: 10
+                    })
+                  };
+                }
+                return {ok: true, status: 200, json: async () => ({})};
+              };
+              personId = 'fresh-person';
+              localStorage.setItem('starity_person_id', 'fresh-person');
+              writeDiscoveryStorage('session', 'stale-session');
+              document.getElementById('phase2').style.display = 'block';
+              ivRecoveryAttempted = false;
+              await startDiscoverySession();
+              return {
+                paths,
+                sessionId: ivSessionId,
+                storedSession: readDiscoveryStorage('session'),
+                messages: document.getElementById('iv-messages').innerText
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert "GET /career-dna/discovery/stale-session/status" in result["paths"]
+    assert any(path.endswith("/discovery/start") for path in result["paths"])
+    assert result["sessionId"] == "fresh-session"
+    assert result["storedSession"] == "fresh-session"
+    assert "proudest of" in result["messages"]
+
+
+def test_signup_recovery_does_not_reset_when_the_session_state_cannot_be_read():
+    """Silence is not a 404, so it must not cost somebody their interview."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              const paths = [];
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), location.origin).pathname;
+                paths.push((options.method || 'GET') + ' ' + path);
+                if (path.includes('/discovery/active/')) {
+                  return {ok: true, status: 200, json: async () => ({active: false})};
+                }
+                if (path.endsWith('/status')) {
+                  return {ok: false, status: 503, json: async () => ({detail: 'busy'})};
+                }
+                return {ok: true, status: 200, json: async () => ({})};
+              };
+              personId = 'held-person';
+              localStorage.setItem('starity_person_id', 'held-person');
+              writeDiscoveryStorage('session', 'held-session');
+              document.getElementById('phase2').style.display = 'block';
+              ivRecoveryAttempted = false;
+              await startDiscoverySession();
+              return {
+                startedAnyway: paths.some(path => path.endsWith('/discovery/start')),
+                storedSession: readDiscoveryStorage('session'),
+                retries: Array.from(
+                  document.querySelectorAll('.iv-msg.ai .ca-next'),
+                  button => button.textContent
+                )
+              };
+            }
+            """
+        )
+        browser.close()
+
+    assert result["startedAnyway"] is False
+    assert result["storedSession"] == "held-session"
+    assert result["retries"] == ["Retry"]
+
+
+@pytest.mark.parametrize("width,height", [(390, 844), (360, 640)])
+def test_signup_onboarding_fits_a_phone(width: int, height: int):
+    """Every step of the wizard, including the two-column interview."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": width, "height": height})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              window.fetch = async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({person_id: 'p', has_resume: false, resume_text: ''})
+              });
+              const overflow = () => Math.max(
+                0,
+                document.documentElement.scrollWidth - window.innerWidth
+              );
+              const widest = () => {
+                let worst = '';
+                let by = 0;
+                document.querySelectorAll('#page-analysis *, .page.active *')
+                  .forEach(el => {
+                    const right = el.getBoundingClientRect().right;
+                    if (right - window.innerWidth > by) {
+                      by = right - window.innerWidth;
+                      worst = el.id || el.className || el.tagName;
+                    }
+                  });
+                return {worst, by: Math.round(by)};
+              };
+              const steps = {};
+              steps.signup = {overflow: overflow(), widest: widest()};
+
+              showPage('page-resume');
+              steps.resume = {
+                overflow: overflow(),
+                widest: widest(),
+                dropzone: document.querySelector('.dropzone').getBoundingClientRect().width
+              };
+
+              showPage('page-analysis');
+              caStep = 0;
+              renderCard(caQuestions[caStep], caStep);
+              steps.question = {overflow: overflow(), widest: widest()};
+
+              caStep = caQuestions.length - 1;
+              renderCard(caQuestions[caStep], caStep);
+              document.getElementById('ca-city-toggle').click();
+              steps.cities = {overflow: overflow(), widest: widest()};
+
+              document.getElementById('phase1').style.display = 'none';
+              const interview = document.getElementById('phase2');
+              interview.classList.add('interview-active');
+              interview.style.display = 'block';
+              loadResumePreview();
+              addAiMessage('Tell me about a project you are proud of.');
+              await new Promise(resolve => setTimeout(resolve, 150));
+              const chat = document.querySelector('.iv-chat').getBoundingClientRect();
+              const preview = document.getElementById('iv-resume-preview')
+                .getBoundingClientRect();
+              steps.interview = {
+                overflow: overflow(),
+                widest: widest(),
+                stacked: preview.bottom <= chat.top + 1,
+                chatWidth: Math.round(chat.width),
+                inputVisible: document.getElementById('iv-input')
+                  .getBoundingClientRect().width > 100
+              };
+
+              const zoomers = [];
+              document.querySelectorAll('input, textarea, select').forEach(el => {
+                if (el.type === 'range' || el.type === 'file' || el.hidden) return;
+                const size = parseFloat(getComputedStyle(el).fontSize);
+                if (size < 16) zoomers.push((el.id || el.className) + ':' + size);
+              });
+              return {steps, zoomers};
+            }
+            """
+        )
+        browser.close()
+
+    for name, step in result["steps"].items():
+        assert step["overflow"] == 0, f"{name} overflows by {step['widest']}"
+        assert step["widest"]["by"] <= 1, f"{name}: {step['widest']}"
+    # iOS zooms in on any focused control under 16px and never zooms back out.
+    assert result["zoomers"] == []
+    assert result["steps"]["interview"]["stacked"] is True
+    assert result["steps"]["interview"]["inputVisible"] is True
+    assert result["steps"]["resume"]["dropzone"] > 200

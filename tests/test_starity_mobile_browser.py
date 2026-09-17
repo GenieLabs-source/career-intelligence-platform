@@ -856,3 +856,271 @@ def test_signup_visible_controls_complete_career_dna_journey():
     assert payload["work_setup"] == ["Remote", "Hybrid"]
     assert payload["salary_target"] == 27
     assert payload["locations"] == ["Bengaluru", "Pune"]
+
+
+# Every signed-in page in ui/product/ hides its desktop sidebar on a phone. The
+# four legacy pages above already carried their own inline mobile nav, so that
+# parametrize list passed while the product pages -- the ones a signed-in user
+# actually lands on -- had no navigation at all. ui/product/starity-mobile-nav.js
+# is the shared replacement; these cases pin its contract.
+PRODUCT_PAGES = [
+    ("product/profile.html", ".side", 1000, "Profile"),
+    ("product/roadmap.html", ".side", 900, "Roadmap"),
+    ("product/settings.html", ".rail", 820, "Settings"),
+    ("product/pricing.html", ".side", 820, "Plans"),
+    ("product/feedback.html", ".rail", 820, "Feedback"),
+    ("product/analytics.html", ".side", 960, "Profile"),
+    ("product/resume.html", ".side", 1000, "Profile"),
+]
+
+
+# window.fetch is stubbed wholesale below, which also swallows the sign-out
+# request. This wrapper is layered on top so a test can still see which calls a
+# control made. It logs into sessionStorage rather than a window property
+# because sign out navigates away, and a window property would not survive it.
+_RECORD_FETCH_CALLS = """
+(() => {
+  const inner = window.fetch;
+  window.fetch = function recordingFetch(url, options) {
+    try {
+      const log = JSON.parse(sessionStorage.getItem('__fetch_log') || '[]');
+      log.push(((options && options.method) || 'GET') + ' ' + String(url));
+      sessionStorage.setItem('__fetch_log', JSON.stringify(log));
+    } catch (error) {
+      // Storage may be unavailable; the call itself still goes through.
+    }
+    return inner(url, options);
+  };
+})();
+"""
+
+
+@contextmanager
+def _product_page(playwright, base_url, page_name, viewport, extra_init=None):
+    browser = playwright.chromium.launch()
+    page = browser.new_page(viewport=viewport)
+    page.route("https://**/*", lambda route: route.abort())
+    # These pages redirect to signup.html the moment a session lookup comes
+    # back without a person, which would take the assertions to the wrong DOM.
+    page.add_init_script(
+        """
+        const account = {person_id: 'browser-test-person', email: 'test@example.com'};
+        window.fetch = async () => ({
+          ok: true,
+          status: 200,
+          headers: {get: () => null},
+          json: async () => ({
+            authenticated: true,
+            csrf_token: 'browser-test-csrf',
+            user: account,
+            person_id: account.person_id,
+            plans: [], turns: [], sections: [], items: [],
+            configured: true
+          }),
+          text: async () => '{}'
+        });
+        """
+    )
+    # Added after the stub so it wraps it, not the other way round.
+    if extra_init:
+        page.add_init_script(extra_init)
+    try:
+        # "load", not "domcontentloaded": these pages link a Google Fonts
+        # stylesheet that this test aborts, and while a render-blocking sheet
+        # is still in flight Chromium hands back stale computed styles, which
+        # made the font-size assertions below flap.
+        page.goto(f"{base_url}/{page_name}", wait_until="load")
+        yield page
+    finally:
+        browser.close()
+
+
+# Both legs of the layout test below measure the same things: the phone leg
+# needs the bar-geometry fields on top, and the desktop leg needs the width
+# invariants just as much -- they were originally asserted only at 390px, which
+# is why two live defects just above the pages' own breakpoints (profile.html
+# clipping a primary button behind .app{overflow:hidden} at 1001px, pricing.html
+# scrolling sideways at 821px) went unseen.
+_LAYOUT_MEASURE = """
+(sidebarSelector) => {
+  const nav = document.querySelector('nav.mobile-nav');
+  const link = nav && nav.querySelector('a');
+  const links = nav ? Array.from(nav.querySelectorAll('a')) : [];
+  const host = document.querySelector('.starity-mnav-host');
+  return {
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    documentWidth: document.documentElement.scrollWidth,
+    bodyWidth: document.body.scrollWidth,
+    hostWidth: host ? host.scrollWidth : -1,
+    hostClientWidth: host ? host.clientWidth : -1,
+    lowestTabBottom: links.length ? Math.max(
+      ...links.map((tab) => tab.getBoundingClientRect().bottom)
+    ) : -1,
+    sidebarDisplay: getComputedStyle(
+      document.querySelector(sidebarSelector)
+    ).display,
+    navDisplay: nav ? getComputedStyle(nav).display : 'missing',
+    navBottom: nav ? Math.round(nav.getBoundingClientRect().bottom) : -1,
+    linkHeight: link ? Math.round(link.getBoundingClientRect().height) : -1,
+    smallControls: Array.from(
+      document.querySelectorAll('input, select, textarea')
+    ).filter((control) => (
+      control.type !== 'checkbox'
+      && control.type !== 'radio'
+      && control.type !== 'hidden'
+      && parseFloat(getComputedStyle(control).fontSize) < 16
+    )).length
+  };
+}
+"""
+
+
+def _assert_nothing_extends_past_the_viewport(measured, page_name, width):
+    """No page may put content where the viewport cannot reach it.
+
+    documentWidth/bodyWidth alone are necessary but not sufficient: profile.html
+    sets .app{height:100vh;overflow:hidden}, which CLIPS horizontal overflow, so
+    the document reads a clean width while the right-hand edge of the content
+    column -- a primary action button, in the measured case -- is off-screen and
+    unscrollable. Measuring the content host, the element the nav script
+    resolves and marks, is what actually pins that down.
+    """
+    where = f"{page_name} at {width}px"
+    assert measured["documentWidth"] <= measured["viewportWidth"], (
+        f"{where}: document scrolls sideways "
+        f"({measured['documentWidth']} > {measured['viewportWidth']})"
+    )
+    assert measured["bodyWidth"] <= measured["viewportWidth"], (
+        f"{where}: body scrolls sideways "
+        f"({measured['bodyWidth']} > {measured['viewportWidth']})"
+    )
+    assert measured["hostWidth"] > 0, f"{where}: the nav script found no content host"
+    assert measured["hostWidth"] <= measured["viewportWidth"], (
+        f"{where}: content host is wider than the viewport "
+        f"({measured['hostWidth']} > {measured['viewportWidth']})"
+    )
+    assert measured["hostWidth"] <= measured["hostClientWidth"], (
+        f"{where}: content overflows the host and is clipped, not scrollable "
+        f"({measured['hostWidth']} > {measured['hostClientWidth']})"
+    )
+
+
+@pytest.mark.parametrize(
+    ("page_name", "sidebar_selector", "breakpoint", "active_label"),
+    PRODUCT_PAGES,
+)
+def test_product_pages_have_mobile_navigation(
+    page_name: str,
+    sidebar_selector: str,
+    breakpoint: int,
+    active_label: str,
+):
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        with _product_page(
+            playwright, base_url, page_name, {"width": 390, "height": 844}
+        ) as page:
+            nav = page.locator("nav.mobile-nav")
+            measured = page.evaluate(_LAYOUT_MEASURE, sidebar_selector)
+            active = nav.locator('a[aria-current="page"]')
+
+            assert nav.is_visible()
+            assert measured["sidebarDisplay"] == "none"
+            assert measured["navDisplay"] == "grid"
+            # Same destinations as the desktop sidebar, plus Sign out, which
+            # otherwise only exists inside the hidden sidebar.
+            assert nav.locator("a").count() >= 7
+            assert active.count() == 1
+            assert active.inner_text().strip() == active_label
+            # Anchored to the bottom edge, within a thumb's reach.
+            assert measured["navBottom"] == 844
+            assert measured["linkHeight"] >= 44
+            # iOS Safari zooms the page when a focused control is under 16px.
+            assert measured["smallControls"] == 0
+            # Every tab sits fully inside the viewport. The bar is 54px and
+            # the tabs used to be 54px plus 3px of vertical margin, so each one
+            # hung 4px below the bottom edge and the active pill lost its lower
+            # rounded corners. Nothing above catches that: the bar's own rect
+            # ends at the viewport edge either way.
+            assert measured["lowestTabBottom"] <= measured["viewportHeight"]
+            _assert_nothing_extends_past_the_viewport(measured, page_name, 390)
+
+        # Just above the page's own breakpoint the sidebar is back and the bar
+        # must be gone: the two are never visible at once, and never absent
+        # at once.
+        with _product_page(
+            playwright,
+            base_url,
+            page_name,
+            {"width": breakpoint + 1, "height": 900},
+        ) as page:
+            desktop = page.evaluate(_LAYOUT_MEASURE, sidebar_selector)
+            assert desktop["sidebarDisplay"] != "none"
+            assert desktop["navDisplay"] == "none"
+            # The width invariants hold here too, and this is the width where
+            # they are hardest: the sidebar is back at its full fixed width with
+            # only one pixel of slack for the content column beside it. Both
+            # pages that shipped a clipped or sideways-scrolling layout did it
+            # exactly here, and passed at 390px.
+            _assert_nothing_extends_past_the_viewport(
+                desktop, page_name, breakpoint + 1
+            )
+
+
+def test_product_mobile_nav_signs_the_person_out():
+    """Sign out is the one capability the bar adds that no page offered before.
+
+    On a phone the only sign-out control lived inside the hidden sidebar, so
+    there was no way to leave the account at all. The click has to reach the
+    session endpoint and land back on the signed-out site, not merely navigate.
+    """
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        with _product_page(
+            playwright,
+            base_url,
+            "product/settings.html",
+            {"width": 390, "height": 844},
+            extra_init=_RECORD_FETCH_CALLS,
+        ) as page:
+            sign_out = page.locator("nav.mobile-nav a.starity-mnav-out")
+
+            assert sign_out.count() == 1
+            assert sign_out.inner_text().strip() == "Sign out"
+
+            brain_base = page.evaluate("() => window.StarityAPI.base('brain')")
+            with page.expect_navigation(url=f"{base_url}/"):
+                sign_out.click()
+
+            # Survives the navigation because it is kept in sessionStorage.
+            calls = json.loads(
+                page.evaluate("() => sessionStorage.getItem('__fetch_log') || '[]'")
+            )
+
+            # The server session is ended, not just the local copy of it.
+            assert f"POST {brain_base}/auth/logout" in calls
+            # And the person lands on the signed-out site rather than sitting on
+            # a product page that no longer has an account behind it.
+            assert page.url == f"{base_url}/"
+
+
+def test_product_mobile_nav_is_a_single_shared_asset():
+    product = Path(__file__).resolve().parents[1] / "ui" / "product"
+    asset = product / "starity-mobile-nav.js"
+
+    assert asset.is_file()
+
+    # The breakpoint at which each page drops its sidebar differs, so every
+    # page declares its own. A page that includes the asset without one would
+    # silently fall back to 820px and leave a band where nothing navigates.
+    for page_name, _selector, breakpoint, _label in PRODUCT_PAGES:
+        source = (product / Path(page_name).name).read_text(encoding="utf-8")
+        assert (
+            '<script src="starity-mobile-nav.js" data-starity-mobile-nav '
+            f'data-breakpoint="{breakpoint}"></script>'
+        ) in source
+        # The markup lives in the shared asset, never pasted into the page.
+        assert 'class="mobile-nav"' not in source

@@ -139,6 +139,7 @@ textarea{resize:vertical;min-height:80px}
 .sec-label{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--r);margin-bottom:16px}
 
 /* ═══ CAREER ANALYSIS ═══ */
+.analysis-page{background:var(--bg);min-height:100vh;padding:24px 24px 80px}
 .ca-wrap{max-width:600px;margin:0 auto;padding:0 24px}
 .ca-wrap.interview-active{max-width:1140px}
 
@@ -201,6 +202,9 @@ textarea{resize:vertical;min-height:80px}
 .ca-multiselect-check{width:18px;height:18px;border:1.5px solid var(--line);border-radius:5px;display:grid;place-items:center;flex-shrink:0;color:transparent;font-size:12px}
 .ca-multiselect-option[aria-selected="true"] .ca-multiselect-check{border-color:var(--r);background:var(--r);color:#fff}
 .ca-multiselect-empty{display:none;padding:12px;text-align:center;color:var(--faint);font-size:13px}
+.ca-multiselect-add{width:calc(100% - 24px);margin:0 12px 12px;padding:10px 12px;border:1px dashed var(--r);border-radius:10px;background:var(--r50);color:var(--r);font:600 13px var(--font);cursor:pointer;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ca-multiselect-add:hover,.ca-multiselect-add:focus-visible{background:#fce4ec;outline:none}
+.ca-multiselect-limit{display:none;margin-top:8px;color:#b00020;font-size:12px;line-height:1.5}
 
 .ca-next{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:14px;background:var(--r);color:#fff;border:none;border-radius:14px;font-size:15px;font-weight:600;cursor:pointer;font-family:var(--font);transition:all .15s;margin-top:24px}
 .ca-next:hover{background:var(--r-d);transform:translateY(-1px)}
@@ -221,6 +225,10 @@ textarea{resize:vertical;min-height:80px}
 .p2-bar{height:100%;width:0%;background:linear-gradient(90deg,var(--r),var(--r-d));border-radius:3px;transition:width .4s ease}
 
 /* Resume preview */
+.rs-pages{overflow-y:auto;max-height:80vh;background:#fff}
+.rs-footer{padding:6px 16px;background:var(--r50);font-size:10px;font-weight:600;color:var(--r);text-align:center;border-top:1px solid var(--line)}
+.rs-note{padding:24px;text-align:center;color:var(--faint);font-size:13px;line-height:1.6}
+.rs-text{padding:16px;font-size:12px;line-height:1.7;white-space:pre-wrap;font-family:var(--font);color:#222}
 .rs-heading{font-size:10px;font-weight:700;color:var(--r);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;padding-bottom:3px;border-bottom:1.5px solid var(--r50)}
 .rs-highlight{background:var(--r50);border-radius:6px;padding:8px 10px;transition:background .3s}
 .rs-highlight.rs-active{background:#fce4ec;box-shadow:inset 3px 0 0 var(--r)}
@@ -272,6 +280,7 @@ textarea{resize:vertical;min-height:80px}
 .iv-dna-grow p{font-size:12px;color:var(--faint);margin-bottom:8px}
 .dna-bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;border:1px solid #d5d0cb}
 .dna-bar-fill{height:100%;background:linear-gradient(90deg,var(--r),#C23665);border-radius:4px;transition:width .8s ease;width:0}
+.iv-dna-status{margin-top:8px;font-size:12px;color:var(--sub);line-height:1.5}
 
 .phase-intro{text-align:center;padding:60px 24px;max-width:480px;margin:0 auto}
 .phase-intro .emoji{font-size:48px;margin-bottom:16px}
@@ -290,8 +299,74 @@ textarea{resize:vertical;min-height:80px}
   .iv-bullet{min-width:200px;flex-shrink:0}
   .ca-options.cols-2{grid-template-columns:1fr}
 }
+
+/* ═══ PHONES ═══
+   Scoped to 640px and below so nothing here reaches tablet or desktop. The
+   onboarding wizard deliberately does not load the signed-in product nav: a
+   bottom tab bar during signup would offer places this person cannot go yet.
+   What it needs instead is to fit - the three-step header, the dropzone, and
+   above all the interview, which is a two-column desktop layout. */
+@media(max-width:640px){
+  .left{padding:28px 16px}
+  .right{padding:20px 16px}
+  .auth-card{padding:24px}
+  .ob-card{padding:20px}
+  .analysis-page{padding:16px 16px 48px}
+
+  /* Step header: three dots and three captions across 360px. */
+  .step-bar{padding:20px 0 8px;max-width:100%}
+  .step-labels{max-width:100%;margin-bottom:16px}
+  .step-dot{width:26px;height:26px;font-size:11px}
+  .step-label{font-size:10px;width:72px;line-height:1.3}
+
+  .ca-wrap{padding:0 16px}
+  .ca-progress{gap:12px;margin-bottom:20px}
+  /* The card slides in from 40px to the right. Off a phone's edge that is a
+     horizontal jitter on every question, so it rises instead. */
+  @keyframes cardInPhone{from{opacity:0;transform:translateY(16px) scale(.98)}to{opacity:1;transform:none}}
+  .ca-card{padding:20px;border-radius:16px;animation:cardInPhone .4s ease}
+  .ca-card h2{font-size:19px}
+  .ca-card .ca-sub{margin-bottom:18px}
+  .ca-next{padding:13px;margin-top:20px}
+  .ca-slider-val{font-size:20px}
+  .ca-multiselect-options{max-height:180px}
+
+  .dropzone{padding:32px 16px;margin:16px 0}
+  .dropzone .dz-title{font-size:15px}
+
+  .phase-intro{padding:32px 16px}
+  .phase-intro h2{font-size:23px}
+
+  /* The split pane stacks. The 860px rule above turns the sidebar into a
+     horizontal scroller, which squeezes the resume panel to nothing on a
+     phone, so it goes back to a column here. */
+  .iv-layout{padding:0;gap:12px;min-height:0}
+  .iv-sidebar{flex-direction:column;overflow-x:visible;padding-bottom:0}
+  .iv-bullet{min-width:0}
+  .rs-pages{max-height:32vh}
+  .iv-chat-header{padding:12px 16px;gap:10px;flex-wrap:wrap}
+  .iv-chat-header h3{font-size:14px}
+  .iv-messages{padding:16px;min-height:200px;max-height:44vh}
+  .iv-msg{max-width:92%}
+  .iv-input-bar{padding:12px 16px;gap:6px}
+
+  /* Anything iOS can focus zooms the page in when its text is under 16px,
+     and the page never zooms back out. */
+  .iv-input,.ca-input,.ca-multiselect-search,
+  input[type="text"],input[type="email"],input[type="password"],
+  input[type="number"],select,textarea{font-size:16px}
+}
 </style>
   <script src="/starity-api.js"></script>
+  <!-- The work-location list. Optional on purpose: signup.html keeps an
+       inline fallback so a missing or blocked /locations.js shortens the
+       question instead of breaking it. -->
+  <script src="/locations.js"></script>
+  <!-- The tri-state "was my answer saved?" parser, shared with the coaching
+       page. Optional on purpose: a missing or blocked file degrades to the
+       honest "couldn't confirm" wording instead of throwing inside a failure
+       handler. -->
+  <script src="/starity-interaction-state.js"></script>
 </head>
 <body>
 
@@ -411,7 +486,7 @@ textarea{resize:vertical;min-height:80px}
 </div>
 
 <!-- ════════════ PAGE 3: CAREER ANALYSIS ════════════ -->
-<div id="page-analysis" class="page" style="background:var(--bg);min-height:100vh;padding:24px 24px 80px">
+<div id="page-analysis" class="page analysis-page">
   <div class="step-bar">
     <div class="step-dot done">1</div>
     <div class="step-line done"></div>
@@ -502,6 +577,7 @@ textarea{resize:vertical;min-height:80px}
         <div class="iv-dna-grow">
           <p id="dna-progress-label">Career DNA: <strong id="dna-pct">0%</strong> complete</p>
           <div class="dna-bar" id="dna-progress" role="progressbar" aria-labelledby="dna-progress-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="dna-bar-fill" id="dna-fill"></div></div>
+          <p class="iv-dna-status" id="dna-status" role="status" hidden></p>
         </div>
         <div class="iv-input-bar">
           <textarea class="iv-input" id="iv-input" rows="1" aria-label="Your answer" placeholder="Type your answer..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}"></textarea>
@@ -546,7 +622,6 @@ const API = window.StarityAPI.base('brain');
 const DNA_API = window.StarityAPI.base('careerDna');
 
 var currentFile = null;
-var currentFileText = null;
 var personId = null;
 var resumeExtraction = null;
 var resumeReady = false;
@@ -1215,6 +1290,14 @@ document.getElementById('file-input').addEventListener('change', e => {
   if (e.target.files.length) handleFile(e.target.files[0]);
 });
 
+// A file's declared MIME type is not something to branch on. A .docx arrives
+// as a zip type or as nothing at all, and a PDF saved by some tools arrives
+// with an empty file.type. The extension is what handleFile validates, so the
+// extension is what every later branch reads.
+function isPdfResume(file) {
+  return String((file && file.name) || '').toLowerCase().endsWith('.pdf');
+}
+
 function handleFile(file) {
   if (file.size > 10 * 1024 * 1024) { alert('File too large. Max 10MB.'); return; }
   var fileName = String(file.name || '').toLowerCase();
@@ -1225,12 +1308,10 @@ function handleFile(file) {
   resumeFileSelectionVersion += 1;
   currentFile = file;
   _clearResumeReservation();
-  currentFileText = null;
-  if (file.type !== 'application/pdf') {
-    var reader = new FileReader();
-    reader.onload = function(e) { currentFileText = e.target.result; };
-    reader.readAsText(file);
-  }
+  // The browser no longer reads the file itself. A .docx is a zip container,
+  // so reading it as text put "PK..[Content_Types].xml" on screen where the
+  // resume should have been; escaping those bytes made them safe, not
+  // readable. The preview asks the server for the text it extracted instead.
   document.getElementById('file-name').textContent = file.name;
   document.getElementById('file-info').style.display = 'flex';
   dropzone.style.display = 'none';
@@ -1258,7 +1339,7 @@ let caStep = 0;
 let caSaving = false;
 let caCompletionRequestId = null;
 
-const cityOptions = [
+const FALLBACK_CITY_OPTIONS = [
   { label: 'Ahmedabad', value: 'Ahmedabad' },
   { label: 'Bengaluru (Bangalore)', value: 'Bengaluru' },
   { label: 'Bhubaneswar', value: 'Bhubaneswar' },
@@ -1285,6 +1366,27 @@ const cityOptions = [
   { label: 'Vadodara', value: 'Vadodara' },
   { label: 'Visakhapatnam', value: 'Visakhapatnam' }
 ];
+
+// The API stores at most twelve places, each at most eighty characters. The
+// widget refuses past that with a visible message rather than posting a
+// payload the server will reject with a 422.
+const MAX_LOCATION_SELECTIONS = 12;
+const MAX_LOCATION_LENGTH = 80;
+
+// /locations.js is one more request, and it can 404 or be refused by a content
+// policy. When it does, the twenty-five metros above still answer the
+// question - shorter than intended, but never broken.
+function loadCityOptions() {
+  var shared = window.StarityLocations && window.StarityLocations.cities;
+  var source = Array.isArray(shared) && shared.length ? shared : FALLBACK_CITY_OPTIONS;
+  // Copied rather than referenced: "add your own city" appends to this array,
+  // and the shared module hands out a frozen one.
+  return source.map(function(option) {
+    return { label: String(option.label), value: String(option.value) };
+  });
+}
+
+const cityOptions = loadCityOptions();
 
 const caQuestions = [
   {
@@ -1395,11 +1497,10 @@ function renderCard(q, idx) {
       '<div class="ca-multiselect-menu" id="ca-city-menu" hidden>' +
       '<input type="search" class="ca-multiselect-search" id="ca-city-search" aria-label="Search cities" placeholder="Search cities" oninput="filterCityOptions(this.value)" onkeydown="handleCitySearchKey(event)"/>' +
       '<div class="ca-multiselect-options" id="ca-city-options" role="listbox" aria-label="Cities" aria-multiselectable="true">';
-    for (var j = 0; j < q.options.length; j++) {
-      body += '<button type="button" class="ca-multiselect-option" data-idx="' + j + '" role="option" aria-selected="false" tabindex="-1" onclick="toggleCityOption(event,this)" onkeydown="handleCityOptionKey(event,this)">' +
-        '<span class="ca-multiselect-check" aria-hidden="true">&#10003;</span><span>' + q.options[j].label + '</span></button>';
-    }
-    body += '<div class="ca-multiselect-empty" id="ca-city-empty">No matching cities</div></div></div></div>';
+    for (var j = 0; j < q.options.length; j++) body += cityOptionMarkup(q.options[j], j);
+    body += '<div class="ca-multiselect-empty" id="ca-city-empty">No matching cities</div></div>' +
+      '<button type="button" class="ca-multiselect-add" id="ca-city-add" hidden onclick="addCustomCity()"></button>' +
+      '</div><p class="ca-multiselect-limit" id="ca-city-limit" role="status"></p></div>';
   }
 
   var btnLabel = idx === caQuestions.length - 1 ? 'Continue to Interview' : 'Next';
@@ -1481,6 +1582,13 @@ function handleCareerOptionKey(event, option, type) {
   }
 }
 
+function cityOptionMarkup(option, idx) {
+  // Labels used to be literals in this file; a city somebody types is not, so
+  // it is escaped here rather than trusted.
+  return '<button type="button" class="ca-multiselect-option" data-idx="' + idx + '" role="option" aria-selected="false" tabindex="-1" onclick="toggleCityOption(event,this)" onkeydown="handleCityOptionKey(event,this)">' +
+    '<span class="ca-multiselect-check" aria-hidden="true">&#10003;</span><span>' + escapeHtml(option.label) + '</span></button>';
+}
+
 function toggleCityDropdown(event) {
   event.stopPropagation();
   var toggle = document.getElementById('ca-city-toggle');
@@ -1509,16 +1617,108 @@ function closeCityDropdown(returnFocus) {
   if (returnFocus) toggle.focus();
 }
 
+function selectedCityOptions() {
+  return document.querySelectorAll(
+    '#ca-city-menu .ca-multiselect-option[aria-selected="true"]'
+  );
+}
+
+function showCityLimitMessage(message) {
+  var note = document.getElementById('ca-city-limit');
+  if (!note) return;
+  note.textContent = message || '';
+  note.style.display = message ? 'block' : 'none';
+}
+
+// One place where the cap is tested and worded, so the menu click and the
+// typed custom place can never drift apart.
+function cityLimitReached() {
+  if (selectedCityOptions().length < MAX_LOCATION_SELECTIONS) return false;
+  showCityLimitMessage(
+    'You can pick up to ' + MAX_LOCATION_SELECTIONS
+    + ' places. Remove one to add another.'
+  );
+  return true;
+}
+
+function selectCityOption(option) {
+  if (cityLimitReached()) return false;
+  option.setAttribute('aria-selected', 'true');
+  showCityLimitMessage('');
+  updateCitySelection();
+  return true;
+}
+
 function toggleCityOption(event, option) {
   event.stopPropagation();
-  var selected = option.getAttribute('aria-selected') === 'true';
-  option.setAttribute('aria-selected', selected ? 'false' : 'true');
-  updateCitySelection();
+  if (option.getAttribute('aria-selected') === 'true') {
+    option.setAttribute('aria-selected', 'false');
+    showCityLimitMessage('');
+    updateCitySelection();
+    return;
+  }
+  selectCityOption(option);
+}
+
+// Trim and collapse runs of blanks without a regex: "  New   Delhi " and
+// "New Delhi" must not become two different stored places.
+function normalizeCityName(value) {
+  return String(value || '').trim().split(' ').filter(Boolean).join(' ');
+}
+
+function findCityOptionElement(name) {
+  var q = caQuestions[caStep];
+  var needle = name.toLowerCase();
+  var options = document.querySelectorAll('#ca-city-menu .ca-multiselect-option');
+  for (var i = 0; i < options.length; i++) {
+    var option = q.options[+options[i].dataset.idx];
+    if (!option) continue;
+    if (String(option.value).toLowerCase() === needle
+      || String(option.label).toLowerCase() === needle) return options[i];
+  }
+  return null;
+}
+
+// Somebody from Mysuru or Dehradun used to dead-end here. Typing a place that
+// is already on the list selects that entry instead of storing a second one.
+function addCustomCity() {
+  var q = caQuestions[caStep];
+  var search = document.getElementById('ca-city-search');
+  var name = normalizeCityName(search ? search.value : '');
+  if (!name) return;
+  if (name.length > MAX_LOCATION_LENGTH) {
+    showCityLimitMessage(
+      'A place name can be at most ' + MAX_LOCATION_LENGTH + ' characters.'
+    );
+    return;
+  }
+  var existing = findCityOptionElement(name);
+  if (existing) {
+    if (existing.getAttribute('aria-selected') === 'true') {
+      showCityLimitMessage(name + ' is already selected.');
+    } else {
+      selectCityOption(existing);
+    }
+  } else {
+    if (cityLimitReached()) return;
+    var option = { label: name, value: name };
+    q.options.push(option);
+    var holder = document.createElement('div');
+    holder.innerHTML = cityOptionMarkup(option, q.options.length - 1);
+    var element = holder.firstChild;
+    document.getElementById('ca-city-options').appendChild(element);
+    selectCityOption(element);
+  }
+  if (search) {
+    search.value = '';
+    filterCityOptions('');
+    search.focus();
+  }
 }
 
 function updateCitySelection() {
   var q = caQuestions[caStep];
-  var selected = document.querySelectorAll('#ca-city-menu .ca-multiselect-option[aria-selected="true"]');
+  var selected = selectedCityOptions();
   var labels = [];
   for (var i = 0; i < selected.length; i++) {
     labels.push(q.options[+selected[i].dataset.idx].value);
@@ -1530,7 +1730,8 @@ function updateCitySelection() {
 }
 
 function filterCityOptions(query) {
-  var needle = String(query || '').trim().toLowerCase();
+  var typed = normalizeCityName(query);
+  var needle = typed.toLowerCase();
   var options = document.querySelectorAll('#ca-city-menu .ca-multiselect-option');
   var visible = 0;
   for (var i = 0; i < options.length; i++) {
@@ -1539,6 +1740,14 @@ function filterCityOptions(query) {
     if (matches) visible++;
   }
   document.getElementById('ca-city-empty').style.display = visible ? 'none' : 'block';
+  var add = document.getElementById('ca-city-add');
+  if (!add) return;
+  // Offer the add only for something not already on the list: an exact match
+  // is a selection, not a new place.
+  var addable = Boolean(typed) && typed.length <= MAX_LOCATION_LENGTH
+    && !findCityOptionElement(typed);
+  add.hidden = !addable;
+  if (addable) add.textContent = 'Add \u201c' + typed + '\u201d';
 }
 
 function visibleCityOptions() {
@@ -1547,6 +1756,14 @@ function visibleCityOptions() {
 }
 
 function handleCitySearchKey(event) {
+  if (event.key === 'Enter') {
+    var add = document.getElementById('ca-city-add');
+    if (add && !add.hidden) {
+      event.preventDefault();
+      addCustomCity();
+    }
+    return;
+  }
   if (event.key === 'ArrowDown') {
     var options = visibleCityOptions();
     if (options.length) {
@@ -1634,10 +1851,12 @@ async function nextCard() {
   } else if (q.type === 'text') {
     caData[q.key] = document.getElementById('ca-text-input').value.trim();
   } else if (q.type === 'dropdown-multi') {
-    var chosen = document.querySelectorAll('#ca-city-menu .ca-multiselect-option[aria-selected="true"]');
+    var chosen = selectedCityOptions();
     var cities = [];
-    for (var j = 0; j < chosen.length; j++) cities.push(q.options[+chosen[j].dataset.idx].value);
-    caData[q.key] = cities;
+    for (var j = 0; j < chosen.length; j++) {
+      cities.push(String(q.options[+chosen[j].dataset.idx].value).slice(0, MAX_LOCATION_LENGTH));
+    }
+    caData[q.key] = cities.slice(0, MAX_LOCATION_SELECTIONS);
   }
 
   var isLastCard = caStep === caQuestions.length - 1;
@@ -2132,6 +2351,66 @@ function getDiscoveryStartRequestId() {
   return ivStartRequestId;
 }
 
+// ── "Was my answer saved?" — three states, never two ───────────────────────
+// The sentences are this page's; the parsing and the merge rule live in
+// /starity-interaction-state.js, shared with the coaching page.
+var IV_STORAGE_PHRASES = {
+  saved: 'Your answer is saved, but the interview could not continue.',
+  lost: "Your answer wasn't saved.",
+  unknown: "I couldn't confirm whether your answer was saved."
+};
+
+// true / false / null, where null means "we were not told". A body that never
+// mentioned interaction_stored is not a body that said the answer was lost.
+function booleanOrNull(value) {
+  return typeof value === 'boolean' ? value : null;
+}
+
+// A missing or blocked /starity-interaction-state.js must not throw inside a
+// failure handler. Unknown is the truthful answer when nothing can be parsed,
+// so every fallback below says exactly that and offers an ordinary retry.
+function readInteractionFailure(payload) {
+  if (window.StarityInteractionState) {
+    return window.StarityInteractionState.readFailure(payload);
+  }
+  return {
+    code: '', plan: '', metric: '', metricLabel: '', limit: '',
+    upgrade: false, message: '', interactionStored: null, retryable: null
+  };
+}
+
+function mergeInteractionStored(previous, next) {
+  if (window.StarityInteractionState) {
+    return window.StarityInteractionState.merge(previous, next);
+  }
+  if (previous === true || next === true) return true;
+  if (previous === false || next === false) return false;
+  return null;
+}
+
+function interactionFailureReason(failure, fallback) {
+  if (window.StarityInteractionState) {
+    return window.StarityInteractionState.failureReason(failure, fallback);
+  }
+  return String((failure && failure.message) || fallback || '').trim();
+}
+
+function interviewFailureMessage(stored, reason, terminal) {
+  if (window.StarityInteractionState) {
+    return window.StarityInteractionState.failureMessage({
+      stored: stored,
+      reason: reason,
+      terminal: terminal,
+      phrases: IV_STORAGE_PHRASES
+    });
+  }
+  return [
+    IV_STORAGE_PHRASES.unknown,
+    String(reason || '').trim(),
+    "Retry when you're ready."
+  ].filter(Boolean).join(' ');
+}
+
 function storeDiscoveryPending(interactionStored) {
   if (!ivPendingAnswer) return;
   try {
@@ -2139,7 +2418,7 @@ function storeDiscoveryPending(interactionStored) {
       session_id: ivSessionId || '',
       request_id: ivPendingAnswer.id,
       text: ivPendingAnswer.text,
-      interaction_stored: interactionStored === true
+      interaction_stored: booleanOrNull(interactionStored)
     }));
   } catch (error) {}
 }
@@ -2155,7 +2434,7 @@ function readDiscoveryPending() {
       sessionId: String(value.session_id || '').trim(),
       id: requestId,
       text: text,
-      interactionStored: value.interaction_stored === true
+      interactionStored: booleanOrNull(value.interaction_stored)
     };
   } catch (error) { return null; }
 }
@@ -2338,7 +2617,7 @@ function _retryVoiceDiscoveryTurn(state) {
   ivPendingAnswer = {
     id: requestId,
     text: text,
-    interactionStored: state.interaction_stored === true
+    interactionStored: booleanOrNull(state.interaction_stored)
   };
   storeDiscoveryPending(ivPendingAnswer.interactionStored);
   document.getElementById('iv-input').value = text;
@@ -2348,6 +2627,10 @@ function _retryVoiceDiscoveryTurn(state) {
 async function _syncVoiceDiscoveryState(generation) {
   if (generation !== ivVoiceGeneration || !ivSessionId) return;
   try {
+    // Spelled out rather than built by discoverySessionStatusPath: the voice
+    // block is pinned to this literal by
+    // test_voice_pages_use_authenticated_sessions_and_explicit_workflow_modes,
+    // which reads the provider section and checks which endpoint it polls.
     var response = await window.StarityAPI.careerDna(
       '/career-dna/discovery/' + encodeURIComponent(ivSessionId) + '/status'
     );
@@ -2702,61 +2985,148 @@ function startPhase2() {
 var pdfPages = [];
 var resumeSections = [];
 
-function loadResumePreview() {
+var RESUME_PREVIEW_CHAR_LIMIT = 30000;
+var RESUME_PREVIEW_TIMEOUT_MS = 12000;
+var RESUME_PREVIEW_UNAVAILABLE =
+  'Your resume is safely on your account. We could not load its text just now '
+  + '\u2014 the interview below is still working from it.';
+
+function resumePreviewShell() {
   var preview = document.getElementById('iv-resume-preview');
-  if (!currentFile) {
-    preview.innerHTML = '<div style="padding:24px;text-align:center;color:var(--faint);font-size:13px">No resume uploaded</div>';
+  preview.innerHTML = '<div id="rs-pages" class="rs-pages"></div>'
+    + '<div class="rs-footer">YOUR RESUME</div>';
+  return document.getElementById('rs-pages');
+}
+
+function showResumePreviewNote(container, message) {
+  if (!container || !container.isConnected) return;
+  container.replaceChildren();
+  var note = document.createElement('div');
+  note.className = 'rs-note';
+  note.textContent = message;
+  container.appendChild(note);
+}
+
+// The one place the resume preview gets its text. It is the server's
+// extraction, not the uploaded bytes, and it is written with textContent so a
+// resume that happens to contain angle brackets stays a resume.
+//
+// This runs moments after ingestion and behind a per-person read guard that
+// can briefly contend with the ingestion lock, so every exit - no person id,
+// a non-ok response, a throw, a timeout, has_resume false, empty text - ends
+// with a sentence in the panel. Never an empty panel, never a live spinner.
+async function renderExtractedResumeText(container) {
+  var pid = personId || localStorage.getItem('starity_person_id');
+  if (!pid) {
+    showResumePreviewNote(container, RESUME_PREVIEW_UNAVAILABLE);
     return;
   }
+  showResumePreviewNote(container, 'Reading the text from your resume\u2026');
+  var payload = null;
+  try {
+    // StarityAPI aborts on its own timeout; this second ceiling covers a
+    // browser without AbortController, where that abort cannot fire.
+    var response = await Promise.race([
+      window.StarityAPI.careerDna(
+        '/career-dna/resume/' + encodeURIComponent(pid),
+        { timeoutMs: RESUME_PREVIEW_TIMEOUT_MS }
+      ),
+      new Promise(function(_resolve, reject) {
+        setTimeout(function() {
+          reject(new Error('Resume preview timed out'));
+        }, RESUME_PREVIEW_TIMEOUT_MS + 2000);
+      })
+    ]);
+    if (!response.ok) {
+      showResumePreviewNote(container, RESUME_PREVIEW_UNAVAILABLE);
+      return;
+    }
+    payload = await response.json().catch(function() { return null; });
+  } catch (error) {
+    console.warn('Resume preview unavailable:', error);
+    showResumePreviewNote(container, RESUME_PREVIEW_UNAVAILABLE);
+    return;
+  }
+  // A 200 whose body will not parse tells us nothing about this account. It is
+  // not permission to say the person never uploaded a resume.
+  if (!payload) {
+    showResumePreviewNote(container, RESUME_PREVIEW_UNAVAILABLE);
+    return;
+  }
+  var hasResume = payload.has_resume === true;
+  var text = hasResume && typeof payload.resume_text === 'string'
+    ? payload.resume_text : '';
+  if (!text.trim()) {
+    showResumePreviewNote(container, hasResume
+      ? 'Your resume is saved and still being read. Its text will appear here shortly.'
+      : 'No resume is on file for your account yet.');
+    return;
+  }
+  if (!container.isConnected) return;
+  container.replaceChildren();
+  var body = document.createElement('div');
+  body.className = 'rs-text';
+  body.textContent = text.slice(0, RESUME_PREVIEW_CHAR_LIMIT);
+  container.appendChild(body);
+}
 
-  preview.innerHTML = '<div id="rs-pages" style="overflow-y:auto;max-height:80vh;background:#fff"></div>' +
-    '<div style="padding:6px 16px;background:var(--r50);font-size:10px;font-weight:600;color:var(--r);text-align:center;border-top:1px solid var(--line)">YOUR RESUME</div>';
+function loadResumePreview() {
+  var pages = resumePreviewShell();
+  // Only a PDF can be drawn locally, and only when pdf.js actually loaded.
+  // Everything else - a .docx, a PDF after a refresh, a PDF whose render
+  // throws - reads the server's extracted text.
+  if (currentFile && isPdfResume(currentFile) && typeof pdfjsLib !== 'undefined') {
+    renderPdfResumePreview(pages);
+    return;
+  }
+  renderExtractedResumeText(pages);
+}
 
-  if (currentFile.type === 'application/pdf' && typeof pdfjsLib !== 'undefined') {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
-    var reader = new FileReader();
-    reader.onload = function(e) {
-      pdfjsLib.getDocument({data: new Uint8Array(e.target.result)}).promise.then(function(pdf) {
-        var container = document.getElementById('rs-pages');
-        pdfPages = [];
-        var renderPage = function(num) {
-          if (num > pdf.numPages) { buildSectionMap(); return; }
-          pdf.getPage(num).then(function(page) {
-            var containerW = container.clientWidth || 320;
-            var vp = page.getViewport({scale: 1});
-            var scale = containerW / vp.width;
-            var viewport = page.getViewport({scale: scale});
-            var wrapper = document.createElement('div');
-            wrapper.style.cssText = 'position:relative;margin-bottom:2px';
-            var canvas = document.createElement('canvas');
-            canvas.width = viewport.width;
-            canvas.height = viewport.height;
-            canvas.style.cssText = 'width:100%;display:block';
-            wrapper.appendChild(canvas);
-            // Overlay layer for highlights
-            var overlay = document.createElement('div');
-            overlay.className = 'rs-overlay';
-            overlay.id = 'rs-overlay-' + num;
-            overlay.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none';
-            wrapper.appendChild(overlay);
-            container.appendChild(wrapper);
-            pdfPages.push({pageNum: num, canvas: canvas, overlay: overlay, viewport: viewport});
-            page.render({canvasContext: canvas.getContext('2d'), viewport: viewport}).promise.then(function() {
-              // Extract text positions for section detection
-              page.getTextContent().then(function(textContent) {
-                pdfPages[num-1].textItems = textContent.items;
-                renderPage(num + 1);
-              });
+function renderPdfResumePreview(container) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
+  var reader = new FileReader();
+  reader.onerror = function() { renderExtractedResumeText(container); };
+  reader.onload = function(e) {
+    pdfjsLib.getDocument({data: new Uint8Array(e.target.result)}).promise.then(function(pdf) {
+      pdfPages = [];
+      var renderPage = function(num) {
+        if (num > pdf.numPages) { buildSectionMap(); return; }
+        pdf.getPage(num).then(function(page) {
+          var containerW = container.clientWidth || 320;
+          var vp = page.getViewport({scale: 1});
+          var scale = containerW / vp.width;
+          var viewport = page.getViewport({scale: scale});
+          var wrapper = document.createElement('div');
+          wrapper.style.cssText = 'position:relative;margin-bottom:2px';
+          var canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          canvas.style.cssText = 'width:100%;display:block';
+          wrapper.appendChild(canvas);
+          // Overlay layer for highlights
+          var overlay = document.createElement('div');
+          overlay.className = 'rs-overlay';
+          overlay.id = 'rs-overlay-' + num;
+          overlay.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none';
+          wrapper.appendChild(overlay);
+          container.appendChild(wrapper);
+          pdfPages.push({pageNum: num, canvas: canvas, overlay: overlay, viewport: viewport});
+          page.render({canvasContext: canvas.getContext('2d'), viewport: viewport}).promise.then(function() {
+            // Extract text positions for section detection
+            page.getTextContent().then(function(textContent) {
+              pdfPages[num-1].textItems = textContent.items;
+              renderPage(num + 1);
             });
           });
-        };
-        renderPage(1);
-      });
-    };
-    reader.readAsArrayBuffer(currentFile);
-  } else if (currentFileText) {
-    document.getElementById('rs-pages').innerHTML = '<div style="padding:16px;font-size:12px;line-height:1.7;white-space:pre-wrap;font-family:var(--font);color:#222">' + escapeHtml(currentFileText) + '</div>';
-  }
+        });
+      };
+      renderPage(1);
+    }).catch(function(error) {
+      console.warn('Local PDF preview failed:', error);
+      renderExtractedResumeText(container);
+    });
+  };
+  reader.readAsArrayBuffer(currentFile);
 }
 
 function buildSectionMap() {
@@ -2964,10 +3334,9 @@ function showDiscoveryInterviewShell() {
   interview.style.display = 'block';
   document.getElementById('phase-label').textContent = 'Career Discovery';
   document.getElementById('phase-sub').textContent = 'Text interview · ~5-8 min';
-  document.getElementById('iv-resume-preview').innerHTML =
-    '<div style="padding:24px;text-align:center;color:var(--faint);font-size:13px">' +
-    'Your uploaded resume remains safely available to Career Discovery. ' +
-    'The local preview is unavailable after a refresh.</div>';
+  // currentFile is gone after a refresh, so this reads the server's extracted
+  // text exactly as the upload path does.
+  loadResumePreview();
   loadBullets();
 }
 
@@ -3009,7 +3378,7 @@ function applyRecoveredDiscoverySession(session) {
       };
       document.getElementById('iv-input').value = saved.text;
       addRetryAction(
-        saved.interactionStored
+        saved.interactionStored === true
           ? 'Your answer is saved, but the interview still needs to continue.'
           : 'Your last answer needs a safe retry before the interview can continue.',
         sendMessage
@@ -3074,6 +3443,29 @@ function startDiscoverySession() {
       var recovered = await fetchActiveDiscoverySession(pid);
       recoveryLookupPending = false;
       if (recovered) return { recovered: recovered };
+      // /active answers active:false for a session that COMPLETED too. That
+      // is true, and it is not a reason to wipe local state and re-ask every
+      // question - which destroyed a Career DNA that had just been built.
+      // /status keeps answering after a session leaves the resumable set, so
+      // ask it what actually happened before throwing anything away.
+      var knownSessionId = readDiscoveryStorage('session');
+      if (knownSessionId) {
+        var known = await readDiscoveryCompletionStatus(
+          discoverySessionStatusPath(knownSessionId)
+        );
+        if (known === null) {
+          // Silence is not a 404. Retry the read rather than start over.
+          throw new Error('Career discovery state is unavailable');
+        }
+        if (known.completionState === 'completed') {
+          return { alreadyCompleted: knownSessionId };
+        }
+        if (known.completionState === 'in_progress' || known.completionState === 'failed') {
+          return { rejoinCompletion: knownSessionId };
+        }
+        // A 404, or a session whose completion never started: nothing was
+        // built, so beginning again costs nothing.
+      }
       stagedDiscoverySession = null;
       writeDiscoveryStorage('session', '');
       writeDiscoveryStorage('pending', '');
@@ -3122,6 +3514,23 @@ function startDiscoverySession() {
     hideTyping();
     if (result.recovered) {
       applyRecoveredDiscoverySession(result.recovered);
+      return;
+    }
+    if (result.alreadyCompleted) {
+      ivSessionId = result.alreadyCompleted;
+      ivSessionStarting = false;
+      ivStartPromise = null;
+      // The Career DNA is already built. Carry on to it.
+      completeInterview({ alreadyCompleted: true });
+      return;
+    }
+    if (result.rejoinCompletion) {
+      ivSessionId = result.rejoinCompletion;
+      ivSessionStarting = false;
+      ivStartPromise = null;
+      // Re-POSTing /complete rejoins the running task; it does not start a
+      // second one.
+      completeInterview();
       return;
     }
     var data = result.started || {};
@@ -3212,25 +3621,40 @@ function clearRetryAction() {
   ivRetryAction = null;
 }
 
-function addRetryAction(message, retry) {
+// `retry` may be null: a failure the server has told us is not retryable gets
+// the real reason and a way forward, never a button that cannot work.
+function addRetryAction(message, retry, options) {
   clearRetryAction();
+  var settings = options || {};
   var msgs = document.getElementById('iv-messages');
   var div = document.createElement('div');
   div.className = 'iv-msg ai';
   var text = document.createElement('div');
   text.textContent = message;
-  var button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'ca-next';
-  button.style.marginTop = '10px';
-  button.textContent = 'Retry';
-  button.onclick = function() {
-    div.remove();
-    ivRetryAction = null;
-    retry();
-  };
   div.appendChild(text);
-  div.appendChild(button);
+  if (settings.upgrade) {
+    var upgrade = document.createElement('a');
+    upgrade.id = 'iv-quota-upgrade';
+    upgrade.className = 'ca-next';
+    upgrade.style.marginTop = '10px';
+    upgrade.style.display = 'inline-block';
+    upgrade.href = 'pricing.html';
+    upgrade.textContent = 'Upgrade your plan';
+    div.appendChild(upgrade);
+  }
+  if (retry) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ca-next';
+    button.style.marginTop = '10px';
+    button.textContent = 'Retry';
+    button.onclick = function() {
+      div.remove();
+      ivRetryAction = null;
+      retry();
+    };
+    div.appendChild(button);
+  }
   msgs.appendChild(div);
   ivRetryAction = div;
   msgs.scrollTop = msgs.scrollHeight;
@@ -3265,10 +3689,11 @@ function sendMessage() {
     ivPendingAnswer = {
       id: crypto.randomUUID(),
       text: text,
-      interactionStored: false
+      // Unknown until a response tells us otherwise — not "not saved".
+      interactionStored: null
     };
   }
-  storeDiscoveryPending(ivPendingAnswer.interactionStored === true);
+  storeDiscoveryPending(ivPendingAnswer.interactionStored);
   var userMessage = addUserMessage(text);
   input.value = '';
   ivIsProcessing = true;
@@ -3283,15 +3708,13 @@ function sendMessage() {
     }).then(function(res) {
       return res.json().catch(function() { return {}; }).then(function(data) {
         if (!res.ok) {
-          var detail = data && data.detail;
+          // Both shapes: the flat 402 quota body and the nested {detail:{...}}
+          // errors. A body that says nothing leaves every field unknown.
+          var failure = readInteractionFailure(data);
           var error = new Error(
-            (typeof detail === 'string' ? detail : (detail && detail.message)) ||
-            data.reason ||
-            'Discovery message failed'
+            interactionFailureReason(failure, 'The interview could not continue just now.')
           );
-          error.interactionStored = Boolean(
-            detail && detail.interaction_stored === true
-          );
+          error.interactionFailure = failure;
           throw error;
         }
         return data;
@@ -3314,7 +3737,7 @@ function sendMessage() {
         completeInterview();
         return;
       }
-      if (!responseText) throw new Error('Discovery message returned no response');
+      if (!responseText) throw new Error('The interview did not send back a next question.');
       ivQCount++;
       ivPendingAnswer = null;
       writeDiscoveryStorage('pending', '');
@@ -3329,24 +3752,30 @@ function sendMessage() {
     }).catch(function(error) {
       hideTyping();
       console.warn('Discovery message failed:', error);
+      var failure = (error && error.interactionFailure) || null;
+      // retryable:false is the server promising the identical request will be
+      // re-evaluated identically, so a Retry button here cannot succeed.
+      var terminal = Boolean(failure && failure.retryable === false);
       if (ivPendingAnswer) {
-        ivPendingAnswer.interactionStored = Boolean(
-          ivPendingAnswer.interactionStored || (error && error.interactionStored)
+        ivPendingAnswer.interactionStored = mergeInteractionStored(
+          ivPendingAnswer.interactionStored,
+          failure ? failure.interactionStored : null
         );
       }
-      storeDiscoveryPending(
-        ivPendingAnswer && ivPendingAnswer.interactionStored === true
-      );
+      var stored = ivPendingAnswer ? ivPendingAnswer.interactionStored : null;
+      storeDiscoveryPending(stored);
       if (userMessage && userMessage.isConnected) userMessage.remove();
       input.value = text;
       ivIsProcessing = false;
       setInterviewInputEnabled(true);
       updateDnaProgress();
       addRetryAction(
-        error && error.interactionStored
-          ? 'Your answer is saved, but the interview could not continue.'
-          : 'The interview could not continue. Retry to safely save and process your answer.',
-        sendMessage
+        interviewFailureMessage(stored, error && error.message, terminal),
+        terminal ? null : sendMessage,
+        {
+          upgrade: terminal
+            && Boolean(failure && (failure.upgrade || failure.code === 'quota_exceeded'))
+        }
       );
     });
   } else {
@@ -3376,14 +3805,152 @@ function notePlannedQuestions(payload) {
   if (Number.isFinite(planned) && planned > 0) ivPlannedQuestions = planned;
 }
 
+function setDnaProgressPercent(pct) {
+  ivDnaPct = pct;
+  document.getElementById('dna-pct').textContent = ivDnaPct + '%';
+  document.getElementById('dna-fill').style.width = ivDnaPct + '%';
+  document.getElementById('dna-progress').setAttribute('aria-valuenow', String(ivDnaPct));
+}
+
 function updateDnaProgress(completed) {
   // The opening question is turn 1 and is not something the person answered,
   // so the denominator is the planned answers, not the planned turns.
   var planned = ivPlannedQuestions > 1 ? ivPlannedQuestions - 1 : 10;
-  ivDnaPct = completed ? 100 : Math.min(95, Math.round((ivQCount / planned) * 100));
-  document.getElementById('dna-pct').textContent = ivDnaPct + '%';
-  document.getElementById('dna-fill').style.width = ivDnaPct + '%';
-  document.getElementById('dna-progress').setAttribute('aria-valuenow', String(ivDnaPct));
+  setDnaProgressPercent(
+    completed ? 100 : Math.min(95, Math.round((ivQCount / planned) * 100))
+  );
+}
+
+// ── Completion ────────────────────────────────────────────────────────────
+// POST /complete answers 202 while the extraction is still running, and the
+// task keeps going on the server. Treating that as an error is what left the
+// bar at 95% under "We couldn't finish building your Career DNA".
+var DNA_COMPLETION_POLL_INTERVAL_MS = 3000;
+var DNA_COMPLETION_CEILING_MS = 300000;
+var dnaCompletionTimer = null;
+
+var DNA_COMPLETION_REASONS = {
+  extraction_parse_failed: 'We could not read the summary of your interview.',
+  extraction_validation_failed: 'The summary of your interview came back incomplete.',
+  extraction_provider_timeout: 'Building your Career DNA took longer than expected.',
+  extraction_provider_failed: 'The service that builds your Career DNA had a problem.',
+  completion_incomplete: 'Your Career DNA did not finish building.'
+};
+
+function completionFailureMessage(reason) {
+  var known = DNA_COMPLETION_REASONS[String(reason || '')];
+  return (known || 'We could not finish building your Career DNA.')
+    + ' Retry picks up the same interview \u2014 nothing you said is lost.';
+}
+
+function startCompletionProgress() {
+  stopCompletionProgress();
+  var status = document.getElementById('dna-status');
+  if (status) {
+    status.textContent = 'Building your Career DNA. This usually takes under a minute.';
+    status.hidden = false;
+  }
+  // The bar creeps rather than sitting frozen, and it stops short of 100:
+  // only the server saying "completed" earns that.
+  dnaCompletionTimer = setInterval(function() {
+    if (ivDnaPct < 99) setDnaProgressPercent(ivDnaPct + 1);
+  }, 4000);
+}
+
+function stopCompletionProgress() {
+  if (dnaCompletionTimer !== null) {
+    clearInterval(dnaCompletionTimer);
+    dnaCompletionTimer = null;
+  }
+  var status = document.getElementById('dna-status');
+  if (status) {
+    status.hidden = true;
+    status.textContent = '';
+  }
+}
+
+// The one place the status path is spelled out.
+function discoverySessionStatusPath(sessionId) {
+  return '/career-dna/discovery/' + encodeURIComponent(sessionId) + '/status';
+}
+
+function discoveryStatusPath(poll) {
+  // Only a path this service owns is followed; a URL arriving in a response
+  // body is never dialled as given.
+  var candidate = String(poll || '');
+  if (candidate.startsWith('/career-dna/discovery/') && candidate.endsWith('/status')) {
+    return candidate;
+  }
+  return discoverySessionStatusPath(ivSessionId);
+}
+
+// null means "could not be read", which is not a verdict about the work.
+// {missing:true} means the server does not know this session at all.
+async function readDiscoveryCompletionStatus(path) {
+  try {
+    var response = await window.StarityAPI.careerDna(path);
+    if (response.status === 404) return { missing: true };
+    if (!response.ok) return null;
+    var data = await response.json().catch(function() { return null; });
+    if (!data) return null;
+    return {
+      completionState: String(data.completion_state || ''),
+      reason: data.completion_error_reason || '',
+      status: String(data.status || '')
+    };
+  } catch (error) {
+    console.warn('Discovery status read failed:', error);
+    return null;
+  }
+}
+
+async function awaitDiscoveryCompletion(statusPath) {
+  startCompletionProgress();
+  var deadline = Date.now() + DNA_COMPLETION_CEILING_MS;
+  try {
+    while (Date.now() < deadline) {
+      await new Promise(function(resolve) {
+        setTimeout(resolve, DNA_COMPLETION_POLL_INTERVAL_MS);
+      });
+      var state = await readDiscoveryCompletionStatus(statusPath);
+      if (!state || state.missing) continue;
+      if (state.completionState === 'completed') return;
+      if (state.completionState === 'failed') {
+        throw new Error(completionFailureMessage(state.reason));
+      }
+    }
+    throw new Error(
+      'Your Career DNA is still being built. The work carries on either way '
+      + '\u2014 retry to pick it up.'
+    );
+  } finally {
+    stopCompletionProgress();
+  }
+}
+
+async function runDiscoveryCompletion() {
+  var response = await window.StarityAPI.careerDna(
+    '/career-dna/discovery/' + encodeURIComponent(ivSessionId) + '/complete',
+    { method: 'POST' }
+  );
+  var data = await response.json().catch(function() { return {}; });
+  if (response.status === 202 || data.status === 'in_progress') {
+    await awaitDiscoveryCompletion(discoveryStatusPath(data.poll));
+    return;
+  }
+  if (!response.ok || data.status !== 'completed') {
+    var detail = data && data.detail;
+    // A machine reason is never what someone reads. Say what happened, and
+    // say that retrying rejoins the same interview.
+    var reason = (detail && typeof detail === 'object' && detail.reason) || data.reason || '';
+    if (DNA_COMPLETION_REASONS[String(reason)]) {
+      throw new Error(completionFailureMessage(reason));
+    }
+    var message = typeof detail === 'string'
+      ? detail
+      : (detail && typeof detail.message === 'string' ? detail.message : '');
+    throw new Error(message || completionFailureMessage(''));
+  }
 }
 
 async function completeInterview(options) {
@@ -3405,28 +3972,22 @@ async function completeInterview(options) {
   }
   try {
     if (completionOptions.alreadyCompleted !== true) {
-      var completionRes = await window.StarityAPI.careerDna(
-        '/career-dna/discovery/' + ivSessionId + '/complete',
-        { method: 'POST' }
-      );
-      var completionData = await completionRes.json().catch(function() { return {}; });
-      if (!completionRes.ok || completionData.status !== 'completed') {
-        var completionError = completionData || {};
-        var completionDetail = completionError.detail;
-        var completionMessage = typeof completionDetail === 'string'
-          ? completionDetail
-          : (completionDetail && typeof completionDetail.message === 'string'
-            ? completionDetail.message
-            : '');
-        throw new Error(completionMessage || completionError.reason || 'Discovery completion failed');
-      }
+      await runDiscoveryCompletion();
     }
     clearDiscoveryStorage();
     updateDnaProgress(true);
   } catch(e) {
     console.warn('Discovery complete failed:', e);
+    stopCompletionProgress();
     ivIsProcessing = false;
-    addRetryAction("We couldn't finish building your Career DNA.", completeInterview);
+    // The composer used to stay disabled here, so a failed completion left
+    // the person with a dead input, a dead send and a dead mic.
+    setInterviewInputEnabled(true);
+    updateDnaProgress();
+    addRetryAction(
+      (e && e.message) || "We couldn't finish building your Career DNA.",
+      function() { completeInterview(); }
+    );
     return;
   }
 
@@ -3440,6 +4001,11 @@ async function completeInterview(options) {
     // hold someone on this screen if a downstream read stalls, so this is the
     // backstop - not, as it used to be, the actual trigger. The redirect fired
     // on a fixed six-second timer whatever happened underneath it.
+    // Everything below is reached only after a confirmed completion - a 200
+    // from /complete, or /status reporting completion_state "completed". The
+    // backstop below exists so a stalled enrichment read cannot strand
+    // someone on this screen; it never carries them onward on an unfinished
+    // Career DNA, because an unfinished one returns above with a retry.
     var left = false;
     function leave() {
       if (left) return;

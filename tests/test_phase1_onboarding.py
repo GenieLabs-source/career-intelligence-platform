@@ -486,6 +486,15 @@ def test_signup_questions_match_the_required_multiselect_contract():
     ]
     assert "type: 'dropdown-multi', key: 'locations'" in location
     assert "options: cityOptions" in location
+    # The list is shared now, but it stays optional: a missing or blocked
+    # /locations.js must shorten the question, never break it.
+    assert 'src="/locations.js"' in page
+    assert "const FALLBACK_CITY_OPTIONS = [" in page
+    assert "const cityOptions = loadCityOptions();" in page
+    # Free text is possible, and both bounds match what the API stores.
+    assert "function addCustomCity()" in page
+    assert "const MAX_LOCATION_SELECTIONS = 12;" in page
+    assert "const MAX_LOCATION_LENGTH = 80;" in page
     assert 'role="listbox"' in page
     assert 'aria-multiselectable="true"' in page
     assert "handleCityOptionKey(event,this)" in page
@@ -588,3 +597,222 @@ def test_phase1_request_and_signup_carry_current_pay():
     page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
     assert "key: 'current_salary'" in page
     assert "current_salary" in career_main._PHASE1_ANSWER_FIELDS
+
+
+def _option_values(source: str) -> list[str]:
+    """Every ``value: '...'`` in a location list, in order."""
+    values = []
+    for chunk in source.split("value: '")[1:]:
+        values.append(chunk.split("'", 1)[0])
+    return values
+
+
+def test_shared_location_list_keeps_every_value_the_page_already_stored():
+    """Renaming a value orphans the profiles already saved against it."""
+    shared = (ROOT / "ui" / "locations.js").read_text(encoding="utf-8")
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+    fallback = page[
+        page.index("const FALLBACK_CITY_OPTIONS = ["):
+        page.index("const MAX_LOCATION_SELECTIONS")
+    ]
+
+    inline = _option_values(fallback)
+    published = _option_values(shared)
+
+    assert len(inline) == 25
+    assert set(inline) <= set(published)
+    assert len(published) > 80, "the point of the shared list is reach"
+    assert len(set(published)) == len(published), "a duplicate posts twice"
+    assert all(len(value) <= 80 for value in published)
+    # Places people actually work that the twenty-five metros excluded.
+    assert {"Mysuru", "Dehradun", "Rourkela", "Siliguri"} <= set(published)
+    # Flexible answers, but not a second copy of the work_setup question.
+    assert {"Anywhere in India", "Open to relocating"} <= set(published)
+    assert "Remote" not in published
+
+
+def test_signup_never_reads_the_uploaded_resume_in_the_browser():
+    """A .docx is a zip. Reading it as text put its bytes on screen."""
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+
+    assert "readAsText" not in page
+    assert "currentFileText" not in page
+    # Neither branch reads the declared MIME type any more: a .docx arrives as
+    # a zip type and a PDF sometimes arrives with none at all.
+    assert "file.type !== 'application/pdf'" not in page
+    assert "currentFile.type === 'application/pdf'" not in page
+    assert "function isPdfResume(file)" in page
+    assert "isPdfResume(currentFile)" in page
+
+    assert "'/career-dna/resume/' + encodeURIComponent(pid)" in page
+    assert "body.textContent = text.slice(0, RESUME_PREVIEW_CHAR_LIMIT)" in page
+    assert "RESUME_PREVIEW_TIMEOUT_MS" in page
+
+    # The post-refresh panel reads the same source instead of apologising.
+    assert "The local preview is unavailable after a refresh." not in page
+    shell = page[
+        page.index("function showDiscoveryInterviewShell"):
+        page.index("function applyRecoveredDiscoverySession")
+    ]
+    assert "loadResumePreview();" in shell
+
+
+def test_signup_treats_a_pending_completion_as_progress_not_failure():
+    """202 means the extraction is still running on the server."""
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+
+    completion = page[
+        page.index("async function runDiscoveryCompletion"):
+        page.index("async function completeInterview")
+    ]
+    assert "response.status === 202" in completion
+    assert "awaitDiscoveryCompletion(discoveryStatusPath(data.poll))" in completion
+    assert "completion_state" in page
+    assert "startCompletionProgress" in page
+
+    failure = page[page.index("async function completeInterview"):]
+    failure = failure[failure.index("} catch(e) {"):][:700]
+    # A failed completion used to leave a dead input, send and mic.
+    assert "setInterviewInputEnabled(true);" in failure
+    assert "stopCompletionProgress();" in failure
+
+    recovery = page[
+        page.index("if (!ivRecoveryAttempted) {"):
+        page.index("var results = await Promise.all([")
+    ]
+    # /active answers false for a COMPLETED session, which is not a reset.
+    assert "readDiscoveryCompletionStatus" in recovery
+    assert "alreadyCompleted: knownSessionId" in recovery
+    assert "rejoinCompletion: knownSessionId" in recovery
+
+
+def test_signup_uses_the_shared_interaction_state_parser():
+    """One tri-state parser, loaded by both pages, not a second copy pasted
+    into a 4000-line HTML file."""
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+    shared = (
+        ROOT / "ui" / "starity-interaction-state.js"
+    ).read_text(encoding="utf-8")
+
+    assert 'src="/starity-interaction-state.js"' in page
+    assert "window.StarityInteractionState.readFailure(payload)" in page
+
+    # The parsing itself lives in exactly one file. Both body shapes - the flat
+    # 402 and the nested {detail:{...}} - are read there, once.
+    for parser_detail in (
+        "structured.interaction_stored",
+        "body.interaction_stored",
+        "structured ? structured.retryable : undefined",
+        "quota_exceeded",
+    ):
+        assert parser_detail in shared
+    assert page.count("readFailure") == 1
+    assert "detail.interaction_stored === true" not in page
+    # Every read of the key in the page goes through the tri-state helper.
+    assert "interaction_stored: booleanOrNull(interactionStored)" in page
+    assert "interactionStored: booleanOrNull(value.interaction_stored)" in page
+
+    # The two-state logic and its false accusation are gone.
+    assert "Retry to safely save and process your answer" not in page
+    assert "error.interactionStored" not in page
+    assert "Boolean(" not in page[
+        page.index("var failure = readInteractionFailure(data);"):
+        page.index("}).catch(function(error) {")
+    ]
+    assert "mergeInteractionStored(" in page
+
+    # Three states, and only a body that said so earns the loss sentence.
+    phrases = page[
+        page.index("var IV_STORAGE_PHRASES = {"):
+        page.index("function booleanOrNull")
+    ]
+    assert "Your answer is saved, but the interview could not continue." in phrases
+    assert "Your answer wasn't saved." in phrases
+    assert "I couldn't confirm whether your answer was saved." in phrases
+
+    # A missing or blocked module degrades, it does not throw.
+    assert page.count("if (window.StarityInteractionState) {") == 4
+    assert "interactionStored: null, retryable: null" in page
+
+    # retryable:false never renders a retry that provably cannot work.
+    failure = page[
+        page.index("var failure = (error && error.interactionFailure)"):
+        page.index("function moveBullet")
+    ]
+    assert "var terminal = Boolean(failure && failure.retryable === false);" in failure
+    assert "terminal ? null : sendMessage," in failure
+    assert "failure.code === 'quota_exceeded'" in failure
+
+
+def test_shared_interaction_state_never_prints_a_metric_token():
+    """"chat_daily" is an internal name. A customer is shown words."""
+    shared = (
+        ROOT / "ui" / "starity-interaction-state.js"
+    ).read_text(encoding="utf-8")
+    limits = (
+        ROOT / "brain_api" / "entitlements" / "limits.py"
+    ).read_text(encoding="utf-8")
+
+    metered = limits.split("METERED = (", 1)[1].split(")", 1)[0]
+    metrics = [
+        chunk.split('"', 1)[0]
+        for chunk in metered.split('"')[1::2]
+    ]
+    assert metrics, "the metered allowances should be readable from limits.py"
+
+    labels = shared[
+        shared.index("var METRIC_LABELS = {"):
+        shared.index("var DEFAULT_TAILS")
+    ]
+    for metric in metrics:
+        assert metric + ":" in labels, f"{metric} has no customer-facing wording"
+    # WhatsApp is gated rather than metered, and still reaches a 402 body.
+    assert "whatsapp:" in labels
+    # Anything new falls back to words, never to the raw token.
+    assert "token.split('_').join(' ')" in shared
+
+
+def test_signup_says_nothing_about_a_resume_it_could_not_read():
+    """An unparseable 200 used to render "No resume is on file for your
+    account yet." - a false statement about the person's own account."""
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+
+    preview = page[
+        page.index("payload = await response.json().catch"):
+        page.index("function loadResumePreview")
+    ]
+    unavailable = preview.index("if (!payload) {")
+    assert unavailable < preview.index("payload.has_resume === true")
+    assert "showResumePreviewNote(container, RESUME_PREVIEW_UNAVAILABLE);" in preview[
+        unavailable:
+    ]
+
+
+def test_signup_spells_out_each_repeated_string_once():
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+
+    assert page.count("places. Remove one to add another.") == 1
+    assert "function cityLimitReached()" in page
+    assert page.count("if (cityLimitReached()) return") == 2
+
+    # message, complete, the status helper, and the voice poll that
+    # test_voice_pages_use_authenticated_sessions_and_explicit_workflow_modes
+    # pins to its literal.
+    assert page.count("'/career-dna/discovery/' + encodeURIComponent") == 4
+    assert "function discoverySessionStatusPath(sessionId)" in page
+    # The definition plus its two callers.
+    assert page.count("discoverySessionStatusPath(") == 3
+
+
+def test_signup_phone_rules_stay_below_the_phone_breakpoint():
+    page = (ROOT / "ui" / "product" / "signup.html").read_text(encoding="utf-8")
+
+    assert "@media(max-width:640px){" in page
+    phone = page[page.index("@media(max-width:640px){"):page.index("</style>")]
+    # The two-column interview stacks rather than becoming a side-scroller.
+    assert ".iv-sidebar{flex-direction:column" in phone
+    # Anything iOS can focus stays at 16px or it zooms the page in.
+    assert "font-size:16px" in phone
+    # The signed-in product nav is not this page's: a bottom tab bar during
+    # signup offers places this person cannot go yet.
+    assert "starity-mobile-nav" not in page

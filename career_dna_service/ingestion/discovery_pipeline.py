@@ -15,6 +15,7 @@ import asyncio
 import copy
 import hashlib
 import json
+import logging
 import math
 import os
 import re as _re
@@ -30,6 +31,8 @@ from memory import episodic as episodic_memory
 from memory import semantic as semantic_memory
 
 from ..graph.neo4j_client import run_query, run_write_batch
+
+logger = logging.getLogger(__name__)
 
 # ── Conversation config ───────────────────────────────────────────────────────
 
@@ -153,6 +156,12 @@ _TARGET_FOCUS = {
 }
 
 _EXTRACTION_READY_MARKER = '{"extraction_ready": true}'
+# A reply that is nothing but the readiness marker leaves no text to show. The
+# interview would end on a blank bubble with no visible way forward, so the
+# closing turn always carries a message of its own.
+_EXTRACTION_READY_CLOSING_MESSAGE = (
+    "Thanks — that's everything I need. Let me build your Career DNA."
+)
 
 _WARM_GREETING_CUES = (
     "hi",
@@ -1048,6 +1057,9 @@ _ONBOARDING_CONTEXT_FIELDS = {
 }
 
 _DISCOVERY_KICKOFF_MESSAGE = "Hi, I'm ready to start my career discovery session."
+# How long a completion may claim to be running before a poll stops believing
+# it. Well past a slow extraction, well short of a spinner nobody escapes.
+_COMPLETION_STALE_SECONDS = 300.0
 _RESUMABLE_DISCOVERY_STATUSES = {"active", "ready_to_complete"}
 
 
@@ -1634,6 +1646,8 @@ async def _send_message_guarded(
                 user_message=user_message,
                 target=_plan_target_for_turn(session.get("plan"), next_turn),
             )
+        elif not display_message:
+            display_message = _EXTRACTION_READY_CLOSING_MESSAGE
         assistant_message = display_message
         session["turn_count"] = next_turn
         session["extraction_ready"] = extraction_ready
@@ -1746,20 +1760,213 @@ async def _send_message_guarded(
         ) from exc
 
 
-async def complete_discovery(session_id: str) -> dict[str, Any]:
-    """Coalesce concurrent completion retries for a discovery session."""
+def start_completion(session_id: str) -> asyncio.Task:
+    """Return the single in-flight completion task, starting it if needed.
+
+    The task deliberately outlives the request that started it. Building a
+    Career DNA can outrun the caller's deadline, and the caller going away is
+    no reason to throw away an extraction that has already been paid for.
+    """
     task = _completion_tasks.get(session_id)
-    if task is None:
-        task = asyncio.create_task(_complete_discovery_once(session_id))
+    if task is None or task.done():
+        task = asyncio.create_task(_run_completion(session_id))
         _completion_tasks[session_id] = task
         task.add_done_callback(
             lambda completed, sid=session_id: _discard_completion_task(sid, completed)
         )
+    return task
+
+
+async def complete_discovery(session_id: str) -> dict[str, Any]:
+    """Coalesce concurrent completion retries for a discovery session."""
+    task = start_completion(session_id)
     try:
         return await asyncio.shield(task)
     finally:
         if task.done():
             _discard_completion_task(session_id, task)
+
+
+async def _run_completion(session_id: str) -> dict[str, Any]:
+    """Run one completion and leave a durable record of how it ended.
+
+    Without this record a completion that finishes after its caller has gone is
+    invisible to the next page load, and a failure is lost entirely.
+    """
+    await _mark_completion_started(session_id)
+    try:
+        result = await _complete_discovery_once(session_id)
+    except ValueError:
+        # Not a completion failure: the session is missing, or too short to be
+        # completed at all. There is nothing about it worth remembering.
+        await _clear_completion_started(session_id)
+        raise
+    except asyncio.CancelledError:
+        await _clear_completion_started(session_id)
+        raise
+    except Exception as exc:
+        await _record_completion_failure(
+            session_id,
+            _completion_failure_reason(exc),
+        )
+        raise
+    if result.get("status") != "completed":
+        await _record_completion_failure(
+            session_id,
+            str(result.get("reason") or "completion_incomplete"),
+        )
+    return result
+
+
+def _completion_failure_reason(exc: BaseException) -> str:
+    """Map a failure to a short, machine-readable reason.
+
+    Never the exception's own text: it can carry raw provider output, and this
+    reason is served to the browser.
+    """
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return "extraction_provider_timeout"
+    if isinstance(exc, ProviderResponseError):
+        return "extraction_provider_failed"
+    if isinstance(exc, DiscoverySessionStoreUnavailable):
+        return "session_store_unavailable"
+    if isinstance(exc, semantic_memory.PersonErasedError):
+        return "identity_erased"
+    return "completion_failed"
+
+
+async def _update_completion_marker(
+    session_id: str,
+    mutate: Callable[[dict[str, Any]], bool],
+) -> None:
+    """Best-effort write of completion bookkeeping onto the session."""
+    try:
+        async with _get_session_lock(session_id):
+            session = await _get_session(session_id)
+            if not session or not mutate(session):
+                return
+            await _set_session(session_id, session)
+    except Exception as exc:
+        # Bookkeeping must never be the thing that fails a completion.
+        logger.warning(
+            "discovery_completion_marker_write_failed session_id=%s error_type=%s",
+            session_id,
+            type(exc).__name__,
+        )
+
+
+def _clear_completion_progress(session: dict[str, Any]) -> None:
+    """Forget that a completion attempt is in flight."""
+    session.pop("completion_in_progress", None)
+    session.pop("completion_started_at", None)
+
+
+def _mark_started(session: dict[str, Any]) -> bool:
+    if session.get("completion_result") is not None:
+        return False
+    session["completion_in_progress"] = True
+    session["completion_started_at"] = time.time()
+    session.pop("completion_error_reason", None)
+    return True
+
+
+def _clear_started(session: dict[str, Any]) -> bool:
+    if not session.get("completion_in_progress"):
+        return False
+    _clear_completion_progress(session)
+    return True
+
+
+async def _mark_completion_started(session_id: str) -> None:
+    await _update_completion_marker(session_id, _mark_started)
+
+
+async def _clear_completion_started(session_id: str) -> None:
+    await _update_completion_marker(session_id, _clear_started)
+
+
+async def _record_completion_failure(session_id: str, reason: str) -> None:
+    def mutate(session: dict[str, Any]) -> bool:
+        if session.get("completion_result") is not None:
+            # A later attempt already succeeded; do not shadow it.
+            return False
+        _clear_completion_progress(session)
+        session["completion_error_reason"] = reason
+        return True
+
+    await _update_completion_marker(session_id, mutate)
+
+
+async def _record_extraction_failure(
+    session_id: str,
+    session: dict[str, Any],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist one structured extraction failure onto the live session.
+
+    Every extraction failure leaves the same four marks, and repeating them at
+    each exit was what let the set drift apart. The session in hand also
+    carries usage recorded during the attempt, so it is written whole here
+    rather than re-read.
+    """
+    session["last_completion_error"] = result
+    session["completion_error_reason"] = result["reason"]
+    _clear_completion_progress(session)
+    await _set_session(session_id, session)
+    return result
+
+
+def _completion_marker_is_live(started_at: Any) -> bool:
+    """Is an in-progress marker recent enough to still be believed?
+
+    The marker is believed only while its start time sits within one stale
+    window of now, in either direction. A one-sided check reads anything in
+    the future — a clock-skewed peer, a far-future stamp, an infinity — as
+    eternally live, which is the permanent spinner this guard exists to
+    prevent. A stamp too far out to be a time at all cannot age out either, so
+    it reads as stale rather than raising.
+    """
+    if isinstance(started_at, bool) or not isinstance(started_at, (int, float)):
+        return False
+    try:
+        elapsed = time.time() - float(started_at)
+    except (OverflowError, ValueError):
+        return False
+    return abs(elapsed) < _COMPLETION_STALE_SECONDS
+
+
+def _completion_state(
+    session_id: str,
+    session: dict[str, Any],
+) -> tuple[str, str | None]:
+    """How the last completion attempt for this session ended."""
+    if (
+        session.get("completion_result") is not None
+        or session.get("status") == "completed"
+    ):
+        return "completed", None
+    task = _completion_tasks.get(session_id)
+    if task is not None and not task.done():
+        return "in_progress", None
+    if session.get("completion_in_progress"):
+        # The task runs in one process; a poll can land on another. Trust the
+        # durable marker, but not forever — the process carrying the work can
+        # die, and a spinner that never resolves is the bug we came here to fix.
+        started_at = session.get("completion_started_at")
+        if _completion_marker_is_live(started_at):
+            return "in_progress", None
+        # No usable start time means the marker cannot be aged out, and a
+        # marker that can never expire is the permanent spinner this guard
+        # exists to prevent. Read it as stale, not as eternally live.
+        return "failed", "completion_interrupted"
+    reason = session.get("completion_error_reason")
+    if not reason:
+        last_error = session.get("last_completion_error")
+        if isinstance(last_error, dict):
+            reason = last_error.get("reason")
+    if reason:
+        return "failed", str(reason)
+    return "not_started", None
 
 
 async def _complete_discovery_once(session_id: str) -> dict[str, Any]:
@@ -2045,15 +2252,37 @@ async def _complete_discovery_guarded(
                     "summary is drawn from. Omit only the facts you genuinely "
                     "cannot cite."
                 )
-            extraction_response = await gateway.generate(
-                task="extraction",
-                max_tokens=_extraction_token_budget(
-                    accepted_interactions,
-                    attempt=attempt,
-                ),
-                system=EXTRACTION_SYSTEM,
-                user=attempt_prompt,
-            )
+            try:
+                extraction_response = await gateway.generate(
+                    task="extraction",
+                    max_tokens=_extraction_token_budget(
+                        accepted_interactions,
+                        attempt=attempt,
+                    ),
+                    system=EXTRACTION_SYSTEM,
+                    user=attempt_prompt,
+                )
+            except Exception as exc:
+                # This call used to sit outside every try in this function, so a
+                # provider timeout escaped the structured-result path entirely
+                # and the completion looked like a generic server failure with
+                # no recorded reason. Keep it retryable and say why it failed.
+                result = _extraction_error_result(
+                    session_id=session_id,
+                    raw="",
+                    usage_result=_usage_after_failed_extraction_call(session),
+                    reason=_completion_failure_reason(exc),
+                )
+                await _record_extraction_failure(session_id, session, result)
+                logger.warning(
+                    "discovery_extraction_call_failed session_id=%s "
+                    "attempt=%s error_type=%s reason=%s",
+                    session_id,
+                    attempt,
+                    type(exc).__name__,
+                    result["reason"],
+                )
+                return result
 
             raw = extraction_response.text.strip()
             extraction_usage = _response_usage(
@@ -2086,9 +2315,11 @@ async def _complete_discovery_guarded(
                 # Do not make one malformed provider response terminal. Concurrent
                 # callers still share the in-flight task, while an explicit later
                 # retry gets a fresh extraction attempt.
-                session["last_completion_error"] = result
-                await _set_session(session_id, session)
-                return result
+                return await _record_extraction_failure(
+                    session_id,
+                    session,
+                    result,
+                )
 
             try:
                 extracted, has_supported_facts = (
@@ -2117,9 +2348,11 @@ async def _complete_discovery_guarded(
                     reason="extraction_validation_failed",
                     detail=str(exc),
                 )
-                session["last_completion_error"] = result
-                await _set_session(session_id, session)
-                return result
+                return await _record_extraction_failure(
+                    session_id,
+                    session,
+                    result,
+                )
             break
 
         session["completion_extraction"] = extracted
@@ -2142,6 +2375,8 @@ async def _complete_discovery_guarded(
     session["status"] = "completed"
     session["extracted"] = extracted
     session.pop("last_completion_error", None)
+    session.pop("completion_error_reason", None)
+    _clear_completion_progress(session)
     result = {
         "status": "completed",
         "session_id": session_id,
@@ -2159,7 +2394,14 @@ async def _complete_discovery_guarded(
 
 
 async def get_session_status(session_id: str) -> dict[str, Any]:
-    """Return current session state without advancing it."""
+    """Return current session state without advancing it.
+
+    This answers for a completed session too. A completed session has left
+    ``_RESUMABLE_DISCOVERY_STATUSES``, so the recovery endpoint reports no
+    active session — which is true, and on its own reads to a browser as "start
+    over". ``completion_state`` is how it tells "you never finished" apart from
+    "your Career DNA is built".
+    """
     session = await _get_session(session_id)
     if not session:
         raise ValueError(f"Session {session_id} not found")
@@ -2167,6 +2409,7 @@ async def get_session_status(session_id: str) -> dict[str, Any]:
     status = session["status"]
     if status == "active" and extraction_ready:
         status = "ready_to_complete"
+    completion_state, completion_error_reason = _completion_state(session_id, session)
     return {
         "session_id": session_id,
         "person_id": session["person_id"],
@@ -2178,6 +2421,8 @@ async def get_session_status(session_id: str) -> dict[str, Any]:
         "status": status,
         "extraction_ready": extraction_ready,
         "can_complete": session["turn_count"] >= MIN_TURNS,
+        "completion_state": completion_state,
+        "completion_error_reason": completion_error_reason,
     }
 
 
@@ -2613,6 +2858,35 @@ def _completed_usage(
         "extraction": extraction_result,
         "total": _summarize_usage(records),
     }
+
+
+def _unrecorded_usage(stage: str) -> dict[str, Any]:
+    """Usage for a call that never produced a billable response."""
+    return {
+        "stage": stage,
+        "provider": "",
+        "model": "",
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "estimated_cost_usd": 0.0,
+        "usage_source": "unavailable",
+        "usage_estimated": False,
+    }
+
+
+def _usage_after_failed_extraction_call(session: dict[str, Any]) -> dict[str, Any]:
+    """Usage totals when the extraction call itself never came back."""
+    records = session.get("ai_usage", [])
+    extraction_records = [
+        record for record in records if record.get("stage") == "extraction"
+    ]
+    return _completed_usage(
+        records,
+        extraction_records[-1]
+        if extraction_records
+        else _unrecorded_usage("extraction"),
+    )
 
 
 def _extraction_error_result(
@@ -3962,11 +4236,17 @@ async def redo_last_question(
             # A previous completion attempt may have successfully extracted a
             # payload before the graph write failed. Once the user changes an
             # answer that extraction is stale and must never be reused.
+            # Every key the completion bookkeeping writes has to go with it.
+            # Leaving one behind makes a repaired session report the failure it
+            # already recovered from.
             for completion_key in (
                 "completion_extraction",
                 "completion_extraction_usage",
                 "completion_result",
                 "last_completion_error",
+                "completion_error_reason",
+                "completion_in_progress",
+                "completion_started_at",
                 "extracted",
                 "message_results",
             ):

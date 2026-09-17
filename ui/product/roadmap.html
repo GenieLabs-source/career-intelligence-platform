@@ -28,8 +28,12 @@
   .pro{background:var(--blue);color:#fff;text-align:center;padding:10px;border-radius:10px;font-weight:600;font-size:13px}
   .side .logout{color:var(--faint);font-size:13px;margin-top:10px;padding:8px 11px}
   @media(max-width:900px){ .app{grid-template-columns:1fr} .side{display:none} }
+  .follow-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 
   .main{padding:26px 30px 60px;max-width:1000px}
+  /* Kept below .main on purpose: an equally specific rule declared later wins,
+     which is how the sidebar media query in pricing.html came to do nothing. */
+  @media(max-width:620px){ .follow-grid{grid-template-columns:1fr} .main{padding:18px 16px 60px} }
   .ph{display:flex;align-items:center;gap:14px;margin-bottom:24px}
   .ph h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0}
   .ph .acts{margin-left:auto;display:flex;gap:9px}
@@ -88,6 +92,7 @@
   .mobile-feedback{display:none}
   @media(max-width:900px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
+<link rel="stylesheet" href="starity-mobile-nav.css"/>
 </head>
 <body>
 <div class="app">
@@ -125,7 +130,7 @@
 
     <div class="follow-section card">
       <h2>Accountability Follow-up</h2>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="follow-grid">
         <div class="field"><label>Check-in channel</label><select id="channel"><option value="webapp">In the app</option><option value="whatsapp">WhatsApp</option></select></div>
         <div class="field"><label>Frequency</label><select id="freq"><option value="daily">Daily</option><option value="every_2_days">Every 2 days</option><option value="weekly" selected>Weekly</option><option value="biweekly">Biweekly</option></select></div>
       </div>
@@ -604,5 +609,6 @@ _bootstrapIdentity().then(function (ok) { if (ok) loadPlans(); });
 })();
 </script>
 <a class="mobile-feedback" href="feedback.html" aria-label="Send feedback">Feedback</a>
+<script src="starity-mobile-nav.js" data-starity-mobile-nav data-breakpoint="900"></script>
 </body>
 </html>

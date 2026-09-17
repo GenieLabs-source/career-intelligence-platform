@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
+import pathlib
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -165,16 +167,9 @@ async def test_coach_excludes_the_just_persisted_turn_from_recalled_history(
 @pytest.mark.asyncio
 async def test_brain_chat_keeps_user_turn_when_provider_fails(monkeypatch):
     main = importlib.import_module("brain_api.main")
-    from brain_api.coaching.idempotency import CoachingOperationUnavailable
 
     events: list[tuple] = []
     provider_args = {}
-
-    async def allow_owner(*_args, **_kwargs):
-        return "person-1"
-
-    async def active(*_args, **_kwargs):
-        return None
 
     async def write_turn(person_id, **kwargs):
         events.append(
@@ -186,9 +181,6 @@ async def test_brain_chat_keeps_user_turn_when_provider_fails(monkeypatch):
                 kwargs["idempotency_key"],
             )
         )
-
-    async def no_replay(*_args, **_kwargs):
-        return None
 
     async def consume(*_args, **_kwargs):
         events.append(("quota",))
@@ -202,36 +194,22 @@ async def test_brain_chat_keeps_user_turn_when_provider_fails(monkeypatch):
         events.append(("provider",))
         raise RuntimeError("provider offline")
 
-    async def run_once(*, operation, **_kwargs):
-        try:
-            return await operation()
-        except Exception as exc:
-            raise CoachingOperationUnavailable("operation failed") from exc
-
-    async def release(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(main, "_require_person_owner", allow_owner)
-    monkeypatch.setattr(main, "_ensure_person_active", active)
-    monkeypatch.setattr("brain_api.coaching.memory.write_turn", write_turn)
-    monkeypatch.setattr(
-        "brain_api.coaching.memory.get_turn_by_idempotency_key",
-        no_replay,
+    _stub_chat_dependencies(
+        monkeypatch,
+        write_turn=write_turn,
+        reply=provider_failure,
     )
+    # Re-stubbed on top of the shared wiring: this test is about the order the
+    # steps run in, which the shared counters do not record.
     monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", consume)
-    monkeypatch.setattr("brain_api.entitlements.usage.coaching_model_for", selected_model)
-    monkeypatch.setattr("brain_api.coaching.reply.coach_reply_text", provider_failure)
-    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
-    monkeypatch.setattr("brain_api.entitlements.usage.release_consumption", release)
+    monkeypatch.setattr(
+        "brain_api.entitlements.usage.coaching_model_for",
+        selected_model,
+    )
 
     with pytest.raises(HTTPException) as error:
         await main.brain_chat(
-            main.ChatRequest(
-                user_id="person-1",
-                message="Help me plan my next move",
-                session_id="session-1",
-                request_id="request-1234",
-            ),
+            _chat_request(message="Help me plan my next move"),
             SimpleNamespace(),
         )
 
@@ -256,19 +234,12 @@ async def test_brain_chat_keeps_user_turn_when_provider_fails(monkeypatch):
 @pytest.mark.asyncio
 async def test_brain_chat_does_not_cache_an_empty_provider_response(monkeypatch):
     main = importlib.import_module("brain_api.main")
-    from brain_api.coaching.idempotency import CoachingOperationUnavailable
 
     calls = {"provider": 0, "quota": 0, "release": 0}
     written_roles = []
 
-    async def allow_owner(*_args, **_kwargs):
-        return "person-1"
-
     async def write_turn(_person_id, **kwargs):
         written_roles.append(kwargs["role"])
-
-    async def no_replay(*_args, **_kwargs):
-        return None
 
     async def consume(*_args, **_kwargs):
         calls["quota"] += 1
@@ -276,35 +247,22 @@ async def test_brain_chat_does_not_cache_an_empty_provider_response(monkeypatch)
     async def release(*_args, **_kwargs):
         calls["release"] += 1
 
-    async def selected_model(*_args, **_kwargs):
-        return "configured-model"
-
     async def empty_reply(**_kwargs):
         calls["provider"] += 1
         return "   "
 
-    async def run_once(*, operation, **_kwargs):
-        try:
-            return await operation()
-        except Exception as exc:
-            raise CoachingOperationUnavailable("operation failed") from exc
-
-    monkeypatch.setattr(main, "_require_person_owner", allow_owner)
-    monkeypatch.setattr("brain_api.coaching.memory.write_turn", write_turn)
-    monkeypatch.setattr(
-        "brain_api.coaching.memory.get_turn_by_idempotency_key",
-        no_replay,
+    _stub_chat_dependencies(
+        monkeypatch,
+        write_turn=write_turn,
+        reply=empty_reply,
     )
+    # Re-stubbed on top of the shared wiring so the counts for all three land
+    # in one dict, which is what the assertion below compares.
     monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", consume)
     monkeypatch.setattr("brain_api.entitlements.usage.release_consumption", release)
-    monkeypatch.setattr("brain_api.entitlements.usage.coaching_model_for", selected_model)
-    monkeypatch.setattr("brain_api.coaching.reply.coach_reply_text", empty_reply)
-    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
 
-    request = main.ChatRequest(
-        user_id="person-1",
+    request = _chat_request(
         message="Give me a response",
-        session_id="session-1",
         request_id="request-empty-response",
     )
     for _ in range(2):
@@ -325,12 +283,6 @@ async def test_brain_chat_replays_durable_assistant_without_quota_or_provider(
     main = importlib.import_module("brain_api.main")
     turns: dict[str, dict] = {}
     calls = {"quota": 0, "model": 0, "provider": 0}
-
-    async def allow_owner(*_args, **_kwargs):
-        return "person-1"
-
-    async def active(*_args, **_kwargs):
-        return None
 
     async def write_turn(person_id, **kwargs):
         assert person_id == "person-1"
@@ -360,30 +312,26 @@ async def test_brain_chat_replays_durable_assistant_without_quota_or_provider(
         calls["provider"] += 1
         return "The response saved before the client disconnected."
 
-    async def run_without_receipt(*, operation, **_kwargs):
-        # Simulate loss of the separate run-once receipt: durable conversation
-        # memory must still make the next HTTP attempt a pure replay.
-        return await operation()
-
-    monkeypatch.setattr(main, "_require_person_owner", allow_owner)
-    monkeypatch.setattr(main, "_ensure_person_active", active)
-    monkeypatch.setattr("brain_api.coaching.memory.write_turn", write_turn)
-    monkeypatch.setattr(
-        "brain_api.coaching.memory.get_turn_by_idempotency_key",
-        get_turn,
+    # The shared run_once only wraps failures, so it passes the successful
+    # operation straight through: the separate run-once receipt is never
+    # consulted here, and durable conversation memory alone has to make the
+    # next HTTP attempt a pure replay.
+    _stub_chat_dependencies(
+        monkeypatch,
+        write_turn=write_turn,
+        replay=get_turn,
+        reply=coach_reply,
     )
+    # Re-stubbed on top of the shared wiring so the counts for all three land
+    # in one dict, which is what the assertion below compares.
     monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", consume)
-    monkeypatch.setattr("brain_api.entitlements.usage.coaching_model_for", selected_model)
-    monkeypatch.setattr("brain_api.coaching.reply.coach_reply_text", coach_reply)
     monkeypatch.setattr(
-        "brain_api.coaching.idempotency.run_once",
-        run_without_receipt,
+        "brain_api.entitlements.usage.coaching_model_for",
+        selected_model,
     )
 
-    request = main.ChatRequest(
-        user_id="person-1",
+    request = _chat_request(
         message="Give me one next step",
-        session_id="session-1",
         request_id="request-replay-1",
     )
     first = await main.brain_chat(request, SimpleNamespace())
@@ -550,9 +498,6 @@ async def test_brain_chat_reports_post_write_verification_failure_truthfully(
     events = []
     active_checks = 0
 
-    async def allow_owner(*_args, **_kwargs):
-        return "person-1"
-
     async def active(*_args, **_kwargs):
         nonlocal active_checks
         active_checks += 1
@@ -562,42 +507,20 @@ async def test_brain_chat_reports_post_write_verification_failure_truthfully(
     async def write_turn(_person_id, **kwargs):
         events.append(("write", kwargs["role"]))
 
-    async def no_replay(*_args, **_kwargs):
-        return None
-
-    async def no_quota(*_args, **_kwargs):
-        return None
-
-    async def selected_model(*_args, **_kwargs):
-        return "configured-model"
-
     async def coach_reply(**_kwargs):
         events.append(("provider",))
         return "Saved response"
 
-    async def run_once(*, operation, **_kwargs):
-        return await operation()
-
-    monkeypatch.setattr(main, "_require_person_owner", allow_owner)
-    monkeypatch.setattr(main, "_ensure_person_active", active)
-    monkeypatch.setattr("brain_api.coaching.memory.write_turn", write_turn)
-    monkeypatch.setattr(
-        "brain_api.coaching.memory.get_turn_by_idempotency_key",
-        no_replay,
+    _stub_chat_dependencies(
+        monkeypatch,
+        write_turn=write_turn,
+        reply=coach_reply,
+        active=active,
     )
-    monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", no_quota)
-    monkeypatch.setattr("brain_api.entitlements.usage.coaching_model_for", selected_model)
-    monkeypatch.setattr("brain_api.coaching.reply.coach_reply_text", coach_reply)
-    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
 
     with pytest.raises(HTTPException) as error:
         await main.brain_chat(
-            main.ChatRequest(
-                user_id="person-1",
-                message="Keep this",
-                session_id="session-1",
-                request_id="request-post-write",
-            ),
+            _chat_request(message="Keep this", request_id="request-post-write"),
             SimpleNamespace(),
         )
 
@@ -620,9 +543,6 @@ async def test_brain_chat_preserves_erasure_after_post_write_check(monkeypatch):
     main = importlib.import_module("brain_api.main")
     active_checks = 0
 
-    async def allow_owner(*_args, **_kwargs):
-        return "person-1"
-
     async def active(*_args, **_kwargs):
         nonlocal active_checks
         active_checks += 1
@@ -632,38 +552,11 @@ async def test_brain_chat_preserves_erasure_after_post_write_check(monkeypatch):
     async def noop(*_args, **_kwargs):
         return None
 
-    async def no_replay(*_args, **_kwargs):
-        return None
-
-    async def selected_model(*_args, **_kwargs):
-        return "configured-model"
-
-    async def coach_reply(**_kwargs):
-        return "Saved response"
-
-    async def run_once(*, operation, **_kwargs):
-        return await operation()
-
-    monkeypatch.setattr(main, "_require_person_owner", allow_owner)
-    monkeypatch.setattr(main, "_ensure_person_active", active)
-    monkeypatch.setattr("brain_api.coaching.memory.write_turn", noop)
-    monkeypatch.setattr(
-        "brain_api.coaching.memory.get_turn_by_idempotency_key",
-        no_replay,
-    )
-    monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", noop)
-    monkeypatch.setattr("brain_api.entitlements.usage.coaching_model_for", selected_model)
-    monkeypatch.setattr("brain_api.coaching.reply.coach_reply_text", coach_reply)
-    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
+    _stub_chat_dependencies(monkeypatch, write_turn=noop, active=active)
 
     with pytest.raises(HTTPException) as error:
         await main.brain_chat(
-            main.ChatRequest(
-                user_id="person-1",
-                message="Erase race",
-                session_id="session-1",
-                request_id="request-erasure-race",
-            ),
+            _chat_request(message="Erase race", request_id="request-erasure-race"),
             SimpleNamespace(),
         )
 
@@ -741,13 +634,9 @@ async def test_voice_stream_reports_post_write_verification_failure_in_band(
 @pytest.mark.asyncio
 async def test_brain_chat_stops_before_ai_when_user_turn_cannot_be_saved(monkeypatch):
     main = importlib.import_module("brain_api.main")
-    from brain_api.coaching.idempotency import CoachingOperationUnavailable
     from brain_api.coaching.memory import MemoryPersistenceUnavailable
 
     downstream_calls = []
-
-    async def allow_owner(*_args, **_kwargs):
-        return "person-1"
 
     async def unavailable(*_args, **_kwargs):
         raise MemoryPersistenceUnavailable("postgres offline")
@@ -758,29 +647,15 @@ async def test_brain_chat_stops_before_ai_when_user_turn_cannot_be_saved(monkeyp
     async def release(*_args, **_kwargs):
         downstream_calls.append("release")
 
-    async def run_once(*, operation, **_kwargs):
-        try:
-            return await operation()
-        except Exception as exc:
-            raise CoachingOperationUnavailable("operation failed") from exc
-
-    monkeypatch.setattr(main, "_require_person_owner", allow_owner)
-    monkeypatch.setattr("brain_api.coaching.memory.write_turn", unavailable)
+    _stub_chat_dependencies(monkeypatch, write_turn=unavailable)
+    # Re-stubbed on top of the shared wiring: this test is about which of the
+    # two runs and in what order, which the shared counters do not record.
     monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", consume)
-    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
-    monkeypatch.setattr(
-        "brain_api.entitlements.usage.release_consumption",
-        release,
-    )
+    monkeypatch.setattr("brain_api.entitlements.usage.release_consumption", release)
 
     with pytest.raises(HTTPException) as error:
         await main.brain_chat(
-            main.ChatRequest(
-                user_id="person-1",
-                message="Keep this input",
-                session_id="session-1",
-                request_id="request-5678",
-            ),
+            _chat_request(message="Keep this input", request_id="request-5678"),
             SimpleNamespace(),
         )
 
@@ -861,3 +736,268 @@ async def test_voice_turn_reports_persistence_failure(monkeypatch):
 
     assert error.value.status_code == 503
     assert error.value.detail["interaction_stored"] is False
+
+
+def _chat_request(**overrides):
+    main = importlib.import_module("brain_api.main")
+    fields = {
+        "user_id": "person-1",
+        "message": "Help me plan my next move",
+        "session_id": "session-1",
+        "request_id": "request-1234",
+    }
+    fields.update(overrides)
+    return main.ChatRequest(**fields)
+
+
+def _stub_chat_dependencies(
+    monkeypatch,
+    *,
+    write_turn,
+    replay=None,
+    reply=None,
+    active=None,
+):
+    """Wire the /brain/chat collaborators the durability tests care about.
+
+    run_once mirrors the real one's failure shape: anything the operation
+    raises arrives at the handler as CoachingOperationUnavailable with the
+    original exception as __cause__.
+
+    `replay` is the durable turn a replay lookup finds; pass an async callable
+    instead of a value when the test needs the lookup to see what write_turn
+    has stored so far. `active` replaces the _ensure_person_active stub, which
+    otherwise reports every person as active.
+
+    A test that needs to observe a collaborator this wires -- call ordering,
+    per-call arguments -- monkeypatches that one again after this returns; the
+    rest of the wiring still comes from here.
+    """
+    main = importlib.import_module("brain_api.main")
+    from brain_api.coaching.idempotency import CoachingOperationUnavailable
+
+    calls: dict[str, int] = {"quota": 0, "release": 0, "operation_failures": 0}
+
+    async def allow_owner(*_args, **_kwargs):
+        return "person-1"
+
+    async def default_active(*_args, **_kwargs):
+        return None
+
+    async def existing(*_args, **_kwargs):
+        if callable(replay):
+            return await replay(*_args, **_kwargs)
+        return replay
+
+    async def consume(*_args, **_kwargs):
+        calls["quota"] += 1
+
+    async def selected_model(*_args, **_kwargs):
+        return "configured-model"
+
+    async def coach(**_kwargs):
+        if reply is None:
+            return "A reply"
+        return await reply(**_kwargs)
+
+    async def release(*_args, **_kwargs):
+        calls["release"] += 1
+
+    async def run_once(*, operation, **_kwargs):
+        try:
+            return await operation()
+        except Exception as exc:
+            # The real run_once abandons the idempotency claim here, so an
+            # exception reaching this branch is what frees the retry.
+            calls["operation_failures"] += 1
+            raise CoachingOperationUnavailable("operation failed") from exc
+
+    monkeypatch.setattr(main, "_require_person_owner", allow_owner)
+    monkeypatch.setattr(main, "_ensure_person_active", active or default_active)
+    monkeypatch.setattr("brain_api.coaching.memory.write_turn", write_turn)
+    monkeypatch.setattr(
+        "brain_api.coaching.memory.get_turn_by_idempotency_key",
+        existing,
+    )
+    monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", consume)
+    monkeypatch.setattr(
+        "brain_api.entitlements.usage.coaching_model_for",
+        selected_model,
+    )
+    monkeypatch.setattr("brain_api.coaching.reply.coach_reply_text", coach)
+    monkeypatch.setattr("brain_api.coaching.idempotency.run_once", run_once)
+    monkeypatch.setattr("brain_api.entitlements.usage.release_consumption", release)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_brain_chat_quota_rejection_reports_stored_input(monkeypatch):
+    """The daily limit is hit after the user turn is already durable."""
+    main = importlib.import_module("brain_api.main")
+    from brain_api.entitlements.usage import QuotaExceeded
+
+    writes: list[str] = []
+
+    async def write_turn(_person_id, **kwargs):
+        writes.append(kwargs["idempotency_key"])
+
+    async def over_quota(*_args, **_kwargs):
+        raise QuotaExceeded("chat_daily", 20, "free")
+
+    _stub_chat_dependencies(monkeypatch, write_turn=write_turn)
+    monkeypatch.setattr("brain_api.entitlements.usage.check_and_consume", over_quota)
+
+    response = await main.brain_chat(_chat_request(), SimpleNamespace())
+
+    assert response.status_code == 402
+    body = json.loads(bytes(response.body))
+    assert body["error"] == "quota_exceeded"
+    assert body["interaction_stored"] is True
+    # The replay key is only set on a successful reservation, so resending the
+    # same request_id cannot clear a quota rejection. No Retry button.
+    assert body["retryable"] is False
+    assert body["metric"] == "chat_daily"
+    assert body["limit"] == 20
+    assert body["plan"] == "free"
+    assert body["upgrade"] is True
+    assert writes == ["request-1234:user"]
+
+
+def test_quota_response_defaults_to_unstored():
+    """A quota rejection with no user turn behind it must not claim one."""
+    main = importlib.import_module("brain_api.main")
+
+    response = main._quota_response(
+        SimpleNamespace(metric="plans_monthly", limit=3, plan="free")
+    )
+
+    body = json.loads(bytes(response.body))
+    assert response.status_code == 402
+    assert body["interaction_stored"] is False
+    assert body["retryable"] is False
+
+
+@pytest.mark.asyncio
+async def test_brain_chat_idempotency_conflict_reports_stored_input(monkeypatch):
+    """The stored user turn survives a request_id already bound elsewhere."""
+    main = importlib.import_module("brain_api.main")
+
+    writes: list[str] = []
+
+    async def write_turn(_person_id, **kwargs):
+        writes.append(kwargs["idempotency_key"])
+
+    _stub_chat_dependencies(
+        monkeypatch,
+        write_turn=write_turn,
+        # A durable turn under the assistant key that is not an assistant turn.
+        replay={
+            "role": "user",
+            "surface": "webapp",
+            "session_id": "session-1",
+            "text": "something else",
+        },
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await main.brain_chat(_chat_request(), SimpleNamespace())
+
+    assert error.value.status_code == 409
+    assert isinstance(error.value.detail, dict)
+    assert error.value.detail["error"] == "request_id_conflict"
+    assert error.value.detail["interaction_stored"] is True
+    assert error.value.detail["retryable"] is False
+    assert "was saved" in error.value.detail["message"]
+    assert writes == ["request-1234:user"]
+
+
+@pytest.mark.asyncio
+async def test_brain_chat_conflict_before_write_reports_unstored(monkeypatch):
+    """A conflict raised by the user write itself never claims storage."""
+    main = importlib.import_module("brain_api.main")
+    from brain_api.coaching.memory import MemoryIdempotencyConflict
+
+    async def conflicting_write(*_args, **_kwargs):
+        raise MemoryIdempotencyConflict("request_id is bound to different text")
+
+    calls = _stub_chat_dependencies(monkeypatch, write_turn=conflicting_write)
+
+    with pytest.raises(HTTPException) as error:
+        await main.brain_chat(_chat_request(), SimpleNamespace())
+
+    assert error.value.status_code == 409
+    assert error.value.detail["interaction_stored"] is False
+    assert error.value.detail["retryable"] is False
+    assert "was saved" not in error.value.detail["message"]
+    assert calls["quota"] == 0
+
+
+@pytest.mark.asyncio
+async def test_brain_chat_returns_structured_error_before_the_edge_gives_up(
+    monkeypatch,
+):
+    """The request budget expires inside the operation, not at CloudFront."""
+    import dataclasses
+
+    main = importlib.import_module("brain_api.main")
+
+    writes: list[str] = []
+
+    async def write_turn(_person_id, **kwargs):
+        writes.append(kwargs["idempotency_key"])
+
+    async def slow_reply(**_kwargs):
+        await asyncio.sleep(5)
+        return "too late"
+
+    calls = _stub_chat_dependencies(
+        monkeypatch,
+        write_turn=write_turn,
+        reply=slow_reply,
+    )
+    monkeypatch.setattr(
+        main,
+        "app_settings",
+        dataclasses.replace(
+            main.app_settings,
+            coaching_request_budget_seconds=0.05,
+        ),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await main.brain_chat(_chat_request(), SimpleNamespace())
+
+    assert error.value.status_code == 503
+    assert error.value.detail["error"] == "chat_timed_out"
+    assert error.value.detail["interaction_stored"] is True
+    assert error.value.detail["retryable"] is True
+    assert error.value.headers == {"Retry-After": "5"}
+    assert writes == ["request-1234:user"]
+    # The budget expires as an ordinary exception inside the operation, so
+    # run_once reaches its abandon-the-claim branch and the retry this error
+    # invites is not met with "already in progress".
+    assert calls["operation_failures"] == 1
+    # The reserved chat is handed back, so the timeout costs no daily quota.
+    assert calls["release"] == 1
+
+
+def test_coaching_request_budget_stays_under_the_cloudfront_ceiling():
+    """A budget at or above origin_read_timeout cannot deliver its own error."""
+    from settings import Settings
+
+    assert Settings.from_env({}).coaching_request_budget_seconds == 45.0
+    assert Settings.from_env(
+        {"COACHING_REQUEST_BUDGET_SECONDS": "600"}
+    ).coaching_request_budget_seconds == 55.0
+
+    terraform = (
+        pathlib.Path(__file__).resolve().parents[1] / "iac" / "cloudfront.tf"
+    ).read_text(encoding="utf-8")
+    origin_timeouts = [
+        int(line.split("=", 1)[1].strip())
+        for line in terraform.splitlines()
+        if line.strip().startswith("origin_read_timeout")
+    ]
+    assert origin_timeouts
+    for timeout in origin_timeouts:
+        assert Settings.from_env({}).coaching_request_budget_seconds < timeout

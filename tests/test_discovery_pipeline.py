@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 import json
 import os
 import re
+import time
 import uuid
 import pytest
 
@@ -745,6 +746,8 @@ async def test_readiness_is_honored_at_minimum_and_status_contract_is_consistent
             "status": "ready_to_complete",
             "extraction_ready": True,
             "can_complete": True,
+            "completion_state": "not_started",
+            "completion_error_reason": None,
         }
         with pytest.raises(ValueError, match="ready_to_complete"):
             await discovery_pipeline.send_message(session_id, "Too late")
@@ -3936,5 +3939,442 @@ async def test_completion_projects_pay_and_direction_from_quoted_answers(monkeyp
         }
         # A rerun clears the previous projection of pay along with the rest.
         assert "'Compensation' IN labels(node)" in statements[0][0]
+    finally:
+        _sessions.pop(session_id, None)
+
+
+# ── Completion handoff: the 95% stall ─────────────────────────────────────────
+#
+# Building the Career DNA can outrun the CloudFront origin read timeout on a
+# perfectly healthy provider. When it does, the edge returns a bodyless 504,
+# the browser loses the session and the progress bar stops where it was. The
+# request is bounded; the work is not.
+
+
+def _completion_session(session_id):
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": TEST_SOURCE_ANSWER}],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+
+def _career_main_with_budget(monkeypatch, budget_seconds):
+    """career_dna_service.main with auth stubbed and a tiny completion budget."""
+    import dataclasses
+
+    import career_dna_service.main as career_main
+
+    async def allow(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(career_main, "authorize_person", allow)
+    monkeypatch.setattr(career_main, "_require_graph_person_active", allow)
+    monkeypatch.setattr(career_main, "_require_active_person", allow)
+    monkeypatch.setattr(
+        career_main,
+        "app_settings",
+        dataclasses.replace(
+            career_main.app_settings,
+            discovery_completion_budget_seconds=budget_seconds,
+        ),
+    )
+    return career_main
+
+
+@pytest.mark.asyncio
+async def test_slow_completion_answers_in_progress_and_finishes_in_background(
+    monkeypatch,
+):
+    session_id = "completion-over-budget"
+    career_main = _career_main_with_budget(monkeypatch, 0.05)
+    release = asyncio.Event()
+
+    class SlowGateway:
+        calls = 0
+
+        async def generate(self, **kwargs):
+            self.calls += 1
+            await release.wait()
+            return AIResponse(
+                text=json.dumps(_grounded({
+                    "goals": {"target_role": "Staff Engineer"},
+                    "confidence": 0.9,
+                })),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    gateway_double = SlowGateway()
+    graph_batches = []
+
+    async def fake_batch(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", fake_batch)
+    _completion_session(session_id)
+
+    try:
+        response = await career_main.discovery_complete(session_id)
+
+        assert response.status_code == 202
+        assert json.loads(response.body) == {
+            "status": "in_progress",
+            "session_id": session_id,
+            "poll": f"/career-dna/discovery/{session_id}/status",
+        }
+
+        pending = await discovery_pipeline.get_session_status(session_id)
+        assert pending["completion_state"] == "in_progress"
+        assert pending["completion_error_reason"] is None
+
+        # The extraction the caller stopped waiting for is still running.
+        release.set()
+        result = await discovery_pipeline.complete_discovery(session_id)
+
+        assert result["status"] == "completed"
+        assert gateway_double.calls == 1
+        assert len(graph_batches) == 1
+
+        finished = await discovery_pipeline.get_session_status(session_id)
+        assert finished["completion_state"] == "completed"
+        assert finished["completion_error_reason"] is None
+        # Every field the voice flow already reads is still there.
+        assert finished["status"] == "completed"
+        assert finished["can_complete"] is True
+        assert finished["session_id"] == session_id
+    finally:
+        release.set()
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_completed_session_is_still_readable_after_it_stops_being_resumable(
+    monkeypatch,
+):
+    session_id = "completion-readable-after-finish"
+    career_main = _career_main_with_budget(monkeypatch, 30.0)
+
+    class ReadyGateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text=json.dumps(_grounded({
+                    "goals": {"target_role": "Staff Engineer"},
+                    "confidence": 0.9,
+                })),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    async def fake_batch(_statements):
+        return None
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", ReadyGateway())
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", fake_batch)
+    _completion_session(session_id)
+
+    try:
+        result = await career_main.discovery_complete(session_id)
+        assert result["status"] == "completed"
+
+        # A completed session has left the resumable set, so recovery reports
+        # no active session. Asking about the session directly still answers.
+        assert (
+            _sessions[session_id]["status"]
+            not in discovery_pipeline._RESUMABLE_DISCOVERY_STATUSES
+        )
+        status = await career_main.discovery_status(session_id)
+        assert status["completion_state"] == "completed"
+        assert status["completion_error_reason"] is None
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_extraction_provider_timeout_becomes_a_recorded_failure(monkeypatch):
+    session_id = "completion-provider-timeout"
+
+    class TimingOutGateway:
+        calls = 0
+
+        async def generate(self, **kwargs):
+            self.calls += 1
+            raise asyncio.TimeoutError("provider deadline exceeded")
+
+    gateway_double = TimingOutGateway()
+    graph_batches = []
+
+    async def fake_batch(statements):
+        graph_batches.append(statements)
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", gateway_double)
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", fake_batch)
+    _completion_session(session_id)
+
+    try:
+        result = await discovery_pipeline.complete_discovery(session_id)
+
+        # Structured and retryable, not an exception escaping the pipeline.
+        assert result["status"] == "error"
+        assert result["reason"] == "extraction_provider_timeout"
+        assert result["session_id"] == session_id
+        assert result["raw"] == ""
+        assert gateway_double.calls == 1
+        assert graph_batches == []
+
+        status = await discovery_pipeline.get_session_status(session_id)
+        assert status["completion_state"] == "failed"
+        assert status["completion_error_reason"] == "extraction_provider_timeout"
+        assert status["status"] == "ready_to_complete"
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_failed_completion_surfaces_as_a_retryable_502(monkeypatch):
+    session_id = "completion-timeout-endpoint"
+    career_main = _career_main_with_budget(monkeypatch, 30.0)
+
+    class TimingOutGateway:
+        async def generate(self, **kwargs):
+            raise asyncio.TimeoutError("provider deadline exceeded")
+
+    async def fake_batch(_statements):
+        return None
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", TimingOutGateway())
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", fake_batch)
+    _completion_session(session_id)
+
+    try:
+        with pytest.raises(career_main.HTTPException) as error:
+            await career_main.discovery_complete(session_id)
+
+        assert error.value.status_code == 502
+        assert error.value.detail["error"] == "discovery_extraction_failed"
+        assert error.value.detail["reason"] == "extraction_provider_timeout"
+        assert error.value.detail["retryable"] is True
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_graph_write_failure_is_recorded_without_leaking_provider_text(
+    monkeypatch,
+):
+    session_id = "completion-graph-failure"
+
+    class ReadyGateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text=json.dumps(_grounded({
+                    "goals": {"target_role": "Staff Engineer"},
+                    "confidence": 0.9,
+                })),
+                provider="test-provider",
+                model="extract-model",
+            )
+
+    async def failing_batch(_statements):
+        raise RuntimeError("neo4j says no: secret-ish detail")
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", ReadyGateway())
+    monkeypatch.setattr(discovery_pipeline, "run_write_batch", failing_batch)
+    _completion_session(session_id)
+
+    try:
+        with pytest.raises(RuntimeError):
+            await discovery_pipeline.complete_discovery(session_id)
+
+        status = await discovery_pipeline.get_session_status(session_id)
+        assert status["completion_state"] == "failed"
+        assert status["completion_error_reason"] == "completion_failed"
+        assert "neo4j" not in json.dumps(status)
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_too_few_turns_is_not_recorded_as_a_failed_completion(monkeypatch):
+    session_id = "completion-too-early"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "messages": [{"role": "user", "content": "answer"}],
+        "turn_count": 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    try:
+        with pytest.raises(ValueError, match="Too few turns"):
+            await discovery_pipeline.complete_discovery(session_id)
+
+        status = await discovery_pipeline.get_session_status(session_id)
+        assert status["completion_state"] == "not_started"
+        assert status["completion_error_reason"] is None
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_ready_turn_never_returns_an_empty_message(monkeypatch):
+    """A reply that is only the readiness marker must still say something."""
+    session_id = "ready-marker-only"
+    _sessions[session_id] = {
+        "person_id": PERSON_ID,
+        "system": "system",
+        "career_dna_summary": "Platform Engineer at Northstar",
+        "onboarding_answers": {},
+        "messages": [{"role": "assistant", "content": "Deep question?"}],
+        "turn_count": MIN_TURNS - 1,
+        "extraction_ready": False,
+        "status": "active",
+        "ai_usage": [],
+    }
+
+    class MarkerOnlyGateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text='{"extraction_ready": true}',
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", MarkerOnlyGateway())
+
+    try:
+        result = await discovery_pipeline.send_message(session_id, "Final answer")
+
+        assert result["extraction_ready"] is True
+        assert result["message"].strip() != ""
+        assert "extraction_ready" not in result["message"]
+        # The stored transcript keeps the same closing line.
+        assert _sessions[session_id]["messages"][-1]["content"] == result["message"]
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_abandoned_completion_marker_stops_claiming_to_be_running():
+    """The process carrying the work can die; the spinner must not outlive it."""
+    session_id = "completion-interrupted"
+    _completion_session(session_id)
+    _sessions[session_id]["completion_in_progress"] = True
+    _sessions[session_id]["completion_started_at"] = (
+        time.time() - discovery_pipeline._COMPLETION_STALE_SECONDS - 1
+    )
+
+    try:
+        status = await discovery_pipeline.get_session_status(session_id)
+        assert status["completion_state"] == "failed"
+        assert status["completion_error_reason"] == "completion_interrupted"
+
+        # A fresh marker still reads as running.
+        _sessions[session_id]["completion_started_at"] = time.time()
+        running = await discovery_pipeline.get_session_status(session_id)
+        assert running["completion_state"] == "in_progress"
+        assert running["completion_error_reason"] is None
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "started_at",
+    [
+        None,
+        "2026-01-01T00:00:00Z",
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        10**400,
+        4_102_444_800.0,
+    ],
+    ids=[
+        "missing",
+        "unparseable",
+        "not-a-number",
+        "infinite",
+        "negative-infinite",
+        "too-large-to-be-a-time",
+        "far-future",
+    ],
+)
+async def test_completion_marker_without_a_usable_start_time_reads_as_stale(
+    started_at,
+):
+    """A marker that can never age out is the permanent spinner, not progress.
+
+    A start time in the future ages *backwards* under a one-sided check, so an
+    infinity or a far-future stamp reads as eternally live — the exact failure
+    the staleness window exists to prevent. Being too large to be a time at all
+    has to read as stale as well, not raise out of a status poll.
+    """
+    session_id = "completion-marker-unusable-timestamp"
+    _completion_session(session_id)
+    _sessions[session_id]["completion_in_progress"] = True
+    if started_at is not None:
+        _sessions[session_id]["completion_started_at"] = started_at
+
+    try:
+        status = await discovery_pipeline.get_session_status(session_id)
+        assert status["completion_state"] == "failed"
+        assert status["completion_error_reason"] == "completion_interrupted"
+    finally:
+        _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_redo_clears_the_failure_the_session_already_recovered_from():
+    """Redoing an answer repairs the session; status must stop reporting failed."""
+    session_id = "redo-clears-completion-failure"
+    _sessions[session_id] = {
+        "person_id": "redo-person",
+        "system": "system",
+        "messages": [
+            {"role": "assistant", "content": "First?"},
+            {"role": "user", "content": "Old answer"},
+            {"role": "assistant", "content": "Second?"},
+            {"role": "user", "content": "Changed later"},
+            {"role": "assistant", "content": "Third?"},
+        ],
+        "turn_count": MIN_TURNS,
+        "extraction_ready": True,
+        "status": "ready_to_complete",
+        "ai_usage": [],
+        "last_completion_error": {"reason": "extraction_parse_failed"},
+        "completion_error_reason": "extraction_parse_failed",
+        "completion_in_progress": True,
+        "completion_started_at": time.time(),
+    }
+    try:
+        failed = await discovery_pipeline.get_session_status(session_id)
+        assert failed["completion_state"] == "in_progress"
+
+        await discovery_pipeline.redo_last_question(
+            session_id,
+            request_id="redo-clears-failure-1234",
+        )
+
+        session = _sessions[session_id]
+        for completion_key in (
+            "last_completion_error",
+            "completion_error_reason",
+            "completion_in_progress",
+            "completion_started_at",
+        ):
+            assert completion_key not in session
+
+        repaired = await discovery_pipeline.get_session_status(session_id)
+        assert repaired["status"] == "active"
+        assert repaired["completion_state"] == "not_started"
+        assert repaired["completion_error_reason"] is None
     finally:
         _sessions.pop(session_id, None)

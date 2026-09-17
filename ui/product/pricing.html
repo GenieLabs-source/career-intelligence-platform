@@ -36,9 +36,16 @@
   .review .acts .go{border:0;background:var(--r);color:#fff}
   .review .acts button[disabled]{opacity:.55;cursor:default}
   *{box-sizing:border-box} body{margin:0;font-family:var(--font);background:var(--bg);color:var(--ink)}
-  .app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
-  @media(max-width:820px){.app{grid-template-columns:1fr}.side{display:none}}
+  /* minmax(0,1fr), not 1fr: the `1fr` track would not shrink below .wrap's
+     min-content width, so just above the 820px breakpoint the sidebar and
+     the content column added up to 856px and the whole page scrolled
+     sideways. */
+  .app{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}
   .side{background:var(--card);border-right:.5px solid var(--line);padding:18px 14px;display:flex;flex-direction:column}
+  /* This media query used to sit ABOVE the .side rule below it, so the later,
+     equally specific `display:flex` won and the sidebar was never hidden on a
+     phone -- it rendered as a full-width block above the plans. */
+  @media(max-width:820px){.app{grid-template-columns:1fr}.side{display:none}}
   .logo{display:flex;align-items:center;gap:10px}
   .logo b{color:var(--r);font-size:18px;letter-spacing:-.02em}.logo span{display:block;font-size:11px;color:var(--faint)}
   .side nav{margin-top:22px;display:flex;flex-direction:column;gap:3px}
@@ -51,7 +58,7 @@
   .cfgbanner{background:#FEF5E7;border:.5px solid #EDD5A8;color:#8A5C16;border-radius:10px;padding:10px 14px;font-size:12.5px;margin-bottom:20px;display:none}
   .plans{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
   @media(max-width:1060px){.plans{grid-template-columns:repeat(2,1fr)}}
-  @media(max-width:620px){.plans{grid-template-columns:1fr}}
+  @media(max-width:620px){.plans{grid-template-columns:1fr}.wrap{padding:26px 16px 60px}}
   .plan{background:var(--card);border:.5px solid var(--line);border-radius:14px;padding:22px;box-shadow:var(--sh);display:flex;flex-direction:column}
   .plan.feat{border:1.5px solid var(--r);position:relative}
   .plan.feat::before{content:"Most popular";position:absolute;top:-10px;left:22px;background:var(--r);color:#fff;font-size:10px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:.03em}
@@ -66,8 +73,15 @@
   .buy.ghost{background:var(--card);color:var(--r);border:.5px solid var(--r)} .buy.cur{background:var(--green50);color:var(--green);cursor:default}
   .status{margin-top:22px;font-size:13px;color:var(--sub)} .status b{color:var(--ink)}
   .note{margin-top:26px;font-size:12px;color:var(--faint);line-height:1.6}
-  .cfgrow{display:flex;gap:8px;margin-top:10px;font-size:11px;color:var(--faint)}
-  .cfgrow input{border:.5px solid var(--line);border-radius:6px;padding:5px 8px;font-family:inherit;font-size:11px}
+  .cfgrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;font-size:11px;color:var(--faint)}
+  /* configureLocalDemo() toggles row.hidden, but display:flex above beat the
+     [hidden] attribute, so the local-demo API/person-id row was on screen for
+     everyone -- and its size=22/size=14 inputs pushed the page to 435px on a
+     390px phone. */
+  .cfgrow[hidden]{display:none}
+  /* size=22/size=14 give these an intrinsic width wider than a phone; let
+     them shrink instead of dragging the page sideways. */
+  .cfgrow input{border:.5px solid var(--line);border-radius:6px;padding:5px 8px;font-family:inherit;font-size:11px;flex:1 1 120px;min-width:0}
   .wrap{max-width:1060px}
   .feats .div{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);font-weight:700;padding:12px 0 4px;border-top:.5px solid var(--line);margin-top:6px}
   .feats li.hi{color:var(--ink);font-weight:600}
@@ -88,6 +102,7 @@
   .mobile-feedback{display:none}
   @media(max-width:820px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
+<link rel="stylesheet" href="starity-mobile-nav.css"/>
   <script src="/starity-api.js"></script>
 </head>
 <body>
@@ -510,5 +525,6 @@ $('#logout').onclick=async event=>{
 };
 </script>
 <a class="mobile-feedback" href="feedback.html" aria-label="Send feedback">Feedback</a>
+<script src="starity-mobile-nav.js" data-starity-mobile-nav data-breakpoint="820"></script>
 </body>
 </html>

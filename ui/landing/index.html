@@ -1902,6 +1902,200 @@
       #hero-init-copy { padding: 0 20px; }
       #hero-story-copy { padding: 0 20px; }
     }
+
+    /* ═══════════════════════════════════════════════════════════════════
+       MOBILE STATIC MODE  (≤ 860px)
+
+       Above this width nothing here applies and the scroll-jacked desktop
+       story is untouched. At or below it the page stops being a scroll
+       machine and becomes an ordinary stacked page:
+
+         · the nav is visible and tappable at scroll position 0 — it is no
+           longer gated on hero progress;
+         · every runway (#s1-hero 480vh, #s2-stuck 300vh, #s3-dna 450vh)
+           collapses to its own content height and every sticky stage
+           becomes a normal block, so the first readable section arrives in
+           a screen or two instead of ~10,400px down;
+         · the S2 cards and S3 chips, which the desktop engines fan out to
+           ±460px inside a zero-size anchor, stack in the flow — nothing can
+           sit outside a 360px viewport any more;
+         · the hero shows a static poster frame instead of scrubbing a
+           7.2MB video that a phone should never have to download.
+
+       The JS engines do not run below this width (see MOBILE MODE in the
+       script), so these values are what the page shows. `!important` is
+       still needed on the properties the engines write inline, because a
+       desktop→mobile resize leaves those inline styles behind.
+       ═══════════════════════════════════════════════════════════════════ */
+    @media (max-width: 860px) {
+
+      /* ── Nav: present from the first pixel ───────────────────────── */
+      #s0-nav {
+        opacity: 1 !important;
+        transform: none !important;
+        pointer-events: auto !important;
+        height: 56px;
+        padding: 0 16px;
+      }
+      .nav-logo img { height: 30px !important; }
+      .nav-cta { padding: 9px 18px; font-size: 12.5px; white-space: nowrap; }
+
+      /* ── S1 hero: static poster + the story copy, no runway ──────── */
+      #s1-hero { height: auto; }
+      #s1-sticky {
+        position: relative;
+        height: auto;
+        overflow: hidden;
+        display: block;
+        padding: calc(56px + clamp(36px, 9vw, 64px)) 20px clamp(44px, 10vw, 72px);
+        background: #000 url('hero-poster.jpg') center / cover no-repeat;
+      }
+      #hero-video      { display: none !important; }
+      #hero-init-copy  { display: none; }
+      #hero-init-overlay { display: none; }
+      /* The story overlay becomes a fixed scrim so the copy stays legible
+         over the poster. */
+      #hero-story-overlay { opacity: 0.78 !important; }
+      #hero-story-copy {
+        position: relative;
+        inset: auto;
+        padding: 0;
+        z-index: 5;
+        pointer-events: auto;
+      }
+      .story-line, #story-sub, #story-cta {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      #story-cta { margin-top: 28px; }
+      .cta-meta { text-align: center; line-height: 1.7; }
+
+      /* ── S2: the card fan becomes a column ───────────────────────── */
+      #s2-stuck  { height: auto; }
+      #s2-sticky {
+        position: relative;
+        height: auto;
+        overflow: visible;
+        padding: clamp(52px, 11vw, 80px) 20px clamp(44px, 10vw, 72px);
+      }
+      #s2-head {
+        position: relative;
+        top: auto; left: auto;
+        transform: none !important;
+        opacity: 1 !important;
+        margin: 0 auto clamp(28px, 7vw, 40px);
+      }
+      #s2-fan-wrap {
+        position: relative;
+        top: auto; left: auto;
+        width: 100%;
+        height: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+      .s2-card {
+        position: relative;
+        top: auto; left: auto;
+        transform: none !important;
+        opacity: 1 !important;
+        z-index: auto !important;
+        width: 100%;
+        max-width: 340px;
+        height: auto;
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-start;
+        text-align: left;
+        gap: 16px;
+        padding: 18px 44px 18px 18px;
+      }
+      .s2-card-icon { width: 34px; height: 34px; }
+      .s2-card-text { text-align: left; font-size: 15px; }
+      #s2-resolution {
+        position: relative;
+        top: auto; left: auto;
+        transform: none !important;
+        opacity: 1 !important;
+        width: 100%;
+        padding: clamp(40px, 9vw, 60px) 0 0;
+      }
+      #s2-res-sub { opacity: 1 !important; }
+
+      /* ── S3: headline, resume card, chip cloud, payoff ───────────── */
+      #s3-dna { height: auto; }
+      #s3-sticky {
+        position: relative;
+        height: auto;
+        overflow: visible;
+        opacity: 1 !important;
+        padding: clamp(52px, 11vw, 80px) 20px clamp(52px, 11vw, 80px);
+      }
+      #s3-scene1 {
+        position: relative;
+        top: auto; left: auto;
+        transform: none !important;
+        opacity: 1 !important;
+        width: 100%;
+      }
+      #s3-hl-pre, #s3-hl-post { opacity: 1 !important; }
+      #s3-resume-wrap {
+        position: relative;
+        top: auto; left: auto;
+        transform: none !important;
+        opacity: 1 !important;
+        margin: clamp(32px, 8vw, 48px) auto 0;
+        width: 100%;
+        max-width: 340px;
+      }
+      #s3-resume-card { width: 100%; }
+      #s3-chips-wrap {
+        position: relative;
+        top: auto; left: auto;
+        width: 100%;
+        height: auto;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        margin: clamp(32px, 8vw, 48px) auto 0;
+      }
+      .s3-chip {
+        position: relative;
+        top: auto; left: auto;
+        transform: none !important;
+        opacity: 1 !important;
+        max-width: 100%;
+      }
+      /* The DNA graph is laid out for a wide canvas and its labels are
+         unreadable at phone width; the chip cloud above tells the same
+         story. */
+      #s3-canvas { display: none !important; }
+      #s3-final-copy {
+        position: relative;
+        top: auto; left: auto;
+        transform: none !important;
+        opacity: 1 !important;
+        width: 100%;
+        max-width: none;
+        margin-top: clamp(36px, 9vw, 56px);
+        padding: clamp(28px, 7vw, 40px) 0 0;
+        background: none;
+      }
+
+      /* ── S4: the product mock is ~335px wide on a phone ──────────────
+         Its two-column screens put a 140-160px side panel next to the main
+         one, and the overflow-hidden mock simply cut that panel's text off
+         mid-word. Stack them and let the body scroll instead. */
+      #s4-browser  { min-height: 540px; }
+      .s4-dna-body { grid-template-columns: 1fr; overflow-y: auto; }
+      .s4-dna-right {
+        border-left: none;
+        border-top: 1px solid rgba(26,5,13,0.07);
+      }
+      .s4-acc-main { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -1922,6 +2116,7 @@
         muted
         playsinline
         preload="auto"
+        poster="hero-poster.jpg"
         aria-hidden="true"
       ></video>
 
@@ -3101,6 +3296,61 @@
 
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+    /* ═══════════════════════════════════════════════════════════════════
+       MOBILE MODE
+       Below 860px the stylesheet lays the page out as an ordinary stacked
+       page (see MOBILE STATIC MODE). None of the scroll-jacked engines run
+       there: they exist only to drive transforms the mobile rules override,
+       and running them on a phone burns battery to animate nothing.
+       The breakpoint is live, so rotating a tablet past it starts or stops
+       the engines instead of leaving a half-built page behind.
+       ═══════════════════════════════════════════════════════════════════ */
+    const mobileMQ = window.matchMedia('(max-width: 860px)');
+    let   isMobile = mobileMQ.matches;
+    const mobileHandlers = [];
+
+    function onMobileChange(fn) { mobileHandlers.push(fn); }
+
+    mobileMQ.addEventListener('change', e => {
+      isMobile = e.matches;
+      mobileHandlers.forEach(fn => fn());
+    });
+
+    /* One rAF driver for every animation on this page. A loop runs only
+       while its section is on screen, the tab is visible, and — when an
+       `enabled` predicate is given — that predicate holds. Nothing animates
+       off-screen, behind a hidden tab, or on a phone where the thing it
+       draws is not rendered. */
+    function driveFrames(el, step, enabled) {
+      let onScreen = !el;
+      let running  = false;
+
+      function frame(now) {
+        if (!running) return;
+        step(now);
+        requestAnimationFrame(frame);
+      }
+
+      function sync() {
+        const want = onScreen && !document.hidden && (!enabled || enabled());
+        if (want === running) return;
+        running = want;
+        if (want) requestAnimationFrame(frame);
+      }
+
+      if (el) {
+        new IntersectionObserver(entries => {
+          // Last record wins: a callback can deliver several queued
+          // entries and entries[0] is then the stale one.
+          onScreen = entries[entries.length - 1].isIntersecting;
+          sync();
+        }, { rootMargin: '120px' }).observe(el);
+      }
+      document.addEventListener('visibilitychange', sync);
+      onMobileChange(sync);
+      sync();
+    }
+
     // ── Math ──────────────────────────────────────────────────────────
     const lerp = (a, b, t) => a + (b - a) * t;
     function ss(e0, e1, x) {
@@ -3114,28 +3364,60 @@
 
     // ── Video seek gate ───────────────────────────────────────────────
     // Never queue stale seeks. One seek in flight; always chase latest.
+    //
+    // The gate used to open only on a successful `seeked`. A seek that never
+    // completed — a stall on a slow connection, a decode error — left it shut
+    // forever and the hero held one frame for the rest of the runway. It now
+    // also opens on failure and on a watchdog timeout, so the worst case is a
+    // late frame instead of a dead screen.
+    const SEEK_TIMEOUT = 900;   // ms before a seek in flight is given up on
+
     let vidReady    = false;
     let seekBusy    = false;
     let wantedTime  = 0;      // latest desired currentTime
+    let seekTimer   = null;
+
+    function openSeekGate() {
+      if (seekTimer !== null) { clearTimeout(seekTimer); seekTimer = null; }
+      seekBusy = false;
+    }
 
     function flushSeek() {
       if (!vidReady || seekBusy) return;
+      if (!(video.duration > 0)) return;
       const t = Math.min(wantedTime, video.duration - 0.001);
       if (Math.abs(video.currentTime - t) < 0.001) return; // already there
-      seekBusy = true;
+      seekBusy  = true;
+      seekTimer = setTimeout(() => {
+        seekTimer = null;
+        seekBusy  = false;
+        flushSeek();
+      }, SEEK_TIMEOUT);
       video.currentTime = t;
     }
 
     video.addEventListener('seeked', () => {
-      seekBusy = false;
+      openSeekGate();
       flushSeek();           // immediately apply any position that arrived while we were busy
     });
 
+    // Each of these means the seek in flight is never going to land.
+    ['error', 'abort', 'stalled', 'emptied'].forEach(ev => {
+      video.addEventListener(ev, openSeekGate);
+    });
+
     // ── Video load & decoder warm-up ─────────────────────────────────
-    video.muted    = true;
-    video.src      = VIDEO_SRC;
-    video.preload  = 'auto';
-    video.load();
+    // A phone never downloads the 7.2MB file: its hero is the poster frame
+    // (see MOBILE STATIC MODE). If the viewport later grows past the
+    // breakpoint the video is fetched then.
+    video.muted   = true;
+    video.preload = 'auto';
+
+    function ensureVideoLoaded() {
+      if (isMobile || video.src) return;
+      video.src = VIDEO_SRC;
+      video.load();
+    }
 
     video.addEventListener('loadedmetadata', () => {
       vidReady = true;
@@ -3146,6 +3428,9 @@
       }).catch(() => {});
     }, { once: true });
 
+    ensureVideoLoaded();
+    onMobileChange(ensureVideoLoaded);
+
     // ── Measure runway ────────────────────────────────────────────────
     function measure() {
       heroRunway = heroSec.offsetHeight - window.innerHeight;
@@ -3155,6 +3440,7 @@
 
     // ── Scroll → targetProg ───────────────────────────────────────────
     window.addEventListener('scroll', () => {
+      if (isMobile) return;
       const scrolled = -heroSec.getBoundingClientRect().top;
       targetProg  = Math.max(0, Math.min(1, scrolled / heroRunway));
       // Update seek target immediately on scroll (don't wait for rAF)
@@ -3198,15 +3484,47 @@
         fade(storyCta, fcta, lerp(16, 0, fcta));
       }
 
-      // Nav + S2 — trigger once the hero bottom is halfway past viewport
-      const heroBtm  = heroSec.getBoundingClientRect().bottom;
-      const pastHero = heroBtm < window.innerHeight * 0.5;
-      nav.classList.toggle('visible', pastHero);
-
-      requestAnimationFrame(tick);
     }
 
-    requestAnimationFrame(tick);
+    /* ── Nav reveal ───────────────────────────────────────────────────
+       The nav appears once the hero bottom is halfway past the viewport.
+
+       This deliberately lives OUTSIDE `tick`. `driveFrames` only runs a
+       frame while #s1-hero is near the viewport, so a load that starts
+       deep in the page — a reload mid-page with the browser restoring the
+       scroll position, or a back-navigation that misses bfcache — never
+       ran the toggle once and the nav stayed at its base `opacity: 0;
+       pointer-events: none`. It did not self-heal either: scrolling on
+       keeps the hero off screen. A plain scroll handler plus one call at
+       init always runs, whatever the entry scroll position, and it reads
+       only the hero's rect, so it costs nothing to run outside the loop.
+
+       Mobile keeps the nav visible through `!important` rules in MOBILE
+       STATIC MODE, so the class this writes is inert there. */
+    function syncNav() {
+      // Desktop only, like every other scroll handler on this page. The class
+      // this writes is inert on a phone, so reading the hero's rect on every
+      // scroll event only forces a layout to compute a value nothing uses.
+      if (isMobile) return;
+      const heroBtm = heroSec.getBoundingClientRect().bottom;
+      nav.classList.toggle('visible', heroBtm < window.innerHeight * 0.5);
+    }
+
+    window.addEventListener('scroll', syncNav, { passive: true });
+    window.addEventListener('resize', syncNav, { passive: true });
+    // Crossing the breakpoint runs it again, in the order that matters: a
+    // `resize` alone is not enough, because it can be delivered before the
+    // media query flips `isMobile` and would then return early, leaving the
+    // nav on whatever class it carried while mobile.
+    onMobileChange(syncNav);
+    // `pageshow` covers a restored scroll position that lands after this
+    // script has already run, and a bfcache restore.
+    window.addEventListener('pageshow', syncNav);
+    syncNav();
+
+    // Desktop only. On a phone the nav is visible from scroll 0 and the hero
+    // is a static poster, so this engine has nothing to drive.
+    driveFrames(heroSec, tick, () => !isMobile);
 
     /* ═══════════════════════════════════════════════════════════════════
        S2 — STUCK: CARD FAN SCROLL ENGINE
@@ -3253,6 +3571,7 @@
       window.addEventListener('resize', s2Measure, { passive: true });
 
       window.addEventListener('scroll', () => {
+        if (isMobile) return;
         const scrolled = -sec.getBoundingClientRect().top;
         s2Raw = Math.max(0, Math.min(1, scrolled / s2Runway));
       }, { passive: true });
@@ -3313,9 +3632,9 @@
       function s2Raf() {
         s2Smooth = lerp(s2Smooth, s2Raw, 0.10);
         s2Render(s2Smooth);
-        requestAnimationFrame(s2Raf);
       }
-      requestAnimationFrame(s2Raf);
+      // Desktop only: on mobile the cards are a plain stacked column.
+      driveFrames(sec, s2Raf, () => !isMobile);
     }
 
     /* ═══════════════════════════════════════════════════════════════════
@@ -3492,6 +3811,7 @@
       window.addEventListener('resize', s3Measure, { passive: true });
 
       window.addEventListener('scroll', () => {
+        if (isMobile) return;
         const scrolled = -sec.getBoundingClientRect().top;
         s3Raw = Math.max(0, Math.min(1, scrolled / s3Runway));
       }, { passive: true });
@@ -3565,9 +3885,16 @@
         const t  = now / 1000;
         s3Render(s3Smooth, t);
         renderCanvas(drawProg, t);
-        requestAnimationFrame(s3Raf);
       }
-      requestAnimationFrame(s3Raf);
+      // Desktop only: on mobile the scenes are stacked and the DNA canvas,
+      // which needs a wide canvas to be readable, is not rendered at all.
+      driveFrames(sec, s3Raf, () => !isMobile);
+
+      // The counter never runs in static mode, so show the number the
+      // surrounding copy is about: "your resume is only 10% of your story".
+      function s3StaticCounter() { if (isMobile) pctEl.textContent = '10%'; }
+      s3StaticCounter();
+      onMobileChange(s3StaticCounter);
     }
 
     /* ═══════════════════════════════════════════════════════════════════
@@ -3884,9 +4211,11 @@
           }
         }
 
-        requestAnimationFrame(s6Loop);
       }
-      requestAnimationFrame(s6Loop);
+      // The mini DNA canvas is rendered at every width, so this loop is not
+      // desktop-only — but it runs only while the section is on screen. The
+      // orbit maths inside it stays behind its own width guard.
+      driveFrames(section, s6Loop);
 
       buildOrbit();
       window.addEventListener('resize', buildOrbit);
@@ -3974,7 +4303,6 @@
       }
 
       function s8DrawBg() {
-        requestAnimationFrame(s8DrawBg);
         bgCtx.clearRect(0,0,bgC.width,bgC.height);
         for (const p of bgPts) {
           p.a  += 0.007;
@@ -3990,7 +4318,7 @@
           bgCtx.fill();
         }
       }
-      s8DrawBg();
+      driveFrames(section, s8DrawBg);
 
       /* ── DNA center node ── */
       const dnaC   = document.getElementById('s8-dna-canvas');
@@ -3998,7 +4326,6 @@
       let   dnaT   = 0;
 
       function s8DrawDna() {
-        requestAnimationFrame(s8DrawDna);
         dnaT += 0.022;
         const W=dnaC.width, H=dnaC.height, cx=W/2, cy=H/2;
         dnaCtx.clearRect(0,0,W,H);
@@ -4029,7 +4356,7 @@
         dnaCtx.fillStyle = `rgba(198,9,63,${(0.92*cp).toFixed(2)})`;
         dnaCtx.fill();
       }
-      s8DrawDna();
+      driveFrames(section, s8DrawDna);
 
       /* ── Count-up ── */
       function countUp(el, target, duration) {
