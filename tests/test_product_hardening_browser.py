@@ -583,17 +583,21 @@ def test_active_discovery_waits_on_resume_step_for_an_explicit_choice():
         page = _new_page(browser)
         calls = _install_deployed_routes(
             page,
+            session_status=401,
+            password_login={**_session_payload(), "profile_exists": True},
             brain_profile=_brain_profile(5),
             active_discovery={"active": True, "session": active_session},
         )
 
-        page.goto(
-            f"{APP_ORIGIN}/product/signup.html",
-            wait_until="domcontentloaded",
+        _sign_in_with_password(
+            page,
+            email="safe@example.test",
+            password="correct horse battery",
         )
         page.locator("#resume-recovery-section").wait_for(state="visible")
 
         assert page.locator("#page-resume").is_visible()
+        assert page.locator("#page-welcome").is_hidden()
         assert page.locator("#page-analysis").is_hidden()
         assert page.locator("#upload-section").is_hidden()
         assert page.locator("#resume-existing-continue").is_visible()
@@ -1094,7 +1098,7 @@ def test_password_sign_in_opens_the_saved_profile_without_a_profile_lookup():
         browser.close()
 
 
-def test_password_sign_up_starts_at_the_resume_step():
+def test_password_sign_up_shows_preparation_before_the_resume_step():
     sync_api = _require_browser_tests()
     posted: dict[str, dict[str, object]] = {}
 
@@ -1107,7 +1111,7 @@ def test_password_sign_up_starts_at_the_resume_step():
         _sign_in_with_password(
             page, email="new@example.test", password="a long enough passphrase", mode="signup"
         )
-        page.locator("#page-resume").wait_for(state="visible")
+        page.locator("#page-welcome").wait_for(state="visible")
 
         signup = posted["/api/brain/auth/signup"]
         assert signup["name"] == "Safe Person"
@@ -1115,7 +1119,21 @@ def test_password_sign_up_starts_at_the_resume_step():
         assert calls.count(("POST", "/api/brain/auth/signup")) == 1
         assert ("GET", f"/api/brain/brain/profile/{PERSON_ID}") not in calls
         assert page.locator("#page-signup").is_hidden()
+        assert page.locator("#page-resume").is_hidden()
+        assert page.locator("#welcome-title").inner_text() == (
+            "Thank you for taking the first step toward advancing your career."
+        )
+        assert page.locator("#welcome-title").evaluate(
+            "element => document.activeElement === element"
+        )
         assert page.evaluate("document.getElementById('signup-password').value") == ""
+
+        page.locator("#welcome-continue").click()
+        page.locator("#page-resume").wait_for(state="visible")
+        assert page.locator("#page-welcome").is_hidden()
+        assert page.locator("#resume-title").evaluate(
+            "element => document.activeElement === element"
+        )
 
         browser.close()
 

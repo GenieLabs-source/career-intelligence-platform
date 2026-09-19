@@ -128,6 +128,20 @@ def test_product_coach_uses_owned_session_and_fail_closed_service_contracts():
     assert "await teardownVoice(generation,true)" in error_handler
     assert "voiceTeardownStarted" in source
     assert "await Promise.allSettled(tasks)" in source
+    assert "const VOICE_PROVIDER_END_TIMEOUT_MS=" in source
+    assert "const VOICE_PROVIDER_START_TIMEOUT_MS=30000" in source
+    assert "await Promise.race([" in source
+    assert "cancelVoiceProviderStart(generation)" in source
+    assert "if(abandoned) cleanupLateConversation(conversation)" in source
+    assert "voiceFinalizationPromises.has(token)" in source
+    assert "if(voiceStartPromise) return voiceStartPromise" in source
+    assert "if(pendingStart) await pendingStart" in source
+    assert "{keepalive:true}" in source
+    assert 'window.addEventListener("pagehide"' in source
+    assert "if(sendInFlight||voiceOn||voiceTransitioning||sessionSwitching||logoutInFlight) return" in source
+    assert "if(sendInFlight||voiceOn||voiceTransitioning||logoutInFlight) return" in source
+    assert "const conversationBlocked=voiceOn||voiceTransitioning||sessionSwitching||logoutInFlight" in source
+    assert 'item.setAttribute("aria-disabled",voiceBlocksSessionChange()?"true":"false")' in source
     assert "starity_plan_context:coach:" in source
     assert "let planGenerationInFlight=false" in source
     assert "if(planGenerationInFlight) return" in source
@@ -140,6 +154,9 @@ def test_product_coach_uses_owned_session_and_fail_closed_service_contracts():
     assert "finally{" in source
 
     logout = source[source.index('$("#logout").onclick') :]
+    assert logout.index("await settleVoiceForExit()") < logout.index(
+        "await window.StarityAPI.logout()"
+    )
     assert logout.index("if(!response.ok)") < logout.index(
         "window.StarityAPI.clearIdentity()"
     )
@@ -1319,24 +1336,41 @@ def test_product_coach_discovery_retry_preserves_answer_and_request_id():
 def test_product_coach_voice_error_tears_down_and_finalizes_once():
     sync_api = _browser_api()
     finalization_bodies: list[dict[str, object]] = []
+    request_order: list[str] = []
+    chat_requests: list[dict[str, object]] = []
+    history_requests: list[str] = []
+    voice_start_count = 0
 
     def handle_brain(route):
+        nonlocal voice_start_count
         path = urlparse(route.request.url).path
         if path.endswith("/auth/me"):
             route.fulfill(status=401, json={"detail": "local demo"})
+        elif path.endswith("/auth/logout"):
+            request_order.append("logout")
+            route.fulfill(json={"ok": True})
         elif "/brain/sessions/" in path:
             route.fulfill(json={"sessions": []})
+        elif "/brain/history/" in path:
+            history_requests.append(path)
+            route.fulfill(json={"turns": []})
+        elif path.endswith("/brain/chat"):
+            chat_requests.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(json={})
         elif path.endswith("/voice/session/start"):
+            voice_start_count += 1
             route.fulfill(
                 json={
-                    "session_token": "voice-token-1",
-                    "session_id": "voice-session-1",
+                    "session_token": f"voice-token-{voice_start_count}",
+                    "session_id": f"voice-session-{voice_start_count}",
                     "connection_url": "wss://voice.example/session",
                     "conversation_context": "Existing context",
                 }
             )
         elif path.endswith("/voice/session/end"):
-            finalization_bodies.append(json.loads(route.request.post_data or "{}"))
+            body = json.loads(route.request.post_data or "{}")
+            finalization_bodies.append(body)
+            request_order.append(f"end:{body.get('session_token')}")
             route.fulfill(json={"ok": True, "usage_pending": False})
         else:
             route.fulfill(json={})
@@ -1345,10 +1379,17 @@ def test_product_coach_voice_error_tears_down_and_finalizes_once():
         export const Conversation = {
           startSession: async (options) => {
             window.__voiceOptions = options;
+            window.__voiceOptionsHistory = window.__voiceOptionsHistory || [];
+            window.__voiceOptionsHistory.push(options);
+            window.__providerSessionCount = (window.__providerSessionCount || 0) + 1;
+            const providerSession = window.__providerSessionCount;
+            if (providerSession === 3) return new Promise(() => {});
             return {
               endSession: () => {
                 window.__providerEndCount = (window.__providerEndCount || 0) + 1;
-                return new Promise(() => {});
+                window.localStorage.setItem('__testProviderEndCount', String(window.__providerEndCount));
+                if (providerSession === 1) return new Promise(() => {});
+                return Promise.resolve();
               }
             };
           }
@@ -1373,18 +1414,48 @@ def test_product_coach_voice_error_tears_down_and_finalizes_once():
         )
 
         mic = page.locator("#mic")
+        page.wait_for_function("!document.getElementById('mic').disabled")
+        assert mic.get_attribute("aria-disabled") == "false"
+        assert mic.get_attribute("aria-pressed") == "false"
+        assert "coming soon" not in mic.inner_text().lower()
+
+        # A failed text attempt owns the composer until it is retried or
+        # abandoned. Voice must not start in parallel with that pending turn.
+        page.locator("#input").fill("Please retry this message")
+        page.locator("#send").click()
+        page.get_by_role("button", name="Retry message").wait_for()
         assert mic.is_disabled()
         assert mic.get_attribute("aria-disabled") == "true"
-        assert "coming soon" in mic.inner_text().lower()
+        page.locator("#newBtnTop").click()
+        page.wait_for_function("!document.getElementById('mic').disabled")
 
-        # A normal DOM click on a disabled button must not start voice. Invoke
-        # the dormant handler directly afterwards so its teardown guarantees
-        # remain covered while voice is unavailable in the product UI.
-        mic.evaluate("element => element.click()")
-        page.wait_for_timeout(50)
-        assert not page.evaluate("Boolean(window.__voiceOptions)")
-        mic.evaluate("element => element.onclick()")
+        mic.click()
         page.wait_for_function("Boolean(window.__voiceOptions)")
+        page.wait_for_function("document.getElementById('mic').classList.contains('live')")
+        assert mic.is_enabled()
+        assert mic.get_attribute("aria-disabled") == "false"
+        assert mic.get_attribute("aria-pressed") == "true"
+        assert page.locator("#input").is_disabled()
+        assert page.locator("#send").is_disabled()
+        assert page.locator("#newBtn").is_disabled()
+        assert page.locator("#newBtnTop").is_disabled()
+
+        # The DOM guards are authoritative too: programmatic calls cannot
+        # switch sessions or send text while provider callbacks target the
+        # active voice conversation.
+        page.evaluate(
+            """
+            document.getElementById('input').value = 'must not send';
+            sendText();
+            startNewChat();
+            loadSession('other-session');
+            """
+        )
+        page.wait_for_timeout(50)
+        assert page.evaluate("currentSessionId") == "voice-session-1"
+        assert len(chat_requests) == 1  # the deliberate failed text turn above
+        assert history_requests == []
+
         with page.expect_response(lambda response: response.url.endswith("/voice/session/end")):
             page.evaluate("window.__voiceOptions.onError(new Error('provider failed'))")
 
@@ -1394,6 +1465,13 @@ def test_product_coach_voice_error_tears_down_and_finalizes_once():
         assert page.evaluate("window.__providerEndCount") == 1
         assert page.locator("#stage").is_hidden()
         assert not page.locator("#mic").evaluate("element => element.classList.contains('live')")
+        assert page.locator("#mic").is_disabled()
+        assert page.locator("#mic").get_attribute("aria-pressed") == "false"
+
+        # The provider never resolves its first endSession call. The bounded
+        # wait must still restore the controls once backend finalization ends.
+        page.wait_for_function("!document.getElementById('mic').disabled", timeout=3000)
+        assert page.locator("#input").is_enabled()
 
         page.evaluate(
             """
@@ -1404,6 +1482,37 @@ def test_product_coach_voice_error_tears_down_and_finalizes_once():
         page.wait_for_timeout(100)
         assert len(finalization_bodies) == 1
         assert page.evaluate("window.__providerEndCount") == 1
+
+        # Page navigation gets the same finalize-once path. A duplicate
+        # disconnect from the provider cannot post the session token again.
+        mic.click()
+        page.wait_for_function("window.__voiceOptionsHistory.length === 2")
+        page.wait_for_function("document.getElementById('mic').classList.contains('live')")
+        with page.expect_response(lambda response: response.url.endswith("/voice/session/end")):
+            page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+        page.wait_for_function("!document.getElementById('mic').disabled")
+        page.evaluate("window.__voiceOptionsHistory[1].onDisconnect()")
+        page.wait_for_timeout(50)
+        assert finalization_bodies[-1] == {
+            "user_id": "owner-1",
+            "session_token": "voice-token-2",
+        }
+        assert len(finalization_bodies) == 2
+
+        # A provider start that never settles must not trap logout forever.
+        # Teardown cancels the local wait, finalizes the backend token, and
+        # only then clears the authenticated session.
+        mic.click()
+        page.wait_for_function("window.__providerSessionCount === 3")
+        assert mic.is_disabled()
+        with page.expect_response(lambda response: response.url.endswith("/voice/session/end")):
+            page.locator("#logout").click()
+        page.wait_for_url("**/product/signup.html**")
+        assert request_order[-2:] == ["end:voice-token-3", "logout"]
+        assert len(finalization_bodies) == 3
+        # The third provider never produced a conversation to end; its backend
+        # token was still finalized directly.
+        assert page.evaluate("localStorage.getItem('__testProviderEndCount')") == "2"
         browser.close()
 
 

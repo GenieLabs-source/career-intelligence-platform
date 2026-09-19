@@ -101,6 +101,24 @@ textarea{resize:vertical;min-height:80px}
 .ob-card h2{font-size:24px;font-weight:700;margin-bottom:8px}
 .ob-card .desc{color:var(--sub);font-size:14px;line-height:1.6;margin-bottom:24px}
 
+/* Post-sign-in preparation */
+.welcome-page{min-height:100vh;padding:32px 24px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;background:linear-gradient(145deg,#FAFAF8 0%,#FBF0F3 100%)}
+.welcome-page::before,.welcome-page::after{content:'';position:absolute;border-radius:50%;pointer-events:none}
+.welcome-page::before{width:360px;height:360px;top:-190px;right:-120px;background:rgba(125,23,57,.08)}
+.welcome-page::after{width:260px;height:260px;bottom:-150px;left:-100px;background:rgba(125,23,57,.06)}
+.welcome-card{position:relative;z-index:1;width:100%;max-width:680px;padding:48px;background:var(--card);border:1px solid rgba(125,23,57,.08);border-radius:24px;box-shadow:0 24px 70px rgba(61,21,37,.1);text-align:center}
+.welcome-brand{height:38px;width:auto;margin-bottom:30px;filter:brightness(0)}
+.welcome-icon{width:64px;height:64px;margin:0 auto 24px;border-radius:20px;display:grid;place-items:center;color:var(--r);background:var(--r50)}
+.welcome-icon svg{width:32px;height:32px}
+.welcome-card h1{font-size:30px;line-height:1.25;letter-spacing:-.02em;margin:0 auto 20px;max-width:560px}
+.welcome-card h1:focus,.ob-card h2[tabindex="-1"]:focus{outline:none}
+.welcome-copy{color:var(--sub);font-size:16px;line-height:1.75;margin:0 auto 18px;max-width:570px}
+.welcome-time{display:flex;align-items:flex-start;gap:14px;margin:28px 0;padding:18px 20px;border:1px solid #E7CCD5;border-radius:16px;background:var(--r50);text-align:left}
+.welcome-time svg{width:24px;height:24px;flex-shrink:0;color:var(--r);margin-top:2px}
+.welcome-time p{color:#4A3039;font-size:14px;line-height:1.65;margin:0}
+.welcome-closing{color:var(--ink);font-size:15px;line-height:1.7;font-weight:500;margin:0 auto;max-width:560px}
+.welcome-action{max-width:340px;margin:28px auto 0}
+
 .dropzone{width:100%;border:2px dashed var(--line);border-radius:14px;padding:48px 32px;text-align:center;cursor:pointer;transition:all .2s;margin:24px 0;background:transparent;color:inherit;font:inherit}
 .dropzone:hover,.dropzone.dragover{border-color:var(--r);background:var(--r50)}
 .dropzone:focus-visible{outline:3px solid var(--r50);border-color:var(--r)}
@@ -311,6 +329,13 @@ textarea{resize:vertical;min-height:80px}
   .right{padding:20px 16px}
   .auth-card{padding:24px}
   .ob-card{padding:20px}
+  .welcome-page{padding:20px 16px}
+  .welcome-card{padding:28px 20px;border-radius:20px}
+  .welcome-brand{margin-bottom:22px}
+  .welcome-icon{width:56px;height:56px;margin-bottom:20px;border-radius:18px}
+  .welcome-card h1{font-size:24px}
+  .welcome-copy{font-size:15px;line-height:1.65}
+  .welcome-time{padding:16px;margin:22px 0}
   .analysis-page{padding:16px 16px 48px}
 
   /* Step header: three dots and three captions across 360px. */
@@ -381,7 +406,7 @@ textarea{resize:vertical;min-height:80px}
       <p>Upload your resume, build your Career DNA, and get personalized coaching powered by AI.</p>
       <ul class="features">
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v20M8 6c0-1.1.9-2 2-2h4a2 2 0 010 4h-4a2 2 0 000 4h4a2 2 0 010 4h-4a2 2 0 01-2-2"/></svg></div> Career DNA analysis from your resume</li>
-        <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></div> Text AI coaching · Voice coming soon</li>
+        <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></div> Text and voice AI coaching</li>
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="12" width="4" height="9"/><rect x="10" y="7" width="4" height="14"/><rect x="17" y="3" width="4" height="18"/></svg></div> Skills intelligence & career forecast</li>
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19h16M4 19l4-4h8l4 4M6 15V5a1 1 0 011-1h10a1 1 0 011 1v10"/></svg></div> Personalized career roadmap</li>
       </ul>
@@ -445,8 +470,33 @@ textarea{resize:vertical;min-height:80px}
   </div>
 </div>
 
+<!-- ════════════ POST-SIGN-IN PREPARATION ════════════ -->
+<div id="page-welcome" class="page">
+  <main class="welcome-page" aria-labelledby="welcome-title">
+    <section class="welcome-card">
+      <img class="welcome-brand" src="logo.png" alt="Starity">
+      <div class="welcome-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M8 12l2.5 2.5L16.5 9"/>
+        </svg>
+      </div>
+      <h1 id="welcome-title" tabindex="-1">Thank you for taking the first step toward advancing your career.</h1>
+      <p class="welcome-copy">We&rsquo;re about to begin a conversation with your AI career coach to get to know you better and understand your career goals, experience, and aspirations. Before we begin, we&rsquo;ll need you to share your updated resume.</p>
+      <div class="welcome-time">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+        </svg>
+        <p>Please note that this process will take approximately 15&ndash;20 minutes, so we request you to set aside enough time to complete the conversation comfortably.</p>
+      </div>
+      <p class="welcome-closing">We look forward to getting to know you and helping you take the next step in your career!</p>
+      <button type="button" class="btn-primary welcome-action" id="welcome-continue" onclick="continueToResumeUpload()">Continue to resume upload</button>
+    </section>
+  </main>
+</div>
+
 <!-- ════════════ PAGE 2: RESUME UPLOAD ════════════ -->
-<div id="page-resume" class="page" style="background:var(--bg);min-height:100vh;padding:24px">
+<div id="page-resume" class="page" style="background:var(--bg);min-height:100vh;padding:24px" aria-labelledby="resume-title">
   <div class="step-bar">
     <div class="step-dot done">1</div>
     <div class="step-line done"></div>
@@ -461,7 +511,7 @@ textarea{resize:vertical;min-height:80px}
   </div>
   <div class="ob-card" id="upload-section">
     <div class="sec-label">Step 2 of 3</div>
-    <h2>Upload your resume</h2>
+    <h2 id="resume-title" tabindex="-1">Upload your resume</h2>
     <div class="desc">We'll extract your experience, skills, and career trajectory to build your Career DNA.</div>
     <button type="button" class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
       <span class="dz-icon"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span>
@@ -548,7 +598,7 @@ textarea{resize:vertical;min-height:80px}
       <div id="p2-ready" style="display:none">
         <div class="emoji"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg></div>
         <h2>All set! Let's dive in</h2>
-        <p>Your resume has been analysed. Your AI coach will start with a friendly warm-up, then continue in text. Voice coaching is coming soon.</p>
+        <p>Your resume has been analysed. Your AI coach will start with a friendly warm-up, then you can continue in text or voice.</p>
         <button class="ca-next" onclick="startPhase2()">Start Interview <span class="arrow">&rarr;</span></button>
       </div>
     </div>
@@ -570,7 +620,7 @@ textarea{resize:vertical;min-height:80px}
           </div>
           <div class="iv-mode-toggle" role="group" aria-label="Interview response mode">
             <button type="button" class="iv-mode-btn active" aria-pressed="true" onclick="setMode('text')">Text</button>
-            <button type="button" class="iv-mode-btn" aria-pressed="false" aria-disabled="true" disabled title="Voice coaching is coming soon">Voice<span class="iv-coming-soon">Coming soon</span></button>
+            <button type="button" class="iv-mode-btn" aria-pressed="false" onclick="setMode('voice')">Voice</button>
           </div>
         </div>
         <div class="iv-messages" id="iv-messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="Career discovery conversation" aria-busy="false"></div>
@@ -581,7 +631,7 @@ textarea{resize:vertical;min-height:80px}
         </div>
         <div class="iv-input-bar">
           <textarea class="iv-input" id="iv-input" rows="1" aria-label="Your answer" placeholder="Type your answer..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage()}"></textarea>
-          <button type="button" class="iv-mic" id="iv-mic" aria-label="Voice coaching is coming soon" aria-pressed="false" aria-disabled="true" disabled hidden tabindex="-1" title="Voice coaching is coming soon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></button>
+          <button type="button" class="iv-mic" id="iv-mic" aria-label="Start voice conversation" aria-pressed="false" title="Start voice conversation" onclick="toggleMic()" style="display:none"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></button>
           <button type="button" class="iv-send" id="iv-send" aria-label="Send answer" onclick="sendMessage()" title="Send answer">&#10148;</button>
         </div>
       </div>
@@ -886,7 +936,7 @@ async function _finishSignIn(result) {
   if (_authConfig) _authConfig.csrf_token = '';
   _adoptPersonId(authedId);
   _adoptSessionUser(user);
-  await _continueAfterAuthentication(authedId, result);
+  await _continueAfterAuthentication(authedId, result, true);
 }
 
 // Real sign-in: the credential is posted to /auth/google with the login CSRF
@@ -1124,7 +1174,7 @@ async function _profileLookupState(id) {
   }
 }
 
-function _showProfileRetry(id) {
+function _showProfileRetry(id, hints, showPreparation) {
   showPage('page-signup');
   _setAuthBusy(false);
   _signinError('We could not load your profile. Your data is safe; please retry.');
@@ -1133,13 +1183,13 @@ function _showProfileRetry(id) {
   retry.style.display = 'flex';
   retry.onclick = function() {
     retry.disabled = true;
-    _continueAfterAuthentication(id).finally(function() {
+    _continueAfterAuthentication(id, hints, showPreparation).finally(function() {
       retry.disabled = false;
     });
   };
 }
 
-function _showDiscoveryRecoveryRetry(id) {
+function _showDiscoveryRecoveryRetry(id, hints, showPreparation) {
   showPage('page-signup');
   _setAuthBusy(false);
   _signinError('We could not restore your Career Discovery. Your answers are safe; please retry.');
@@ -1148,7 +1198,7 @@ function _showDiscoveryRecoveryRetry(id) {
   retry.style.display = 'flex';
   retry.onclick = function() {
     retry.disabled = true;
-    _continueAfterAuthentication(id).finally(function() {
+    _continueAfterAuthentication(id, hints, showPreparation).finally(function() {
       retry.disabled = false;
     });
   };
@@ -1160,6 +1210,16 @@ function showResumeUploadStep() {
   if (upload) upload.hidden = false;
   if (recovery) recovery.hidden = true;
   showPage('page-resume');
+}
+
+function showWelcomeStep() {
+  showPage('page-welcome');
+  document.getElementById('welcome-title').focus({preventScroll: true});
+}
+
+function continueToResumeUpload() {
+  showResumeUploadStep();
+  document.getElementById('resume-title').focus({preventScroll: true});
 }
 
 function stageRecoveredDiscovery(session) {
@@ -1188,7 +1248,8 @@ function continueRecoveredDiscovery() {
 }
 
 // Where this person goes next: an unfinished Career Discovery is resumed, a
-// saved profile is opened, and anyone else starts at the resume step.
+// saved profile is opened, and anyone else gets a short preparation page
+// before the resume step.
 //
 // The sign-in response already says whether a profile exists, so that lookup
 // is skipped; only a server that leaves the hint out makes the page ask. The
@@ -1196,7 +1257,7 @@ function continueRecoveredDiscovery() {
 // lookup rather than after it. Together those turned the pause between the
 // credential being accepted and the next page from two dependent round trips
 // into one.
-async function _continueAfterAuthentication(id, hints) {
+async function _continueAfterAuthentication(id, hints, showPreparation) {
   var returnTarget = _safeReturnTarget();
   var knownProfileState = hints && typeof hints.profile_exists === 'boolean'
     ? (hints.profile_exists ? 'exists' : 'missing')
@@ -1209,7 +1270,7 @@ async function _continueAfterAuthentication(id, hints) {
   try {
     resumed = await discoveryLookup;
   } catch (error) {
-    _showDiscoveryRecoveryRetry(id);
+    _showDiscoveryRecoveryRetry(id, hints, showPreparation);
     return;
   }
   if (resumed) {
@@ -1220,7 +1281,7 @@ async function _continueAfterAuthentication(id, hints) {
   }
   var profileState = await profileLookup;
   if (profileState === 'unavailable') {
-    _showProfileRetry(id);
+    _showProfileRetry(id, hints, showPreparation);
     return;
   }
   var retry = document.getElementById('profile-retry');
@@ -1232,7 +1293,11 @@ async function _continueAfterAuthentication(id, hints) {
   if (returnTarget) {
     sessionStorage.setItem('starity_post_onboarding_return', returnTarget);
   }
-  showResumeUploadStep();
+  if (showPreparation) {
+    showWelcomeStep();
+  } else {
+    showResumeUploadStep();
+  }
 }
 
 function _postOnboardingDestination() {
@@ -2446,39 +2511,75 @@ var sampleBullets = [
 ];
 
 var IV_MIC_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
-var INTERVIEW_VOICE_AVAILABLE = false;
+var INTERVIEW_VOICE_AVAILABLE = true;
 var ivVoiceConversation = null;
 var ivVoiceSessionToken = null;
 var ivVoiceSessionPersonId = null;
 var ivVoiceGeneration = 0;
 var ivVoiceStarting = false;
+var ivVoiceStartPromise = null;
+var ivVoiceProviderStartCancel = null;
 var ivVoiceTeardownPromise = null;
+var ivVoiceModeTransitionPromise = null;
+var ivVoiceTransitioning = false;
+var ivInterviewInputEnabled = false;
+var ivVoicePaintState = 'idle';
 var ivVoiceBackendTurnStarted = false;
 var ivVoicePendingUserText = '';
+var IV_PROVIDER_START_TIMEOUT_MS = 30000;
+var IV_PROVIDER_END_TIMEOUT_MS = 1500;
+
+function _syncInterviewVoiceControls() {
+  var inputReady = ivInterviewInputEnabled && !ivVoiceTransitioning;
+  var input = document.getElementById('iv-input');
+  var send = document.getElementById('iv-send');
+  var mic = document.getElementById('iv-mic');
+  if (input) input.disabled = !inputReady;
+  if (send) send.disabled = !inputReady;
+  if (mic) {
+    mic.disabled = !INTERVIEW_VOICE_AVAILABLE || !inputReady ||
+      ivVoiceStarting || ivIsProcessing || ivSessionStarting ||
+      ivVoicePaintState === 'connecting';
+  }
+
+  var buttons = document.querySelectorAll('.iv-mode-btn');
+  for (var i = 0; i < buttons.length; i++) {
+    var disabled = ivVoiceTransitioning ||
+      (i === 1 && !INTERVIEW_VOICE_AVAILABLE);
+    buttons[i].disabled = disabled;
+    if (disabled) buttons[i].setAttribute('aria-disabled', 'true');
+    else buttons[i].removeAttribute('aria-disabled');
+  }
+}
 
 function _paintVoiceState(state, message) {
   var button = document.getElementById('iv-mic');
   if (!button) return;
+  ivVoicePaintState = state;
   if (!INTERVIEW_VOICE_AVAILABLE) {
     button.classList.remove('recording');
-    button.disabled = true;
     button.setAttribute('aria-pressed', 'false');
     button.setAttribute('aria-label', 'Voice coaching is coming soon');
     button.title = 'Voice coaching is coming soon';
     button.innerHTML = IV_MIC_SVG;
+    _syncInterviewVoiceControls();
     return;
   }
   var active = state === 'listening' || state === 'speaking';
   button.classList.toggle('recording', active);
-  button.disabled = state === 'connecting' || ivIsProcessing || ivSessionStarting;
   button.setAttribute('aria-pressed', active ? 'true' : 'false');
   button.setAttribute('aria-label', active ? 'End voice conversation' : 'Start voice conversation');
   button.title = message || (active ? 'End voice conversation' : 'Start voice conversation');
   button.innerHTML = IV_MIC_SVG;
+  _syncInterviewVoiceControls();
 }
 
 function setMode(mode) {
-  ivMode = mode === 'voice' && INTERVIEW_VOICE_AVAILABLE ? 'voice' : 'text';
+  var nextMode = mode === 'voice' && INTERVIEW_VOICE_AVAILABLE ? 'voice' : 'text';
+  if (ivVoiceTransitioning) {
+    return ivVoiceModeTransitionPromise || Promise.resolve();
+  }
+  ivMode = nextMode;
   var btns = document.querySelectorAll('.iv-mode-btn');
   for (var i = 0; i < btns.length; i++) {
     btns[i].classList.remove('active');
@@ -2490,8 +2591,32 @@ function setMode(mode) {
     document.getElementById('iv-input').style.display = '';
     document.getElementById('iv-send').style.display = '';
     document.getElementById('iv-mic').style.display = 'none';
-    void stopInterviewVoice(true);
-    return;
+    var needsTeardown = Boolean(
+      ivVoiceConversation || ivVoiceStarting || ivVoiceStartPromise ||
+      ivVoiceSessionToken || ivVoiceTeardownPromise
+    );
+    if (!needsTeardown) {
+      _syncInterviewVoiceControls();
+      return Promise.resolve();
+    }
+
+    // Keep the text composer and both mode actions locked until the provider
+    // has been bounded and the backend session has finished finalizing. This
+    // prevents a text turn racing the tail of a voice turn.
+    ivVoiceTransitioning = true;
+    _syncInterviewVoiceControls();
+    var pendingStart = ivVoiceStartPromise;
+    var transition = Promise.allSettled([
+      stopInterviewVoice(true),
+      pendingStart || Promise.resolve()
+    ]).then(function() {});
+    ivVoiceModeTransitionPromise = transition;
+    return transition.finally(function() {
+      if (ivVoiceModeTransitionPromise !== transition) return;
+      ivVoiceModeTransitionPromise = null;
+      ivVoiceTransitioning = false;
+      _syncInterviewVoiceControls();
+    });
   }
   btns[1].classList.add('active');
   btns[1].setAttribute('aria-pressed', 'true');
@@ -2502,6 +2627,7 @@ function setMode(mode) {
   mic.style.flex = '1';
   mic.style.width = '100%';
   _paintVoiceState(ivVoiceConversation ? 'listening' : 'idle');
+  return Promise.resolve();
 }
 
 async function _voiceBrainPost(path, payload, keepalive) {
@@ -2575,7 +2701,73 @@ async function _finalizeInterviewVoice(token, ownerId) {
   }
 }
 
+async function _endInterviewVoiceProvider(conversation) {
+  if (!conversation || typeof conversation.endSession !== 'function') return;
+  var timeoutId;
+  try {
+    await Promise.race([
+      Promise.resolve().then(function() { return conversation.endSession(); }),
+      new Promise(function(resolve) {
+        timeoutId = setTimeout(resolve, IV_PROVIDER_END_TIMEOUT_MS);
+      })
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+async function _startInterviewVoiceProvider(options) {
+  var abandoned = false;
+  var waiting = true;
+  var timeoutId;
+  var rejectCancellation;
+  var cancellation = new Promise(function(resolve, reject) {
+    rejectCancellation = reject;
+  });
+  var cancel = function(message) {
+    if (!waiting) return;
+    abandoned = true;
+    waiting = false;
+    var error = new Error(message || 'Voice provider connection was cancelled');
+    error.voiceProviderStartCancelled = true;
+    rejectCancellation(error);
+  };
+  ivVoiceProviderStartCancel = cancel;
+  timeoutId = setTimeout(function() {
+    cancel('Voice provider connection timed out');
+  }, IV_PROVIDER_START_TIMEOUT_MS);
+
+  var providerStart = Promise.resolve()
+    .then(function() { return loadInterviewVoiceClient(); })
+    .then(function(client) {
+      if (abandoned) throw new Error('Voice provider connection was cancelled');
+      return client.Conversation.startSession(options);
+    });
+
+  // Promise.race cannot stop work already inside the provider SDK. If it
+  // resolves after a mode switch, pagehide, or timeout, close that orphaned
+  // session through the same bounded provider teardown used everywhere else.
+  providerStart.then(function(conversation) {
+    if (!abandoned || !conversation) return;
+    void _endInterviewVoiceProvider(conversation).catch(function(error) {
+      console.warn('Late voice provider cleanup failed:', error);
+    });
+  }, function() {});
+
+  try {
+    var conversation = await Promise.race([providerStart, cancellation]);
+    waiting = false;
+    return conversation;
+  } finally {
+    waiting = false;
+    clearTimeout(timeoutId);
+    if (ivVoiceProviderStartCancel === cancel) ivVoiceProviderStartCancel = null;
+  }
+}
+
 async function stopInterviewVoice(endProvider) {
+  var cancelProviderStart = ivVoiceProviderStartCancel;
+  if (cancelProviderStart) cancelProviderStart('Voice provider connection was stopped');
   if (ivVoiceTeardownPromise) return ivVoiceTeardownPromise;
   var generation = ++ivVoiceGeneration;
   var conversation = ivVoiceConversation;
@@ -2592,8 +2784,10 @@ async function stopInterviewVoice(endProvider) {
   var teardown = (async function() {
     var tasks = [];
     if (endProvider && conversation && typeof conversation.endSession === 'function') {
-      tasks.push(Promise.resolve().then(function() { return conversation.endSession(); }));
+      tasks.push(_endInterviewVoiceProvider(conversation));
     }
+    // Provider teardown and server finalization are deliberately siblings:
+    // a provider that never settles must not prevent /voice/session/end.
     if (token && ownerId) tasks.push(_finalizeInterviewVoice(token, ownerId));
     await Promise.allSettled(tasks);
   })();
@@ -2605,7 +2799,7 @@ async function stopInterviewVoice(endProvider) {
   }
 }
 
-function _retryVoiceDiscoveryTurn(state) {
+async function _retryVoiceDiscoveryTurn(state) {
   var requestId = state && typeof state.request_id === 'string'
     ? state.request_id.trim() : '';
   var text = ivVoicePendingUserText.trim();
@@ -2613,7 +2807,7 @@ function _retryVoiceDiscoveryTurn(state) {
     void startInterviewVoice();
     return;
   }
-  setMode('text');
+  await setMode('text');
   ivPendingAnswer = {
     id: requestId,
     text: text,
@@ -2670,14 +2864,18 @@ async function _handleInterviewVoiceError(generation, error) {
   );
 }
 
-async function startInterviewVoice() {
+async function _startInterviewVoice() {
   if (!INTERVIEW_VOICE_AVAILABLE) return;
-  if (ivMode !== 'voice' || ivVoiceStarting || ivIsProcessing) return;
+  if (
+    ivMode !== 'voice' || ivVoiceStarting || ivIsProcessing ||
+    ivVoiceTransitioning
+  ) return;
   if (ivVoiceConversation) {
     await stopInterviewVoice(true);
     return;
   }
   if (ivVoiceTeardownPromise) await ivVoiceTeardownPromise;
+  if (ivMode !== 'voice' || ivVoiceTransitioning) return;
 
   var generation = ++ivVoiceGeneration;
   ivVoiceStarting = true;
@@ -2709,8 +2907,7 @@ async function startInterviewVoice() {
     ).slice(-10).map(function(item) {
       return (item.classList.contains('user') ? 'User: ' : 'Coach: ') + item.textContent;
     }).join('\n');
-    var client = await loadInterviewVoiceClient();
-    var providerConversation = await client.Conversation.startSession({
+    var providerConversation = await _startInterviewVoiceProvider({
       signedUrl: session.connection_url,
       dynamicVariables: {
         session_token: session.session_token,
@@ -2752,7 +2949,7 @@ async function startInterviewVoice() {
       }
     });
     if (generation !== ivVoiceGeneration) {
-      try { await providerConversation.endSession(); } catch (error) {}
+      try { await _endInterviewVoiceProvider(providerConversation); } catch (error) {}
       return;
     }
     ivVoiceConversation = providerConversation;
@@ -2766,8 +2963,23 @@ async function startInterviewVoice() {
   }
 }
 
+function startInterviewVoice() {
+  if (ivVoiceTransitioning) {
+    return ivVoiceModeTransitionPromise || Promise.resolve();
+  }
+  if (ivVoiceStartPromise) return ivVoiceStartPromise;
+  var start = _startInterviewVoice();
+  ivVoiceStartPromise = start;
+  start.then(function() {
+    if (ivVoiceStartPromise === start) ivVoiceStartPromise = null;
+  }, function() {
+    if (ivVoiceStartPromise === start) ivVoiceStartPromise = null;
+  });
+  return start;
+}
+
 function toggleMic() {
-  if (!INTERVIEW_VOICE_AVAILABLE) return;
+  if (!INTERVIEW_VOICE_AVAILABLE || ivVoiceTransitioning) return;
   if (ivVoiceConversation || ivVoiceStarting) {
     void stopInterviewVoice(true);
     return;
@@ -3303,9 +3515,8 @@ function hydrateDiscoveryBullets(profile) {
 }
 
 function setInterviewInputEnabled(enabled) {
-  document.getElementById('iv-input').disabled = !enabled;
-  document.getElementById('iv-send').disabled = !enabled;
-  document.getElementById('iv-mic').disabled = !INTERVIEW_VOICE_AVAILABLE || !enabled || ivVoiceStarting;
+  ivInterviewInputEnabled = Boolean(enabled);
+  _syncInterviewVoiceControls();
 }
 
 async function fetchActiveDiscoverySession(pid) {
@@ -3682,7 +3893,10 @@ function hideTyping() {
 function sendMessage() {
   var input = document.getElementById('iv-input');
   var text = input.value.trim();
-  if (!text || ivIsProcessing || ivSessionStarting) return;
+  if (
+    !text || ivIsProcessing || ivSessionStarting || ivVoiceTransitioning ||
+    ivMode !== 'text'
+  ) return;
 
   clearRetryAction();
   if (!ivPendingAnswer || ivPendingAnswer.text !== text) {

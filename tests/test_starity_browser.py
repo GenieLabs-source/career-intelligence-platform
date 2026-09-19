@@ -42,6 +42,440 @@ def _serve_ui():
             thread.join(timeout=5)
 
 
+def test_signup_discovery_voice_control_starts_and_finalizes_provider_session():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.route("https://**/*", lambda route: route.abort())
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        page.evaluate(
+            """
+            () => {
+              personId = 'voice-person';
+              ivSessionId = 'discovery-session';
+              window.__voiceBrainCalls = [];
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), window.location.href).pathname;
+                const body = options.body ? JSON.parse(options.body) : null;
+                window.__voiceBrainCalls.push({path, body});
+                const payload = path.endsWith('/voice/session/start')
+                  ? {
+                      session_token: 'voice-token',
+                      session_id: 'voice-session',
+                      connection_url: 'wss://voice.example/session',
+                      career_dna_summary: 'Grounded career context'
+                    }
+                  : {ok: true, usage_pending: false};
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => payload
+                };
+              };
+              window.loadInterviewVoiceClient = async () => ({
+                Conversation: {
+                  startSession: async (options) => {
+                    window.__voiceProviderOptions = options;
+                    return {
+                      endSession: async () => {
+                        window.__voiceProviderEnded =
+                          (window.__voiceProviderEnded || 0) + 1;
+                      }
+                    };
+                  }
+                }
+              });
+              showPage('page-analysis');
+              document.getElementById('phase2').style.display = 'block';
+              setInterviewInputEnabled(true);
+            }
+            """
+        )
+
+        voice_mode = page.get_by_role("button", name="Voice", exact=True)
+        assert voice_mode.is_enabled()
+        voice_mode.click()
+        assert voice_mode.get_attribute("aria-pressed") == "true"
+        assert page.locator("#iv-input").is_hidden()
+
+        microphone = page.get_by_role("button", name="Start voice conversation")
+        assert microphone.is_visible()
+        assert microphone.is_enabled()
+        page.locator("#iv-mic").click()
+        page.locator('#iv-mic[aria-label="End voice conversation"]').wait_for()
+
+        connected = page.evaluate(
+            """
+            () => ({
+              calls: window.__voiceBrainCalls,
+              signedUrl: window.__voiceProviderOptions.signedUrl,
+              dynamicMode: window.__voiceProviderOptions.dynamicVariables.mode,
+              extraBodyMode: window.__voiceProviderOptions.customLlmExtraBody.mode,
+              token: window.__voiceProviderOptions.dynamicVariables.session_token,
+              label: document.getElementById('iv-mic').getAttribute('aria-label')
+            })
+            """
+        )
+        assert connected == {
+            "calls": [
+                {
+                    "path": "/voice/session/start",
+                    "body": {"user_id": "voice-person"},
+                }
+            ],
+            "signedUrl": "wss://voice.example/session",
+            "dynamicMode": "discovery",
+            "extraBodyMode": "discovery",
+            "token": "voice-token",
+            "label": "End voice conversation",
+        }
+
+        page.locator("#iv-mic").click()
+        page.evaluate("() => ivVoiceTeardownPromise")
+        assert page.evaluate("window.__voiceBrainCalls[1]") == {
+            "path": "/voice/session/end",
+            "body": {
+                "user_id": "voice-person",
+                "session_token": "voice-token",
+            },
+        }
+        assert page.evaluate("window.__voiceProviderEnded") == 1
+        browser.close()
+
+
+def test_signup_voice_to_text_waits_for_provider_and_backend_teardown():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.route("https://**/*", lambda route: route.abort())
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        page.evaluate(
+            """
+            () => {
+              personId = 'voice-transition-person';
+              ivSessionId = 'discovery-session';
+              window.__voiceBrainCalls = [];
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), window.location.href).pathname;
+                const body = options.body ? JSON.parse(options.body) : null;
+                window.__voiceBrainCalls.push({path, body});
+                if (path.endsWith('/voice/session/start')) {
+                  return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                      session_token: 'transition-token',
+                      session_id: 'voice-session',
+                      connection_url: 'wss://voice.example/session'
+                    })
+                  };
+                }
+                if (path.endsWith('/voice/session/end')) {
+                  return new Promise((resolve) => {
+                    window.__resolveBackendEnd = () => {
+                      window.__backendEndSettled = true;
+                      resolve({
+                        ok: true,
+                        status: 200,
+                        json: async () => ({ok: true})
+                      });
+                    };
+                  });
+                }
+                throw new Error(`Unexpected request: ${path}`);
+              };
+              window.loadInterviewVoiceClient = async () => ({
+                Conversation: {
+                  startSession: async () => ({
+                    endSession: () => new Promise((resolve) => {
+                      window.__resolveProviderEnd = () => {
+                        window.__providerEndSettled = true;
+                        resolve();
+                      };
+                    })
+                  })
+                }
+              });
+              showPage('page-analysis');
+              document.getElementById('phase2').style.display = 'block';
+              setInterviewInputEnabled(true);
+            }
+            """
+        )
+
+        page.get_by_role("button", name="Voice", exact=True).click()
+        page.locator("#iv-mic").click()
+        page.locator('#iv-mic[aria-label="End voice conversation"]').wait_for()
+
+        page.get_by_role("button", name="Text", exact=True).click()
+        page.wait_for_function(
+            "() => ivVoiceTransitioning && "
+            "Boolean(window.__resolveProviderEnd) && Boolean(window.__resolveBackendEnd)"
+        )
+        assert page.locator("#iv-input").is_visible()
+        assert page.locator("#iv-input").is_disabled()
+        assert page.locator("#iv-send").is_disabled()
+        assert all(
+            page.locator(".iv-mode-btn").nth(index).is_disabled()
+            for index in range(2)
+        )
+
+        # The JavaScript guards reject a programmatic send as well as a click.
+        page.evaluate(
+            """
+            () => {
+              document.getElementById('iv-input').value = 'must stay local';
+              sendMessage();
+            }
+            """
+        )
+        assert page.locator("#iv-messages .iv-msg.user").count() == 0
+
+        page.evaluate("() => window.__resolveProviderEnd()")
+        page.wait_for_function("() => window.__providerEndSettled === true")
+        assert page.evaluate("ivVoiceTransitioning") is True
+        assert page.locator("#iv-input").is_disabled()
+
+        page.evaluate("() => window.__resolveBackendEnd()")
+        page.wait_for_function("() => ivVoiceTransitioning === false")
+        assert page.locator("#iv-input").is_enabled()
+        assert page.locator("#iv-send").is_enabled()
+        assert all(
+            page.locator(".iv-mode-btn").nth(index).is_enabled()
+            for index in range(2)
+        )
+        end_calls = page.evaluate(
+            "() => window.__voiceBrainCalls.filter(call => "
+            "call.path.endsWith('/voice/session/end'))"
+        )
+        assert end_calls == [
+            {
+                "path": "/voice/session/end",
+                "body": {
+                    "user_id": "voice-transition-person",
+                    "session_token": "transition-token",
+                },
+            }
+        ]
+        browser.close()
+
+
+def test_signup_voice_to_text_cancels_a_hung_provider_start():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.route("https://**/*", lambda route: route.abort())
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        page.evaluate(
+            """
+            () => {
+              personId = 'voice-start-cancel-person';
+              ivSessionId = 'discovery-session';
+              window.__voiceBrainCalls = [];
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), window.location.href).pathname;
+                const body = options.body ? JSON.parse(options.body) : null;
+                window.__voiceBrainCalls.push({path, body});
+                const payload = path.endsWith('/voice/session/start')
+                  ? {
+                      session_token: 'hung-start-token',
+                      session_id: 'voice-session',
+                      connection_url: 'wss://voice.example/session'
+                    }
+                  : {ok: true};
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => payload
+                };
+              };
+              window.loadInterviewVoiceClient = async () => ({
+                Conversation: {
+                  startSession: () => {
+                    window.__providerStartCalled = true;
+                    return new Promise(() => {});
+                  }
+                }
+              });
+              showPage('page-analysis');
+              document.getElementById('phase2').style.display = 'block';
+              setInterviewInputEnabled(true);
+            }
+            """
+        )
+
+        page.get_by_role("button", name="Voice", exact=True).click()
+        page.locator("#iv-mic").click()
+        page.wait_for_function("() => window.__providerStartCalled === true")
+        assert page.locator("#iv-mic").get_attribute("title") == (
+            "Connecting to Starity voice"
+        )
+
+        page.get_by_role("button", name="Text", exact=True).click()
+        page.wait_for_function("() => ivVoiceTransitioning === false")
+        assert page.locator("#iv-input").is_enabled()
+        assert page.locator("#iv-send").is_enabled()
+        assert page.evaluate("ivVoiceProviderStartCancel") is None
+        assert page.evaluate("ivVoiceStartPromise") is None
+        assert page.evaluate(
+            "() => window.__voiceBrainCalls.filter(call => "
+            "call.path.endsWith('/voice/session/end'))"
+        ) == [
+            {
+                "path": "/voice/session/end",
+                "body": {
+                    "user_id": "voice-start-cancel-person",
+                    "session_token": "hung-start-token",
+                },
+            }
+        ]
+        browser.close()
+
+
+def test_signup_late_provider_start_is_closed_after_cancellation():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        result = page.evaluate(
+            """
+            async () => {
+              window.__lateProviderEnds = 0;
+              let resolveStart;
+              window.loadInterviewVoiceClient = async () => ({
+                Conversation: {
+                  startSession: () => new Promise((resolve) => {
+                    resolveStart = resolve;
+                  })
+                }
+              });
+              const pending = _startInterviewVoiceProvider({
+                signedUrl: 'wss://voice.example/session'
+              });
+              while (!resolveStart) await Promise.resolve();
+              ivVoiceProviderStartCancel('test cancellation');
+              const cancelled = await pending.then(
+                () => false,
+                error => error.voiceProviderStartCancelled === true
+              );
+              resolveStart({
+                endSession: async () => { window.__lateProviderEnds += 1; }
+              });
+              await new Promise(resolve => setTimeout(resolve, 0));
+              return {
+                cancelled,
+                providerEnds: window.__lateProviderEnds,
+                cancelCleared: ivVoiceProviderStartCancel === null
+              };
+            }
+            """
+        )
+        assert result == {
+            "cancelled": True,
+            "providerEnds": 1,
+            "cancelCleared": True,
+        }
+        browser.close()
+
+
+def test_signup_hung_voice_provider_is_bounded_and_can_reconnect():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.route("https://**/*", lambda route: route.abort())
+        page.goto(
+            f"{base_url}/product/signup.html",
+            wait_until="domcontentloaded",
+        )
+        page.evaluate(
+            """
+            () => {
+              personId = 'voice-reconnect-person';
+              ivSessionId = 'discovery-session';
+              IV_PROVIDER_END_TIMEOUT_MS = 25;
+              window.__voiceBrainCalls = [];
+              window.__providerStarts = 0;
+              window.fetch = async (url, options = {}) => {
+                const path = new URL(String(url), window.location.href).pathname;
+                const body = options.body ? JSON.parse(options.body) : null;
+                window.__voiceBrainCalls.push({path, body});
+                const sequence = window.__voiceBrainCalls.filter(
+                  call => call.path.endsWith('/voice/session/start')
+                ).length;
+                const payload = path.endsWith('/voice/session/start')
+                  ? {
+                      session_token: `voice-token-${sequence}`,
+                      session_id: `voice-session-${sequence}`,
+                      connection_url: 'wss://voice.example/session'
+                    }
+                  : {ok: true};
+                return {
+                  ok: true,
+                  status: 200,
+                  json: async () => payload
+                };
+              };
+              window.loadInterviewVoiceClient = async () => ({
+                Conversation: {
+                  startSession: async () => {
+                    window.__providerStarts += 1;
+                    return {
+                      endSession: () => window.__providerStarts === 1
+                        ? new Promise(() => {})
+                        : Promise.resolve()
+                    };
+                  }
+                }
+              });
+              showPage('page-analysis');
+              document.getElementById('phase2').style.display = 'block';
+              setInterviewInputEnabled(true);
+            }
+            """
+        )
+
+        page.get_by_role("button", name="Voice", exact=True).click()
+        page.locator("#iv-mic").click()
+        page.locator('#iv-mic[aria-label="End voice conversation"]').wait_for()
+
+        page.get_by_role("button", name="Text", exact=True).click()
+        page.wait_for_function("() => ivVoiceTransitioning === false")
+        assert page.locator("#iv-input").is_enabled()
+        assert page.evaluate(
+            "() => window.__voiceBrainCalls.filter(call => "
+            "call.path.endsWith('/voice/session/end')).length"
+        ) == 1
+
+        page.get_by_role("button", name="Voice", exact=True).click()
+        page.locator("#iv-mic").click()
+        page.wait_for_function("() => window.__providerStarts === 2")
+        page.locator('#iv-mic[aria-label="End voice conversation"]').wait_for()
+        assert page.evaluate("ivVoiceTeardownPromise") is None
+        browser.close()
+
+
 def test_signup_upload_grounds_discovery_in_committed_career_dna():
     sync_api = _require_browser_tests()
 
@@ -911,6 +1345,9 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
                 csrf_token: loginCsrf
               };
               await _onGoogleCredential({credential: 'google-credential'});
+              const preparationPage = document.querySelector('.page.active')?.id || '';
+              const preparationTitle = document.getElementById('welcome-title').textContent;
+              continueToResumeUpload();
               currentFile = new File(
                 ['A sufficiently long resume body for CSRF testing.'],
                 'resume.docx',
@@ -922,6 +1359,8 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
                 calls,
                 personId,
                 loginCsrfAfterAuth: _authConfig.csrf_token,
+                preparationPage,
+                preparationTitle,
                 activePage: document.querySelector('.page.active')?.id || '',
                 storedUser: JSON.parse(localStorage.getItem('starity_user') || '{}')
               };
@@ -963,6 +1402,10 @@ def test_signup_google_login_installs_session_csrf_before_resume_reserve():
         ],
         "personId": "authenticated-person",
         "loginCsrfAfterAuth": "",
+        "preparationPage": "page-welcome",
+        "preparationTitle": (
+            "Thank you for taking the first step toward advancing your career."
+        ),
         "activePage": "page-resume",
         "storedUser": {
             "person_id": "authenticated-person",
