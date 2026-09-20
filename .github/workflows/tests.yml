@@ -1,0 +1,79 @@
+name: Tests
+
+# deploy.yml gates on push to main - and deploys. Production ships from
+# career-dna-release by hand (AGENTS.md), which had drifted 170+ commits past
+# main, so nothing in CI ever ran the suite against what actually shipped.
+# This runs the same two gates as deploy.yml, on pull requests and on pushes
+# to the release branch, and deploys nothing.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - career-dna-release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python 3.12 unit and local integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+
+      - name: Run unit and local integration tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          RUN_AI_GATEWAY_INTEGRATION: "1"
+          RUN_AI_SERVICE_INTEGRATION: "1"
+        run: |
+          uv run --isolated --python 3.12 \
+            --with-requirements brain_api/requirements.txt \
+            --with-requirements career_dna_service/requirements.txt \
+            --with pytest==8.3.3 --with pytest-asyncio==0.24.0 \
+            python -m pytest -q -rs --ignore-glob='*browser*'
+
+  browser-test:
+    name: Chromium product browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+
+      - name: Install Chromium
+        run: |
+          uv run --isolated --python 3.12 \
+            --with playwright==1.61.0 \
+            python -m playwright install --with-deps chromium
+
+      # -rs: a browser test that skips prints an 's' and passes. Listing the
+      # skips is what makes a gate that silently ran nothing visible.
+      - name: Run product browser tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          RUN_BROWSER_TESTS: "1"
+        run: |
+          uv run --isolated --python 3.12 \
+            --with pytest==8.3.3 --with pytest-asyncio==0.24.0 \
+            --with playwright==1.61.0 \
+            python -m pytest -q -rs \
+            tests/test_starity_browser.py \
+            tests/test_starity_mobile_browser.py \
+            tests/test_product_coach_pricing_reliability.py \
+            tests/test_legacy_roadmap_pricing_reliability.py \
+            tests/test_product_hardening_browser.py \
+            tests/test_profile_browser.py

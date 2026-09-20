@@ -393,3 +393,127 @@ async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume(monkeyp
 
     assert failure.value.status_code == 415
     assert ".docx" in failure.value.detail
+
+
+# -- A file the parser cannot open is the person's to fix, never a 500 ---------
+#
+# pypdf and python-docx raise their own types for an encrypted, truncated or
+# mis-named file, and the handler mapped only ValueError to 422. Everything
+# else surfaced as "Internal Server Error - please try again", and the retry
+# failed the same way with no hint that the file itself was the problem.
+
+
+def _upload(name: str, content_type: str, payload: bytes) -> UploadFile:
+    return UploadFile(
+        file=BytesIO(payload), filename=name,
+        headers=Headers({"content-type": content_type}),
+    )
+
+
+def _stub_identity(monkeypatch):
+    async def identity_epoch(_person_id):
+        return 0
+
+    monkeypatch.setattr("memory.semantic.person_identity_epoch", identity_epoch)
+
+
+async def _refused(monkeypatch, upload: UploadFile) -> HTTPException:
+    _stub_identity(monkeypatch)
+    with pytest.raises(HTTPException) as failure:
+        await career_main.upload_resume_file(
+            BackgroundTasks(), person_id="api-person", file=upload,
+            upload_order=1, identity_epoch=0,
+        )
+    return failure.value
+
+
+@pytest.mark.asyncio
+async def test_a_corrupt_pdf_is_a_422_that_says_to_export_it_again(monkeypatch):
+    refused = await _refused(
+        monkeypatch,
+        _upload("cv.pdf", "application/pdf", b"%PDF-1.4\n" + b"\x00garbage" * 40),
+    )
+    assert refused.status_code == 422
+    assert "could not be read" in refused.detail
+    assert "Export" in refused.detail
+
+
+@pytest.mark.asyncio
+async def test_a_password_protected_pdf_is_a_422_that_names_the_password(monkeypatch):
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.encrypt(user_password="secret", owner_password="secret")
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    refused = await _refused(
+        monkeypatch, _upload("cv.pdf", "application/pdf", buffer.getvalue()),
+    )
+    assert refused.status_code == 422
+    assert "password-protected" in refused.detail
+
+
+@pytest.mark.asyncio
+async def test_an_owner_locked_pdf_still_uploads(monkeypatch):
+    """Print-restricted exports (LinkedIn, HR tools) are encrypted with an
+    owner password only and open with the empty user password pypdf already
+    tries. They must keep working - a check on reader.is_encrypted would have
+    refused them."""
+    from pypdf import PdfWriter
+    from pypdf.errors import FileNotDecryptedError
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.encrypt(user_password="", owner_password="owner-only")
+    buffer = BytesIO()
+    writer.write(buffer)
+
+    from career_dna_service.ingestion.file_parser import _extract_pdf
+
+    # The blank page has no text, so the outcome is the scanned-image message,
+    # which proves the pages were read rather than refused as encrypted.
+    with pytest.raises(ValueError) as refusal:
+        _extract_pdf(buffer.getvalue())
+    assert "password" not in str(refusal.value)
+    assert "no selectable text" in str(refusal.value)
+    assert not isinstance(refusal.value.__cause__, FileNotDecryptedError)
+
+
+@pytest.mark.asyncio
+async def test_a_doc_renamed_docx_is_a_422_that_says_to_save_it_again(monkeypatch):
+    refused = await _refused(
+        monkeypatch,
+        _upload(
+            "cv.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            b"\xd0\xcf\x11\xe0" + RESUME_TEXT.encode(),
+        ),
+    )
+    assert refused.status_code == 422
+    assert ".docx" in refused.detail
+
+
+# -- A reservation that is no longer current is a conflict, not an outage -------
+
+
+@pytest.mark.asyncio
+async def test_a_stale_reservation_is_a_409_not_a_503(monkeypatch):
+    """The person picked a second file before the first POST landed, so the
+    first upload's reservation is no longer their latest. Nothing is wrong
+    with the service, but it answered 503 "please retry", and the retry
+    re-sent the same dead order and got the same answer every time. A 409 is
+    what signup.html already routes to a fresh reservation."""
+    _install_durable_handoff(monkeypatch)
+
+    async def persist(**kwargs):
+        raise resume_jobs.ReservationNotCurrent("not the current reservation")
+
+    monkeypatch.setattr(resume_jobs, "persist", persist)
+
+    refused = await _refused(
+        monkeypatch, _upload("cv.txt", "text/plain", RESUME_TEXT.encode()),
+    )
+    assert refused.status_code == 409
+    assert "Choose the file again" in refused.detail

@@ -15,6 +15,8 @@ reads as employment so nothing written before the field existed changes.
 
 from __future__ import annotations
 
+import math
+
 from datetime import date
 
 import pytest
@@ -268,6 +270,24 @@ def test_unlabelled_legacy_duplicate_still_uses_the_compatibility_grouping():
         "Payments platform"
     ]
     assert standalone == []
+
+
+def test_a_dated_end_outweighs_a_stale_current_flag():
+    """A row that says both is_current and an end date ended on that date.
+
+    Letting the flag win stretched every such tenure to today: the dashboard
+    showed 7.7 years for a role the record dates 2019 to 2024."""
+    span = work_history.period({
+        "start_date": "2019-01-01", "end_date": "2024-12-31", "is_current": True,
+    })
+    assert span.end == date(2024, 12, 31).toordinal()
+    assert work_history.experience_years(
+        [{"title": "Senior Backend Engineer", "start_date": "2019-01-01",
+          "end_date": "2024-12-31", "is_current": True}],
+        today=date(2026, 9, 20),
+    ) == 6.0
+    # And with no usable end, the flag still means open.
+    assert work_history.period({"start_date": "2020-01", "is_current": True}).end == math.inf
 
 
 def test_a_project_only_profile_has_no_current_position():

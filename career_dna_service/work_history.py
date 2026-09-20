@@ -30,7 +30,7 @@ from typing import Any
 EMPLOYMENT = "employment"
 WORK_ENTRY_KINDS = frozenset({EMPLOYMENT, "engagement", "project"})
 
-_MONTH = re.compile(r"^(\d{4})(?:-(\d{1,2}))?")
+_DATE = re.compile(r"^(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?")
 _OPEN_ENDED = frozenset({"present", "current", "now", "ongoing"})
 
 
@@ -77,17 +77,27 @@ def employer_key(role: dict) -> str:
     return ""
 
 
-def _month(value: Any) -> int | None:
-    match = _MONTH.match(str(value or "").strip())
+def _day(value: Any) -> int | None:
+    """A date as a day ordinal; a bare year or month is its first day.
+
+    Days, not months: 2019-01-01 to 2024-12-31 is six years, and counting in
+    months read it as 5.9 - the last month of every dated tenure went missing.
+    """
+    match = _DATE.match(str(value or "").strip())
     if not match:
         return None
-    month = int(match.group(2)) - 1 if match.group(2) else 0
-    return int(match.group(1)) * 12 + month
+    year, month, day = (int(group or 1) for group in match.groups())
+    for candidate in ((year, month, day), (year, month, 1), (year, 1, 1)):
+        try:
+            return date(*candidate).toordinal()
+        except ValueError:
+            continue
+    return None
 
 
 @dataclass(frozen=True)
 class Period:
-    """Months since year zero; ``end`` is inf while the entry is open."""
+    """Day ordinals; ``end`` is inf while the entry is open."""
 
     start: int | None
     end: float | None
@@ -99,12 +109,17 @@ class Period:
 
 
 def period(role: dict) -> Period:
-    start = _month(role.get("start_date_raw") or role.get("start_date"))
+    start = _day(role.get("start_date_raw") or role.get("start_date"))
     end_raw = role.get("end_date_raw") or role.get("end_date")
+    end = _day(end_raw)
+    # A dated end is the stronger evidence: a row that says both is_current
+    # and "2024-12" ended in 2024, and letting the flag win stretched every
+    # such tenure to today.
+    if end is not None:
+        return Period(start, end)
     if role.get("is_current") or str(end_raw or "").strip().casefold() in _OPEN_ENDED:
         return Period(start, math.inf)
-    end = _month(end_raw)
-    return Period(start, end if end is not None else start)
+    return Period(start, start)
 
 
 def _within(outer: Period, inner: Period) -> bool:
@@ -234,8 +249,7 @@ def experience_years(roles: Any, *, today: date | None = None) -> float | None:
     job they were delivered in added their years on top of it, and the memory
     fact for one ~14-year career read closer to 28.
     """
-    today = today or date.today()
-    now = today.year * 12 + today.month - 1
+    now = (today or date.today()).toordinal()
     intervals: list[list[float]] = []
     for position in group(roles)[0]:
         span = position.period
@@ -254,7 +268,7 @@ def experience_years(roles: Any, *, today: date | None = None) -> float | None:
             merged[-1][1] = max(merged[-1][1], end)
         else:
             merged.append([start, end])
-    return round(sum(end - start for start, end in merged) / 12, 1)
+    return round(sum(end - start for start, end in merged) / 365.2425, 1)
 
 
 def payload(roles: Any) -> tuple[list[dict], list[dict]]:

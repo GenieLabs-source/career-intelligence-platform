@@ -82,6 +82,9 @@ async def _canonicalize_with_usage(
     try:
         parsed, response = await gateway.generate_json(
             task="extraction",
+            # 150 tokens is the answer, not room to think: a reasoning
+            # model spent it thinking and every skill fell to layer 4.
+            reasoning=False,
             max_tokens=150,
             # Same skill, same taxonomy, same answer - two ingests of one
             # resume must not disagree about what "Spring Boot" maps to.

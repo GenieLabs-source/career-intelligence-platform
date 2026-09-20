@@ -55,6 +55,11 @@ from .ingestion.discovery_pipeline import (
 )
 from .ingestion.phase1_pipeline import ingest_phase1
 from .ingestion.file_parser import detect_format, extract_text_from_bytes, MAX_BYTES, SUPPORTED_MIME
+from .ingestion.resume_jobs import ReservationNotCurrent
+
+# Reading the file has to fit inside the request, which CloudFront caps
+# at 60s; 40s leaves room for the durable hand-off that follows.
+_RESUME_TEXT_EXTRACTION_SECONDS = 40
 from .ingestion.outcome_pipeline import (
     record_outcome,
     get_application_tracker,
@@ -1413,17 +1418,44 @@ async def upload_resume_file(
             ),
         )
 
-    # Extract text
+    # Extract text - in a worker thread, and bounded. pypdf is pure Python;
+    # run inline on this process's one event loop, a large or badly built PDF
+    # stalled every status poll, the ingest lease heartbeats and /health for
+    # as long as it took, and past ~60s CloudFront answered 504 while the
+    # server, once unblocked, still queued the job - so the person re-uploaded
+    # and paid for two extractions. Nothing a parser raises is the service's
+    # fault, so nothing it raises may be a 500.
     try:
-        resume_text = extract_text_from_bytes(data, fmt)
+        resume_text = await asyncio.wait_for(
+            asyncio.to_thread(extract_text_from_bytes, data, fmt),
+            timeout=_RESUME_TEXT_EXTRACTION_SECONDS,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "This file took too long to read. Export the original document "
+                "as a PDF from Word or Google Docs (not a scan), then upload."
+            ),
+        )
+    except Exception as exc:
+        logger.warning(
+            "resume_text_extraction_failed person_id=%s format=%s error_type=%s",
+            person_id, fmt, type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=422,
+            detail="This file could not be read. Export it again, then upload.",
+        ) from exc
 
     if len(resume_text.strip()) < 100:
         raise HTTPException(
             status_code=422,
-            detail="Extracted text is too short to be a valid resume. "
-                   "Please check your file or paste the text directly.",
+            detail="Extracted text is too short to be a valid resume. Check the "
+                   "file, or export the original document as a PDF from Word or "
+                   "Google Docs and upload that.",
         )
 
     resume_fingerprint = hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
@@ -1461,6 +1493,16 @@ async def upload_resume_file(
         raise HTTPException(
             status_code=410,
             detail="Resume ingestion is disabled because this identity was erased.",
+        ) from exc
+    except ReservationNotCurrent as exc:
+        # signup.html routes a 409 to a fresh reservation; nothing here is
+        # an outage, and a retry of the same order can never succeed.
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This upload was replaced by a newer one. Choose the file "
+                "again to upload it."
+            ),
         ) from exc
     except Exception as exc:
         logger.warning(

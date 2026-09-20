@@ -2269,6 +2269,10 @@ async def _complete_discovery_guarded(
             try:
                 extraction_response = await gateway.generate(
                     task="extraction",
+                    # Transcription of accepted answers into a schema, like
+                    # the resume read: a thinking model spends this budget
+                    # thinking and cuts the JSON off (the 70889ee incident).
+                    reasoning=False,
                     max_tokens=_extraction_token_budget(
                         accepted_interactions,
                         attempt=attempt,

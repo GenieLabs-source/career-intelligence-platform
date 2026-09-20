@@ -31,6 +31,16 @@ _LIVE_ADMISSION_GRACE_SECONDS = 120
 _active_recovery_tasks: set[asyncio.Task[Any]] = set()
 
 
+class ReservationNotCurrent(ValueError):
+    """The upload's reservation is no longer the person's latest.
+
+    They picked a second file, or a second tab reserved, before this POST
+    landed. Nothing is wrong with the service, so this must not read as an
+    outage: reported as a 503 "please retry", the retry re-sent the same dead
+    order and got the same answer every time.
+    """
+
+
 _PERSIST_JOB_QUERY = """
 MATCH (person:Person {id: $person_id})
 WHERE person.deleted_at IS NULL
@@ -279,7 +289,7 @@ async def persist(
             },
         )
     if not rows:
-        raise RuntimeError(
+        raise ReservationNotCurrent(
             "resume ingest payload was not persisted for the current reservation"
         )
     row = rows[0]

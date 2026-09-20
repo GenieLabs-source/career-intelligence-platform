@@ -158,8 +158,10 @@ def test_the_output_ceiling_scales_with_the_document(monkeypatch):
     assert tokens("x" * 15000) > tokens("x" * 5239)
     assert tokens("x" * 200) >= 8000
     # The cap is the runaway guard, not a quality setting, so it sits well
-    # clear of any real document.
-    assert tokens("x" * 500000) == 80000
+    # clear of any real document - and no higher than a model will accept:
+    # above 64000 the provider answers 400 before generating, and that read
+    # as "temporarily unavailable" for every resume over ~16,000 characters.
+    assert tokens("x" * 500000) == 64000
     # No text - a rebuild that has not read the file yet - keeps a usable default.
     assert tokens("") == 32000
 
@@ -176,7 +178,7 @@ def test_the_output_ceiling_is_configurable_and_bounded(monkeypatch):
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "10")
     assert resume_pipeline._resume_extraction_max_tokens() == 4096
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "999999")
-    assert resume_pipeline._resume_extraction_max_tokens() == 80000
+    assert resume_pipeline._resume_extraction_max_tokens() == 64000
     monkeypatch.setenv("RESUME_EXTRACTION_MAX_TOKENS", "not-a-number")
     assert resume_pipeline._resume_extraction_max_tokens() == 32000
 

@@ -28,7 +28,14 @@ def get_driver() -> AsyncDriver:
             os.environ["NEO4J_URI"],
             auth=(os.environ["NEO4J_USER"], os.environ["NEO4J_PASSWORD"]),
             connection_timeout=3,
-            max_transaction_retry_time=2,
+            # A whole profile is one managed transaction that SETs shared
+            # Skill and Employer nodes; two uploads sharing "Python" can
+            # deadlock and Neo4j aborts one as a TransientError. The driver
+            # retries those with back-off starting near 1s, so 2s bought a
+            # single retry while the other batch was still running, and the
+            # paid extraction was lost with the write. 15s is inside the 60s
+            # request budget and covers an Aura connection reset as well.
+            max_transaction_retry_time=15,
             # AuraDB drops idle connections — a free instance pausing kills every
             # pooled one. verify_connectivity() opens a fresh connection and
             # succeeds, so readiness reported the graph as healthy while real

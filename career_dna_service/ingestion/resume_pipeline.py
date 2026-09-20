@@ -171,12 +171,15 @@ Rules:
 #
 # The ceiling is not a quality setting and never was - it is the guard against
 # a model that starts repeating itself and bills until something stops it. That
-# is the only thing the cap is for, so it sits well clear of any real document:
-# 80000 is roughly a twenty-thousand-character CV extracted in full, and
-# nothing reaches it except a response that has stopped making progress.
+# is the only thing the cap is for, so it sits well clear of any real document
+# and no higher than a model will accept - see _RESUME_EXTRACTION_CAP.
 _RESUME_EXTRACTION_TOKENS_PER_CHAR = 4.0
 _RESUME_EXTRACTION_FLOOR = 8000
-_RESUME_EXTRACTION_CAP = 80000
+# 64000 is the largest output any model in the tier table accepts; above it
+# the provider answers 400 before generating, which read as "temporarily
+# unavailable" for every resume over ~16,000 characters. A read that needs
+# more is split by section (see _extraction_was_truncated).
+_RESUME_EXTRACTION_CAP = 64000
 _DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 32000
 
 
@@ -410,6 +413,24 @@ def _provider_failure_response(error: ProviderError) -> dict[str, Any]:
             "message": (
                 "Resume analysis is unavailable because the AI provider is not "
                 "configured. Your saved resume data was not changed."
+            ),
+            "retryable": False,
+            "provider_status_code": status_code,
+        }
+    if isinstance(status_code, int) and 400 <= status_code < 500 and status_code not in {
+        401, 402, 403, 408, 429,
+    }:
+        # The provider refused the request itself - a body it will not
+        # accept, most often max_tokens above the model's output limit.
+        # This is not a blip: reported as "temporarily unavailable, retry"
+        # it sent people back to retry a request that fails every time.
+        return {
+            "status": "error",
+            "reason": "ai_provider_rejected_request",
+            "message": (
+                "The AI provider rejected this resume read, so it was not "
+                "processed. Your saved resume data was not changed. A shorter "
+                "resume may succeed; otherwise contact support with this message."
             ),
             "retryable": False,
             "provider_status_code": status_code,
@@ -2827,18 +2848,30 @@ async def _sync_resume_memory(
         source="resume_pipeline",
         replace_source=True,
     )
-    await episodic.write_event(
-        person_id=person_id,
-        turn_type="resume_uploaded",
-        content={
-            "current_title": current_title,
-            "experience_years": experience_years,
-            "skills_count": len(skill_names),
-            "work_history_entries": len(entries),
-        },
-        source="resume_pipeline",
-        idempotency_key=f"resume_uploaded:{resume_event_id}",
-    )
+    try:
+        await episodic.write_event(
+            person_id=person_id,
+            turn_type="resume_uploaded",
+            content={
+                "current_title": current_title,
+                "experience_years": experience_years,
+                "skills_count": len(skill_names),
+                "work_history_entries": len(entries),
+            },
+            source="resume_pipeline",
+            idempotency_key=f"resume_uploaded:{resume_event_id}",
+        )
+    except episodic.IdempotencyConflictError:
+        # The event for this resume is already on record. Its content is
+        # derived - the experience figure changes when the formula does
+        # (9f6b890) - so a rebuild or a replay of the same file reached
+        # here with a different payload, and the conflict turned every
+        # such run into a permanent "partial" that re-uploading the same
+        # resume could never clear. The facts above were replaced by
+        # source and are current; the first event stands.
+        logger.info(
+            "resume_uploaded event already recorded person_id=%s", person_id
+        )
 
 
 async def _record_memory_sync_status(source_id: str, status: str) -> None:
@@ -3207,6 +3240,11 @@ def _quality_failure_response(
         "person_id": person_id,
         "resume_fingerprint": resume_fingerprint,
         "graph_status": "not_written",
+        # A gate failure is one model draw: the history shows the same file
+        # passing on the next attempt (8c38410, 2454273). Without this the
+        # job cache replayed the failure to every "Retry upload" for an hour
+        # and the person was told to pick another resume.
+        "retryable": True,
         "reused_snapshot": reused_snapshot,
         "validation": validation,
         "diagnostics": {
