@@ -630,7 +630,7 @@ def test_the_banner_trusts_the_server_not_the_query_parameter():
     source = (ROOT / "ui/product/profile.html").read_text(encoding="utf-8")
 
     banner = source[source.index("function showUpgradeBanner"):]
-    banner = banner[:banner.index("var topAvatar")]
+    banner = banner[:banner.index("// Calculate experience from actual role dates")]
     assert "'/billing/status/'" in banner
     assert "billing.plan" in banner
     assert "=== 'free'" in banner.replace('"', "'")

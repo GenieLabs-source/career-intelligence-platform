@@ -462,7 +462,9 @@ def _interview_plan_from_profile(profile: dict[str, Any] | None) -> dict[str, An
         # ceiling this used to have rather than shortening the conversation.
         # The required questions still open and close it.
         planned = MAX_TURNS
+    identity = profile.get("identity") if isinstance(profile.get("identity"), dict) else {}
     return {
+        "identity_name": _safe_label(identity.get("name"), limit=48),
         "roles": roles,
         "sections": sections,
         "gaps": gaps,
@@ -1371,6 +1373,10 @@ async def start_discovery(
     onboarding_answers = _allowlisted_onboarding_context(onboarding_answers)
     canonical_summary = await _load_canonical_summary(person_id)
     plan = await _load_interview_plan(person_id, resume_sections)
+    # The onboarding form sends the account's name. The interview is about the
+    # person the resume names, and greeted "Sneha" while reading Prajesh's CV.
+    if plan.get("identity_name"):
+        onboarding_answers = {**onboarding_answers, "name": plan["identity_name"]}
 
     context_parts = []
     if canonical_summary:

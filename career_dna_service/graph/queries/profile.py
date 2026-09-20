@@ -17,6 +17,35 @@ class PersonNotFoundError(LookupError):
     """Raised when a profile identity is absent or has been tombstoned."""
 
 
+def _identity_from_snapshot(snapshot: dict) -> dict:
+    """Who this profile is about, and which source the name came from.
+
+    Onboarding writes the account's name onto the Person. The resume names its
+    own subject, and that is the person the page and the coach should address -
+    the two differ whenever someone signs in with one account and uploads a
+    resume for themselves under another name, which is exactly when a greeting
+    by the wrong name is most jarring. A name the person typed into Edit
+    Profile outranks both.
+    """
+    account_name = snapshot.get("account_name") or None
+    resume_name = snapshot.get("resume_name") or None
+    if snapshot.get("name_source") == "user" and account_name:
+        name, source = account_name, "user"
+    elif resume_name:
+        name, source = resume_name, "resume"
+    else:
+        name, source = account_name, "account" if account_name else None
+    return {
+        "name": name,
+        "name_source": source,
+        "current_title": snapshot.get("current_title") or None,
+        "current_company": snapshot.get("current_company") or None,
+        "sector": snapshot.get("sector") or None,
+        "current_salary": snapshot.get("current_salary"),
+        "location": snapshot.get("location") or None,
+    }
+
+
 async def _active_person_snapshot(person_id: str) -> dict:
     rows = await run_query("""
         OPTIONAL MATCH (p:Person {id: $pid})
@@ -25,6 +54,14 @@ async def _active_person_snapshot(person_id: str) -> dict:
         RETURN p.current_resume_fingerprint AS current_resume_fingerprint,
                p.current_resume_upload_order AS resume_version,
                toString(s.updated_at) AS resume_updated_at,
+               p.name AS account_name,
+               p.resume_name AS resume_name,
+               p.name_source AS name_source,
+               p.current_title AS current_title,
+               p.current_company AS current_company,
+               p.sector AS sector,
+               p.current_salary AS current_salary,
+               p.location AS location,
                CASE
                  WHEN p IS NULL OR p.deleted_at IS NOT NULL THEN false
                  ELSE true
@@ -570,6 +607,7 @@ async def get_full_profile(person_id: str) -> dict:
 
     profile = {
         "person_id": person_id,
+        "identity": _identity_from_snapshot(snapshot),
         "current_resume_fingerprint": current_resume_fingerprint,
         # Real version identity: how many resumes this person has committed.
         # The design comp showed "Version 2.4", which nothing produces.

@@ -702,7 +702,7 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
   function deriveModel() {
     var bp = state.brainProfile || {};
     var gp = state.graphProfile || {};
-    var identity = bp.identity || {};
+    var identity = window.StarityAPI.personIdentity(gp, bp, dna);
     var roles = Array.isArray(gp.roles) ? gp.roles : [];
     var graphSkills = Array.isArray(gp.skills) ? gp.skills : [];
     var achievements = Array.isArray(gp.achievements) ? gp.achievements : [];
@@ -714,7 +714,7 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
     var careerHistory = Array.isArray(bp.career_history)
       ? bp.career_history : (dna.work_history || []);
     var brainSkills = Array.isArray(bp.skills) ? bp.skills : [];
-    var name = identity.name || dna.name || user.name || '';
+    var name = identity.name || user.name || '';
     var email = identity.email || dna.email || user.email || '';
     var phone = identity.phone || dna.phone || '';
     var locationRaw = identity.location ||

@@ -1888,29 +1888,42 @@ async def _process_resume_upload(
             person_id,
             expected_identity_epoch=identity_epoch,
         )
-        embedding_usage = await _generate_embeddings(
-            person_id,
-            expected_resume_fingerprint=result.get("resume_fingerprint"),
-            expected_upload_order=result.get("upload_order"),
-            expected_identity_epoch=identity_epoch,
-        )
-        enriched = {
-            **_include_embedding_usage(result, embedding_usage),
-            **trailer,
-            "finished_at": _utc_now_iso(),
-        }
-        _log_resume_ingest_spend(enriched, source="upload")
+        # The person's result is final here. Embeddings are a post-step - a
+        # narrative read, twenty profile queries and a provider call - and sat
+        # between the commit and the status the page was polling for, adding
+        # ~40s to every upload before anyone saw their profile.
+        finished = {**result, **trailer, "finished_at": _utc_now_iso()}
         await _cancel_resume_job_heartbeat(heartbeat_task)
         heartbeat_task = None
         written = await cache.set_resume_job(
             person_id,
-            _resume_job_record(enriched, trailer),
+            _resume_job_record(finished, trailer),
         )
         await _complete_durable_resume_job(
             written=written,
             person_id=person_id,
             durable_job_id=durable_job_id,
             durable_claim_id=durable_claim_id,
+        )
+        try:
+            embedding_usage = await _generate_embeddings(
+                person_id,
+                expected_resume_fingerprint=result.get("resume_fingerprint"),
+                expected_upload_order=result.get("upload_order"),
+                expected_identity_epoch=identity_epoch,
+            )
+        except semantic_memory.PersonErasedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the profile is already committed
+            # Before the reorder this exception reached the outer handler and
+            # rewrote a finished upload as "could not be processed".
+            logger.warning(
+                "resume_embeddings_post_step_failed person_id=%s error_type=%s",
+                person_id, type(exc).__name__,
+            )
+            embedding_usage = {}
+        _log_resume_ingest_spend(
+            _include_embedding_usage(finished, embedding_usage), source="upload",
         )
     except semantic_memory.PersonErasedError:
         # Deletion/reactivation won after this upload was accepted. The old
@@ -3877,6 +3890,76 @@ def _bounded_multi_answer(
             f"{_PHASE1_MULTI_ANSWER_MAX_TOTAL} characters"
         )
     return value
+
+
+class IdentityUpdateRequest(BaseModel):
+    """What Edit Profile may change. Every field optional; at least one given."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    current_title: str | None = Field(default=None, max_length=200)
+    current_company: str | None = Field(default=None, max_length=200)
+    sector: str | None = Field(default=None, max_length=120)
+    current_salary: float | None = Field(default=None, ge=0, le=100_000_000)
+    location: str | None = Field(default=None, max_length=200)
+
+    def provided(self) -> dict[str, Any]:
+        return {
+            key: (value.strip() if isinstance(value, str) else value)
+            for key, value in self.model_dump().items()
+            if value is not None
+        }
+
+
+@app.patch("/career-dna/profile/{person_id}/identity")
+async def update_profile_identity(
+    person_id: str,
+    req: IdentityUpdateRequest,
+    request: Request = None,
+) -> dict[str, Any]:
+    """Edit the identity the profile shows: name, title, company, sector, CTC, location.
+
+    These live on the Person node - the graph is the profile's source of truth
+    (ADR-001) - and a name set here outranks both the account name onboarding
+    wrote and the name the resume gave, because the person typed it.
+    """
+    from . import cache
+    from .graph.neo4j_client import run_write_batch
+    from .graph.queries.profile import PersonNotFoundError, get_full_profile
+
+    await authorize_person(request, person_id)
+    fields = req.provided()
+    if not fields:
+        raise HTTPException(status_code=422, detail="Nothing to update.")
+    assignments = ", ".join(f"p.{key} = ${key}" for key in fields)
+    if "name" in fields:
+        assignments += ", p.name_source = 'user'"
+    try:
+        async with _person_write_guard(person_id):
+            await run_write_batch([(
+                f"""
+                MATCH (p:Person {{id: $person_id}})
+                WHERE p.deleted_at IS NULL
+                SET {assignments}, p.identity_updated_at = datetime()
+                RETURN p.id AS id
+                """,
+                {"person_id": person_id, **fields},
+            )])
+            await cache.invalidate_person(person_id)
+            profile = await get_full_profile(person_id)
+    except PersonNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Person not found") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "profile_storage_unavailable",
+                "message": "Your profile could not be saved. Please retry.",
+                "retryable": True,
+            },
+        ) from exc
+    return {"person_id": person_id, "identity": profile["identity"]}
 
 
 class Phase1Request(BaseModel):

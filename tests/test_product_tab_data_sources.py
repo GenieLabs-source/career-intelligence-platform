@@ -51,7 +51,9 @@ def test_profile_sidebar_links_to_the_pages_the_other_tabs_link_to():
 
     assert 'href="roadmap.html"' in source
     assert 'href="settings.html"' in source
-    assert 'href="coach.html?mode=discovery"' in source
+    # Edit Profile used to be this link; it is a dialog on the page now, so
+    # the coach is reached from the sidebar like every other page.
+    assert 'href="coach.html"' in source
 
 
 def test_every_tab_search_box_is_a_real_input():

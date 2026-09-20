@@ -70,7 +70,11 @@ def test_a_separate_model_splits_the_read_by_section_group(monkeypatch):
 
     passes = resume_pipeline._extraction_passes()
 
-    assert [task for task, _ in passes] == ["extraction_reasoning", "extraction"]
+    # Three groups, balanced by how much each makes the model write: the
+    # roles with their achievements, the skills, and the copying sections.
+    assert [task for task, _ in passes] == [
+        "extraction_reasoning", "extraction_reasoning", "extraction",
+    ]
     assert resume_pipeline._task_for_section("work_history") == "extraction_reasoning"
     assert resume_pipeline._task_for_section("skills") == "extraction_reasoning"
     assert resume_pipeline._task_for_section("education") == "extraction"
@@ -103,11 +107,11 @@ async def test_two_passes_merge_into_one_extraction_and_one_usage(monkeypatch):
     assert read.extraction["contract_version"] == "resume_extraction.v2"
     # The pass prompt names its sections and forbids the rest.
     reasoning_call = next(c for c in gateway.calls if c["task"] == "extraction_reasoning")
-    assert '"work_history", "achievements", "skills"' in reasoning_call["user"]
+    assert '"work_history", "achievements"' in reasoning_call["user"]
     assert "Every other section must be an empty list" in reasoning_call["user"]
     assert all(call["temperature"] == 0.0 for call in gateway.calls)
-    # Usage is the sum of both calls and names both models.
-    assert read.usage["total_tokens"] == 300
+    # Usage is the sum of all three calls and names both models once each.
+    assert read.usage["total_tokens"] == 450
     assert read.usage["model"] == "sonnet + haiku"
     assert read.truncated is False
 

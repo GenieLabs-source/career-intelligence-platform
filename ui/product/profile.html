@@ -196,8 +196,19 @@
   .future .fp{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
   .future .fp:first-child{border-top:none}
   .future .fp .num{font-weight:700;color:var(--blue-d)}
-  .sec-add{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line);background:var(--card);color:var(--sub);font-size:16px;cursor:pointer;display:grid;place-items:center;margin-left:auto;transition:.15s;flex:none;line-height:1}
-  .sec-add:hover{border-color:var(--blue-d);color:var(--blue-d);background:var(--blue-soft)}
+  dialog{border:0;border-radius:12px;padding:0;max-width:520px;width:calc(100% - 32px);box-shadow:var(--sh,0 12px 40px rgba(26,22,20,.18))}
+  dialog::backdrop{background:rgba(26,22,20,.45)}
+  .dialog-body{padding:20px 22px}
+  .dialog-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+  .dialog-head h2{margin:0 0 3px;font-size:16px}
+  .dialog-head p{margin:0;font-size:12px;color:var(--faint,var(--sub));line-height:1.5}
+  .icon-button{border:0;background:none;font-size:18px;color:var(--faint,var(--sub));cursor:pointer;line-height:1}
+  .field{margin-top:13px}
+  .field label{display:block;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--faint,var(--sub));margin-bottom:5px}
+  .field input{width:100%;border:.5px solid var(--line);border-radius:8px;padding:9px 11px;font-family:inherit;font-size:13px;background:#fff;color:var(--ink,inherit)}
+  .field-help{margin:5px 0 0;font-size:11px;color:var(--faint,var(--sub))}
+  .form-error{margin:10px 0 0;font-size:12.5px;color:var(--r-d,#b3261e);font-weight:600}
+  .dialog-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:18px}
   .mobile-feedback{display:none}
   @media(max-width:1000px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
@@ -241,7 +252,7 @@
       <!-- title -->
       <div class="ph">
         <div><h1>Professional Profile</h1><p>Your Career Intelligence Repository powered by <b style="color:var(--blue-d)">Career DNA</b></p></div>
-        <div class="acts"><a class="btn" href="coach.html?mode=discovery">✎ Edit Profile</a><button class="btn primary" onclick="location.reload()">⟳ Refresh Insights</button></div>
+        <div class="acts"><button class="btn" type="button" id="edit-profile-open">✎ Edit Profile</button></div>
       </div>
 
       <div class="upgraded" id="upgrade-banner" role="status" hidden>
@@ -308,7 +319,7 @@
 
       <!-- why you stand out (the comp's standout grid; ours are real achievements) -->
       <div class="card">
-        <div class="row" style="margin-bottom:14px"><h3 class="h2">Why You Stand Out</h3><span class="tag green" id="ach-count">&mdash;</span><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add achievements">&#65291;</button></div>
+        <div class="row" style="margin-bottom:14px"><h3 class="h2">Why You Stand Out</h3><span class="tag green" id="ach-count">&mdash;</span></div>
         <div class="stand" id="ach-grid">
           <div class="s"><div class="ic">&mdash;</div><div><div class="t">&mdash;</div><div class="d">Complete your Career DNA to see what makes you stand out.</div></div></div>
         </div>
@@ -332,7 +343,7 @@
 
       <!-- career narrative -->
       <div class="card">
-        <div class="row" style="margin-bottom:10px"><h3 class="h2">Career Narrative</h3><span class="tag" id="hs-tag">From Discovery</span><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Discover strengths">&#65291;</button></div>
+        <div class="row" style="margin-bottom:10px"><h3 class="h2">Career Narrative</h3><span class="tag" id="hs-tag">From Discovery</span></div>
         <div id="hs-content"><p class="muted" style="margin:0;font-size:13px;line-height:1.6;font-style:italic">Complete your Career DNA discovery to reveal your career narrative.</p></div>
         <div class="sec-h" style="margin:14px 0 8px">Consistency signals</div>
         <div class="chips" id="signal-chips"><span class="chip faint">No recurring signals identified yet.</span></div>
@@ -340,7 +351,7 @@
 
       <!-- career history timeline -->
       <div class="card timeline" id="timeline-card">
-        <div class="row" style="margin-bottom:6px"><h3 class="h2">Career History Timeline</h3><button class="sec-add" onclick="location.href='resume.html'" title="Upload resume">&#65291;</button></div>
+        <div class="row" style="margin-bottom:6px"><h3 class="h2">Career History Timeline</h3></div>
         <div id="timeline-content"><p class="muted" style="margin:8px 0;font-size:13px">No roles found yet. Upload your resume to populate.</p></div>
       </div>
 
@@ -374,7 +385,7 @@
       <!-- skills + development areas -->
       <div class="grid c2">
         <div class="card" data-feature="skills_intelligence">
-          <div class="row" style="margin-bottom:6px"><h3 class="h2">Skills Intelligence</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Add skills">&#65291;</button></div>
+          <div class="row" style="margin-bottom:6px"><h3 class="h2">Skills Intelligence</h3></div>
           <div class="faint tiny" style="margin-bottom:6px">Comprehensive mapping of validated &amp; inferred capabilities</div>
           <div id="skills-list" data-feature-body><p class="muted" style="font-size:13px">No skills data yet.</p></div>
         </div>
@@ -410,7 +421,7 @@
 
       <!-- work style & personality intelligence -->
       <div class="card" data-feature="work_style">
-        <div class="row" style="margin-bottom:14px"><h3 class="h2">Work Style &amp; Personality Intelligence</h3><button class="sec-add" onclick="location.href='coach.html?mode=discovery'" title="Update work style">&#65291;</button></div>
+        <div class="row" style="margin-bottom:14px"><h3 class="h2">Work Style &amp; Personality Intelligence</h3></div>
         <div id="workstyle-content" data-feature-body><p class="muted" style="font-size:13px">No work style data yet.</p></div>
       </div>
 
@@ -439,6 +450,23 @@
     </div>
   </div>
 </div>
+
+<dialog id="edit-profile-dialog" aria-labelledby="edit-profile-title">
+  <form class="dialog-body" id="edit-profile-form" novalidate>
+    <div class="dialog-head">
+      <div><h2 id="edit-profile-title">Edit profile</h2><p>What your profile shows about you. Your resume and interview answers stay as they are.</p></div>
+      <button class="icon-button" type="button" id="edit-profile-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="field"><label for="ep-name">Name</label><input id="ep-name" name="name" maxlength="200" autocomplete="name" required></div>
+    <div class="field"><label for="ep-title">Current title</label><input id="ep-title" name="current_title" maxlength="200" autocomplete="organization-title"></div>
+    <div class="field"><label for="ep-company">Company</label><input id="ep-company" name="current_company" maxlength="200" autocomplete="organization"></div>
+    <div class="field"><label for="ep-sector">Sector</label><input id="ep-sector" name="sector" maxlength="120" placeholder="e.g. Fintech, Healthcare, IT Services"></div>
+    <div class="field"><label for="ep-ctc">Current CTC (LPA)</label><input id="ep-ctc" name="ctc_lpa" type="number" min="0" max="10000" step="0.5" inputmode="decimal"><p class="field-help">Lakhs per annum: 18 means ₹18,00,000.</p></div>
+    <div class="field"><label for="ep-location">Location</label><input id="ep-location" name="location" maxlength="200" autocomplete="address-level2"></div>
+    <p class="form-error" id="edit-profile-error" hidden></p>
+    <div class="dialog-actions"><button class="btn" type="button" id="edit-profile-cancel">Cancel</button><button class="btn primary" type="submit" id="edit-profile-save">Save</button></div>
+  </form>
+</dialog>
 <script>
 window.StarityAPI.withLoading('Loading your professional profile...', async function () {
   function storedObject(key) {
@@ -560,15 +588,11 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
   }
 
   // ── Identity ──
-  var identity = (bp && bp.identity) || {};
-  var name = identity.name || dna.name || user.name || 'Your Name';
-  var initials = name.split(' ').map(function(w){return w[0]}).join('').slice(0,2).toUpperCase();
-  var title = identity.current_title || dna.title || '';
-  var company = identity.current_company || dna.company || '';
-  var sector = identity.sector || dna.sector || '';
-  var salaryRaw = identity.current_salary || dna.salary_target || 0;
-  var salary = salaryRaw >= 100000 ? Math.round(salaryRaw / 100000) + ' LPA' : (salaryRaw ? salaryRaw + ' LPA' : '');
-  var location = arrJoin(identity.location || dna.locations || dna.location || '');
+  // The graph's identity carries the name the resume gave, or one typed into
+  // Edit Profile. Brain's identity and the local demo record fill in behind
+  // it; the login name is the last resort, not the first.
+  var identity = window.StarityAPI.personIdentity(gp, bp, dna);
+  var salary = lpaLabel(identity.current_salary);
   var careerStage = (gp && gp.career_stage) || dna.career_stage || '';
 
   // Use graph roles for title, company, and experience — actual resume data, not estimates
@@ -577,14 +601,122 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
   var positions = timeline.positions.map(function (p) { return p.lead; });
   var currentRole = positions.find(function (role) { return role.is_current; }) ||
     positions[0] || null;
-  if (!title && currentRole) {
-    title = currentRole.title || currentRole.title_canonical || currentRole.title_raw || '';
-    if (!company && currentRole) company = currentRole.employer || currentRole.company || '';
-  }
-  var displayTitle = title ? (title + (company ? ' at ' + company : '')) : 'Not specified';
 
-  document.getElementById('p-name').textContent = name;
-  document.getElementById('p-photo').dataset.initials = initials;
+  function lpaLabel(rupees) {
+    if (!rupees) return '';
+    return (rupees >= 100000 ? Math.round(rupees / 100000 * 10) / 10 : rupees) + ' LPA';
+  }
+
+  // The identity card, the map centre and the top avatar, painted from one
+  // record so a save from Edit Profile repaints them without a reload.
+  function paintIdentity(person) {
+    var name = person.name || user.name || 'Your Name';
+    var initials = name.split(' ').map(function(w){return w[0]}).join('').slice(0,2).toUpperCase();
+    var title = person.current_title || '';
+    var company = person.current_company || '';
+    if (!title && currentRole) {
+      title = currentRole.title || currentRole.title_canonical || currentRole.title_raw || '';
+      if (!company) company = currentRole.employer || currentRole.company || '';
+    }
+    var ctc = lpaLabel(person.current_salary);
+    var place = arrJoin(person.location || '');
+    document.getElementById('p-name').textContent = name;
+    document.getElementById('p-photo').dataset.initials = initials;
+    var topAvatar = document.getElementById('top-avatar');
+    if (topAvatar) {
+      topAvatar.textContent = initials;
+      topAvatar.setAttribute('title', name);
+    }
+    document.getElementById('p-map-name').textContent = name;
+    document.getElementById('p-title').textContent = title ? (title + (company ? ' at ' + company : '')) : 'Not specified';
+    document.getElementById('p-sector').textContent = person.sector || '—';
+    document.getElementById('p-loc').textContent = place ? '📍 ' + place : '📍 —';
+    document.getElementById('p-ctc').textContent = ctc || '—';
+    var ctcTag = document.getElementById('p-ctc-tag');
+    ctcTag.textContent = ctc;
+    ctcTag.hidden = !ctc;
+  }
+  paintIdentity(identity);
+
+  // ── Edit Profile ──
+  // Name, title, company, sector, CTC and location, saved to the graph and
+  // painted in place. The old button sent people to the discovery interview.
+  (function wireEditProfile() {
+    var dialog = document.getElementById('edit-profile-dialog');
+    var form = document.getElementById('edit-profile-form');
+    var opener = document.getElementById('edit-profile-open');
+    if (!dialog || !form || !opener) return;
+    var errorEl = document.getElementById('edit-profile-error');
+    var saveButton = document.getElementById('edit-profile-save');
+    function showError(message) {
+      errorEl.textContent = message || '';
+      errorEl.hidden = !message;
+    }
+    function openDialog() {
+      form.elements.name.value = identity.name || user.name || '';
+      form.elements.current_title.value = identity.current_title || '';
+      form.elements.current_company.value = identity.current_company || '';
+      form.elements.sector.value = identity.sector || '';
+      form.elements.ctc_lpa.value = identity.current_salary
+        ? String(Math.round(identity.current_salary / 100000 * 10) / 10) : '';
+      form.elements.location.value = arrJoin(identity.location || '');
+      showError('');
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+      form.elements.name.focus();
+    }
+    function closeDialog() {
+      if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+      else dialog.removeAttribute('open');
+    }
+    opener.addEventListener('click', openDialog);
+    document.getElementById('edit-profile-close').addEventListener('click', closeDialog);
+    document.getElementById('edit-profile-cancel').addEventListener('click', closeDialog);
+    form.addEventListener('submit', async function saveIdentity(event) {
+      event.preventDefault();
+      var body = {
+        name: form.elements.name.value.trim(),
+        current_title: form.elements.current_title.value.trim(),
+        current_company: form.elements.current_company.value.trim(),
+        sector: form.elements.sector.value.trim(),
+        location: form.elements.location.value.trim()
+      };
+      if (!body.name) {
+        showError('Add your name.');
+        form.elements.name.focus();
+        return;
+      }
+      var lpa = form.elements.ctc_lpa.value.trim();
+      if (lpa) {
+        var lakhs = Number(lpa);
+        if (!Number.isFinite(lakhs) || lakhs < 0) {
+          showError('CTC is a number of lakhs per annum, like 18 or 24.5.');
+          return;
+        }
+        body.current_salary = Math.round(lakhs * 100000);
+      } else if (identity.current_salary) {
+        body.current_salary = 0;
+      }
+      saveButton.disabled = true;
+      showError('');
+      try {
+        var response = await window.StarityAPI.careerDna(
+          '/career-dna/profile/' + encodeURIComponent(pid) + '/identity',
+          {method: 'PATCH', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)}
+        );
+        var saved = await responseJson(response, 'Profile update');
+        if (gp) gp.identity = saved.identity;
+        identity = window.StarityAPI.personIdentity(saved, bp, dna);
+        paintIdentity(identity);
+        closeDialog();
+      } catch (error) {
+        showError('Your profile could not be saved. Please retry.');
+        console.warn('Profile update:', error);
+      } finally {
+        saveButton.disabled = false;
+      }
+    });
+  })();
   // ── Post-checkout banner ──
   // Checkout redirects here after a verified payment. The plan name is read
   // back from the server, never from ?upgraded= - anyone can type that
@@ -592,11 +724,11 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
   // make is worse than no banner at all. The parameter only decides whether
   // to look.
   (async function showUpgradeBanner() {
-    // window.location, not location: this function declares "var location"
-    // for the candidate's city, which hoists and shadows window.location for
-    // the whole enclosing scope. Bare location.search then resolves to
-    // String.prototype.search - a function, not the query string - and every
-    // read fails silently.
+    // window.location, not location: a "var location" for the candidate's
+    // city once shadowed window.location for the whole enclosing scope. Bare
+    // location.search then resolved to String.prototype.search - a function,
+    // not the query string - and every read failed silently. The declaration
+    // is gone; the explicit form stays.
     var params = new URLSearchParams(window.location.search);
     if (!params.has('upgraded') || !pid) return;
     var banner = document.getElementById('upgrade-banner');
@@ -638,19 +770,6 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
     hideCareerMapIfUnlockedAndEmpty(status);
   });
 
-  var topAvatar = document.getElementById('top-avatar');
-  if (topAvatar) {
-    topAvatar.textContent = initials;
-    topAvatar.setAttribute('title', name);
-  }
-  document.getElementById('p-map-name').textContent = name;
-  document.getElementById('p-title').textContent = displayTitle;
-  document.getElementById('p-sector').textContent = sector || '—';
-  document.getElementById('p-loc').textContent = location ? '📍 ' + location : '📍 —';
-  document.getElementById('p-ctc').textContent = salary || '—';
-  var ctcTag = document.getElementById('p-ctc-tag');
-  ctcTag.textContent = salary;
-  ctcTag.hidden = !salary;
 
   // Calculate experience from actual role dates (month/year from resume)
   var measuredExperience = positions.length

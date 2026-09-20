@@ -278,15 +278,16 @@ async def test_a_truncated_whole_schema_read_is_retried_one_group_at_a_time(
 
     read = await resume_pipeline._read_resume(RESUME_TEXT)
 
-    # One whole-schema pass, then one call per section group.
-    assert len(calls) == 3
+    # One whole-schema pass, then one call per section group. The groups
+    # went from two to three when the read was balanced by output size.
+    assert len(calls) == 4
     assert calls[0]["user"].count("Return only the") == 0
     assert read.truncated is False
     assert read.extraction["work_history"] == replies["work_history"]
     assert read.extraction["education"] == replies["education"]
     # The cut-off reading was billed too, so it stays in the usage record.
-    assert read.usage["estimated_cost_usd"] == pytest.approx(0.2287 + 0.05 + 0.05)
-    assert read.usage["output_tokens"] == 22044 + 5000 + 5000
+    assert read.usage["estimated_cost_usd"] == pytest.approx(0.2287 + 0.05 * 3)
+    assert read.usage["output_tokens"] == 22044 + 5000 * 3
 
 
 @pytest.mark.asyncio

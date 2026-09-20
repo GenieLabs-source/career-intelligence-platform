@@ -273,6 +273,8 @@ existing_neo4j_secret_arn = "arn:aws:secretsmanager:ap-south-1:849076101268:secr
 | `ai_model_frontier` | `AI_MODEL_FRONTIER` | `anthropic/claude-opus-4.8` |
 | `ai_model_pricing` | `AI_MODEL_PRICING_JSON` — input/output USD per 1M tokens, keyed by slug | one entry per slug above |
 
+The career-dna task also sets `RESUME_EXTRACTION_PARALLEL=true` (in `ecs.tf`, not a variable): a resume is read as three concurrent extraction calls - roles with achievements, skills, and the copying sections - so an upload waits for the largest group rather than the whole schema. Each ingest logs `resume_ingest_phase phase=<extraction|canonicalization|graph_commit> ms=<n>` so a slow upload can be read off CloudWatch by phase.
+
 Extraction has its own slug because it emits roughly two output tokens per
 input character and needs a model with a large output ceiling; triage and
 audit are short calls that would only cost more on a bigger model. **Any slug

@@ -4439,3 +4439,39 @@ async def test_redo_clears_the_failure_the_session_already_recovered_from():
         assert repaired["completion_error_reason"] is None
     finally:
         _sessions.pop(session_id, None)
+
+
+@pytest.mark.asyncio
+async def test_the_interview_greets_the_person_the_resume_names(monkeypatch):
+    """The onboarding form sends the login's name; the resume's subject wins.
+
+    A signup greeted "Hi Sneha" over a resume headed PRAJESH MESHRAM.
+    """
+    class Gateway:
+        async def generate(self, **kwargs):
+            return AIResponse(
+                text="What measurable impact are you most proud of?",
+                provider="test-provider",
+                model="discovery-model",
+            )
+
+    async def canonical_summary(_person_id):
+        return "Current: Senior Backend Engineer at FinGrid"
+
+    async def plan(_person_id, _resume_sections=None):
+        return discovery_pipeline._interview_plan_from_profile({
+            "identity": {"name": "Prajesh Meshram", "name_source": "resume"},
+        })
+
+    monkeypatch.setattr(discovery_pipeline, "gateway", Gateway())
+    monkeypatch.setattr(discovery_pipeline, "_load_canonical_summary", canonical_summary)
+    monkeypatch.setattr(discovery_pipeline, "_load_interview_plan", plan)
+
+    started = await discovery_pipeline.start_discovery(
+        "greeting-person", onboarding_answers={"name": "Sneha Kulkarni"},
+    )
+    try:
+        assert "Hi Prajesh" in started["message"]
+        assert "Sneha" not in started["message"]
+    finally:
+        discovery_pipeline._sessions.pop(started["session_id"], None)

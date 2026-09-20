@@ -393,6 +393,12 @@ locals {
         name  = "ENABLE_DEMO_JOBS"
         value = "false"
       },
+      {
+        # Three concurrent extraction reads instead of one; the wall time of an
+        # upload is the largest group rather than the whole schema.
+        name  = "RESUME_EXTRACTION_PARALLEL"
+        value = "true"
+      },
     ])
     voice-agent = [
       {

@@ -804,6 +804,41 @@
   }
 
   /* Accepts a profile payload or a bare list of rows. */
+  /* ── Identity ────────────────────────────────────────────────────────────
+     Who the pages say this person is. The graph's identity carries the name
+     the resume gave, or one typed into Edit Profile; Brain's identity and the
+     local demo record fill in behind it. Before this, every page read the
+     name from Brain, which never had one, and fell through to the login. */
+  function personIdentity(graphProfile, brainProfile, localRecord) {
+    var graph = (graphProfile && graphProfile.identity) || {};
+    var brain = (brainProfile && brainProfile.identity) || {};
+    var local = localRecord || {};
+    function first() {
+      for (var i = 0; i < arguments.length; i++) {
+        var value = arguments[i];
+        if (Array.isArray(value) ? value.length > 0
+            : value !== undefined && value !== null && value !== '') return value;
+      }
+      return '';
+    }
+    var salary = Number(first(graph.current_salary, brain.current_salary, local.salary_target));
+    // Brain's identity carries fields no page here resolves - target_title,
+    // linkedin - so it is the base rather than a list to copy from: an
+    // enumerated set silently dropped whatever it forgot.
+    return Object.assign({}, brain, {
+      name: first(graph.name, brain.name, local.name),
+      name_source: graph.name_source || '',
+      current_title: first(graph.current_title, brain.current_title, local.title),
+      current_company: first(graph.current_company, brain.current_company, local.company),
+      sector: first(graph.sector, brain.sector, local.sector),
+      current_salary: Number.isFinite(salary) && salary > 0 ? salary : 0,
+      location: first(graph.location, brain.location, local.locations, local.location),
+      email: first(brain.email, local.email),
+      phone: first(brain.phone, local.phone),
+      experience_years: first(brain.experience_years, local.experience_years)
+    });
+  }
+
   function careerPositions(source) {
     var profile = source && !Array.isArray(source) ? source : {};
     var rows = Array.isArray(source) ? source : (profile.roles || profile.work_history || []);
@@ -1087,5 +1122,6 @@
     uploadFailureMessage: uploadFailureMessage,
     careerPositions: careerPositions,
     careerSpanYears: careerSpanYears,
+    personIdentity: personIdentity,
   });
 }(window));

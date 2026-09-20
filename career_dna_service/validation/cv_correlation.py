@@ -10,6 +10,7 @@ from typing import Any
 
 RUNTIME_EXTRACTION_CONTRACT = "resume_extraction.v2"
 _MATERIAL_SECTIONS = (
+    "identity",
     "work_history",
     "education",
     "skills",

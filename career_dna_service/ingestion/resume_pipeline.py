@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 import math
 import os
 import re
@@ -40,6 +41,12 @@ EXTRACTION_SYSTEM = """You are a structured resume extraction agent.
 Extract all information and return valid JSON conforming to this schema:
 {
   "contract_version": "resume_extraction.v2",
+  "identity": [
+    {
+      "name_raw": "the person's full name exactly as printed",
+      "source_evidence": ["the header line that carries the name"]
+    }
+  ],
   "work_history": [
     {
       "title_raw": "string",
@@ -138,6 +145,10 @@ Rules:
   heading such as "WORK EXPERIENCE & PROJECTS" while naming no employer, is "project".
   entry_kind is a classification you assign, not a quotation - it is not expected to
   appear in the resume. When an entry is genuinely ambiguous, use "employment"
+- identity holds at most one record: the full name of the person the resume is about,
+  copied exactly from its header, with that header line as source_evidence. Omit the
+  section when the resume names no one. Never take a name from a reference, a
+  manager, or a client
 - every bullet stating a result, scale, saving, or improvement is an achievements
   record, with in_role_sequence pointing at the entry it sits under. A result stated
   without a number is still an achievement: use metric_type "qualitative"
@@ -186,18 +197,32 @@ _DEFAULT_RESUME_EXTRACTION_MAX_TOKENS = 32000
 # Which schema sections need a model that reasons about the text and which
 # only need it transcribed. Experience and achievements travel together because
 # an achievement points at the role it sits under; skills need a proficiency
-# inferred from context. Education, certifications and the residue are copying.
-# The split only happens when a separate model is configured for the reasoning
-# sections (AI_MODEL_EXTRACTION_REASONING); otherwise the resume is read once,
-# exactly as before.
+# inferred from context. Education, certifications, identity and the residue
+# are copying.
+#
+# The groups are balanced by how much they make the model WRITE, because that
+# is what an extraction costs in time: the contract quotes the resume back
+# inside every record, and a single answer for a typical resume ran about two
+# minutes on the production model. Read as three answers at once, the wall
+# time is the largest group - the roles and their achievements - not the sum.
 _EXTRACTION_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("extraction_reasoning", ("work_history", "achievements", "skills")),
-    ("extraction", ("education", "certifications", "additional_evidence")),
+    ("extraction_reasoning", ("work_history", "achievements")),
+    ("extraction_reasoning", ("skills",)),
+    ("extraction", ("education", "certifications", "additional_evidence", "identity")),
 )
+
+
+def _parallel_extraction_enabled() -> bool:
+    """RESUME_EXTRACTION_PARALLEL=true reads the groups concurrently on every
+    resume; unset, the resume is read in one answer and the groups are the
+    fallback for an answer that ran out of room."""
+    return os.getenv("RESUME_EXTRACTION_PARALLEL", "").strip().lower() in {"1", "true", "yes"}
 
 
 def _extraction_passes() -> tuple[tuple[str, tuple[str, ...] | None], ...]:
     """The model calls one extraction makes: (task, sections or None for all)."""
+    if _parallel_extraction_enabled():
+        return _EXTRACTION_GROUPS
     model_for = getattr(getattr(gateway, "config", None), "model_for", None)
     if model_for is None or model_for("extraction_reasoning") == model_for("extraction"):
         return (("extraction", None),)
@@ -565,6 +590,7 @@ async def _retry_dropped_sections(
 # the graph's own identity for each kind, so a merge here and a MERGE there
 # agree about what is a duplicate.
 _RECORD_IDENTITY_FIELDS = {
+    "identity": ("name_raw",),
     "work_history": ("title_raw", "employer_raw", "start_date"),
     "education": ("institution_raw", "degree_type", "field"),
     "skills": ("skill_raw",),
@@ -1174,7 +1200,9 @@ async def ingest_resume(
         extraction_usage = _reused_snapshot_ai_usage()["extraction"]
     else:
         try:
+            phase_started = time.perf_counter()
             read = await _read_resume(resume_text)
+            _log_phase("extraction", phase_started, chars=len(resume_text))
         except ProviderError as exc:
             return _provider_failure_response(exc)
         raw = read.raw
@@ -1590,7 +1618,9 @@ async def ingest_resume(
     raw_skill_names = [s.get("skill_raw", "") for s in raw_skills]
 
     if raw_skill_names:
+        phase_started = time.perf_counter()
         canonical_results = await canonicalize_batch(raw_skill_names)
+        _log_phase("canonicalization", phase_started, skills=len(raw_skill_names))
         canonicalization_usage = _canonicalization_usage(canonical_results)
         seen_skill_ids: set[str] = set()
 
@@ -1846,7 +1876,8 @@ async def ingest_resume(
         SET source_rel.is_current = CASE
               WHEN source.id = $source_id THEN true ELSE false END
         WITH DISTINCT p
-        SET p.current_resume_fingerprint = $resume_fingerprint,
+        SET p.resume_name = CASE WHEN $resume_name IS NULL THEN p.resume_name ELSE $resume_name END,
+            p.current_resume_fingerprint = $resume_fingerprint,
             p.current_resume_upload_order = CASE
               WHEN $upload_order IS NULL THEN p.current_resume_upload_order
               ELSE $upload_order END,
@@ -1858,6 +1889,7 @@ async def ingest_resume(
             "source_id": source_id,
             "resume_fingerprint": resume_fingerprint,
             "upload_order": upload_order,
+            "resume_name": _resume_identity_name(extraction),
         },
     ))
     graph_statements.extend(
@@ -2953,7 +2985,9 @@ async def _commit_resume_snapshot(
                 )
                 return reused["status"], reused["memory_sync"], reused
 
+        phase_started = time.perf_counter()
         await run_write_batch(graph_statements)
+        _log_phase("graph_commit", phase_started, statements=len(graph_statements))
 
         status = "ok"
         try:
@@ -3352,6 +3386,30 @@ def _skill_node_id(skill_name: str) -> str:
 _work_entry_kind = work_history.entry_kind
 
 
+def _log_phase(phase: str, started: float, **detail: Any) -> None:
+    """One line per phase. There was no way to tell, from the log of a four-
+    minute ingest, which of its five stages the minutes went to."""
+    extra = " ".join(f"{key}={value}" for key, value in detail.items())
+    logger.info(
+        "resume_ingest_phase phase=%s ms=%d %s",
+        phase, int((time.perf_counter() - started) * 1000), extra,
+    )
+
+
+def _resume_identity_name(extraction: Any) -> str | None:
+    """The full name the resume gives for its own subject, if it gave one."""
+    records = extraction.get("identity") if isinstance(extraction, dict) else None
+    if not isinstance(records, list):
+        return None
+    for record in records:
+        if isinstance(record, dict):
+            name = _meaningful_text(record.get("name_raw"))
+            if name:
+                # Headers are often set in capitals; the profile card is not.
+                return (name.title() if name.isupper() else name)[:200]
+    return None
+
+
 def _meaningful_text(value: Any) -> str | None:
     if value is None:
         return None
@@ -3371,6 +3429,12 @@ def _source_entity_id(prefix: str, *, raw: Any) -> str | None:
 
 
 _CONTRACT_SECTION_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
+    # Who the resume is about. Without it every surface fell back to the
+    # account name - the login - and greeted a person by someone else's name.
+    "identity": {
+        "name_raw": {"kind": "string"},
+        "source_evidence": {"kind": "source_evidence"},
+    },
     "work_history": {
         "title_raw": {"kind": "string"},
         "title_canonical": {"kind": "string"},
@@ -3446,7 +3510,12 @@ _CONTRACT_SECTION_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
     },
 }
 
+# Sections a v2 answer may leave out entirely. A resume with no header names
+# nobody; an answer written before the section existed is still a valid read.
+_OPTIONAL_SECTIONS = frozenset({"identity"})
+
 _REQUIRED_V2_FIELDS = {
+    "identity": {"name_raw", "source_evidence"},
     "work_history": {"title_raw", "source_evidence"},
     "education": {"institution_raw", "source_evidence"},
     "skills": {"skill_raw", "source_evidence"},
@@ -3799,7 +3868,7 @@ def validate_extraction_contract(
     is_current_contract = contract_version == RUNTIME_EXTRACTION_CONTRACT
     for section, field_schema in _CONTRACT_SECTION_FIELDS.items():
         if section not in extraction:
-            if is_current_contract:
+            if is_current_contract and section not in _OPTIONAL_SECTIONS:
                 _contract_error(
                     errors,
                     path=f"$.{section}",
@@ -4129,6 +4198,7 @@ def _collect_unmapped_extraction_fields(extraction: dict[str, Any]) -> list[dict
 
 
 SECTION_ALLOWED_KEYS = {
+    "identity": {"name_raw", "source_evidence"},
     "work_history": {
         "title_raw", "title_canonical", "title_confidence", "employer_raw",
         "employer_canonical", "employer_confidence", "start_date", "end_date",

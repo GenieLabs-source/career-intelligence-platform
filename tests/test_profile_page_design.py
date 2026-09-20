@@ -278,13 +278,14 @@ def test_the_search_box_is_still_a_real_input():
 
 
 def test_the_banner_reads_the_real_window_location():
-    """This script declares "var location" for the candidate's city, which
-    hoists and shadows window.location across the whole function. Bare
-    location.search resolves to String.prototype.search - a function, not the
-    query string - so the banner silently never appeared."""
-    assert "var location = arrJoin(" in SOURCE, "the shadowing declaration"
+    """This script once declared "var location" for the candidate's city,
+    which hoisted and shadowed window.location across the whole function:
+    bare location.search resolved to String.prototype.search - a function,
+    not the query string - and the banner silently never appeared. The
+    declaration is gone; the explicit form stays so it cannot come back."""
+    assert "var location = " not in SOURCE, "the shadowing declaration"
     banner = SOURCE[SOURCE.index("function showUpgradeBanner"):]
-    banner = banner[:banner.index("var topAvatar")]
+    banner = banner[:banner.index("// Calculate experience from actual role dates")]
     assert "new URLSearchParams(window.location.search)" in banner
     assert "window.history.replaceState" in banner
     # No bare `location.` may survive in the code - a comment may name it in

@@ -259,7 +259,7 @@ window.StarityAPI.withLoading('Loading your career analytics...', async function
     return;
   }
 
-  var identity = (bp && bp.identity) || {};
+  var identity = window.StarityAPI.personIdentity(gp, bp, dna);
   var roles = (gp && gp.roles) || [];
   var timeline = window.StarityAPI.careerPositions(gp || roles);
   var positions = timeline.positions.map(function(position) {
@@ -274,7 +274,7 @@ window.StarityAPI.withLoading('Loading your career analytics...', async function
   var careerHistory = (bp && bp.career_history) || dna.work_history || [];
   var bpSkills = (bp && bp.skills) || [];
 
-  var name = identity.name || dna.name || user.name || '';
+  var name = identity.name || user.name || '';
   var currentPosition = positions.find(function(role) {
     return role.is_current;
   }) || positions[0] || null;
