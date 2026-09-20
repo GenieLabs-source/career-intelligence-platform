@@ -58,6 +58,15 @@
   pointer-events: none;
 }
 
+/* The same pill standing in a page's own flow, beside an explanation the
+   page wrote itself, rather than over a blurred body. */
+.plan-lock-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
 .plan-lock-badge {
   font-size: 18px;
   line-height: 1;

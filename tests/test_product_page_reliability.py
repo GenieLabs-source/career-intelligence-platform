@@ -259,9 +259,16 @@ def test_signup_only_unlocks_for_a_complete_ok_resume_job():
 
 
 def test_signup_resume_polling_treats_no_job_as_a_bounded_transient_state():
-    source = _page("signup.html")
-    polling = source[source.index("async function _awaitResumeIngest("):]
-    polling = polling[:polling.index("async function waitForResume()")]
+    """The loop lives in the shared client now, so both upload pages wait the
+    same way; signup keeps its global name as a delegate for its callers."""
+    source = (ROOT / "ui" / "starity-api.js").read_text(encoding="utf-8")
+    polling = source[source.index("async function awaitResumeIngest("):]
+    polling = polling[:polling.index("function uploadFailureMessage(")]
+
+    signup = _page("signup.html")
+    delegate = signup[signup.index("async function _awaitResumeIngest("):]
+    delegate = delegate[:delegate.index("async function waitForResume()")]
+    assert "return window.StarityAPI.awaitResumeIngest(pid, pollOptions);" in delegate
 
     assert ": 900000;" in polling
     assert ": 30;" in polling
@@ -731,3 +738,40 @@ def test_a_slider_that_opens_on_a_value_does_not_demand_a_drag():
         definition = source[source.index(f"key: '{key}'"):]
         definition = definition[: definition.index("},")]
         assert ("defaultIsAnswer: true" in definition) is expected, key
+
+
+def test_the_resume_page_waits_for_an_ingest_the_way_signup_does():
+    """Its own five-minute loop treated a 401 as a dropped packet, aborted on
+    the first no_job, polled an unbound URL that could collect another tab's
+    job, and told people to reload while a healthy ingest was still running.
+    After a reload it showed the old profile and invited a second upload."""
+    source = _page("resume.html")
+
+    assert "window.StarityAPI.awaitResumeIngest(pid, {" in source
+    assert "pollPath: accepted && accepted.poll," in source
+    assert "await waitForResumeIngest(accepted, uploadOrder, identityEpoch)" in source
+    assert "async function resumeInFlightIngest()" in source
+    assert "if (coreLoaded) await resumeInFlightIngest();" in source
+    assert "window.StarityAPI.uploadFailureMessage(error," in source
+    # The old loop is gone, not duplicated.
+    assert "'/career-dna/ingest/resume/status/' + encodeURIComponent(pid)\n        );\n        job = await responseJson(" not in source
+    assert "Reload this page in a minute to see it." not in source
+
+
+def test_signup_upload_failures_say_what_happened():
+    """401, 410 and 503 on the reservation all read "Resume upload reservation
+    failed" with a Retry that could never succeed for the first two, and a
+    network drop showed fetch's own "Failed to fetch"."""
+    source = _page("signup.html")
+    reserve = source[source.index("var reserveRes = await window.StarityAPI.careerDna("):]
+    reserve = reserve[:reserve.index("var reservation = await reserveRes.json();")]
+
+    assert "reserveRes.status === 401 || reserveRes.status === 403" in reserve
+    assert "Your session expired. Sign in again to continue." in reserve
+    assert "reserveError.retryable = false;" in reserve
+    assert "reserveRes.status === 410" in reserve
+    assert "window.StarityAPI.uploadFailureMessage(e, 'Resume upload failed')" in source
+
+    client = (ROOT / "ui" / "starity-api.js").read_text(encoding="utf-8")
+    assert "error.name === 'AbortError'" in client
+    assert "error instanceof TypeError" in client

@@ -1361,3 +1361,129 @@ def test_resume_separates_positions_from_projects_without_dropping_evidence():
         assert "QualityX aiTest" in optimization_text
 
         browser.close()
+
+
+# -- A withheld section on the resume page names its price ----------------------
+
+
+def test_resume_page_puts_the_upgrade_pill_beside_a_withheld_section():
+    """The profile blurs a locked card behind "Available on Starter - Upgrade".
+    The resume page explains a withheld section in its own words instead, and
+    used to stop there: a free user read that skills were "not on your plan"
+    with nothing to tap. The same pill now stands beside the explanation."""
+    sync_api = _require_browser_tests()
+
+    graph = _graph_profile(60)
+    graph["skills"] = []
+    graph["proof_of_work"] = []
+    graph["withheld_features"] = ["skills_intelligence", "evidence_vault"]
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        _install_deployed_routes(
+            page, brain_profile=_brain_profile(7), graph_profile=graph,
+        )
+
+        page.goto(
+            f"{APP_ORIGIN}/product/resume.html",
+            wait_until="domcontentloaded",
+        )
+        _wait_for_product_render(page, "resume.html")
+
+        pills = page.locator(".plan-lock-inline")
+        assert pills.count() >= 2, "one pill per withheld section"
+        texts = pills.all_inner_texts()
+        assert all("Upgrade" in text for text in texts), texts
+        # The explanation is still there, in the page's own words.
+        body = page.locator("body").inner_text()
+        assert "Skills are not on your plan" in body
+        assert "Career Evidence Vault is not on your plan" in body
+        # The link goes to the plans page, not nowhere.
+        assert page.locator(".plan-lock-inline .plan-lock-cta").first.get_attribute("href") == "pricing.html"
+
+        browser.close()
+
+
+# -- An accepted upload is followed to the end ------------------------------------
+
+
+def test_resume_upload_polls_the_accepted_job_until_it_finishes():
+    """Production answers 202 and the page has to wait; the other upload test
+    covers only the synchronous "ok" branch. The poll must be bound to this
+    upload's reservation, and one "processing" after another must not be read
+    as failure."""
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        _install_deployed_routes(
+            page,
+            brain_profile=_brain_profile(0),
+            graph_profile={"person_id": PERSON_ID},
+        )
+        state: dict[str, object] = {"accepted": False, "polls": [], "done": False}
+        poll_path = (
+            f"/career-dna/ingest/resume/status/{PERSON_ID}?upload_order=12&identity_epoch=4"
+        )
+
+        def route_graph(route):
+            roles = [{
+                "id": "role-current", "title": "Staff Platform Engineer",
+                "employer": "Northstar", "is_current": True, "start_date": "2025",
+            }] if state["done"] else []
+            route.fulfill(json={
+                "person_id": PERSON_ID, "roles": roles, "skills": [],
+                "achievements": [], "education": [], "certifications": [],
+            })
+
+        def route_reserve(route):
+            route.fulfill(json={"person_id": PERSON_ID, "upload_order": 12, "identity_epoch": 4})
+
+        def route_upload(route):
+            state["accepted"] = True
+            route.fulfill(status=202, json={
+                "status": "processing", "person_id": PERSON_ID,
+                "upload_order": 12, "identity_epoch": 4, "poll": poll_path,
+            })
+
+        def route_status(route):
+            if not state["accepted"]:
+                route.fulfill(json={"status": "no_job", "person_id": PERSON_ID})
+                return
+            state["polls"].append(route.request.url)
+            if len(state["polls"]) < 3:
+                route.fulfill(json={"status": "processing", "person_id": PERSON_ID})
+                return
+            state["done"] = True
+            route.fulfill(json={"status": "ok", "person_id": PERSON_ID, "filename": "cv.txt"})
+
+        page.route(f"{APP_ORIGIN}/api/career-dna/career-dna/profile/{PERSON_ID}", route_graph)
+        page.route(f"{APP_ORIGIN}/api/career-dna/career-dna/ingest/resume/reserve", route_reserve)
+        page.route(f"{APP_ORIGIN}/api/career-dna/career-dna/ingest/resume/upload", route_upload)
+        page.route(
+            f"{APP_ORIGIN}/api/career-dna/career-dna/ingest/resume/status/{PERSON_ID}*",
+            route_status,
+        )
+        page.goto(f"{APP_ORIGIN}/product/resume.html", wait_until="domcontentloaded")
+        page.get_by_role("heading", name="No resume uploaded yet").wait_for()
+
+        page.locator("#resume-file").set_input_files({
+            "name": "cv.txt", "mimeType": "text/plain",
+            "buffer": b"Safe Person\nPlatform Engineer\n" + b"Built reliable systems. " * 5,
+        })
+        page.locator(".job .r").filter(has_text="Staff Platform Engineer").wait_for(timeout=30000)
+
+        assert page_errors == []
+        assert len(state["polls"]) == 3
+        # Bound to this upload, never to whatever job is newest.
+        assert all("upload_order=12" in url and "identity_epoch=4" in url for url in state["polls"])
+        assert "processed successfully" in page.locator("body").inner_text()
+        assert page.locator("#btn-upload-resume").is_enabled()
+
+        browser.close()

@@ -219,6 +219,7 @@
   .mobile-feedback{display:none}
   @media(max-width:1000px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
+<link rel="stylesheet" href="/starity-plan-gate.css"/>
 <link rel="stylesheet" href="starity-mobile-nav.css"/>
 <script src="/starity-api.js"></script>
 </head>
@@ -1190,7 +1191,8 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
       gaps.push(withheld('skills_intelligence')
         ? {
             title:'Skills are not on your plan',
-            description:'Your skills are extracted and stored. Upgrade to see them.'
+            description:'Your skills are extracted and stored. Upgrade to see them.',
+            lock: lockPillHTML('skills_intelligence')
           }
         : {
             title:'No mapped skills',
@@ -1231,7 +1233,7 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
           '<div class="ic">' + (gap.error ? '!' : '+') + '</div>' +
           '<div><div class="t">' + esc(gap.title) + '</div>' +
           '<div class="d">' + esc(gap.description) +
-          '</div></div></div>';
+          '</div>' + (gap.lock || '') + '</div></div>';
       }).join('');
     }
     var tip = completeness === null
@@ -1408,14 +1410,15 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
     if (!html) {
       var unavailable = state.proofUnavailable ||
         state.documentsUnavailable;
+      var vaultWithheld = !unavailable && withheld('evidence_vault');
       html = '<div class="tiny faint">' +
         (unavailable
           ? 'Some evidence could not be loaded. Your saved data was not changed.'
-          : withheld('evidence_vault')
+          : vaultWithheld
             ? 'Your Career Evidence Vault is not on your plan. Anything you '
               + 'have stored is kept; upgrade to see it.'
             : 'No evidence yet. Upload a private file or add a proof link.') +
-        '</div>';
+        '</div>' + (vaultWithheld ? lockPillHTML('evidence_vault') : '');
     }
     list.innerHTML = html;
   }
@@ -1472,6 +1475,10 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
     }
     state.brainProfile = brainProfile;
     state.graphProfile = graphProfile;
+    // Which plan unlocks a withheld section, for the pill beside the
+    // explanation. Resolved before the first render so the pill is there
+    // when the section is, not a moment later.
+    state.planStatus = await window.StarityAPI.planStatus(pid);
     renderResume();
     if (brainUnavailable || graphUnavailable) {
       setMessage(
@@ -1572,6 +1579,14 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
   // payload says which ones were held back, and saying "Career DNA returned no
   // skills" about a profile holding thirty-three of them is not a shortage of
   // data, it is the page reporting a lock as an absence.
+  // The same "Available on Starter - Upgrade" the profile's locked cards
+  // carry. This page explains a withheld section in its own words, so the
+  // pill stands beside the explanation rather than over a blurred body.
+  function lockPillHTML(feature) {
+    if (!state.planStatus) return '';
+    return window.StarityAPI.planLockPill(feature, state.planStatus).outerHTML;
+  }
+
   function withheld(feature) {
     var list = (state.graphProfile && state.graphProfile.withheld_features) || [];
     return Array.isArray(list) && list.indexOf(feature) !== -1;
@@ -1579,40 +1594,63 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
 
   // Read off the stored record rather than off a job comparison, so these say
   // something before anyone runs AI Finalize and keep saying it afterwards.
-  // Poll until the ingest finishes. Bounded: a job that never resolves has to
-  // end as a message the person can act on rather than a spinner that never
-  // stops.
-  async function waitForResumeIngest() {
-    var deadline = Date.now() + 300000;
-    var delay = 1500;
-    setMessage('Reading your resume. This can take a minute...', 'info');
-    while (Date.now() < deadline) {
-      await new Promise(function (resolve) { setTimeout(resolve, delay); });
-      delay = Math.min(delay * 1.3, 6000);
-      var job;
-      try {
-        var response = await window.StarityAPI.careerDna(
-          '/career-dna/ingest/resume/status/' + encodeURIComponent(pid)
-        );
-        job = await responseJson(response, 'Resume status');
-      } catch (error) {
-        // A dropped poll is not a failed ingest; keep asking until the deadline.
-        continue;
-      }
-      if (!job || job.status === 'processing') continue;
-      if (job.status === 'no_job') {
-        throw new Error(
-          'The server lost track of this upload. Please upload the resume again.'
-        );
-      }
-      if (job.status === 'error') {
-        throw new Error(job.message || 'Resume processing failed.');
-      }
-      return job;
+  // Wait for the accepted upload's ingest, bound to this upload's reservation.
+  // The shared loop tolerates a dropped poll or a missing read during a
+  // rollout, names an expired session instead of spinning on it, and waits as
+  // long as the server does. The five-minute copy this replaced told people to
+  // reload while a healthy ingest was still running.
+  async function waitForResumeIngest(accepted, uploadOrder, identityEpoch) {
+    setMessage('Reading your resume. This can take a few minutes...', 'info');
+    var job = await window.StarityAPI.awaitResumeIngest(pid, {
+      pollPath: accepted && accepted.poll,
+      uploadOrder: uploadOrder,
+      identityEpoch: identityEpoch
+    });
+    if (job.status === 'error') {
+      throw new Error(job.message || 'Resume processing failed.');
     }
-    throw new Error(
-      'Your resume is still being read. Reload this page in a minute to see it.'
-    );
+    return job;
+  }
+
+  // A reload during an ingest used to show the old profile with no sign that
+  // anything was happening, so people uploaded again - which superseded the
+  // running job and paid for the extraction twice. Pick the job back up.
+  async function resumeInFlightIngest() {
+    if (state.resumeUploadInFlight) return;
+    var job;
+    try {
+      var response = await window.StarityAPI.careerDna(
+        '/career-dna/ingest/resume/status/' + encodeURIComponent(pid)
+      );
+      if (!response.ok) return;
+      job = await response.json();
+    } catch (error) {
+      return;
+    }
+    if (!job || job.status !== 'processing') return;
+    state.resumeUploadInFlight = true;
+    document.querySelectorAll('#btn-upload-resume, [data-upload-resume]')
+      .forEach(function (trigger) { trigger.disabled = true; });
+    try {
+      var result = await waitForResumeIngest(null, job.upload_order, job.identity_epoch);
+      if (['ok', 'partial', 'superseded'].includes(result.status)) {
+        var refreshed = await loadCoreData();
+        if (refreshed) await loadSupplementalData();
+        setMessage(
+          result.status === 'superseded'
+            ? 'A newer resume upload finished first. Showing the latest server version.'
+            : 'Resume processed successfully. The preview now reflects the latest server profile.',
+          result.status === 'superseded' ? 'info' : 'success'
+        );
+      }
+    } catch (error) {
+      setMessage(error.message || 'Resume processing failed.', 'error');
+    } finally {
+      state.resumeUploadInFlight = false;
+      document.querySelectorAll('#btn-upload-resume, [data-upload-resume]')
+        .forEach(function (trigger) { trigger.disabled = false; });
+      syncResumeUploadLabel();
+    }
   }
 
   function renderRecordSignals() {
@@ -2019,7 +2057,7 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
       // ends at sixty seconds - so the browser was told the upload had failed
       // while the ingest carried on behind it and finished.
       var result = accepted.status === 'processing'
-        ? await waitForResumeIngest()
+        ? await waitForResumeIngest(accepted, uploadOrder, identityEpoch)
         : accepted;
       if (!['ok', 'partial', 'superseded'].includes(result.status)) {
         throw new Error(
@@ -2056,11 +2094,10 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
         );
       }
     } catch (error) {
-      var message = error && error.name === 'AbortError'
-        ? 'The resume analysis took too long. It may still be processing; ' +
-          'wait a moment and retry the page.'
-        : (error.message || 'Resume upload failed. Please try again.');
-      setMessage(message, 'error');
+      setMessage(
+        window.StarityAPI.uploadFailureMessage(error, 'Resume upload failed. Please try again.'),
+        'error'
+      );
     } finally {
       state.resumeUploadInFlight = false;
       document.querySelectorAll('#btn-upload-resume, [data-upload-resume]')
@@ -2397,6 +2434,7 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
 
   var coreLoaded = await loadCoreData();
   if (coreLoaded) await loadSupplementalData();
+  if (coreLoaded) await resumeInFlightIngest();
 });
 </script>
 <script>

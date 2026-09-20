@@ -585,24 +585,40 @@
     free: 'Free', starter: 'Starter', premium: 'Premium', pro: 'Pro'
   };
 
+  function lockPill(feature, unlocksAt, unavailable) {
+    var pill = global.document.createElement('span');
+    pill.className = 'plan-lock-inline';
+    if (unavailable) {
+      /* Never tell a paying customer to upgrade because a lookup failed. */
+      pill.innerHTML =
+        '<span class="plan-lock-badge" aria-hidden="true">&#9888;</span>' +
+        '<span class="plan-lock-copy">We could not confirm your plan.' +
+        ' <button type="button" class="plan-lock-cta" ' +
+        'onclick="location.reload()">Retry</button></span>';
+      return pill;
+    }
+    var planName = PLAN_LABELS[unlocksAt] || 'a paid plan';
+    pill.innerHTML =
+      '<span class="plan-lock-badge" aria-hidden="true">&#128274;</span>' +
+      '<span class="plan-lock-copy">Available on <b>' + planName + '</b>' +
+      '<a class="plan-lock-cta" href="pricing.html">Upgrade</a></span>';
+    return pill;
+  }
+
   function lockOverlay(feature, unlocksAt, unavailable) {
     var wrap = global.document.createElement('div');
     wrap.className = 'plan-lock';
-    if (unavailable) {
-      /* Never tell a paying customer to upgrade because a lookup failed. */
-      wrap.innerHTML =
-        '<div class="plan-lock-badge" aria-hidden="true">&#9888;</div>' +
-        '<div class="plan-lock-copy">We could not confirm your plan.' +
-        ' <button type="button" class="plan-lock-cta" ' +
-        'onclick="location.reload()">Retry</button></div>';
-      return wrap;
-    }
-    var planName = PLAN_LABELS[unlocksAt] || 'a paid plan';
-    wrap.innerHTML =
-      '<div class="plan-lock-badge" aria-hidden="true">&#128274;</div>' +
-      '<div class="plan-lock-copy">Available on <b>' + planName + '</b>' +
-      '<a class="plan-lock-cta" href="pricing.html">Upgrade</a></div>';
+    wrap.appendChild(lockPill(feature, unlocksAt, unavailable));
     return wrap;
+  }
+
+  /* The pill for a page that says in its own words why a section is empty
+     (the resume page's "Skills are not on your plan") and only needs the
+     price and the link beside it, without blurring the explanation. */
+  function planLockPill(feature, status) {
+    if (status && status.unavailable) return lockPill(feature, null, true);
+    var upgrade = (status && status.upgrade) || {};
+    return lockPill(feature, upgrade[feature], false);
   }
 
   function applyPlanGate(status) {
@@ -676,20 +692,35 @@
     return '';
   }
 
-  function monthIndex(raw) {
-    var match = String(raw || '').trim().match(/^(\d{4})(?:-(\d{1,2}))?/);
-    return match ? parseInt(match[1], 10) * 12 + (match[2] ? parseInt(match[2], 10) - 1 : 0) : null;
+  /* A date as a day count; a bare year or month is its first day. Days, not
+     months: 2019-01-01 to 2024-12-31 is six years, and counting in months
+     read it as 5.9 - the last month of every dated tenure went missing. */
+  function dayIndex(raw) {
+    var match = String(raw || '').trim().match(/^(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?/);
+    if (!match) return null;
+    var year = parseInt(match[1], 10);
+    var month = match[2] ? parseInt(match[2], 10) : 1;
+    var day = match[3] ? parseInt(match[3], 10) : 1;
+    var stamp = Date.UTC(year, month - 1, day);
+    /* Date.UTC rolls an impossible day into the next month; keep the month
+       the record named. */
+    if (new Date(stamp).getUTCMonth() !== month - 1) stamp = Date.UTC(year, month - 1, 1);
+    return Number.isFinite(stamp) ? Math.floor(stamp / 86400000) : null;
   }
 
   function rolePeriod(role) {
-    var start = monthIndex(role.start_date_raw || role.start_date);
+    var start = dayIndex(role.start_date_raw || role.start_date);
     var endRaw = role.end_date_raw || role.end_date;
+    var end = dayIndex(endRaw);
+    /* A dated end is the stronger evidence: a row that says both is_current
+       and "2024-12" ended in 2024, and letting the flag win stretched every
+       such tenure to today. */
+    if (end !== null) return {start: start, end: end};
     if (role.is_current || OPEN_ENDED[String(endRaw || '').trim().toLowerCase()]) {
       return {start: start, end: Infinity};
     }
-    var end = monthIndex(endRaw);
     /* An entry with a start and no end happened at its start. */
-    return {start: start, end: end === null ? start : end};
+    return {start: start, end: start};
   }
 
   function periodWithin(outer, inner) {
@@ -797,7 +828,8 @@
      position is dated. A sum double-counts, and the earliest start to today
      counts a gap as tenure. */
   function careerSpanYears(positions, today) {
-    var now = today ? today.getFullYear() * 12 + today.getMonth() : new Date().getFullYear() * 12 + new Date().getMonth();
+    var day = today || new Date();
+    var now = Math.floor(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) / 86400000);
     var intervals = positions.map(function (p) {
       var period = p.period || rolePeriod(p.lead || p);
       if (period.start === null) return null;
@@ -811,8 +843,164 @@
       if (interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
       else merged.push(interval);
     });
-    var months = merged.reduce(function (sum, i) { return sum + (i[1] - i[0]); }, 0);
-    return Math.round(months / 12 * 10) / 10;
+    var days = merged.reduce(function (sum, i) { return sum + (i[1] - i[0]); }, 0);
+    return Math.round(days / 365.2425 * 10) / 10;
+  }
+
+  /* ── Resume ingest ───────────────────────────────────────────────────────
+     Wait for an accepted upload's ingest to finish. One loop for every page:
+     signup had this and the resume page had a five-minute copy that treated a
+     401 as a dropped packet, aborted on the first no_job, polled an unbound
+     URL that could collect another tab's job, and told people to reload when
+     a healthy ingest simply ran long. Every difference was a way a working
+     upload looked broken. */
+  async function awaitResumeIngest(pid, pollOptions) {
+    // A 202 means this upload was accepted. One missing read during a rollout or
+    // transient store failure is not enough evidence to make a new user upload
+    // the same resume again.
+    var options = pollOptions || {};
+    var now = typeof options.now === 'function'
+      ? options.now
+      : function() { return Date.now(); };
+    var sleep = typeof options.sleep === 'function'
+      ? options.sleep
+      : function(ms) {
+          return new Promise(function(resolve) { setTimeout(resolve, ms); });
+        };
+    var timeoutMs = Number.isFinite(options.timeoutMs)
+      ? Math.max(1, options.timeoutMs)
+      : 900000;
+    var maxNoJobResponses = Number.isFinite(options.maxNoJobResponses)
+      ? Math.max(0, options.maxNoJobResponses)
+      : 30;
+    var noJobGraceMs = Number.isFinite(options.noJobGraceMs)
+      ? Math.max(0, options.noJobGraceMs)
+      : 120000;
+    var deadline = now() + timeoutMs;
+    var delay = Number.isFinite(options.initialDelayMs)
+      ? Math.max(0, options.initialDelayMs)
+      : 1500;
+    var maxDelay = Number.isFinite(options.maxDelayMs)
+      ? Math.max(delay, options.maxDelayMs)
+      : 6000;
+    var consecutiveNoJob = 0;
+    var noJobStartedAt = null;
+    var lastPollProblem = '';
+    var pollPath = typeof options.pollPath === 'string' && options.pollPath
+      ? options.pollPath
+      : '/career-dna/ingest/resume/status/' + encodeURIComponent(pid);
+    // New servers return the exact, qualified poll path. These parameters keep
+    // the fallback safe with an older response shape and prevent this upload
+    // from accidentally collecting a newer tab's job.
+    if (pollPath.indexOf('?') === -1) {
+      var pollParams = new URLSearchParams();
+      if (Number.isSafeInteger(options.uploadOrder) && options.uploadOrder > 0) {
+        pollParams.set('upload_order', String(options.uploadOrder));
+      }
+      if (Number.isSafeInteger(options.identityEpoch) && options.identityEpoch >= 0) {
+        pollParams.set('identity_epoch', String(options.identityEpoch));
+      }
+      if (pollParams.toString()) pollPath += '?' + pollParams.toString();
+    }
+
+    while (now() < deadline) {
+      await sleep(delay);
+      delay = Math.min(delay * 1.3, maxDelay);
+
+      var res;
+      try {
+        res = await serviceRequest('careerDna', pollPath);
+      } catch (error) {
+        lastPollProblem = 'network';
+        continue;
+      }
+
+      if (!res.ok) {
+        var statusCode = Number(res.status) || 0;
+        if (statusCode === 401 || statusCode === 403) {
+          var authError = new Error(
+            'Your session expired while we were reading your resume. Sign in again, then retry.'
+          );
+          authError.retryable = false;
+          throw authError;
+        }
+        // Timeouts, rate limits, and server failures can recover while the
+        // accepted job continues. A 409 is an identity/protocol conflict here,
+        // not a transport retry signal, so it must remain actionable.
+        if (
+          statusCode >= 400 && statusCode < 500 &&
+          [408, 425, 429].indexOf(statusCode) === -1
+        ) {
+          var statusError = new Error(
+            'The server could not check this resume upload (HTTP ' +
+            statusCode + '). Please retry the upload.'
+          );
+          if (statusCode === 409 || statusCode === 410) {
+            statusError.invalidatesResumeReservation = true;
+            statusError.retryable = statusCode === 409;
+          } else {
+            statusError.retryable = false;
+          }
+          throw statusError;
+        }
+        lastPollProblem = 'http';
+        continue;
+      }
+
+      var job;
+      try {
+        job = await res.json();
+      } catch (error) {
+        lastPollProblem = 'response';
+        continue;
+      }
+      if (!job || typeof job.status !== 'string') {
+        lastPollProblem = 'response';
+        continue;
+      }
+
+      lastPollProblem = '';
+      if (job.status === 'processing') {
+        consecutiveNoJob = 0;
+        noJobStartedAt = null;
+        continue;
+      }
+      if (job.status === 'no_job') {
+        var observedAt = now();
+        if (noJobStartedAt === null) noJobStartedAt = observedAt;
+        consecutiveNoJob += 1;
+        if (
+          consecutiveNoJob <= maxNoJobResponses &&
+          observedAt - noJobStartedAt < noJobGraceMs
+        ) {
+          continue;
+        }
+        throw new Error('The server lost track of this upload. Please try again.');
+      }
+      // Every other named state is terminal. The caller owns the strict status
+      // allowlist so direct-upload and polled responses follow one state machine.
+      return job;
+    }
+
+    if (lastPollProblem) {
+      throw new Error(
+        "We couldn't confirm your resume status because status checks kept failing. " +
+        'Check your connection and try again.'
+      );
+    }
+    throw new Error('Your resume is still being read. Please try again in a minute.');
+  }
+
+  /* What an upload attempt's failure should say. fetch's own errors read as
+     "Failed to fetch" and "signal is aborted without reason". */
+  function uploadFailureMessage(error, fallback) {
+    if (error && error.name === 'AbortError') {
+      return 'Uploading took too long. Check your connection and retry; a smaller PDF uploads faster.';
+    }
+    if (error instanceof TypeError) {
+      return 'We could not reach the server. Check your connection and retry.';
+    }
+    return (error && error.message) || fallback;
   }
 
   global.StarityAPI = Object.freeze({
@@ -894,6 +1082,9 @@
     request: request,
     planStatus: planStatus,
     applyPlanGate: applyPlanGate,
+    planLockPill: planLockPill,
+    awaitResumeIngest: awaitResumeIngest,
+    uploadFailureMessage: uploadFailureMessage,
     careerPositions: careerPositions,
     careerSpanYears: careerSpanYears,
   });

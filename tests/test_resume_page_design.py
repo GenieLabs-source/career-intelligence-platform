@@ -498,7 +498,36 @@ def test_the_page_waits_for_the_ingest_rather_than_the_request():
     """The upload returns as soon as the file is stored, so the page follows
     the job instead of holding a connection open through the whole ingest."""
     assert "waitForResumeIngest" in SOURCE
-    assert "/career-dna/ingest/resume/status/" in SOURCE
+    # The wait itself is the shared loop, bound to this upload's reservation.
+    assert "window.StarityAPI.awaitResumeIngest(pid, {" in SOURCE
+    assert "pollPath: accepted && accepted.poll," in SOURCE
     # Bounded: a job that never settles has to end as something actionable.
-    assert "Date.now() + 300000" in SOURCE
-    assert "still being read" in SOURCE
+    # The bound is the shared loop's, fifteen minutes - an ingest can run
+    # longer than the five this page used to allow before telling people to
+    # reload while it was still finishing.
+    client = (ROOT / "ui" / "starity-api.js").read_text(encoding="utf-8")
+    loop = client[client.index("async function awaitResumeIngest("):]
+    assert ": 900000;" in loop
+    assert "still being read" in loop
+    assert "Date.now() + 300000" not in SOURCE
+
+
+# -- A withheld section names its price -----------------------------------------
+
+
+def test_a_withheld_section_carries_the_upgrade_pill():
+    """The page explains a withheld section in its own words and used to stop
+    there. The profile's locked cards say which plan unlocks them and link to
+    it; the same pill, built by the shared StarityAPI.planLockPill, now stands
+    beside each explanation here. The plan is resolved before the first render
+    so the pill is there when the section is."""
+    assert 'href="/starity-plan-gate.css"' in SOURCE
+    load = SOURCE[SOURCE.index("async function loadCoreData()"):]
+    load = load[:load.index("renderResume();")]
+    assert "state.planStatus = await window.StarityAPI.planStatus(pid);" in load
+    assert SOURCE.count("lockPillHTML('skills_intelligence')") == 1
+    assert SOURCE.count("lockPillHTML('evidence_vault')") == 1
+    assert "window.StarityAPI.planLockPill(feature, state.planStatus)" in SOURCE
+    # The pill is appended raw next to escaped text: it must only ever be the
+    # element the shared API built, never page-assembled markup.
+    assert "(gap.lock || '')" in SOURCE
