@@ -10,7 +10,7 @@ def _page(name: str) -> str:
     return (PRODUCT / name).read_text(encoding="utf-8")
 
 
-def test_voice_controls_are_enabled_only_when_their_ui_is_ready():
+def test_voice_controls_are_disabled_in_production_but_testable_on_loopback():
     coach = _page("coach.html")
     signup = _page("signup.html")
 
@@ -18,14 +18,16 @@ def test_voice_controls_are_enabled_only_when_their_ui_is_ready():
         coach.index('<button type="button" class="voice-fab"'):
         coach.index("</button>", coach.index('<button type="button" class="voice-fab"'))
     ]
-    # The coach mic starts disabled only while identity and conversation state
-    # bootstrap. It is no longer a permanently disabled product teaser.
+    # Production keeps the dormant implementation behind an explicit gate.
+    # Loopback remains enabled so the provider lifecycle stays testable.
     assert "disabled" in coach_button
     assert 'aria-disabled="true"' in coach_button
     assert 'aria-pressed="false"' in coach_button
-    assert 'title="Start voice coaching"' in coach_button
+    assert 'aria-label="Voice coaching is temporarily unavailable"' in coach_button
+    assert 'title="Voice coaching is temporarily unavailable"' in coach_button
+    assert "Voice unavailable" in coach_button
     assert "Coming soon" not in coach_button
-    assert "Voice coaching is coming soon" not in coach
+    assert "const VOICE_AVAILABLE=IS_LOCAL_DEMO;" in coach
 
     send_busy = coach[coach.index("function setSendBusy(busy)"):]
     send_busy = send_busy[:send_busy.index("function abandonPendingSend()")]
@@ -35,20 +37,34 @@ def test_voice_controls_are_enabled_only_when_their_ui_is_ready():
     reset_voice = reset_voice[:reset_voice.index("async function teardownVoice")]
     assert "syncVoiceButtonState();" in send_busy
     assert (
-        "!voiceUiReady||sendInFlight||Boolean(pendingSend)||voiceTransitioning"
+        "!VOICE_AVAILABLE||!voiceUiReady||sendInFlight||Boolean(pendingSend)||voiceTransitioning"
         in voice_state
     )
     assert 'button.setAttribute("aria-disabled",disabled?"true":"false")' in voice_state
-    assert 'button.setAttribute("aria-pressed",voiceOn?"true":"false")' in voice_state
+    assert (
+        'button.setAttribute("aria-pressed",VOICE_AVAILABLE&&voiceOn?"true":"false")'
+        in voice_state
+    )
     assert "syncVoiceButtonState();" in reset_voice
     assert '$("#mic").disabled=' not in reset_voice
-    assert "if(!voiceUiReady||sendInFlight||pendingSend||voiceTransitioning) return" in coach
+    assert "if(!VOICE_AVAILABLE) return;" in coach
+    assert (
+        "if(!VOICE_AVAILABLE||!voiceUiReady||sendInFlight||pendingSend||voiceTransitioning) return"
+        in coach
+    )
     assert "voiceUiReady=true;\n    syncVoiceButtonState();" in coach
 
-    assert 'var INTERVIEW_VOICE_AVAILABLE = true;' in signup
+    assert (
+        "var INTERVIEW_VOICE_AVAILABLE = window.StarityAPI.isLocalDemo();"
+        in signup
+    )
     assert "mode === 'voice' && INTERVIEW_VOICE_AVAILABLE" in signup
     assert "if (!INTERVIEW_VOICE_AVAILABLE) return;" in signup
-    assert 'onclick="setMode(\'voice\')">Voice</button>' in signup
+    assert (
+        'title="Voice coaching is temporarily unavailable" disabled '
+        'onclick="setMode(\'voice\')">Voice</button>'
+        in signup
+    )
     assert 'id="iv-mic" aria-label="Start voice conversation"' in signup
     signup_mic = signup[
         signup.index('<button type="button" class="iv-mic"'):

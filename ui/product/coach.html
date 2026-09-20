@@ -250,9 +250,9 @@
         <button class="cbtn send" id="send" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 11l5-5 5 5M12 6v14"/></svg></button>
       </div>
       <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px">
-        <button type="button" class="voice-fab" id="mic" disabled aria-disabled="true" aria-pressed="false" title="Start voice coaching"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4"/></svg> <span>Voice</span></button>
+        <button type="button" class="voice-fab" id="mic" disabled aria-disabled="true" aria-pressed="false" aria-label="Voice coaching is temporarily unavailable" title="Voice coaching is temporarily unavailable"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4"/></svg> <span>Voice unavailable</span></button>
       </div>
-      <div class="hint">Talk with your coach or continue by text.</div>
+      <div class="hint">Continue your coaching conversation by text.</div>
     </div>
   </div>
 </div>
@@ -291,6 +291,7 @@
 <script>
 const $=s=>document.querySelector(s);
 const IS_LOCAL_DEMO=window.StarityAPI.isLocalDemo();
+const VOICE_AVAILABLE=IS_LOCAL_DEMO;
 /* ── Identity comes from the server session ──────────────────────────────────
    Deployed pages trust only /auth/me. Loopback keeps the historical stored/demo
    identity so local UI development does not require a configured Google login. */
@@ -1202,13 +1203,19 @@ function voiceBlocksSessionChange(){
 function syncVoiceButtonState(){
   const button=$("#mic");
   if(button){
-    const disabled=!voiceUiReady||sendInFlight||Boolean(pendingSend)||voiceTransitioning||sessionSwitching||logoutInFlight;
+    const disabled=!VOICE_AVAILABLE||!voiceUiReady||sendInFlight||Boolean(pendingSend)||voiceTransitioning||sessionSwitching||logoutInFlight;
     button.disabled=disabled;
     button.setAttribute("aria-disabled",disabled?"true":"false");
-    button.setAttribute("aria-pressed",voiceOn?"true":"false");
-    button.title=voiceTransitioning
-      ?(voiceOn?"Ending voice coaching":"Connecting to voice coaching")
-      :(voiceOn?"End voice coaching":"Start voice coaching");
+    button.setAttribute("aria-pressed",VOICE_AVAILABLE&&voiceOn?"true":"false");
+    const title=!VOICE_AVAILABLE
+      ?"Voice coaching is temporarily unavailable"
+      :(voiceTransitioning
+        ?(voiceOn?"Ending voice coaching":"Connecting to voice coaching")
+        :(voiceOn?"End voice coaching":"Start voice coaching"));
+    button.title=title;
+    button.setAttribute("aria-label",title);
+    const label=button.querySelector("span");
+    if(label) label.textContent=VOICE_AVAILABLE?"Voice":"Voice unavailable";
   }
   const conversationBlocked=voiceOn||voiceTransitioning||sessionSwitching||logoutInFlight;
   const input=$("#input");
@@ -1455,6 +1462,7 @@ async function teardownVoice(generation,endProvider){
 }
 
 async function startVoiceConversation(){
+  if(!VOICE_AVAILABLE) return;
   if(!currentSessionId) currentSessionId = newSessionId();
   const generation=++voiceGeneration;
   voiceTeardownStarted=false;
@@ -1558,7 +1566,7 @@ function beginVoiceStart(){
   return start;
 }
 $("#mic").onclick=async()=>{
-  if(!voiceUiReady||sendInFlight||pendingSend||voiceTransitioning) return;
+  if(!VOICE_AVAILABLE||!voiceUiReady||sendInFlight||pendingSend||voiceTransitioning) return;
   if(sessionSwitching||logoutInFlight) return;
   if(voiceOn){ void teardownVoice(voiceGeneration,true); return; }
   await beginVoiceStart();

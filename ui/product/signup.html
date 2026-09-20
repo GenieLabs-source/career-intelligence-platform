@@ -406,7 +406,7 @@ textarea{resize:vertical;min-height:80px}
       <p>Upload your resume, build your Career DNA, and get personalized coaching powered by AI.</p>
       <ul class="features">
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v20M8 6c0-1.1.9-2 2-2h4a2 2 0 010 4h-4a2 2 0 000 4h4a2 2 0 010 4h-4a2 2 0 01-2-2"/></svg></div> Career DNA analysis from your resume</li>
-        <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></div> Text and voice AI coaching</li>
+        <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg></div> Personalized AI career coaching</li>
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="12" width="4" height="9"/><rect x="10" y="7" width="4" height="14"/><rect x="17" y="3" width="4" height="18"/></svg></div> Skills intelligence & career forecast</li>
         <li><div class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19h16M4 19l4-4h8l4 4M6 15V5a1 1 0 011-1h10a1 1 0 011 1v10"/></svg></div> Personalized career roadmap</li>
       </ul>
@@ -598,7 +598,7 @@ textarea{resize:vertical;min-height:80px}
       <div id="p2-ready" style="display:none">
         <div class="emoji"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></svg></div>
         <h2>All set! Let's dive in</h2>
-        <p>Your resume has been analysed. Your AI coach will start with a friendly warm-up, then you can continue in text or voice.</p>
+        <p>Your resume has been analysed. Your AI coach will start with a friendly warm-up, then you can continue the conversation by text.</p>
         <button class="ca-next" onclick="startPhase2()">Start Interview <span class="arrow">&rarr;</span></button>
       </div>
     </div>
@@ -620,7 +620,7 @@ textarea{resize:vertical;min-height:80px}
           </div>
           <div class="iv-mode-toggle" role="group" aria-label="Interview response mode">
             <button type="button" class="iv-mode-btn active" aria-pressed="true" onclick="setMode('text')">Text</button>
-            <button type="button" class="iv-mode-btn" aria-pressed="false" onclick="setMode('voice')">Voice</button>
+            <button type="button" class="iv-mode-btn" aria-pressed="false" aria-disabled="true" title="Voice coaching is temporarily unavailable" disabled onclick="setMode('voice')">Voice</button>
           </div>
         </div>
         <div class="iv-messages" id="iv-messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="Career discovery conversation" aria-busy="false"></div>
@@ -2511,7 +2511,7 @@ var sampleBullets = [
 ];
 
 var IV_MIC_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>';
-var INTERVIEW_VOICE_AVAILABLE = true;
+var INTERVIEW_VOICE_AVAILABLE = window.StarityAPI.isLocalDemo();
 var ivVoiceConversation = null;
 var ivVoiceSessionToken = null;
 var ivVoiceSessionPersonId = null;
