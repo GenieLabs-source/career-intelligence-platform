@@ -1,0 +1,110 @@
+/*
+ * Plan gating for the signed-in product pages: the heading stays legible and
+ * the content blurs behind a lock that names the plan which unlocks it.
+ *
+ * The markup these style is built by applyPlanGate() and lockOverlay() in
+ * starity-api.js, so the rules live beside that script instead of being pasted
+ * into each page. They were duplicated byte-for-byte in ui/product/profile.html
+ * and ui/product/analytics.html, which meant every overlay fix had to be made
+ * twice and a third page calling applyPlanGate would have rendered an unstyled,
+ * statically positioned lock (AGENTS.md section 7: no duplication).
+ *
+ * The colours come from each page's own :root custom properties. Custom
+ * properties resolve where they are used, so a linked sheet picks up whichever
+ * palette the page defines.
+ */
+
+[data-feature] {
+  position: relative;
+}
+
+[data-feature].is-locked {
+  overflow: hidden;
+}
+
+/* Blurred content is a texture, not a read: applyPlanGate marks it aria-hidden
+   and it only has to say "there is something here". Capped because the lock
+   sits on the card's bottom edge, so the card's height is the distance between
+   the heading and the thing that explains it. A phone stacks the two-column
+   bodies (.c2 collapses at 1000px), which took the Recruiter View card to
+   ~925px at 390px wide against ~633px on a desktop -- more than an Android
+   viewport, so scrolling through it showed a screen of blur and no label
+   anywhere. That is what "the overlays are not shown" looked like on a phone.
+   Capped, a locked card is about one thumb tall and its lock is always on
+   screen with it. */
+.plan-locked-body {
+  filter: blur(6px);
+  opacity: .55;
+  pointer-events: none;
+  user-select: none;
+  min-height: 56px;
+  max-height: min(220px, 40vh);
+  overflow: hidden;
+}
+
+/* Sits on the card's bottom edge so it never lands on the heading, which stays
+   legible by design. The wrapper spans the card's width but ignores pointer
+   events, so it cannot swallow a tap meant for the heading's add button; the
+   pill and its link take them back. */
+.plan-lock {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.plan-lock-badge {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.plan-lock-copy {
+  font-size: 12.5px;
+  color: var(--sub);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 7px 14px;
+  box-shadow: 0 6px 18px -10px rgba(26, 22, 20, .4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.plan-lock-cta {
+  color: var(--r-d, #93274C);
+  font-weight: 700;
+  text-decoration: none;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 0;
+  pointer-events: auto;
+}
+
+@media (max-width: 620px) {
+  /* Every product page pins a fixed Feedback pill to the bottom-right at
+     z-index 39-40, above this overlay's z-index 2. Any lock that scrolls into
+     that band goes under it, and the only thing at the pill's right-hand end is
+     the Upgrade link -- the overlay's one call to action. Raising the lock over
+     the Feedback button would only swap which control is unusable, so the
+     overlay gives up the pill's footprint instead: ~98px (a 14px offset and an
+     84px pill) plus a little air. The copy wraps into what is left rather than
+     running underneath it. */
+  .plan-lock {
+    justify-content: flex-start;
+    padding-left: 16px;
+    padding-right: 106px;
+  }
+}

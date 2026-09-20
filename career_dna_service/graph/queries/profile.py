@@ -10,6 +10,7 @@ import asyncio
 import json
 
 from ..neo4j_client import run_query
+from ...work_history import current_position, payload as positions_payload, positions, projects
 
 
 class PersonNotFoundError(LookupError):
@@ -123,6 +124,8 @@ async def get_full_profile(person_id: str) -> dict:
                rp['end_date_raw'] AS end_date_raw,
                rp['is_current'] AS is_current,
                rp['employment_type'] AS employment_type,
+               coalesce(rp['entry_kind'], 'employment') AS entry_kind,
+               rp['entry_kind'] IS NULL AS entry_kind_inferred,
                rp['location_raw'] AS location_raw,
                rp['title_confidence'] AS title_confidence,
                atp['confidence'] AS employer_confidence,
@@ -477,6 +480,7 @@ async def get_full_profile(person_id: str) -> dict:
     # ── Roles ──────────────────────────────────────────────────────────────────
     roles = _rows["roles"]
     roles = _filter_current_resume_rows(roles, current_resume_fingerprint)
+    grouped_positions, standalone_projects = positions_payload(roles)
 
     # ── Skills ─────────────────────────────────────────────────────────────────
     skills = _rows["skills"]
@@ -590,10 +594,18 @@ async def get_full_profile(person_id: str) -> dict:
         "defining_stories": defining_stories,
         "platforms": platforms,
         "proof_of_work": proof,
+        "positions": grouped_positions,
+        "standalone_projects": standalone_projects,
         "summary": {
-            "total_roles": len(roles),
+            "total_roles": len(grouped_positions),
+            "total_positions": len(grouped_positions),
+            "total_projects": sum(
+                len(position.get("engagements") or [])
+                for position in grouped_positions
+            ) + len(standalone_projects),
+            "total_work_entries": len(roles),
             "total_skills": len(skills),
-            "current_role": next((r for r in roles if r.get("is_current")), roles[0] if roles else None),
+            "current_role": current_position(roles),
             "top_skills": [
                 s.get("name") or s.get("display_name")
                 for s in skills[:8]
@@ -641,21 +653,21 @@ async def get_career_narrative(person_id: str, *, lossless: bool = True) -> str:
         current_id = current.get("id") if current else None
         past = [
             role
-            for role in profile["roles"]
+            for role in positions(profile["roles"])
             if (
                 role.get("id") != current_id
                 if current_id is not None
                 else role != current
             )
         ]
-        if past:
-            past_labels = []
-            for role in past:
-                label = _role_label(role)
-                if label:
-                    past_labels.append(label)
-            if past_labels:
-                lines.append("Past: " + ", ".join(past_labels))
+        past_labels = [label for label in map(_role_label, past) if label]
+        if past_labels:
+            lines.append("Past: " + ", ".join(past_labels))
+        project_labels = [
+            label for label in map(_role_label, projects(profile["roles"])) if label
+        ]
+        if project_labels:
+            lines.append("Projects and engagements: " + ", ".join(project_labels))
     skill_names = [
         skill.get("name") or skill.get("display_name")
         for skill in profile["skills"]

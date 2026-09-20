@@ -1194,3 +1194,170 @@ def test_returning_session_with_a_profile_hint_skips_the_profile_lookup():
         ) == 1
 
         browser.close()
+
+
+# -- The timeline is a list of positions, not of graph rows -------------------
+
+
+def _engagement_graph() -> dict[str, object]:
+    """Two employers, five Role rows, one position each.
+
+    The graph keeps every entry a resume lists under its work heading - a
+    resume that lists the projects delivered at a firm produces one row per
+    project. Rendered one row each, that read as five jobs. Two of these rows
+    predate entry_kind and carry none, so the dates decide for them; the
+    labelled project with no employer must still be listed, on its own.
+    """
+    return {
+        "person_id": PERSON_ID,
+        "career_stage": "Experienced professional",
+        "completeness_pct": 60,
+        "roles": [
+            {"title": "Principal Engineer", "employer": "Applied AI Consulting",
+             "start_date_raw": "2020-01", "is_current": True, "sequence": 1},
+            {"title": "Software Engineer", "employer": "Hitachi Vantara",
+             "start_date_raw": "2018-01", "end_date_raw": "2020-01", "sequence": 2},
+            # The user's own rows: same employer, same years, no label.
+            {"title": "Scrum Master AI Agent", "employer": "Applied AI Consulting",
+             "start_date_raw": "2020-01", "is_current": True, "sequence": 3},
+            {"title": "Offer Fulfillment Automation Agents - Banking Domain",
+             "employer": "Applied AI Consulting", "start_date_raw": "2020-01",
+             "is_current": True, "entry_kind": "project", "sequence": 4},
+            {"title": "QualityX aiTest - AI-Powered QA Platform",
+             "entry_kind": "project", "sequence": 5},
+        ],
+        "skills": [], "achievements": [], "goals": [], "motivators": [],
+        "work_style": [], "education": [], "certifications": [],
+        "proof_of_work": [],
+    }
+
+
+def test_profile_timeline_lists_positions_and_nests_the_projects_under_them():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        _install_deployed_routes(
+            page,
+            brain_profile=_brain_profile(7),
+            graph_profile=_engagement_graph(),
+        )
+
+        page.goto(
+            f"{APP_ORIGIN}/product/profile.html",
+            wait_until="domcontentloaded",
+        )
+        _wait_for_product_render(page, "profile.html")
+
+        rows = page.locator("#timeline-content .t")
+        leads = [
+            rows.nth(index).locator(".role").first.inner_text()
+            for index in range(rows.count())
+        ]
+        # Two positions, most recent first, then the project with nowhere to
+        # nest - never a row per graph entry.
+        assert leads == [
+            "Applied AI Consulting", "Hitachi Vantara",
+            "QualityX aiTest - AI-Powered QA Platform",
+        ]
+        # The two projects delivered at the current employer sit under it.
+        chips = page.locator("#timeline-content [data-engagements] .chip")
+        assert chips.all_inner_texts() == [
+            "Scrum Master AI Agent",
+            "Offer Fulfillment Automation Agents - Banking Domain",
+        ]
+        assert page.locator("#timeline-projects").count() == 1
+        # The metric beside it counts positions too.
+        assert page.locator("#m-roles").inner_text() == "2"
+        # And every entry the graph holds is still on the page.
+        rendered = page.locator("#timeline-content").inner_text()
+        for title in (
+            "Principal Engineer", "Software Engineer", "Scrum Master AI Agent",
+            "Offer Fulfillment Automation Agents - Banking Domain",
+            "QualityX aiTest - AI-Powered QA Platform",
+        ):
+            assert title in rendered, title
+
+        browser.close()
+
+
+def test_resume_separates_positions_from_projects_without_dropping_evidence():
+    sync_api = _require_browser_tests()
+
+    with sync_api.sync_playwright() as playwright:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE", "")
+        browser = playwright.chromium.launch(executable_path=executable or None)
+        page = _new_page(browser)
+        _install_deployed_routes(
+            page,
+            brain_profile=_brain_profile(7),
+            graph_profile=_engagement_graph(),
+        )
+        captured: dict[str, object] = {}
+
+        def route_optimize(route):
+            captured["payload"] = json.loads(route.request.post_data or "{}")
+            route.fulfill(json={})
+
+        page.route(
+            f"{APP_ORIGIN}/api/brain/candidate/resume/optimize",
+            route_optimize,
+        )
+
+        page.goto(
+            f"{APP_ORIGIN}/product/resume.html",
+            wait_until="domcontentloaded",
+        )
+        _wait_for_product_render(page, "resume.html")
+
+        result = page.evaluate(
+            """
+            () => {
+              const sections = Array.from(
+                document.querySelectorAll('#resume-paper section.sec')
+              );
+              const named = name => sections.find(section =>
+                section.querySelector('.sec-title')?.textContent.trim() === name
+              );
+              const work = named('Work Experience');
+              const projects = named('Projects & Engagements');
+              return {
+                header: document.querySelector('#resume-paper .rrole')?.textContent || '',
+                roleCount: document.getElementById('r-roles')?.textContent || '',
+                workJobs: work?.querySelectorAll('.job').length || 0,
+                workText: work?.innerText || '',
+                projectJobs: projects?.querySelectorAll('.job').length || 0,
+                projectText: projects?.innerText || ''
+              };
+            }
+            """
+        )
+
+        assert result["header"] == "Principal Engineer"
+        assert result["roleCount"] == "2"
+        assert result["workJobs"] == 2
+        assert "Scrum Master AI Agent" not in result["workText"]
+        assert "Offer Fulfillment Automation Agents" not in result["workText"]
+        assert result["projectJobs"] == 3
+        assert "Scrum Master AI Agent" in result["projectText"]
+        assert "Offer Fulfillment Automation Agents" in result["projectText"]
+        assert "QualityX aiTest" in result["projectText"]
+
+        page.get_by_role("button", name="AI Finalize").click()
+        page.locator("#optimize-jd").fill(
+            "Lead a platform organization and ship reliable AI products."
+        )
+        page.get_by_role("button", name="Analyze Resume").click()
+        page.locator("#optimize-dialog").wait_for(state="hidden")
+
+        optimization_text = captured["payload"]["resume_text"]
+        assert "WORK EXPERIENCE" in optimization_text
+        assert "PROJECTS & ENGAGEMENTS" in optimization_text
+        assert "Principal Engineer" in optimization_text
+        assert "Scrum Master AI Agent" in optimization_text
+        assert "Offer Fulfillment Automation Agents" in optimization_text
+        assert "QualityX aiTest" in optimization_text
+
+        browser.close()

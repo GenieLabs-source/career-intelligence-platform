@@ -386,8 +386,22 @@ def _interview_plan_from_profile(profile: dict[str, Any] | None) -> dict[str, An
     """Shape one interview around this resume and this Career DNA's gaps."""
     profile = profile if isinstance(profile, dict) else {}
 
+    # Positions only, most recent first. The graph keeps one row per project
+    # a resume lists as well as per job, so read raw the list spent two roles'
+    # worth of turns asking about "Offer Fulfillment Automation Booking
+    # Domain" as though it were somewhere the person had worked. And it came
+    # in resume order, so the pop below - meant to shed the oldest job -
+    # actually shed whatever the resume printed last.
+    from ..work_history import positions as held_positions
+
     roles: list[str] = []
-    for role in profile.get("roles") or []:
+    profile_positions = profile.get("positions")
+    position_rows = (
+        [row for row in profile_positions if isinstance(row, dict)]
+        if isinstance(profile_positions, list)
+        else held_positions(profile.get("roles") or [])
+    )
+    for role in position_rows:
         label = _plan_role_label(role)
         if label and label not in roles:
             roles.append(label)

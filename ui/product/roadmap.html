@@ -46,14 +46,19 @@
   .tab-btn.on{background:var(--blue-soft);color:var(--blue-d);border-color:var(--blue-d)}
 
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--sh);padding:20px;margin-bottom:16px}
-  .card-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
-  .card-head h3{margin:0;font-size:16px;font-weight:700}
+  .card-head{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+  .card-head h3{margin:0;font-size:16px;font-weight:700;min-width:0;overflow-wrap:anywhere}
   .card-head .horizon{font-size:12px;color:var(--faint);background:var(--line2);padding:3px 10px;border-radius:6px}
   .card-head .status{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:3px 10px;border-radius:6px}
   .status-active{background:var(--green-soft);color:var(--green)}
   .status-completed{background:var(--blue-soft);color:var(--blue-d)}
   .status-archived{background:var(--line2);color:var(--faint)}
   .card-head .acts{margin-left:auto;display:flex;gap:6px}
+  /* Below .card-head on purpose, same reason as the note above .main. */
+  @media(max-width:620px){
+    .card-head .acts{margin-left:0;width:100%}
+    .card-head .acts .btn{flex:1 1 auto;justify-content:center}
+  }
   .summary{font-size:13px;color:var(--sub);margin-bottom:14px;line-height:1.5}
   .updated{font-size:11px;color:var(--faint);margin-bottom:12px}
 

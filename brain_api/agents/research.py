@@ -183,13 +183,10 @@ class ResearchAgent(BaseAgent):
         current_role = str(params.get("current_role") or "").strip()
         current_seniority = str(params.get("current_seniority") or "").strip()
 
-        roles = career_dna.get("roles", []) if isinstance(career_dna, dict) else []
-        if isinstance(roles, list):
-            valid_roles = [role for role in roles if isinstance(role, dict)]
-            profile_role = next(
-                (role for role in valid_roles if role.get("is_current")),
-                valid_roles[0] if valid_roles else {},
-            )
+        from ..work_history import current_position
+
+        profile_role = current_position(career_dna) if isinstance(career_dna, dict) else None
+        if profile_role is not None:
             current_role = current_role or str(profile_role.get("title") or "").strip()
             current_seniority = (
                 current_seniority

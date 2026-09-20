@@ -162,13 +162,25 @@ def _decode_profile(value: Any) -> dict[str, Any]:
 
 
 def _current_role_from_profile(profile: dict[str, Any]) -> str:
+    # Prefer the canonical position list even when an older/stale summary is
+    # present. Before work entries were classified, summary.current_role could
+    # itself be the first current project row and would otherwise cross the
+    # agent trust boundary as a person's job title.
+    from .work_history import current_position
+
+    current = current_position(profile)
     summary = profile.get("summary")
-    current = summary.get("current_role") if isinstance(summary, dict) else None
-    roles = profile.get("roles")
-    if current is None and isinstance(roles, list):
-        current = next(
-            (role for role in roles if isinstance(role, dict) and role.get("is_current")),
-            roles[0] if roles else None,
+    if current is None:
+        summary_current = (
+            summary.get("current_role") if isinstance(summary, dict) else None
+        )
+        # A structured summary row still has to be a position. A bare legacy
+        # string has no classification to validate and remains the last-resort
+        # compatibility value when the profile has no work rows at all.
+        current = (
+            current_position({"roles": [summary_current]})
+            if isinstance(summary_current, dict)
+            else summary_current
         )
     if isinstance(current, str):
         return current.strip()

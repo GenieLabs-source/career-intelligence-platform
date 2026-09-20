@@ -642,6 +642,179 @@
     });
   }
 
+  /* ── Work history ────────────────────────────────────────────────────────
+     Which of a profile's work entries are positions. The graph keeps one row
+     per project a resume lists as well as per job, and serves the grouping as
+     `positions` (career_dna_service/work_history.py owns the rule). This is
+     the same rule, for a profile served before the API carried it and for the
+     pages' local/demo data: a row labelled by the extractor (entry_kind) is
+     what it says; an unlabelled row reads as employment, and two entries at
+     one employer where one sits entirely inside the other are one position,
+     with the entry the resume listed first leading. Nothing is dropped - a
+     project nests under the position it was delivered in, and one with no
+     position to nest under stands on its own. */
+  var OPEN_ENDED = {present: 1, current: 1, now: 1, ongoing: 1};
+
+  function roleKind(role) {
+    var kind = String((role && role.entry_kind) || '').trim().toLowerCase();
+    return kind === 'engagement' || kind === 'project' ? kind : 'employment';
+  }
+
+  function legacyUnlabelledRole(role) {
+    if (!role || typeof role !== 'object') return true;
+    if (role.entry_kind_inferred === true) return true;
+    if (!Object.prototype.hasOwnProperty.call(role, 'entry_kind')) return true;
+    return role.entry_kind === null || String(role.entry_kind).trim() === '';
+  }
+
+  function employerKey(role) {
+    var keys = ['employer', 'company', 'employer_canonical', 'employer_raw'];
+    for (var i = 0; i < keys.length; i += 1) {
+      var value = role[keys[i]];
+      if (typeof value === 'string' && value.trim()) return value.trim().toLowerCase();
+    }
+    return '';
+  }
+
+  function monthIndex(raw) {
+    var match = String(raw || '').trim().match(/^(\d{4})(?:-(\d{1,2}))?/);
+    return match ? parseInt(match[1], 10) * 12 + (match[2] ? parseInt(match[2], 10) - 1 : 0) : null;
+  }
+
+  function rolePeriod(role) {
+    var start = monthIndex(role.start_date_raw || role.start_date);
+    var endRaw = role.end_date_raw || role.end_date;
+    if (role.is_current || OPEN_ENDED[String(endRaw || '').trim().toLowerCase()]) {
+      return {start: start, end: Infinity};
+    }
+    var end = monthIndex(endRaw);
+    /* An entry with a start and no end happened at its start. */
+    return {start: start, end: end === null ? start : end};
+  }
+
+  function periodWithin(outer, inner) {
+    if (outer.start === null || inner.start === null) return false;
+    return outer.start <= inner.start && inner.end <= outer.end;
+  }
+
+  function periodsOverlap(a, b) {
+    if (a.start === null || b.start === null) return true;
+    return a.start <= b.end && b.start <= a.end;
+  }
+
+  function sequenceOf(role, index) {
+    var number = Number(role.sequence);
+    return Number.isFinite(number) ? number : 1e9 + index;
+  }
+
+  function groupRoles(rows) {
+    var ordered = rows.map(function (role, index) {
+      return {role: role, index: index, order: sequenceOf(role, index)};
+    }).sort(function (a, b) { return a.order - b.order; });
+    var positions = [];
+    var standalone = [];
+
+    /* Explicit employment labels are authoritative. Build those positions
+       before attaching projects, because many resumes print PROJECTS first. */
+    ordered.forEach(function (item) {
+      var role = item.role;
+      if (roleKind(role) !== 'employment' || legacyUnlabelledRole(role)) return;
+      positions.push({
+        lead: role,
+        engagements: [],
+        period: rolePeriod(role),
+        key: employerKey(role)
+      });
+    });
+
+    /* Only unlabeled legacy rows use the containment compatibility rule.
+       Explicit overlapping jobs remain separate positions. */
+    ordered.forEach(function (item) {
+      var role = item.role;
+      if (roleKind(role) !== 'employment' || !legacyUnlabelledRole(role)) return;
+      var key = employerKey(role);
+      var period = rolePeriod(role);
+      var same = key ? positions.filter(function (p) { return p.key === key; }) : [];
+      var host = same.filter(function (p) {
+        return periodWithin(p.period, period) || periodWithin(period, p.period);
+      })[0] || null;
+      if (host) host.engagements.push(role);
+      else positions.push({lead: role, engagements: [], period: period, key: key});
+    });
+
+    /* Labelled projects and engagements attach after every possible host is
+       known, so source-section order cannot turn them into standalone work. */
+    ordered.forEach(function (item) {
+      var role = item.role;
+      if (roleKind(role) === 'employment') return;
+      var key = employerKey(role);
+      var period = rolePeriod(role);
+      var same = key ? positions.filter(function (p) { return p.key === key; }) : [];
+      var host = same.filter(function (p) {
+        return periodsOverlap(p.period, period);
+      })[0] || same[same.length - 1] || null;
+      if (host) host.engagements.push(role);
+      else standalone.push(role);
+    });
+    positions.forEach(function (position) {
+      position.engagements.sort(function (a, b) {
+        return sequenceOf(a, rows.indexOf(a)) - sequenceOf(b, rows.indexOf(b));
+      });
+    });
+    positions.sort(function (a, b) {
+      var current = (b.lead.is_current ? 1 : 0) - (a.lead.is_current ? 1 : 0);
+      if (current) return current;
+      if (a.period.start === null || b.period.start === null) {
+        return (a.period.start === null ? 1 : 0) - (b.period.start === null ? 1 : 0);
+      }
+      return b.period.start - a.period.start;
+    });
+    return {positions: positions, standalone: standalone};
+  }
+
+  /* Accepts a profile payload or a bare list of rows. */
+  function careerPositions(source) {
+    var profile = source && !Array.isArray(source) ? source : {};
+    var rows = Array.isArray(source) ? source : (profile.roles || profile.work_history || []);
+    rows = rows.filter(function (row) { return row && typeof row === 'object'; });
+    if (Array.isArray(profile.positions)) {
+      return {
+        positions: profile.positions.filter(Boolean).map(function (lead) {
+          return {
+            lead: lead,
+            engagements: Array.isArray(lead.engagements) ? lead.engagements : [],
+            period: rolePeriod(lead),
+            key: employerKey(lead)
+          };
+        }),
+        standalone: (profile.standalone_projects || []).filter(Boolean)
+      };
+    }
+    return groupRoles(rows);
+  }
+
+  /* Years the positions cover, overlapping ranges counted once; null when no
+     position is dated. A sum double-counts, and the earliest start to today
+     counts a gap as tenure. */
+  function careerSpanYears(positions, today) {
+    var now = today ? today.getFullYear() * 12 + today.getMonth() : new Date().getFullYear() * 12 + new Date().getMonth();
+    var intervals = positions.map(function (p) {
+      var period = p.period || rolePeriod(p.lead || p);
+      if (period.start === null) return null;
+      var end = period.end === Infinity ? now : Math.min(period.end, now);
+      return end < period.start ? null : [period.start, end];
+    }).filter(Boolean).sort(function (a, b) { return a[0] - b[0]; });
+    if (!intervals.length) return null;
+    var merged = [intervals[0]];
+    intervals.slice(1).forEach(function (interval) {
+      var last = merged[merged.length - 1];
+      if (interval[0] <= last[1] + 1) last[1] = Math.max(last[1], interval[1]);
+      else merged.push(interval);
+    });
+    var months = merged.reduce(function (sum, i) { return sum + (i[1] - i[0]); }, 0);
+    return Math.round(months / 12 * 10) / 10;
+  }
+
   global.StarityAPI = Object.freeze({
     base: function base(service) {
       return bases[service] || '';
@@ -721,5 +894,7 @@
     request: request,
     planStatus: planStatus,
     applyPlanGate: applyPlanGate,
+    careerPositions: careerPositions,
+    careerSpanYears: careerSpanYears,
   });
 }(window));

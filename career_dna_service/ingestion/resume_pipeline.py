@@ -30,6 +30,8 @@ from ..validation.cv_correlation import (
     value_grounded_in_source,
 )
 from .canonicalizer import canonicalize_batch
+from .. import work_history
+from ..work_history import WORK_ENTRY_KINDS
 
 
 logger = logging.getLogger("resume_pipeline")
@@ -50,6 +52,7 @@ Extract all information and return valid JSON conforming to this schema:
       "end_date": "YYYY-MM or present",
       "is_current": boolean,
       "employment_type": "full_time|part_time|contract|freelance",
+      "entry_kind": "employment|engagement|project",
       "location_raw": "string",
       "description": "string",
       "source_evidence": ["exact excerpt copied from the resume"]
@@ -128,6 +131,13 @@ Rules:
 - a heading such as "WORK EXPERIENCE & PROJECTS" covers one list; every entry under
   it belongs in work_history, whether it reads as a job, a client engagement, or a
   product
+- label every work_history entry with entry_kind. "employment" is a position held at
+  an organisation the person worked for; "engagement" is a client engagement delivered
+  under such an organisation; "project" names a product, platform, tool or initiative
+  rather than a position. An entry under a PROJECTS heading, or under a combined
+  heading such as "WORK EXPERIENCE & PROJECTS" while naming no employer, is "project".
+  entry_kind is a classification you assign, not a quotation - it is not expected to
+  appear in the resume. When an entry is genuinely ambiguous, use "employment"
 - every bullet stating a result, scale, saving, or improvement is an achievements
   record, with in_role_sequence pointing at the entry it sits under. A result stated
   without a number is still an achievement: use metric_type "qualitative"
@@ -1352,6 +1362,7 @@ async def ingest_resume(
                 r.end_date           = CASE WHEN $end_date IS NULL THEN null ELSE date($end_date) END,
                 r.is_current         = $is_current,
                 r.employment_type    = $employment_type,
+                r.entry_kind         = $entry_kind,
                 r.location_raw       = $location_raw,
                 r.description        = $description,
                 r.source             = 'resume',
@@ -1403,6 +1414,7 @@ async def ingest_resume(
                 "end_date": _normalize_optional_date(role.get("end_date"), present_as_none=True),
                 "is_current": role.get("is_current", False),
                 "employment_type": role.get("employment_type"),
+                "entry_kind": _work_entry_kind(role),
                 "location_raw": role.get("location_raw"),
                 "description": role.get("description", ""),
                 "sequence": i,
@@ -2753,13 +2765,12 @@ async def _sync_resume_memory(
 ) -> None:
     from memory import episodic, semantic
 
-    work_history = extraction.get("work_history", [])
-    if not isinstance(work_history, list):
-        work_history = []
-    current_role = next(
-        (role for role in work_history if role.get("is_current")),
-        work_history[0] if work_history else {},
-    )
+    entries = extraction.get("work_history", [])
+    if not isinstance(entries, list):
+        entries = []
+    # A position, never a project delivered inside one: a project row is
+    # is_current too, and is entries[0] on a resume that lists PROJECTS first.
+    current_role = work_history.current_position(entries) or {}
     # Semantic memory stores the source fact. The AI-normalized title remains graph
     # metadata with explicit derived provenance.
     current_title = (
@@ -2767,20 +2778,11 @@ async def _sync_resume_memory(
         or current_role.get("title_canonical", "")
     )
 
-    experience_years = 0
-    current_year = date.today().year
-    for role in work_history:
-        try:
-            start = int(str(role.get("start_date", "0"))[:4])
-            end_raw = str(role.get("end_date", current_year))
-            end = (
-                current_year
-                if "present" in end_raw.lower()
-                else int(end_raw[:4])
-            )
-            experience_years += max(0, end - start)
-        except (TypeError, ValueError):
-            continue
+    # Overlapping ranges count once. Summed, two projects dated alongside the
+    # job they were delivered in added their years on top of it, and this
+    # fact - asserted by the coach at confidence 0.9 for the life of the
+    # profile - read close to double for a fourteen-year career.
+    experience_years = int(round(work_history.experience_years(entries) or 0))
 
     raw_skills = extraction.get("skills", [])
     if not isinstance(raw_skills, list):
@@ -2832,7 +2834,7 @@ async def _sync_resume_memory(
             "current_title": current_title,
             "experience_years": experience_years,
             "skills_count": len(skill_names),
-            "work_history_entries": len(work_history),
+            "work_history_entries": len(entries),
         },
         source="resume_pipeline",
         idempotency_key=f"resume_uploaded:{resume_event_id}",
@@ -3306,6 +3308,12 @@ def _skill_node_id(skill_name: str) -> str:
     return _stable_id("skill", _normalize_skill_name(skill_name))
 
 
+# The label that tells a position from the projects delivered inside it, and
+# its default. Defined once, in the module every reader of work history
+# shares, so the graph write and the readers cannot disagree about it.
+_work_entry_kind = work_history.entry_kind
+
+
 def _meaningful_text(value: Any) -> str | None:
     if value is None:
         return None
@@ -3339,6 +3347,7 @@ _CONTRACT_SECTION_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
             "kind": "enum",
             "values": {"full_time", "part_time", "contract", "freelance"},
         },
+        "entry_kind": {"kind": "enum", "values": WORK_ENTRY_KINDS},
         "location_raw": {"kind": "string"},
         "description": {"kind": "string"},
         "source_evidence": {"kind": "source_evidence"},
@@ -4085,8 +4094,8 @@ SECTION_ALLOWED_KEYS = {
     "work_history": {
         "title_raw", "title_canonical", "title_confidence", "employer_raw",
         "employer_canonical", "employer_confidence", "start_date", "end_date",
-        "is_current", "employment_type", "location_raw", "description",
-        "source_evidence",
+        "is_current", "employment_type", "entry_kind", "location_raw",
+        "description", "source_evidence",
     },
     "education": {
         "institution_raw", "institution_canonical", "degree_type", "field",

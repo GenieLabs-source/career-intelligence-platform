@@ -159,6 +159,68 @@ def test_no_hardcoded_score_shipped(figure):
     assert figure not in WITHOUT_GEOMETRY, figure
 
 
+# -- Order, not just presence -------------------------------------------------
+#
+# A media query adds no specificity. An equally specific rule declared after one
+# therefore wins at every width, and the phone rule silently does nothing. The
+# browser test that measures the result is opt-in behind RUN_BROWSER_TESTS=1,
+# so this guard runs always.
+
+
+def test_the_phone_grid_rules_come_after_the_bases_they_override():
+    """The Executive Intelligence Summary stayed four tiles across on a phone.
+
+    Its phone rules sat above the base rules they were meant to override, so
+    "Not scored" was laid out in a 44px box and ran out over the tile borders.
+    Nothing in either rule was wrong on its own - only the order was.
+    roadmap.html carries the same warning about pricing.html's sidebar.
+    """
+    style = SOURCE[SOURCE.index("<style>"):SOURCE.index("</style>")]
+    phone = style.index("@media(max-width:620px)")
+
+    for selector in (".exec{display:grid", ".cols3{display:grid", ".stand{display:grid"):
+        assert selector in style, selector
+        assert style.index(selector) < phone, (
+            f"{selector} is declared after the phone block, which cancels the "
+            "phone rule for it"
+        )
+
+    phone_block = style[phone:style.index("}", style.index(".stand{grid-template", phone))]
+    for override in (".exec{grid-template", ".cols3{grid-template", ".stand{grid-template"):
+        assert override in phone_block, f"no phone rule for {override}"
+
+
+def test_a_gated_section_is_never_hidden_for_being_empty():
+    """The Career Map was hidden whenever no skills came back.
+
+    The server empties what the plan has not paid for, so "no skills" IS the
+    unsubscribed state - which made this the one gated section that showed a
+    free user no lock and no price. It may only be hidden once entitlements say
+    the map is unlocked and there is still nothing behind it.
+    """
+    body = SOURCE[SOURCE.index("// \u2500\u2500 Hide empty Career Map"):]
+    hide = body[:body.index("// \u2500\u2500 Search \u2500\u2500")]
+
+    assert "features.career_map !== true" in hide, (
+        "the hide does not consult entitlements"
+    )
+    assert hide.index("features.career_map !== true") < hide.index("display = 'none'")
+
+
+def test_the_timeline_groups_projects_under_their_position():
+    """Three entries at one consultancy over the same years are one position,
+    not three jobs. The comment above the renderer said so before the code
+    did; this pins that the renderer goes through the grouping."""
+    body = SOURCE[SOURCE.index("// \u2500\u2500 Career Timeline \u2500\u2500"):]
+    body = body[:body.index("// \u2500\u2500 Education")]
+
+    assert "timeline.positions.map(" in body, "one timeline row per position"
+    assert "timeline.standalone" in body, "a project with no position is still listed"
+    assert "roles.map(" not in body, "a row per graph entry is the bug"
+    # The Roles tile counts the same positions the timeline shows.
+    assert "document.getElementById('m-roles').textContent = positions.length" in SOURCE
+
+
 # -- Empty rather than invented ------------------------------------------------
 
 

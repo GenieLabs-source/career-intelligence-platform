@@ -677,6 +677,20 @@ def test_signup_progress_bar_follows_the_planned_question_count():
     assert "ivQCount / 10" not in progress
 
 
+def test_signup_sends_only_positions_to_discovery():
+    """Projects must not consume the onboarding interview's job budget."""
+    signup = _page("signup.html")
+    start = signup[
+        signup.index("var resumeSummary ="):
+        signup.index("var response = await", signup.index("var resumeSummary ="))
+    ]
+
+    assert "StarityAPI.careerPositions(profile)" in start
+    assert "StarityAPI.careerPositions(extractedRoles)" in start
+    assert "profilePositions.length ? profilePositions : extractedPositions" in start
+    assert "profileRoles.length ? profileRoles : extractedRoles" not in start
+
+
 def test_a_slider_that_opens_on_a_value_does_not_demand_a_drag():
     """A shown value is an answer, except where nobody could have guessed it.
 

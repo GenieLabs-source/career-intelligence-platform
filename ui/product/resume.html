@@ -603,15 +603,35 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
     intel: null
   };
 
-  function buildWorkData(roles, careerHistory, achievements) {
+  function buildWorkData(timeline, careerHistory, achievements) {
     var history = Array.isArray(careerHistory) ? careerHistory : [];
-    var roleItems = Array.isArray(roles) ? roles : [];
+    var positionGroups = timeline && Array.isArray(timeline.positions)
+      ? timeline.positions : [];
+    var standaloneProjects = timeline && Array.isArray(timeline.standalone)
+      ? timeline.standalone : [];
     var achievementItems = Array.isArray(achievements) ? achievements : [];
-    var usingGraphRoles = roleItems.length > 0;
-    var source = roleItems.length ? roleItems : history;
+    var usingGraphRoles = Boolean(positionGroups.length || standaloneProjects.length);
+    var positionRows = positionGroups.map(function (position) {
+      return position.lead;
+    });
+    var projectRows = [];
+    positionGroups.forEach(function (position) {
+      var host = position.lead || {};
+      (position.engagements || []).forEach(function (role) {
+        projectRows.push({role: role, host: host});
+      });
+    });
+    standaloneProjects.forEach(function (role) {
+      projectRows.push({role: role, host: null});
+    });
+    var source = positionRows.length ? positionRows : (usingGraphRoles ? [] : history);
     var attachedAchievementIndexes = new Set();
-    var workItems = source.map(function (role) {
-      var company = role.employer_raw || role.company || role.employer || '';
+
+    function resumeItem(entry) {
+      var role = entry && entry.role ? entry.role : entry;
+      var host = entry && entry.role ? entry.host : null;
+      var company = role.employer_raw || role.company || role.employer ||
+        (host && (host.employer_raw || host.company || host.employer)) || '';
       var title = role.title_raw || role.title ||
         role.title_canonical || role.role || '';
       var matchedAchievements = achievementItems.filter(function (item, itemIndex) {
@@ -641,9 +661,13 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
         source: sourceLabel(role.source, usingGraphRoles
           ? 'Career DNA' : 'Saved profile')
       };
-    });
+    }
+
+    var workItems = source.map(resumeItem);
+    var projectItems = projectRows.map(resumeItem);
     return {
       workItems: workItems,
+      projectItems: projectItems,
       unassignedAchievements: achievementItems.filter(function (item, index) {
         return !attachedAchievementIndexes.has(index);
       })
@@ -697,9 +721,13 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
     var location = Array.isArray(locationRaw)
       ? locationRaw.filter(Boolean).join(', ') : locationRaw;
     var linkedin = identity.linkedin || dna.linkedin || '';
-    var graphCurrentRole = roles.find(function (role) {
+    var timeline = window.StarityAPI.careerPositions(gp || roles);
+    var positionRows = timeline.positions.map(function (position) {
+      return position.lead;
+    });
+    var graphCurrentRole = positionRows.find(function (role) {
       return role.is_current;
-    }) || roles[0];
+    }) || positionRows[0];
     var currentTitle = graphCurrentRole
       ? graphCurrentRole.title_raw || graphCurrentRole.title ||
         graphCurrentRole.title_canonical || ''
@@ -722,7 +750,7 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
     var summaryText = summaryEvidence
       ? String(summaryEvidence.text || '').trim() : '';
 
-    var workData = buildWorkData(roles, careerHistory, achievements);
+    var workData = buildWorkData(timeline, careerHistory, achievements);
     var hasResumeData = Boolean(
       gp.current_resume_fingerprint || roles.length || skills.length ||
       education.length || certifications.length ||
@@ -739,6 +767,7 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
       summary: summaryText,
       skills: skills,
       workItems: workData.workItems,
+      projectItems: workData.projectItems,
       unassignedAchievements: workData.unassignedAchievements,
       achievements: achievements,
       education: education,
@@ -791,6 +820,85 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
       // the nearest job.
       return original.length > 12 && haystack.indexOf(original) !== -1;
     });
+  }
+
+  function renderResumeItem(work, editAction) {
+    var itemHtml = '<article class="job"><div class="job-head"><div>';
+    // Plenty of projects and client engagements name no employer. Lead with
+    // the work itself in that case instead of inventing a company placeholder.
+    if (work.company) {
+      itemHtml += '<div class="co">' + esc(work.company) + '</div>' +
+        '<div class="r">' + esc(work.title || 'Role') + '</div>';
+    } else {
+      itemHtml += '<div class="co">' + esc(work.title || 'Role') + '</div>';
+    }
+    var dates = work.start
+      ? work.start + (work.current
+        ? ' \u2013 Present'
+        : (work.end ? ' \u2013 ' + work.end : ''))
+      : '';
+    if (dates) itemHtml += '<div class="when">' + esc(dates) + '</div>';
+
+    itemHtml += '</div><div class="section-actions">';
+    if (work.current) itemHtml += '<span class="tag g">Current</span>';
+    itemHtml += '<button class="text-action" type="button" ' +
+      'data-edit-action="' + esc(editAction) + '">Edit</button></div></div>';
+    if (work.description) {
+      itemHtml += '<p class="body resume-bullet">' +
+        esc(work.description) + '</p>';
+    }
+    if (work.responsibilities.length || work.achievements.length) {
+      // One column when only one side has content: Role nodes carry no
+      // responsibilities array, so the grid must not leave an empty half.
+      var bothColumns = work.responsibilities.length && work.achievements.length;
+      itemHtml += '<div class="' + (bothColumns ? 'cols' : 'onecol') +
+        '"><div>';
+      if (work.responsibilities.length) {
+        itemHtml += '<div class="k">Key Responsibilities</div>' +
+          '<ul class="resume-list">';
+        work.responsibilities.slice(0, 5).forEach(function (item) {
+          itemHtml += '<li class="resume-bullet">' + esc(item) + '</li>';
+        });
+        itemHtml += '</ul>';
+      }
+      itemHtml += '</div><div>';
+      if (work.achievements.length) {
+        itemHtml += '<div class="k">Core Achievements</div>' +
+          '<ul class="resume-list">';
+        work.achievements.slice(0, 5).forEach(function (item) {
+          itemHtml += '<li class="resume-bullet">' + esc(item) + '</li>';
+        });
+        itemHtml += '</ul>';
+      }
+      itemHtml += '</div></div>';
+    }
+    // Use a measured achievement not already printed above as the highlight.
+    var shown = work.achievements.slice(0, 5);
+    var highlight = work.achievements.find(function (item) {
+      return /\d/.test(String(item)) && shown.indexOf(item) === -1;
+    });
+    if (highlight) {
+      itemHtml += '<div class="impact"><span><b>Business Impact Highlight</b> ' +
+        esc(String(highlight)) + '</span>';
+      if (work.evidenceCount) {
+        itemHtml += '<span class="tag b">Supporting Evidence (' +
+          work.evidenceCount + ')</span>';
+      }
+      itemHtml += '</div>';
+    }
+    suggestionsForWork(work).slice(0, 2).forEach(function (item) {
+      itemHtml += '<div class="improve"><b>Improve Bullet Point</b>';
+      if (item.original) {
+        itemHtml += '<div class="cur">Current: "' +
+          esc(String(item.original)) + '"</div>';
+      }
+      itemHtml += '<div class="new">' +
+        esc(String(item.improved || item.fix || '')) + '</div>';
+      itemHtml += '<div class="tiny" style="color:#b8b2ad;margin-top:5px">' +
+        'AI suggestion from your last AI Finalize run. Nothing is ' +
+        'inserted automatically.</div></div>';
+    });
+    return itemHtml + '</article>';
   }
 
   function renderResume() {
@@ -932,93 +1040,16 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
         html += '<section class="sec" data-searchable>' +
           sectionHeader('Work Experience', 'Add Experience');
         model.workItems.forEach(function (work) {
-          html += '<article class="job"><div class="job-head"><div>';
-          // Plenty of resumes list projects, or clients, and name no employer
-          // at all. Printing "Company" there asserted one the document never
-          // gave, so an entry with no employer leads with its own title.
-          if (work.company) {
-            html += '<div class="co">' + esc(work.company) + '</div>' +
-              '<div class="r">' + esc(work.title || 'Role') + '</div>';
-          } else {
-            html += '<div class="co">' + esc(work.title || 'Role') + '</div>';
-          }
-          var dates = work.start
-            ? work.start + (work.current
-              ? ' \u2013 Present'
-              : (work.end ? ' \u2013 ' + work.end : ''))
-            : '';
-          if (dates) {
-            html += '<div class="when">' + esc(dates) + '</div>';
-          }
+          html += renderResumeItem(work, 'Work Experience');
+        });
+        html += '</section>';
+      }
 
-          html += '</div><div class="section-actions">';
-          if (work.current) {
-            html += '<span class="tag g">Current</span>';
-          }
-          html += '<button class="text-action" type="button" ' +
-            'data-edit-action="Work Experience">Edit</button></div></div>';
-          if (work.description) {
-            html += '<p class="body resume-bullet">' +
-              esc(work.description) + '</p>';
-          }
-          if (work.responsibilities.length || work.achievements.length) {
-            // One column when only one side has content: Role nodes carry no
-            // responsibilities array, so the grid was leaving every role with
-            // an empty left half and its bullets pushed to the right.
-            var bothColumns = work.responsibilities.length &&
-              work.achievements.length;
-            html += '<div class="' + (bothColumns ? 'cols' : 'onecol') +
-              '"><div>';
-            if (work.responsibilities.length) {
-              html += '<div class="k">Key Responsibilities</div>' +
-                '<ul class="resume-list">';
-              work.responsibilities.slice(0, 5).forEach(function (item) {
-                html += '<li class="resume-bullet">' + esc(item) + '</li>';
-              });
-              html += '</ul>';
-            }
-            html += '</div><div>';
-            if (work.achievements.length) {
-              html += '<div class="k">Core Achievements</div>' +
-                '<ul class="resume-list">';
-              work.achievements.slice(0, 5).forEach(function (item) {
-                html += '<li class="resume-bullet">' + esc(item) + '</li>';
-              });
-              html += '</ul>';
-            }
-            html += '</div></div>';
-          }
-          // The design's impact bar, carrying a real measured achievement from
-          // this role. No role without one gets an invented highlight.
-          // ...and not one already printed above it. The comp's highlight is
-          // a summary, so echoing bullet one added nothing but height.
-          var shown = work.achievements.slice(0, 5);
-          var highlight = work.achievements.find(function (item) {
-            return /\d/.test(String(item)) && shown.indexOf(item) === -1;
-          });
-          if (highlight) {
-            html += '<div class="impact"><span><b>Business Impact Highlight</b> ' +
-              esc(String(highlight)) + '</span>';
-            if (work.evidenceCount) {
-              html += '<span class="tag b">Supporting Evidence (' +
-                work.evidenceCount + ')</span>';
-            }
-            html += '</div>';
-          }
-          var roleSuggestions = suggestionsForWork(work);
-          roleSuggestions.slice(0, 2).forEach(function (item) {
-            html += '<div class="improve"><b>Improve Bullet Point</b>';
-            if (item.original) {
-              html += '<div class="cur">Current: "' +
-                esc(String(item.original)) + '"</div>';
-            }
-            html += '<div class="new">' +
-              esc(String(item.improved || item.fix || '')) + '</div>';
-            html += '<div class="tiny" style="color:#b8b2ad;margin-top:5px">' +
-              'AI suggestion from your last AI Finalize run. Nothing is ' +
-              'inserted automatically.</div></div>';
-          });
-          html += '</article>';
+      if (model.projectItems.length) {
+        html += '<section class="sec" data-searchable data-resume-projects>' +
+          sectionHeader('Projects & Engagements', 'Add Project');
+        model.projectItems.forEach(function (project) {
+          html += renderResumeItem(project, 'Projects & Engagements');
         });
         html += '</section>';
       }
@@ -1635,19 +1666,28 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
     if (model.skills.length) {
       lines.push('', 'SKILLS', model.skills.join(', '));
     }
-    if (model.workItems.length) lines.push('', 'WORK EXPERIENCE');
-    model.workItems.forEach(function (work) {
-      lines.push(
-        [work.title, work.company].filter(Boolean).join(' \u00b7 ')
-      );
-      if (work.description) lines.push('- ' + work.description);
-      work.responsibilities.forEach(function (item) {
-        lines.push('- ' + item);
-    });
-      work.achievements.forEach(function (item) {
-        lines.push('- ' + item);
+    function appendWorkSection(heading, items) {
+      if (!items.length) return;
+      lines.push('', heading);
+      items.forEach(function (work) {
+        lines.push(
+          [work.title, work.company].filter(Boolean).join(' \u00b7 ')
+        );
+        if (work.description) lines.push('- ' + work.description);
+        work.responsibilities.forEach(function (item) {
+          lines.push('- ' + item);
+        });
+        work.achievements.forEach(function (item) {
+          lines.push('- ' + item);
+        });
       });
-      });
+    }
+    appendWorkSection('WORK EXPERIENCE', model.workItems);
+    // The rendered resume separates projects from positions. Preserve that
+    // evidence in the reconstruction sent to AI Finalize as well; otherwise
+    // the fallback optimizer silently grades a resume with every project
+    // removed whenever the original upload text is unavailable.
+    appendWorkSection('PROJECTS & ENGAGEMENTS', model.projectItems);
     if (model.unassignedAchievements.length) {
       lines.push('', 'ADDITIONAL ACHIEVEMENTS');
       model.unassignedAchievements.forEach(function (item) {

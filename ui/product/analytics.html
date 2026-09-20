@@ -116,17 +116,10 @@
   .empty-state p{font-size:13px;max-width:440px;margin:0 auto 16px}
   .empty-state .btn{display:inline-block;margin-top:8px;padding:10px 20px;background:var(--r);color:#fff;border:none;border-radius:8px;font-weight:600;font-size:13px;text-decoration:none}
   .loading{text-align:center;padding:40px;color:var(--faint);font-size:13px}
-  /* Plan gating: heading stays legible, content blurs behind a lock. */
-  [data-feature]{position:relative}
-  .plan-locked-body{filter:blur(6px);opacity:.55;pointer-events:none;user-select:none;min-height:56px}
-  .plan-lock{position:absolute;left:0;right:0;bottom:0;top:auto;display:flex;align-items:center;justify-content:center;gap:10px;padding:14px;z-index:2}
-  [data-feature].is-locked{overflow:hidden}
-  .plan-lock-badge{font-size:18px;line-height:1}
-  .plan-lock-copy{font-size:12.5px;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 14px;box-shadow:0 6px 18px -10px rgba(26,22,20,.4);display:flex;align-items:center;gap:8px}
-  .plan-lock-cta{color:var(--r-d,#93274C);font-weight:700;text-decoration:none;border:0;background:none;cursor:pointer;font-family:inherit;font-size:12.5px;padding:0}
   .mobile-feedback{display:none}
   @media(max-width:960px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
+<link rel="stylesheet" href="/starity-plan-gate.css"/>
 <link rel="stylesheet" href="starity-mobile-nav.css"/>
   <script src="/starity-api.js"></script>
 </head>
@@ -268,6 +261,10 @@ window.StarityAPI.withLoading('Loading your career analytics...', async function
 
   var identity = (bp && bp.identity) || {};
   var roles = (gp && gp.roles) || [];
+  var timeline = window.StarityAPI.careerPositions(gp || roles);
+  var positions = timeline.positions.map(function(position) {
+    return position.lead;
+  });
   var skills = (gp && gp.skills) || [];
   var achievements = (gp && gp.achievements) || [];
   var goals = (gp && gp.goals) || [];
@@ -278,7 +275,17 @@ window.StarityAPI.withLoading('Loading your career analytics...', async function
   var bpSkills = (bp && bp.skills) || [];
 
   var name = identity.name || dna.name || user.name || '';
+  var currentPosition = positions.find(function(role) {
+    return role.is_current;
+  }) || positions[0] || null;
+  // Identity is the person's explicit/current profile choice. Use the graph
+  // position only as its evidence-backed fallback; fixing project-first graph
+  // rows must not replace a newer user-confirmed title with a stale resume.
   var currentTitle = identity.current_title || dna.title || '';
+  if (!currentTitle && currentPosition) {
+    currentTitle = currentPosition.title || currentPosition.title_canonical ||
+      currentPosition.title_raw || '';
+  }
   var targetTitle = identity.target_title || dna.next_move || '';
   // Market and salary intelligence are only as good as the location they are
   // asked about. Use the locations this account actually recorded - never a
@@ -296,11 +303,6 @@ window.StarityAPI.withLoading('Loading your career analytics...', async function
     .filter(Boolean).join(', ');
   var careerStage = (gp && gp.career_stage) || dna.career_stage || '';
   var completeness = finiteNumber(gp && gp.completeness_pct, 0, 100, 0);
-
-  if (!currentTitle && roles.length) {
-    var cr = roles.find(function(r){ return r.is_current; }) || roles[0];
-    if (cr) currentTitle = cr.title || cr.title_canonical || '';
-  }
 
   if (!targetTitle && goals.length) {
     targetTitle = goals[0].next_move || goals[0].target_role || goals[0].description || '';
@@ -371,24 +373,17 @@ window.StarityAPI.withLoading('Loading your career analytics...', async function
   if (Array.isArray(archetypeNarrative)) archetypeNarrative = archetypeNarrative[0] || '';
   archetypeNarrative = String(archetypeNarrative || '').trim();
 
-  var expYears = identity.experience_years || dna.experience_years || '';
-  if (!expYears && roles.length) {
-    var allDates = [];
-    roles.forEach(function(r) {
-      var raw = r.start_date || '';
-      if (raw) { var y = parseInt(raw); if (y > 1900) allDates.push(new Date(y, 0)); else { var p = new Date(raw); if (!isNaN(p.getTime())) allDates.push(p); } }
-    });
-    if (allDates.length) {
-      var earliest = allDates.reduce(function(a, b) { return a < b ? a : b; });
-      expYears = Math.round((new Date() - earliest) / (365.25 * 24 * 60 * 60 * 1000));
-    }
-  }
+  var measuredExperience = timeline.positions.length
+    ? window.StarityAPI.careerSpanYears(timeline.positions) : null;
+  var expYears = measuredExperience !== null
+    ? measuredExperience
+    : identity.experience_years || dna.experience_years || '';
   expYears = Math.round(finiteNumber(expYears, 0, 80, 0));
 
   if (!completeness) {
     var f = 0;
     if (name) f += 10; if (currentTitle) f += 15; if (allSkillNames.length) f += 20;
-    if (roles.length) f += 25; if (goals.length) f += 15; if (achievements.length) f += 15;
+    if (positions.length) f += 25; if (goals.length) f += 15; if (achievements.length) f += 15;
     completeness = Math.min(100, f);
   }
 
@@ -666,8 +661,9 @@ window.StarityAPI.withLoading('Loading your career analytics...', async function
   if (currentTitle) html += ' is recorded as ' + esc(currentTitle);
   if (expYears) html += ' with ' + expYears + ' years of experience';
   function count(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  var roleCount = positions.length || careerHistory.length;
   html += ', carrying ' + count(allSkillNames.length, 'mapped skill', 'mapped skills') +
-    ', ' + count(roles.length || careerHistory.length, 'role', 'roles') +
+    ', ' + count(roleCount, 'role', 'roles') +
     ' and ' + count(achievements.length, 'recorded achievement', 'recorded achievements') +
     '.</p>';
   if (targetTitle || strengthList.length) {

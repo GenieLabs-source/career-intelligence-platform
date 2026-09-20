@@ -2146,6 +2146,16 @@ function _profileRoles(profile) {
   return Array.isArray(roles) ? roles : [];
 }
 
+// The positions held, most recent first. The graph keeps one row per project
+// a resume lists as well as per job; counted raw, five employers read as
+// seven roles and one undated project turned the experience figure into
+// "Unknown". StarityAPI.careerPositions is the one rule every page shares.
+function _profilePositions(profile) {
+  const api = window.StarityAPI;
+  if(!api || typeof api.careerPositions !== 'function') return _profileRoles(profile);
+  return api.careerPositions(profile || {}).positions.map(position => position.lead);
+}
+
 function _profileSkills(profile) {
   const skills = Array.isArray(profile?.skills) ? profile.skills : [];
   return skills.map(skill => {
@@ -2163,8 +2173,8 @@ function _roleEmployer(role) {
 }
 
 function _currentProfileRole(profile) {
-  const roles = _profileRoles(profile);
-  return profile?.summary?.current_role || roles.find(role => role?.is_current === true) || roles[0] || null;
+  const positions = _profilePositions(profile);
+  return positions.find(role => role?.is_current === true) || positions[0] || null;
 }
 
 function _parseRoleEvidenceDate(value, boundary='start') {
@@ -2200,6 +2210,22 @@ function _deriveExperienceFromRoleDates(roles) {
   if(!Array.isArray(roles) || !roles.length) {
     return {known:false, label:'Unknown', reason:'No role date evidence'};
   }
+  const sharedYears = typeof window.StarityAPI?.careerSpanYears === 'function'
+    ? window.StarityAPI.careerSpanYears(roles)
+    : null;
+  if(Number.isFinite(sharedYears) && sharedYears >= 0) {
+    const display = Number.isInteger(sharedYears) ? String(sharedYears) : sharedYears.toFixed(1);
+    return {
+      known:true,
+      years:sharedYears,
+      preferenceValue:display,
+      label:`${display} ${sharedYears === 1 ? 'year' : 'years'}`,
+      reason:'Calculated from non-overlapping position date ranges',
+    };
+  }
+
+  // The dashboard normally uses StarityAPI's shared month-based calculation.
+  // Keep this parser as a defensive fallback if that helper could not load.
   const intervals = [];
   for(const role of roles) {
     const startRaw = role?.start_date || role?.start_date_raw;
@@ -2208,10 +2234,11 @@ function _deriveExperienceFromRoleDates(roles) {
     const end = role?.is_current === true && !endRaw
       ? Date.now()
       : _parseRoleEvidenceDate(endRaw, 'end');
-    if(start === null || end === null || end < start) {
-      return {known:false, label:'Unknown', reason:'Role dates are incomplete or invalid'};
-    }
+    if(start === null || end === null || end < start) continue;
     intervals.push({start, end});
+  }
+  if(!intervals.length) {
+    return {known:false, label:'Unknown', reason:'Role dates are incomplete or invalid'};
   }
 
   intervals.sort((a, b) => a.start - b.start);
@@ -2284,7 +2311,7 @@ function _additionalProfileEvidence(profile) {
 }
 
 function _syncPrefsFromCareerDNA(profile) {
-  const roles = _profileRoles(profile);
+  const roles = _profilePositions(profile);
   const currentRole = _currentProfileRole(profile);
   const title = _roleTitle(currentRole);
   const skills = _profileSkills(profile);
@@ -2329,11 +2356,12 @@ function renderCareerDNAProfile(profile=_careerDNAProfile, errorMessage=_careerD
   }
 
   const roles = _profileRoles(profile);
+  const positions = _profilePositions(profile);
   const skills = _profileSkills(profile);
   const achievements = Array.isArray(profile?.achievements) ? profile.achievements : [];
   const additional = _additionalProfileEvidence(profile);
   const currentRole = _currentProfileRole(profile);
-  const experience = _deriveExperienceFromRoleDates(roles);
+  const experience = _deriveExperienceFromRoleDates(positions);
   const completeness = _optionalScore(profile?.completeness_pct);
 
   completenessEl.textContent = completeness === null ? 'Unknown' : `${completeness}%`;
@@ -2343,7 +2371,7 @@ function renderCareerDNAProfile(profile=_careerDNAProfile, errorMessage=_careerD
     experienceEl.textContent = experience.label;
     experienceEl.title = experience.reason;
   }
-  if(totalsEl) totalsEl.textContent = `${roles.length} roles | ${skills.length} skills | ${achievements.length} achievements`;
+  if(totalsEl) totalsEl.textContent = `${positions.length} roles | ${skills.length} skills | ${achievements.length} achievements`;
   if(skillsEl) skillsEl.innerHTML = skills.length
     ? skills.map(skill => `<span class="dna-chip">${_escapeHTML(skill)}</span>`).join('')
     : '<span class="evidence-state unknown">Unknown</span>';
@@ -2726,7 +2754,7 @@ function previewResume() {
   const resumeName = hasResume ? _prefs.resume : 'Career DNA profile evidence';
   const completeness = _optionalScore(_careerDNAProfile?.completeness_pct);
   const currentRole = _roleTitle(_currentProfileRole(_careerDNAProfile)) || 'Unknown';
-  const experience = _deriveExperienceFromRoleDates(_profileRoles(_careerDNAProfile));
+  const experience = _deriveExperienceFromRoleDates(_profilePositions(_careerDNAProfile));
   openModal(`<h2 style="font-family:'Geist',sans-serif;font-size:20px;font-weight:700;margin-bottom:10px;">Resume Preview</h2>
     <div class="p-4 rounded-xl" style="background:#f6f3f5;border:1px solid #e4e2e4;">
       <div style="font-weight:700;font-size:14px;margin-bottom:4px;">${_escapeHTML(resumeName)}</div>
@@ -2789,7 +2817,7 @@ function _renderInsightsProfile(profile) {
   const salaryStateEl = document.getElementById('insight-salary-state');
   const salaryEl = document.getElementById('insight-salary-values');
   const currentRole = _roleTitle(_currentProfileRole(profile)) || 'Unknown';
-  const roles = _profileRoles(profile);
+  const roles = _profilePositions(profile);
   const skills = _profileSkills(profile);
   const experience = _deriveExperienceFromRoleDates(roles);
   const completeness = _optionalScore(profile?.completeness_pct);

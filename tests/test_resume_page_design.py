@@ -253,6 +253,29 @@ def test_a_role_without_responsibilities_uses_the_full_width():
     assert "bothColumns ? 'cols' : 'onecol'" in SOURCE
 
 
+def test_work_experience_contains_positions_and_projects_get_their_own_section():
+    """A graph row is not necessarily a job.
+
+    Resume ingestion preserves projects and engagements as Role nodes, so
+    mapping every row into Work Experience duplicated employers and counted
+    project names as positions. The shared grouping keeps every row visible
+    while separating what the candidate held from what they delivered.
+    """
+    assert "window.StarityAPI.careerPositions(gp || roles)" in SOURCE
+    assert "buildWorkData(timeline, careerHistory, achievements)" in SOURCE
+    assert "projectItems: workData.projectItems" in SOURCE
+    assert "sectionHeader('Projects & Engagements', 'Add Project')" in SOURCE
+    assert "renderResumeItem(work, 'Work Experience')" in SOURCE
+    assert "renderResumeItem(project, 'Projects & Engagements')" in SOURCE
+
+
+def test_resume_header_and_role_metric_use_positions_not_raw_graph_rows():
+    assert "var graphCurrentRole = positionRows.find" in SOURCE
+    assert "}) || positionRows[0];" in SOURCE
+    assert "String(model.workItems.length)" in SOURCE
+    assert "}) || roles[0];" not in SOURCE
+
+
 def test_the_impact_highlight_is_not_a_bullet_already_shown():
     assert "shown.indexOf(item) === -1" in SOURCE
 
@@ -398,6 +421,17 @@ def test_the_optimizer_grades_the_document_that_was_uploaded():
     body = body[: body.index("\n  }\n")]
     assert "state.uploadedResume" in body
     assert body.index("uploadedResume") < body.index("state.model")
+
+
+def test_optimizer_fallback_preserves_projects_outside_work_experience():
+    body = SOURCE[SOURCE.index("function resumeText()") :]
+    body = body[: body.index("function compactResultText")]
+
+    assert "appendWorkSection('WORK EXPERIENCE', model.workItems);" in body
+    assert (
+        "appendWorkSection('PROJECTS & ENGAGEMENTS', model.projectItems);"
+        in body
+    )
 
 
 def test_the_button_hides_when_there_is_no_upload():

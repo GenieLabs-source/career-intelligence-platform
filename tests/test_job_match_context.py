@@ -25,6 +25,7 @@ from brain_api.agents.job_match_11d import (
 )
 from brain_api.career_context import (
     NO_CAREER_DNA_SUMMARY,
+    _current_role_from_profile,
     merge_career_dna_context,
 )
 from brain_api.models.agent import (
@@ -73,6 +74,70 @@ def test_job_match_prompt_preserves_complete_profile_and_job_evidence():
     assert "FINAL_JOB_REQUIREMENT" in prompt
     assert late_achievement in prompt
     assert late_misc in prompt
+
+
+def test_agent_summary_separates_positions_from_projects_without_placeholder_employers():
+    context = _profile_to_context("person-1", {
+        "roles": [
+            {
+                "title": "Principal Engineer", "employer": "Acme",
+                "entry_kind": "employment", "is_current": True,
+            },
+            {
+                "title": "Scrum Master AI Agent", "entry_kind": "project",
+                "is_current": True,
+            },
+        ],
+        "skills": [], "achievements": [], "additional_evidence": [],
+    })
+
+    summary = context["career_dna_summary"]
+    assert "Employment (1):" in summary
+    assert "Principal Engineer at Acme (current)" in summary
+    assert "Projects and engagements (1):" in summary
+    assert "Scrum Master AI Agent" in summary
+    assert "at ?" not in summary
+
+
+def test_stale_project_summary_cannot_override_the_current_position():
+    profile = {
+        "summary": {
+            "current_role": {
+                "title": "Scrum Master AI Agent",
+                "entry_kind": "project",
+                "is_current": True,
+            }
+        },
+        "roles": [
+            {
+                "title": "Principal Engineer",
+                "entry_kind": "employment",
+                "is_current": True,
+            },
+            {
+                "title": "Scrum Master AI Agent",
+                "entry_kind": "project",
+                "is_current": True,
+            },
+        ],
+    }
+
+    assert _current_role_from_profile(profile) == "Principal Engineer"
+
+
+def test_project_only_structured_summary_is_not_a_current_job():
+    profile = {
+        "summary": {
+            "current_role": {
+                "title": "Scrum Master AI Agent",
+                "entry_kind": "project",
+                "is_current": True,
+            }
+        },
+        "roles": [],
+    }
+
+    assert _current_role_from_profile(profile) == ""
 
 
 def test_job_match_system_distinguishes_aspirations_from_evidence_and_defines_bands():

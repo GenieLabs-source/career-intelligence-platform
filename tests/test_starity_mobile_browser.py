@@ -1069,6 +1069,58 @@ def test_product_pages_have_mobile_navigation(
             )
 
 
+_MOBILE_NAV_LABEL_GEOMETRY = """
+() => {
+  const links = Array.from(document.querySelectorAll('.starity-mnav a'));
+  return links.map((link, index) => {
+    const cell = link.getBoundingClientRect();
+    const textRange = document.createRange();
+    textRange.selectNodeContents(link);
+    const text = textRange.getBoundingClientRect();
+    const next = index + 1 < links.length
+      ? links[index + 1].getBoundingClientRect() : null;
+    return {
+      label: link.textContent.trim(),
+      cellLeft: cell.left,
+      cellRight: cell.right,
+      textLeft: text.left,
+      textRight: text.right,
+      nextCellLeft: next ? next.left : null,
+    };
+  });
+}
+"""
+
+
+@pytest.mark.parametrize("width", [320, 360])
+def test_product_mobile_nav_labels_stay_inside_their_cells(width: int):
+    """Long labels must not paint into the neighbouring phone-sized tab."""
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        with _product_page(
+            playwright,
+            base_url,
+            "product/profile.html",
+            {"width": width, "height": 844},
+        ) as page:
+            labels = page.evaluate(_MOBILE_NAV_LABEL_GEOMETRY)
+
+    assert len(labels) == 7
+    for label in labels:
+        name = label["label"]
+        assert label["textLeft"] >= label["cellLeft"] - 0.25, (
+            f"{width}px: {name!r} paints left of its navigation cell"
+        )
+        assert label["textRight"] <= label["cellRight"] + 0.25, (
+            f"{width}px: {name!r} paints right of its navigation cell"
+        )
+        if label["nextCellLeft"] is not None:
+            assert label["textRight"] <= label["nextCellLeft"] - 1, (
+                f"{width}px: {name!r} touches the next navigation cell"
+            )
+
+
 def test_product_mobile_nav_signs_the_person_out():
     """Sign out is the one capability the bar adds that no page offered before.
 
@@ -1124,3 +1176,130 @@ def test_product_mobile_nav_is_a_single_shared_asset():
         ) in source
         # The markup lives in the shared asset, never pasted into the page.
         assert 'class="mobile-nav"' not in source
+
+
+# -- The profile's own cards, at phone width ----------------------------------
+#
+# _assert_nothing_extends_past_the_viewport above measures the page and the
+# content host, and cannot see either of these: both defects live inside a card
+# that is itself comfortably narrower than the viewport, and .card sets no
+# overflow, so nothing about the document width changes while they are live.
+
+PHONE_WIDTHS = [360, 390, 412]
+
+_PROFILE_TILES = """
+() => {
+  const exec = document.querySelector('.exec');
+  const card = exec.closest('.card');
+  const cardRight = card.getBoundingClientRect().right;
+  const spilling = (selector) => Array.from(document.querySelectorAll(selector))
+    .filter((el) => el.scrollWidth - el.clientWidth > 1 && el.clientWidth > 0)
+    .map((el) => `${el.className || el.tagName}: ${el.textContent.trim().slice(0, 30)}`);
+  return {
+    execColumns: getComputedStyle(exec).gridTemplateColumns.split(' ').length,
+    tilesPastCard: Array.from(exec.querySelectorAll('.e'))
+      .filter((tile) => tile.getBoundingClientRect().right > cardRight + 1)
+      .map((tile) => tile.textContent.trim().slice(0, 30)),
+    spillingText: spilling('.main .e > div, .main .metric > div, .main .cols3 p'),
+  };
+}
+"""
+
+
+@pytest.mark.parametrize("width", PHONE_WIDTHS)
+def test_profile_value_tiles_stay_inside_their_box_on_a_phone(width: int):
+    """The Executive Intelligence Summary must not paint past its tiles.
+
+    Its phone rules sat ABOVE the base rules they override. A media query adds
+    no specificity, so the later base rule won at every width: four tiles stayed
+    four across on a 390px screen, "Not scored" wrapped to two lines in a 44px
+    box and the words ran out over the tile borders. Nothing in the file's own
+    CSS was wrong in isolation - only the order was - which is why this asserts
+    the computed result rather than the text of a rule.
+    """
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        with _product_page(
+            playwright, base_url, "product/profile.html",
+            {"width": width, "height": 844},
+        ) as page:
+            measured = page.evaluate(_PROFILE_TILES)
+
+    assert measured["execColumns"] == 2, (
+        f"{width}px: the executive tiles are {measured['execColumns']} across"
+    )
+    assert measured["tilesPastCard"] == [], (
+        f"{width}px: tiles hang off the card: {measured['tilesPastCard']}"
+    )
+    assert measured["spillingText"] == [], (
+        f"{width}px: text wider than its box: {measured['spillingText']}"
+    )
+
+
+_LOCKED_SECTIONS = """
+() => {
+  const feedback = document.querySelector('.mobile-feedback');
+  const feedbackLeft = feedback && getComputedStyle(feedback).display !== 'none'
+    ? feedback.getBoundingClientRect().left : Infinity;
+  return Array.from(document.querySelectorAll('[data-feature]')).map((section) => {
+    const lock = section.querySelector(':scope > .plan-lock');
+    const pill = lock && lock.querySelector('.plan-lock-copy');
+    const box = section.getBoundingClientRect();
+    const pillBox = pill ? pill.getBoundingClientRect() : null;
+    return {
+      feature: section.dataset.feature,
+      locked: section.classList.contains('is-locked'),
+      display: getComputedStyle(section).display,
+      blurred: !!section.querySelector('.plan-locked-body'),
+      pillWidth: pillBox ? Math.round(pillBox.width) : 0,
+      pillHeight: pillBox ? Math.round(pillBox.height) : 0,
+      // How far a reader has to scroll past the heading before the lock that
+      // explains the blur comes into view.
+      sectionHeight: Math.round(box.height),
+      coveredByFeedbackPill: !!pillBox && pillBox.right > feedbackLeft,
+    };
+  });
+}
+"""
+
+
+def test_every_locked_section_shows_its_lock_on_a_phone():
+    """A withheld section has to say it is withheld, on the screen it is on.
+
+    Three separate ways that failed here. The Career Map was display:none'd
+    whenever skills were empty - which is exactly the unsubscribed state, since
+    the server empties what the plan has not paid for - so the one card a free
+    user most needed a price on had no lock at all. The blurred body was
+    uncapped, and a phone stacks the two-column bodies, so a card could run past
+    a phone viewport with its lock pinned to the bottom edge, out of sight of
+    anything a reader was looking at. And the fixed Feedback pill sat on top of
+    the lock's only call to action.
+    """
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url, sync_api.sync_playwright() as playwright:
+        with _product_page(
+            playwright, base_url, "product/profile.html",
+            {"width": 390, "height": 844},
+        ) as page:
+            sections = page.evaluate(_LOCKED_SECTIONS)
+
+    assert len(sections) >= 8, "the gated sections went missing from the page"
+    for section in sections:
+        where = section["feature"]
+        assert section["locked"], f"{where}: not gated with no entitlements"
+        assert section["display"] != "none", (
+            f"{where}: hidden, so its lock is hidden with it"
+        )
+        assert section["blurred"], f"{where}: withheld content is not blurred"
+        assert section["pillWidth"] > 0 and section["pillHeight"] > 0, (
+            f"{where}: the lock is not painted"
+        )
+        assert section["sectionHeight"] <= 844, (
+            f"{where}: {section['sectionHeight']}px tall on an 844px screen, so "
+            "its lock cannot be on screen with the blur it explains"
+        )
+        assert not section["coveredByFeedbackPill"], (
+            f"{where}: the fixed Feedback pill covers the Upgrade link"
+        )

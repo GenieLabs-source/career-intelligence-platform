@@ -3549,6 +3549,33 @@ def test_interview_plan_never_exceeds_the_onboarding_ceiling():
     assert len(plan["roles"]) < 9
 
 
+def test_interview_plan_spends_role_questions_on_positions_not_projects():
+    profile = {
+        "roles": [
+            {
+                "title": "Scrum Master AI Agent", "company": "Acme",
+                "entry_kind": "project", "is_current": True,
+            },
+            {
+                "title": "Principal Engineer", "company": "Acme",
+                "entry_kind": "employment", "is_current": True,
+            },
+            {
+                "title": "Software Engineer", "company": "Beta",
+                "entry_kind": "employment", "start_date": "2018-01",
+                "end_date": "2020-01",
+            },
+        ],
+    }
+
+    plan = discovery_pipeline._interview_plan_from_profile(profile)
+
+    assert plan["roles"] == [
+        "Principal Engineer at Acme", "Software Engineer at Beta",
+    ]
+    assert all("Scrum Master" not in target.get("focus", "") for target in plan["targets"])
+
+
 def test_interview_plan_aims_questions_at_unfilled_career_dna_fields():
     plan = discovery_pipeline._interview_plan_from_profile(
         _plan_profile(roles=1, gaps_filled=("goals", "motivators"))
@@ -3639,6 +3666,40 @@ async def test_plan_falls_back_to_caller_supplied_resume_sections(monkeypatch):
     assert len(role_targets) == 2 * discovery_pipeline._QUESTIONS_PER_ROLE
     assert plan["planned_questions"] == (
         discovery_pipeline._WARM_UP_TURNS + len(plan["targets"])
+    )
+
+
+@pytest.mark.asyncio
+async def test_project_only_partial_graph_does_not_discard_resume_positions(monkeypatch):
+    """A partial ingest may expose a project before its position is written.
+
+    The project is not a reason to throw away the caller's already filtered
+    position labels; doing so reverts the interview to generic questions.
+    """
+    async def project_only_profile(_person_id):
+        return {
+            "roles": [
+                {
+                    "title": "Scrum Master AI Agent",
+                    "entry_kind": "project",
+                    "is_current": True,
+                }
+            ]
+        }
+
+    from career_dna_service.graph.queries import profile as profile_queries
+
+    monkeypatch.setattr(profile_queries, "get_full_profile", project_only_profile)
+
+    plan = await discovery_pipeline._load_interview_plan(
+        PERSON_ID,
+        ["Staff Engineer @ Acme"],
+    )
+
+    assert plan["roles"] == ["Staff Engineer @ Acme"]
+    assert all(
+        "Scrum Master AI Agent" not in target.get("focus", "")
+        for target in plan["targets"]
     )
 
 

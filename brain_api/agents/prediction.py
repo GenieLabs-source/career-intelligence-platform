@@ -128,7 +128,13 @@ class PredictionAgent(BaseAgent):
                 )
                 if resp.status_code == 200:
                     data = resp.json()
-                    roles = [r.get("title", "") for r in data.get("roles", [])[:3]]
+                    # The three most recent positions, not the first three
+                    # rows: on a resume that lists PROJECTS first those were
+                    # three project names and no employment at all.
+                    from ..work_history import positions
+
+                    held = positions(data)
+                    roles = [r.get("title", "") for r in held[:3]]
                     skills = [s.get("skill_id", "") for s in data.get("skills", [])[:5]]
                     return f"Roles: {roles}. Top skills: {skills}"
         except Exception:

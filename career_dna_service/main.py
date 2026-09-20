@@ -998,6 +998,8 @@ async def get_career_dna_profile(
                      seniority:   r.seniority_band,
                      function:    r.function_canonical,
                      is_current:  r.is_current,
+                     entry_kind:  coalesce(r.entry_kind, 'employment'),
+                     entry_kind_inferred: r.entry_kind IS NULL,
                      start_date:  toString(r.start_date)
                    } END) AS roles,
                  collect(DISTINCT CASE
@@ -1030,13 +1032,20 @@ async def get_career_dna_profile(
     if not rows:
         raise HTTPException(status_code=404, detail="Person not found")
 
+    from .work_history import positions as held_positions
+
     row = rows[0]
+    roles = sorted(
+        [r for r in row["roles"] if r.get("title")],
+        key=lambda x: x.get("sequence", 99),
+    )
     result = {
         "person_id": row["person_id"],
-        "roles": sorted(
-            [r for r in row["roles"] if r.get("title")],
-            key=lambda x: x.get("sequence", 99),
-        ),
+        "roles": roles,
+        # The positions held, most recent first - the agents that read this
+        # took the first three rows as the career so far, and on a resume
+        # that lists PROJECTS first those were three project names.
+        "positions": held_positions(roles),
         "skills": [s for s in row["skills"] if s.get("skill_id")],
     }
     await _require_readable_person(person_id)

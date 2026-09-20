@@ -38,6 +38,8 @@ import json
 import logging
 from typing import Any
 
+from .work_history import positions, projects
+
 
 logger = logging.getLogger("brain_api.profile_intelligence")
 
@@ -99,13 +101,16 @@ def _compensation_growth(profile: dict[str, Any]) -> float | None:
         return None
     if start <= 0 or current <= 0:
         return None
-    role = next(
-        (r for r in profile.get("roles") or [] if isinstance(r, dict) and r.get("is_current")),
-        None,
-    )
-    began = _text((role or {}).get("start_date"))[:4]
-    if not began.isdigit():
+    # The position held now, not whichever is_current row the resume printed
+    # first: a project dated alongside the job anchored the growth rate to its
+    # own start and overstated pay growth by turning seven years into five.
+    candidates = [
+        r for r in positions(profile)
+        if r.get("is_current") and _text(r.get("start_date"))[:4].isdigit()
+    ]
+    if not candidates:
         return None
+    began = min(_text(r.get("start_date"))[:4] for r in candidates)
     from datetime import date
 
     years = max(1, date.today().year - int(began))
@@ -164,6 +169,7 @@ def _trait_signals(
     achievements: list[dict[str, Any]],
     skills: list[dict[str, Any]],
     seniority: float,
+    project_count: int = 0,
 ) -> list[str]:
     """Traits this record evidences, each with the thing that evidences it.
 
@@ -180,7 +186,12 @@ def _trait_signals(
         signals.append(f"Measurable impact - {quantified} quantified result"
                        + ("s" if quantified != 1 else ""))
     if len(roles) >= 5:
-        signals.append(f"Delivery range - {len(roles)} engagements recorded")
+        signals.append(f"Delivery range - {len(roles)} positions held")
+    if project_count:
+        signals.append(
+            f"Delivery range - {project_count} named project"
+            + ("s" if project_count != 1 else "")
+        )
     if any(r.get("is_current") for r in roles):
         signals.append("Currently active in a role")
     return signals
@@ -193,7 +204,9 @@ def scores(profile: dict[str, Any]) -> dict[str, str]:
     from one person's own profile, and the moment one of them stops moving with
     the records behind it, it has become decoration.
     """
-    roles = [r for r in (profile.get("roles") or []) if isinstance(r, dict)]
+    # Positions for everything that means "jobs" - a project delivered inside
+    # a job is not a move, a tenure, or a place an ATS can date.
+    roles = positions(profile)
     skills = [s for s in (profile.get("skills") or []) if isinstance(s, dict)]
     achievements = [
         a for a in (profile.get("achievements") or []) if isinstance(a, dict)
@@ -278,7 +291,10 @@ def scores(profile: dict[str, Any]) -> dict[str, str]:
             + (", currently in role" if any(r.get("is_current") for r in roles)
                else "")
         ) if roles else "",
-        "trait_signals": _trait_signals(roles, achievements, skills, seniority),
+        "trait_signals": _trait_signals(
+            roles, achievements, skills, seniority,
+            project_count=len(projects(profile)),
+        ),
         # A timeline nobody stated. Derived from how ready the record already
         # looks, so it is an estimate rather than a promise, and the stated one
         # overrides it whenever the person has given one.
@@ -401,12 +417,14 @@ def grounding(profile: dict[str, Any]) -> str:
         )
         return " - ".join(piece for piece in (title, employer, span) if piece)
 
-    roles = [
-        line for role in (profile.get("roles") or [])
-        if isinstance(role, dict) and (line := role_line(role))
-    ]
+    roles = [line for role in positions(profile) if (line := role_line(role))]
     if roles:
         parts.append("Roles:\n" + "\n".join(f"- {line}" for line in roles))
+    delivered = [line for role in projects(profile) if (line := role_line(role))]
+    if delivered:
+        parts.append(
+            "Projects and engagements:\n" + "\n".join(f"- {line}" for line in delivered)
+        )
 
     achievements = [
         _text(item.get("description"))

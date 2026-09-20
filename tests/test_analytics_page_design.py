@@ -137,6 +137,29 @@ def test_the_body_keeps_the_comps_base_size():
     assert "line-height:1.5" in body
 
 
+def test_role_summary_uses_positions_instead_of_every_graph_row():
+    """Projects are graph Role nodes too, but they are not positions held."""
+    assert "window.StarityAPI.careerPositions(gp || roles)" in SOURCE
+    assert "var currentPosition = positions.find" in SOURCE
+    assert "var roleCount = positions.length || careerHistory.length" in SOURCE
+    assert "count(roleCount, 'role', 'roles')" in SOURCE
+    assert "count(roles.length || careerHistory.length" not in SOURCE
+
+
+def test_user_confirmed_identity_title_precedes_resume_position_fallback():
+    title_block = SOURCE[SOURCE.index("var currentPosition = positions.find") :]
+    title_block = title_block[: title_block.index("var targetTitle")]
+
+    assert "var currentTitle = identity.current_title || dna.title || '';" in title_block
+    assert "if (!currentTitle && currentPosition)" in title_block
+
+
+def test_experience_uses_the_shared_non_overlapping_position_span():
+    assert "window.StarityAPI.careerSpanYears(timeline.positions)" in SOURCE
+    old_earliest_start_approximation = "new Date() - earliest"
+    assert old_earliest_start_approximation not in SOURCE
+
+
 # -- None of the comp's demo data ---------------------------------------------
 
 

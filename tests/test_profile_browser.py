@@ -975,6 +975,64 @@ def test_delayed_lower_order_response_cannot_regress_cross_tab_filename():
     assert "newer resume upload" in result["first_status"].lower()
 
 
+def test_an_undated_project_does_not_erase_dated_position_experience():
+    sync_api = _require_browser_tests()
+
+    with _serve_ui() as base_url:
+        with sync_api.sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"{base_url}/index.html", wait_until="domcontentloaded")
+
+            result = page.evaluate(
+                """
+                () => {
+                  const profile = {
+                    completeness_pct: 20,
+                    roles: [
+                      {
+                        title: 'Platform Engineer', company: 'Northstar',
+                        start_date: '2020-01', end_date: '2022-01',
+                        entry_kind: 'employment', sequence: 1
+                      },
+                      {
+                        title: 'Migration Automation', company: 'Northstar',
+                        start_date: null, end_date: null,
+                        entry_kind: 'project', sequence: 2
+                      }
+                    ],
+                    skills: [{name: 'Python'}], achievements: []
+                  };
+                  _prefs = {
+                    experienceYears: '9',
+                    experienceSource: 'career_dna_role_dates'
+                  };
+                  _careerDNAProfile = profile;
+                  _syncPrefsFromCareerDNA(profile);
+                  renderCareerDNAProfile(profile, '');
+                  _renderInsightsProfile(profile);
+                  previewResume();
+                  return {
+                    prefs: JSON.parse(localStorage.getItem('jg_prefs') || '{}'),
+                    experience: document.getElementById('dna-experience')?.textContent || '',
+                    totals: document.getElementById('dna-evidence-totals')?.textContent || '',
+                    insights: document.getElementById('insight-profile-summary')?.innerText || '',
+                    preview: document.getElementById('modal-content')?.innerText || ''
+                  };
+                }
+                """
+            )
+            browser.close()
+
+    assert result["experience"] == "2 years"
+    assert result["prefs"]["experienceYears"] == "2"
+    assert result["prefs"]["experienceSource"] == "career_dna_role_dates"
+    assert result["totals"].startswith("1 roles |")
+    assert "2 years" in result["insights"]
+    assert "1 roles" in result["insights"]
+    assert "2 years" in result["preview"]
+
+
 def test_resume_upload_keeps_experience_unknown_when_role_dates_are_incomplete():
     sync_api = _require_browser_tests()
 

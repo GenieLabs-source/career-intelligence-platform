@@ -1031,3 +1031,92 @@ async def test_the_coach_gets_prose_and_the_agents_keep_the_dump(monkeypatch):
     assert "Staff Engineer" in prose
     assert "Python" in prose
     assert len(prose) < len(lossless)
+
+
+# -- A project delivered in a role is not the role ------------------------------
+
+
+def _role_row(**overrides):
+    row = {
+        "id": "role-x", "sequence": 9, "title": None, "title_canonical": None,
+        "title_raw": None, "canonical": None, "company": "Applied AI Consulting",
+        "employer": "Applied AI Consulting", "employer_raw": "Applied AI Consulting",
+        "employer_canonical": "Applied AI Consulting", "seniority": None,
+        "function": None, "start_date": "2020-01-01", "end_date": None,
+        "start_date_raw": "2020-01", "end_date_raw": "present", "is_current": True,
+        "employment_type": None, "entry_kind": "employment", "location_raw": None,
+        "title_confidence": 0.9, "employer_confidence": 0.9, "source": "resume",
+        "resume_fingerprint": "fp", "description": "",
+    }
+    row.update(overrides)
+    return row
+
+
+@pytest.fixture
+def projects_first_graph(monkeypatch):
+    """The graph answers in resume order, and this resume lists its PROJECTS
+    section first - so the first row, and the first is_current row, is a
+    project. Both of the old fallbacks named it as the person's job."""
+
+    async def fake_run_query(query: str, params: dict):
+        if "HELD_ROLE" in query and "Role" in query and "HAS_ACHIEVEMENT" not in query:
+            return [
+                _role_row(id="role-project", sequence=1, title="Scrum Master AI Agent",
+                          entry_kind="project"),
+                _role_row(id="role-job", sequence=2, title="Principal Engineer"),
+                _role_row(id="role-old", sequence=3, title="Software Engineer",
+                          company="Hitachi Vantara", employer="Hitachi Vantara",
+                          is_current=False, start_date="2018-01-01",
+                          end_date="2020-01-01", start_date_raw="2018",
+                          end_date_raw="2020"),
+            ]
+        return []
+
+    monkeypatch.setattr(profile_queries, "run_query", fake_run_query)
+
+
+@pytest.mark.asyncio
+async def test_the_current_role_is_a_position_not_a_project(projects_first_graph):
+    result = await profile_queries.get_full_profile("person-1")
+
+    assert result["summary"]["current_role"]["title"] == "Principal Engineer"
+    # Every row is still there, labelled, for the readers that want it.
+    assert [r["entry_kind"] for r in result["roles"]] == [
+        "project", "employment", "employment",
+    ]
+    assert result["summary"]["total_roles"] == 2
+    assert result["summary"]["total_positions"] == 2
+    assert result["summary"]["total_projects"] == 1
+    assert result["summary"]["total_work_entries"] == 3
+
+
+@pytest.mark.asyncio
+async def test_the_narrative_tells_an_agent_which_entries_were_jobs(projects_first_graph):
+    narrative = await profile_queries.get_career_narrative("person-1", lossless=False)
+
+    assert "Current: Principal Engineer at Applied AI Consulting" in narrative
+    assert "Past: Software Engineer at Hitachi Vantara" in narrative
+    assert "Projects and engagements: Scrum Master AI Agent at Applied AI Consulting" in (
+        narrative
+    )
+    # Never counted among the jobs.
+    assert "Past: Scrum Master" not in narrative
+
+
+@pytest.mark.asyncio
+async def test_a_profile_written_before_entry_kind_keeps_its_current_role(monkeypatch):
+    """Nodes from before the field carry none; the query coalesces them to
+    employment, and the reader must not require the key either."""
+
+    async def fake_run_query(query: str, params: dict):
+        if "HELD_ROLE" in query and "Role" in query and "HAS_ACHIEVEMENT" not in query:
+            legacy = _role_row(id="role-legacy", sequence=1, title="Staff Engineer")
+            del legacy["entry_kind"]
+            return [legacy]
+        return []
+
+    monkeypatch.setattr(profile_queries, "run_query", fake_run_query)
+
+    result = await profile_queries.get_full_profile("person-1")
+
+    assert result["summary"]["current_role"]["title"] == "Staff Engineer"

@@ -109,6 +109,25 @@ html {
    `button,input,textarea` and ties `.search input`, and this sheet is loaded
    after the page's own. It also has to reach controls outside `.app`, such as
    the checkout and confirmation <dialog>s. */
+/* Seven labels in a 360px bar leave ~44px of content box each; at 10.5px
+   "Feedback" (51px) painted past its cell. Measured, not guessed. */
+@media (max-width: 370px) {
+  .starity-mnav-mobile .starity-mnav a {
+    font-size: 9.5px;
+    letter-spacing: -.01em;
+  }
+}
+
+/* At the still-supported 320px viewport, Roadmap and Feedback also outgrow a
+   9.5px label cell. Keep every label inside its own tap target; the target
+   itself remains 48px high. */
+@media (max-width: 330px) {
+  .starity-mnav-mobile .starity-mnav a {
+    font-size: 8.75px;
+    letter-spacing: -.015em;
+  }
+}
+
 @media (max-width: 620px) {
   :root input,
   :root select,

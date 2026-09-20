@@ -63,18 +63,39 @@ class OrchestrationLimitExceeded(RuntimeError):
 
 
 def _profile_to_context(person_id: str, data: dict[str, Any]) -> dict[str, Any]:
-    roles = data.get("roles", [])
     skills = data.get("skills", [])
     achievements = data.get("achievements", [])
     additional = data.get("additional_evidence", [])
 
-    role_lines = []
-    for role in roles:
-        current = " (current)" if role.get("is_current") else ""
-        role_lines.append(
-            f"  - {role.get('title', '?')} at {role.get('employer', '?')}, "
-            f"{role.get('seniority', '?')}{current}"
-        )
+    from ..work_history import positions, projects
+
+    # Two blocks, not one: every agent reads this summary, and one list that
+    # counted a resume's projects as jobs told the recruiter pitch, interview
+    # prep and mentor prompts about a seven-job history with phantom
+    # employers - a project has none, and "at ?" invites the model to invent
+    # one. The line carries only what the row actually says.
+    def role_line(role: dict[str, Any]) -> str:
+        parts = [str(role.get("title") or role.get("title_raw") or "").strip()]
+        employer = str(role.get("employer") or role.get("company") or "").strip()
+        if employer:
+            parts.append(f"at {employer}")
+        line = " ".join(part for part in parts if part)
+        seniority = str(role.get("seniority") or "").strip()
+        if seniority:
+            line = f"{line}, {seniority}"
+        if not line:
+            return ""
+        return f"  - {line}{' (current)' if role.get('is_current') else ''}"
+
+    held = positions(data)
+    delivered = projects(data)
+    held_lines = [line for role in held if (line := role_line(role))]
+    role_lines = [f"Employment ({len(held_lines)}):", *held_lines]
+    project_lines = [line for role in delivered if (line := role_line(role))]
+    if project_lines:
+        role_lines += [
+            f"Projects and engagements ({len(project_lines)}):", *project_lines,
+        ]
     top_skills = [
         str(
             skill.get("name")
@@ -96,7 +117,6 @@ def _profile_to_context(person_id: str, data: dict[str, Any]) -> dict[str, Any]:
     ]
     lines = [
         f"Career DNA for {person_id}:",
-        f"Roles ({len(roles)} total):",
         *role_lines,
         f"Skills: {', '.join(filter(None, top_skills)) or 'none ingested yet'}",
     ]

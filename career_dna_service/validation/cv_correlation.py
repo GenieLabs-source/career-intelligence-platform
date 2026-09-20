@@ -25,6 +25,11 @@ _DERIVED_FIELDS = {
         # rejected every resume. The contract already restricts the value set,
         # so nothing arbitrary can enter through it.
         "employment_type",
+        # Same shape: whether an entry is a position, a client engagement or a
+        # project is a label the model assigns over a bounded enum. Left off
+        # this list it would be an unsupported claim on every work_history
+        # record, and the whole record would be quarantined for it.
+        "entry_kind",
         "title_canonical",
         "title_confidence",
         "employer_canonical",

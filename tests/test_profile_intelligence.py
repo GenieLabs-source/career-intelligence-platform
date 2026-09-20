@@ -367,3 +367,57 @@ def test_pay_growth_needs_both_figures_and_a_dated_current_role():
     )
     assert pi._compensation_growth(undated) is None
     assert pi.derived_facts(_paid_profile())["compensation_growth"] is None
+
+
+def test_project_rows_do_not_move_job_based_scores():
+    positions = [
+        {
+            "title": "Staff Engineer", "employer": "Acme",
+            "start_date": "2010-01", "end_date": "2024-01",
+            "entry_kind": "employment",
+        },
+        {
+            "title": "Engineer", "employer": "Beta",
+            "start_date": "2008-01", "end_date": "2010-01",
+            "entry_kind": "employment",
+        },
+    ]
+    project_rows = [
+        {
+            "title": "VP Leadership AI", "employer": "Acme",
+            "start_date": "2015-01", "end_date": "2024-01",
+            "entry_kind": "project",
+        },
+        {
+            "title": "Recruiter Automation", "employer": "Acme",
+            "start_date": "2018-01", "end_date": "2024-01",
+            "entry_kind": "engagement",
+        },
+    ]
+    clean = _profile(roles=positions)
+    padded = _profile(roles=positions + project_rows)
+
+    clean_scores = pi.scores(clean)
+    padded_scores = pi.scores(padded)
+
+    for field in (
+        "career_velocity", "growth_speed", "hire_confidence",
+        "execution_risk", "ats_readiness", "growth_health",
+        "market_value", "leadership_score", "readiness", "role_fit",
+    ):
+        assert padded_scores[field] == clean_scores[field], field
+
+
+def test_unknown_entry_kind_defaults_to_employment_and_projects_are_not_current():
+    from brain_api.work_history import current_position, positions, projects
+
+    unknown = {"title": "Platform Engineer", "entry_kind": "unexpected"}
+    project = {
+        "title": "Scrum Master AI Agent", "entry_kind": "project",
+        "is_current": True,
+    }
+    profile = {"roles": [project, unknown]}
+
+    assert positions(profile) == [unknown]
+    assert projects(profile) == [project]
+    assert current_position({"roles": [project]}) is None

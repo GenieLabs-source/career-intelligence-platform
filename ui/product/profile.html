@@ -100,9 +100,32 @@
   .fbadge{margin-top:12px;background:rgba(200,132,154,.16);border:1px solid rgba(240,200,212,.28);border-radius:10px;padding:10px 12px}
   .fbadge .n{font-size:20px;font-weight:800;color:#fff} .fbadge .t{font-size:11px;color:#e0b9c5}
 
+  /* Tile and column grids. Declared BEFORE the media queries below, not after:
+     a media query adds no specificity, so an equally specific base rule that
+     comes later silently wins at every width. That is exactly how the phone
+     rules for .exec and .cols3 came to do nothing - the Executive Intelligence
+     Summary stayed four tiles across on a 390px screen. roadmap.html:33 carries
+     the same warning about pricing.html's sidebar. */
+  .stand{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+  .stand .s{display:flex;gap:10px;align-items:flex-start}
+  .stand .s .ic{width:34px;height:34px;border-radius:9px;background:var(--blue-soft);color:var(--blue-d);display:grid;place-items:center;flex:none}
+  .stand .s .t{font-weight:600;font-size:13px} .stand .s .d{font-size:11.5px;color:var(--sub);margin-top:2px}
+
+  .exec{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+  .exec .e{background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:12px;text-align:center}
+  .exec .e .v{font-size:18px;font-weight:800;color:var(--blue-d)} .exec .e .l{font-size:11px;color:var(--faint);margin-top:2px}
+  /* Unbounded values in fixed tiles: wrap inside the box rather than paint
+     past it. Every element listed here is written by JS from server data. */
+  .exec .e .v,.exec .e .l,.cols3 p,.metric .v,.metric .l,.fbadge .n,.rel .v,
+  .stand .s .t,.stand .s .d,.timeline .role,.timeline .co,.timeline .d,
+  .tag,.chip,.node.center,.skill .row b,.dev .row b{overflow-wrap:anywhere}
+  .cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+  .cols3 .k{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);font-weight:700;margin-bottom:6px}
+  .cols3 p{margin:0;font-size:12.5px;color:var(--sub);line-height:1.55}
+
   /* generic 2-col & 3-col */
   .c2{grid-template-columns:1fr 1fr} .c3{grid-template-columns:repeat(3,1fr)}
-  @media(max-width:1000px){ .hero,.c2,.c3{grid-template-columns:1fr} .metrics{grid-template-columns:repeat(3,1fr)} .app{grid-template-columns:1fr} .side{display:none} }
+  @media(max-width:1000px){ .hero,.c2,.c3{grid-template-columns:1fr} .stand{grid-template-columns:repeat(2,minmax(0,1fr))} .metrics{grid-template-columns:repeat(3,1fr)} .app{grid-template-columns:1fr} .side{display:none} }
   /* Phone: the 56px top bar cannot hold three tabs, a 230px search box and
      an avatar side by side, and five metric tiles become unreadable. */
   @media(max-width:620px){
@@ -122,22 +145,11 @@
     .ph .acts{margin-left:0;width:100%}
     .ph .acts .btn{flex:1 1 auto;justify-content:center;white-space:nowrap}
     .idtop{flex-wrap:wrap}
-    .grid,.grid>*,.hero>*,.c2>*,.c3>*,.idtop>*,.metric,.exec>*,.cols3>*{min-width:0}
-    .exec{grid-template-columns:repeat(2,1fr)}
-    .cols3{grid-template-columns:1fr}
+    .grid,.grid>*,.hero>*,.c2>*,.c3>*,.idtop>*,.metric,.exec>*,.cols3>*,.stand>*,.stand .s>*{min-width:0}
+    .exec{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .cols3{grid-template-columns:minmax(0,1fr)}
+    .stand{grid-template-columns:minmax(0,1fr)}
   }
-
-  .stand{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-  .stand .s{display:flex;gap:10px;align-items:flex-start}
-  .stand .s .ic{width:34px;height:34px;border-radius:9px;background:var(--blue-soft);color:var(--blue-d);display:grid;place-items:center;flex:none}
-  .stand .s .t{font-weight:600;font-size:13px} .stand .s .d{font-size:11.5px;color:var(--sub);margin-top:2px}
-
-  .exec{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
-  .exec .e{background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:12px;text-align:center}
-  .exec .e .v{font-size:18px;font-weight:800;color:var(--blue-d)} .exec .e .l{font-size:11px;color:var(--faint);margin-top:2px}
-  .cols3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-  .cols3 .k{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--faint);font-weight:700;margin-bottom:6px}
-  .cols3 p{margin:0;font-size:12.5px;color:var(--sub);line-height:1.55}
 
   .timeline .t{display:flex;gap:14px;padding:14px 0;border-top:1px solid var(--line)}
   .timeline .t:first-child{border-top:none}
@@ -162,10 +174,16 @@
   .dev .meta b{color:var(--ink)}
 
   /* career map */
-  .mapwrap{position:relative;height:300px;border:1px dashed var(--line);border-radius:12px;background:
+  .mapwrap{position:relative;height:300px;overflow:hidden;border:1px dashed var(--line);border-radius:12px;background:
     radial-gradient(circle at 50% 50%,var(--blue-soft),transparent 60%)}
-  .node{position:absolute;transform:translate(-50%,-50%);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:12px;font-weight:600;box-shadow:var(--sh)}
-  .node.center{left:50%;top:50%;background:var(--blue);color:#fff;border-color:var(--blue);width:96px;height:96px;border-radius:50%;display:grid;place-items:center;text-align:center;font-size:13px;padding:0}
+  /* A node is placed by percentage and then shrink-wraps whatever skill name
+     the graph returned, so on a phone's ~284px-wide map the outermost pills
+     reached past the dashed box and past the card. The outermost centres sit
+     one sixth of the map in from each edge, so a third of the map is the
+     widest a pill can be and still land inside it; anything longer is clipped
+     and the full name stays on the element's title attribute. */
+  .node{position:absolute;transform:translate(-50%,-50%);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:12px;font-weight:600;box-shadow:var(--sh);max-width:32%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .node.center{left:50%;top:50%;background:var(--blue);color:#fff;border-color:var(--blue);width:96px;height:96px;max-width:96px;border-radius:50%;display:grid;place-items:center;text-align:center;font-size:13px;padding:0;white-space:normal}
   .node.green{color:var(--green);border-color:#bfe9d6} .node.blue{color:var(--blue-d);border-color:#c7d8ff}
   svg.links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
   svg.links line{stroke:var(--line);stroke-width:1.5}
@@ -180,17 +198,10 @@
   .future .fp .num{font-weight:700;color:var(--blue-d)}
   .sec-add{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line);background:var(--card);color:var(--sub);font-size:16px;cursor:pointer;display:grid;place-items:center;margin-left:auto;transition:.15s;flex:none;line-height:1}
   .sec-add:hover{border-color:var(--blue-d);color:var(--blue-d);background:var(--blue-soft)}
-  /* Plan gating: heading stays legible, content blurs behind a lock. */
-  [data-feature]{position:relative}
-  .plan-locked-body{filter:blur(6px);opacity:.55;pointer-events:none;user-select:none;min-height:56px}
-  .plan-lock{position:absolute;left:0;right:0;bottom:0;top:auto;display:flex;align-items:center;justify-content:center;gap:10px;padding:14px;z-index:2}
-  [data-feature].is-locked{overflow:hidden}
-  .plan-lock-badge{font-size:18px;line-height:1}
-  .plan-lock-copy{font-size:12.5px;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:7px 14px;box-shadow:0 6px 18px -10px rgba(26,22,20,.4);display:flex;align-items:center;gap:8px}
-  .plan-lock-cta{color:var(--r-d,#93274C);font-weight:700;text-decoration:none;border:0;background:none;cursor:pointer;font-family:inherit;font-size:12.5px;padding:0}
   .mobile-feedback{display:none}
   @media(max-width:1000px){.mobile-feedback{display:inline-flex;position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:40;background:#7D1739;color:#fff;padding:9px 13px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(26,22,20,.2)}}
 </style>
+<link rel="stylesheet" href="/starity-plan-gate.css"/>
 <link rel="stylesheet" href="starity-mobile-nav.css"/>
   <script src="/starity-api.js"></script>
 </head>
@@ -514,6 +525,12 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
     return Math.min(maximum, Math.max(minimum, number));
   }
   function arrJoin(v) { return Array.isArray(v) ? v.filter(Boolean).join(', ') : (v || ''); }
+
+  // What counts as a position - and which rows are the projects delivered
+  // inside one - is decided in one place, StarityAPI.careerPositions, so this
+  // page, the resume, the analytics report and the Brain agree on the count.
+  function roleTitle(r) { return r.title || r.title_canonical || r.title_raw || ''; }
+  function roleEmployer(r) { return r.company || r.employer || ''; }
   function workSetupLabel(value) {
     var clean = String(value || '').trim();
     var labels = {
@@ -556,7 +573,10 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
 
   // Use graph roles for title, company, and experience — actual resume data, not estimates
   var roles = (gp && gp.roles) || [];
-  var currentRole = (gp && gp.summary && gp.summary.current_role) || roles[0] || null;
+  var timeline = window.StarityAPI.careerPositions(gp || roles);
+  var positions = timeline.positions.map(function (p) { return p.lead; });
+  var currentRole = positions.find(function (role) { return role.is_current; }) ||
+    positions[0] || null;
   if (!title && currentRole) {
     title = currentRole.title || currentRole.title_canonical || currentRole.title_raw || '';
     if (!company && currentRole) company = currentRole.employer || currentRole.company || '';
@@ -615,6 +635,7 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
       return;
     }
     if (status) window.StarityAPI.applyPlanGate(status);
+    hideCareerMapIfUnlockedAndEmpty(status);
   });
 
   var topAvatar = document.getElementById('top-avatar');
@@ -632,24 +653,13 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
   ctcTag.hidden = !salary;
 
   // Calculate experience from actual role dates (month/year from resume)
-  var expYears = identity.experience_years || dna.experience_years || '';
+  var measuredExperience = positions.length
+    ? window.StarityAPI.careerSpanYears(timeline.positions) : null;
+  var expYears = measuredExperience !== null
+    ? measuredExperience
+    : identity.experience_years || dna.experience_years || '';
   var careerHistory = (bp && bp.career_history) || dna.work_history || [];
-  if (!expYears && roles.length) {
-    var allDates = [];
-    roles.forEach(function(r) {
-      var raw = r.start_date_raw || r.start_date || '';
-      if (raw) {
-        var parsed = new Date(raw);
-        if (!isNaN(parsed.getTime())) allDates.push(parsed);
-        else { var y = parseInt(raw); if (y > 1900) allDates.push(new Date(y, 0)); }
-      }
-    });
-    if (allDates.length) {
-      var earliest = allDates.reduce(function(a, b) { return a < b ? a : b; });
-      expYears = Math.round((new Date() - earliest) / (365.25 * 24 * 60 * 60 * 1000));
-    }
-  }
-  if (!expYears && careerHistory.length) {
+  if (measuredExperience === null && !expYears && careerHistory.length) {
     var earliest = careerHistory[careerHistory.length - 1];
     if (earliest && earliest.start) { var sy = parseInt(earliest.start); if (sy) expYears = new Date().getFullYear() - sy; }
   }
@@ -688,7 +698,7 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
   var skillsTile = document.getElementById('m-skills');
   skillsTile.textContent = skillsLocked ? '\u2014' : skills.length;
   if (skillsLocked) skillsTile.title = 'Skills are part of Skills Intelligence. Upgrade to see them.';
-  document.getElementById('m-roles').textContent = roles.length;
+  document.getElementById('m-roles').textContent = positions.length;
   document.getElementById('m-achievements').textContent = achievements.length;
   var evidenceCount = skills.length + roles.length + achievements.length + ((gp && gp.education) || []).length + ((gp && gp.certifications) || []).length;
   var evidenceTile = document.getElementById('m-evidence');
@@ -866,7 +876,11 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
   }
   if (allSkills.length) {
     var mapNodes = document.querySelectorAll('.mapwrap .node:not(.center)');
-    allSkills.slice(0, mapNodes.length).forEach(function(s, i) { if(s) mapNodes[i].textContent = s; });
+    allSkills.slice(0, mapNodes.length).forEach(function(s, i) {
+      if (!s) return;
+      mapNodes[i].textContent = s;
+      mapNodes[i].setAttribute('title', s);
+    });
   }
 
   // ── Skills Intelligence list ──
@@ -1032,22 +1046,36 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
 
   // ── Career Timeline ──
   var timelineEl = document.getElementById('timeline-content');
+  function timelineRow(r, extra) {
+    var rTitle = esc(roleTitle(r));
+    var rCo = esc(roleEmployer(r));
+    var start = String(r.start_date_raw || r.start_date || '').slice(0, 4);
+    var end = r.is_current ? 'Present' : String(r.end_date_raw || r.end_date || '').slice(0, 4);
+    var period = (start || end) ? '<div class="d">' + start + ' – ' + end + '</div>' : '';
+    var desc = r.description ? '<div class="d">' + esc(r.description) + '</div>' : '';
+    // The employer leads wherever the resume names one. It often does not -
+    // a resume that lists what someone built names the work and not the
+    // firm - and inventing one to fill the slot is worse than leading with
+    // the work.
+    var lead = rCo || rTitle;
+    var trail = rCo ? rTitle : '';
+    return '<div class="t"><div class="dot"></div><div style="flex:1"><div class="row"><div><span class="role">' + lead + '</span>'
+      + (trail ? ' · <span class="co">' + trail + '</span>' : '') + '</div></div>' + period + desc + (extra || '') + '</div></div>';
+  }
   if (roles.length) {
-    timelineEl.innerHTML = roles.map(function(r) {
-      var rTitle = esc(r.title || r.title_canonical || r.title_raw || '');
-      var rCo = esc(r.company || r.employer || '');
-      var start = (r.start_date_raw || r.start_date || '').toString().slice(0,4);
-      var end = r.is_current ? 'Present' : (r.end_date_raw || r.end_date || '').toString().slice(0,4);
-      var desc = r.description ? '<div class="d">' + esc(r.description) + '</div>' : '';
-      var period = (start || end) ? '<div class="d">' + start + ' – ' + end + '</div>' : '';
-      // A career history is read as a list of employers, so the employer leads
-      // wherever the resume names one. It often does not - a resume that lists
-      // what someone built names the work and not the firm - and inventing one
-      // to fill the slot is worse than leading with the work.
-      var lead = rCo || rTitle;
-      var trail = rCo ? rTitle : '';
-      return '<div class="t"><div class="dot"></div><div style="flex:1"><div class="row"><div><span class="role">' + lead + '</span>' + (trail ? ' · <span class="co">' + trail + '</span>' : '') + '</div></div>' + period + desc + '</div></div>';
+    var timelineHtml = timeline.positions.map(function (p) {
+      var engagements = p.engagements.length
+        ? '<div class="d">Projects &amp; engagements</div><div class="chips" data-engagements>'
+          + p.engagements.map(function (e) { return '<span class="chip">' + esc(roleTitle(e)) + '</span>'; }).join('')
+          + '</div>'
+        : '';
+      return timelineRow(p.lead, engagements);
     }).join('');
+    if (timeline.standalone.length) {
+      timelineHtml += '<div class="sec-h" style="margin:14px 0 2px" id="timeline-projects">Projects &amp; engagements</div>'
+        + timeline.standalone.map(function (r) { return timelineRow(r); }).join('');
+    }
+    timelineEl.innerHTML = timelineHtml;
   } else if (careerHistory.length) {
     timelineEl.innerHTML = careerHistory.map(function(r) {
       var rTitle = esc(r.title || r.role || '');
@@ -1101,7 +1129,17 @@ window.StarityAPI.withLoading('Loading your professional profile...', async func
   }
 
   // ── Hide empty Career Map ──
-  if (!allSkills.length) {
+  // Only once the plan is known, and only when the map is actually unlocked.
+  // The server empties `skills` for anyone without Skills Intelligence, so an
+  // empty map IS the unsubscribed state: hiding on that signal removed the one
+  // thing that explained the emptiness, and made Career Map the only gated
+  // section on the page with no lock on it. A locked card keeps its blur and
+  // its "Available on ..." overlay; an unlocked card with genuinely nothing
+  // behind it still goes away.
+  function hideCareerMapIfUnlockedAndEmpty(status) {
+    if (allSkills.length) return;
+    var features = (status && status.features) || {};
+    if (features.career_map !== true) return;
     var mapCard = document.querySelector('.mapwrap');
     if (mapCard) mapCard.closest('.card').style.display = 'none';
   }

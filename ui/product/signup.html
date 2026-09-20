@@ -3696,7 +3696,18 @@ function startDiscoverySession() {
     var profileRoles = profile.roles || [];
     var ext = resumeExtraction;
     var extractedRoles = ext ? (ext.work_history || ext.extraction?.work_history || []) : [];
-    var resumeSectionsList = (profileRoles.length ? profileRoles : extractedRoles).map(function(role) {
+    // Discovery has a finite question budget. A resume can contain one graph
+    // row per project as well as per job, so send positions only; otherwise
+    // the interview asks about projects as employers and drops real jobs from
+    // the tail of the plan. The shared helper also handles pre-entry_kind
+    // resume rows using the same compatibility rule as the profile page.
+    var profilePositions = window.StarityAPI.careerPositions(profile).positions.map(function(position) {
+      return position.lead;
+    });
+    var extractedPositions = window.StarityAPI.careerPositions(extractedRoles).positions.map(function(position) {
+      return position.lead;
+    });
+    var resumeSectionsList = (profilePositions.length ? profilePositions : extractedPositions).map(function(role) {
       var title = role.title_raw || role.title || role.title_canonical || role.role || '';
       var company = role.employer_raw || role.company || role.employer || '';
       return title + (company ? ' @ ' + company : '');

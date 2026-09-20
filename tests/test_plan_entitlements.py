@@ -289,11 +289,25 @@ def test_the_section_is_marked_for_gating(page, feature):
 
 @pytest.mark.parametrize("page", ["ui/product/profile.html", "ui/product/analytics.html"])
 def test_the_heading_stays_readable_while_the_body_blurs(page):
+    """The gate's CSS is one shared sheet, not a copy per page.
+
+    It was pasted into both pages byte for byte, so the phone fixes to the
+    overlay would have had to be made twice and a third page calling
+    applyPlanGate would have rendered an unstyled, statically positioned lock.
+    The rules now live beside the script that builds the markup, so this checks
+    the page marks a body to blur and pulls in the sheet that blurs it.
+    """
     source = (ROOT / page).read_text(encoding="utf-8")
+    sheet = (ROOT / "ui" / "starity-plan-gate.css").read_text(encoding="utf-8")
 
     assert "data-feature-body" in source
-    assert ".plan-locked-body{filter:blur(" in source
-    assert ".plan-lock{" in source
+    assert 'href="/starity-plan-gate.css"' in source
+    assert ".plan-locked-body {" in sheet
+    assert "filter: blur(" in sheet
+    assert ".plan-lock {" in sheet
+    # The heading is outside the blurred body by construction; the lock must
+    # not land back on top of it.
+    assert "inset: auto 0 0 0;" in sheet
 
 
 # -- A plan change has to reach the service that gates on it -------------------
