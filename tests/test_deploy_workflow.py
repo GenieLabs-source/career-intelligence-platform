@@ -489,6 +489,53 @@ def test_deployment_matrix_exposes_each_public_readiness_identity():
         assert f'"ready_service":"{ready_service}"' in scripts
 
 
+def test_enabling_voice_service_reconciles_a_zero_desired_count():
+    jobs = _workflow_jobs()
+    matrix_scripts = _run_scripts(jobs["service-matrix"])
+    deploy = jobs["deploy"]
+    update = next(
+        step
+        for step in deploy["steps"]
+        if step.get("name") == "Update ECS service"
+    )
+    revision_check = next(
+        step
+        for step in deploy["steps"]
+        if step.get("name") == "Confirm requested revision is primary"
+    )
+
+    assert '"name":"brain-api"' in matrix_scripts
+    assert '"name":"career-dna"' in matrix_scripts
+    assert matrix_scripts.count('"ensure_nonzero_desired_count":false') == 2
+    assert (
+        '"name":"voice-agent","ecr_var":"ECR_VOICE_AGENT",'
+        '"ecs_service":"voice-agent","public_path":"/api/voice",'
+        '"ready_service":"voice_agent_service",'
+        '"ensure_nonzero_desired_count":true'
+    ) in matrix_scripts
+
+    assert update["env"]["ENSURE_NONZERO_DESIRED_COUNT"] == (
+        "${{ matrix.service.ensure_nonzero_desired_count }}"
+    )
+    assert "aws ecs describe-services" in update["run"]
+    assert "--query 'services[0].desiredCount'" in update["run"]
+    assert 'type == "number" and floor == . and . >= 0' in update["run"]
+    assert '[[ "$CURRENT_DESIRED_COUNT" == "0" ]]' in update["run"]
+    assert "UPDATE_ARGS+=(--desired-count 1)" in update["run"]
+    assert 'aws ecs update-service "${UPDATE_ARGS[@]}"' in update["run"]
+
+    assert revision_check["env"]["ENSURE_NONZERO_DESIRED_COUNT"] == (
+        "${{ matrix.service.ensure_nonzero_desired_count }}"
+    )
+    assert '.desiredCount // "missing"' in revision_check["run"]
+    assert '[[ "$ENSURE_NONZERO_DESIRED_COUNT" == "true"' in (
+        revision_check["run"]
+    )
+    assert '.desiredCount | type == "number" and floor == . and . >= 1' in (
+        revision_check["run"]
+    )
+
+
 def test_terraform_does_not_roll_back_ci_task_definition_revisions():
     terraform = (ROOT / "iac" / "ecs.tf").read_text(encoding="utf-8")
     service = terraform.split(

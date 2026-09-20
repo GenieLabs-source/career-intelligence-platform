@@ -89,11 +89,11 @@ jobs:
           ENABLE_VOICE_SERVICE: ${{ vars.ENABLE_VOICE_SERVICE }}
         run: |
           build='[{"name":"brain-api","dockerfile":"brain_api/Dockerfile","ecr_var":"ECR_BRAIN_API"},{"name":"career-dna","dockerfile":"career_dna_service/Dockerfile","ecr_var":"ECR_CAREER_DNA"}]'
-          deploy='[{"name":"brain-api","ecr_var":"ECR_BRAIN_API","ecs_service":"brain-api","public_path":"/api/brain","ready_service":"brain_api"},{"name":"career-dna","ecr_var":"ECR_CAREER_DNA","ecs_service":"career-dna","public_path":"/api/career-dna","ready_service":"career_dna"}]'
+          deploy='[{"name":"brain-api","ecr_var":"ECR_BRAIN_API","ecs_service":"brain-api","public_path":"/api/brain","ready_service":"brain_api","ensure_nonzero_desired_count":false},{"name":"career-dna","ecr_var":"ECR_CAREER_DNA","ecs_service":"career-dna","public_path":"/api/career-dna","ready_service":"career_dna","ensure_nonzero_desired_count":false}]'
 
           if [[ "$ENABLE_VOICE_SERVICE" == "true" ]]; then
             build=$(jq -c '. + [{"name":"voice-agent","dockerfile":"voice_agent_service/Dockerfile","ecr_var":"ECR_VOICE_AGENT"}]' <<< "$build")
-            deploy=$(jq -c '. + [{"name":"voice-agent","ecr_var":"ECR_VOICE_AGENT","ecs_service":"voice-agent","public_path":"/api/voice","ready_service":"voice_agent_service"}]' <<< "$deploy")
+            deploy=$(jq -c '. + [{"name":"voice-agent","ecr_var":"ECR_VOICE_AGENT","ecs_service":"voice-agent","public_path":"/api/voice","ready_service":"voice_agent_service","ensure_nonzero_desired_count":true}]' <<< "$deploy")
           fi
 
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -328,12 +328,38 @@ jobs:
           echo "arn=$NEW_TASK_DEF" >> "$GITHUB_OUTPUT"
 
       - name: Update ECS service
+        env:
+          ECS_SERVICE: ${{ matrix.service.ecs_service }}
+          ENSURE_NONZERO_DESIRED_COUNT: ${{ matrix.service.ensure_nonzero_desired_count }}
         run: |
-          aws ecs update-service \
-            --cluster "${{ env.ECS_CLUSTER }}" \
-            --service "${{ matrix.service.ecs_service }}" \
-            --task-definition "${{ steps.register.outputs.arn }}" \
+          UPDATE_ARGS=(
+            --cluster "${{ env.ECS_CLUSTER }}"
+            --service "$ECS_SERVICE"
+            --task-definition "${{ steps.register.outputs.arn }}"
             --force-new-deployment
+          )
+
+          if [[ "$ENSURE_NONZERO_DESIRED_COUNT" == "true" ]]; then
+            CURRENT_DESIRED_COUNT=$(aws ecs describe-services \
+              --cluster "${{ env.ECS_CLUSTER }}" \
+              --services "$ECS_SERVICE" \
+              --query 'services[0].desiredCount' \
+              --output json)
+            if ! jq -e \
+                'type == "number" and floor == . and . >= 0' \
+                <<< "$CURRENT_DESIRED_COUNT" >/dev/null; then
+              echo "::error::Could not resolve a valid desired count for $ECS_SERVICE"
+              exit 1
+            fi
+            if [[ "$CURRENT_DESIRED_COUNT" == "0" ]]; then
+              UPDATE_ARGS+=(--desired-count 1)
+            fi
+          elif [[ "$ENSURE_NONZERO_DESIRED_COUNT" != "false" ]]; then
+            echo "::error::Invalid desired-count policy for $ECS_SERVICE"
+            exit 1
+          fi
+
+          aws ecs update-service "${UPDATE_ARGS[@]}"
 
       - name: Wait for deployment stability
         run: |
@@ -345,6 +371,7 @@ jobs:
         env:
           ECS_SERVICE: ${{ matrix.service.ecs_service }}
           EXPECTED_TASK_DEFINITION: ${{ steps.register.outputs.arn }}
+          ENSURE_NONZERO_DESIRED_COUNT: ${{ matrix.service.ensure_nonzero_desired_count }}
         run: |
           SERVICE_STATE=$(aws ecs describe-services \
             --cluster "${{ env.ECS_CLUSTER }}" \
@@ -355,6 +382,7 @@ jobs:
           PRIMARY_ROLLOUT_STATE=$(jq -r \
             '[.deployments[] | select(.status == "PRIMARY")][0].rolloutState // empty' \
             <<< "$SERVICE_STATE")
+          ACTIVE_DESIRED_COUNT=$(jq -r '.desiredCount // "missing"' <<< "$SERVICE_STATE")
 
           if [[ "$ACTIVE_TASK_DEFINITION" != "$EXPECTED_TASK_DEFINITION" ]]; then
             echo "::error::ECS stabilized on $ACTIVE_TASK_DEFINITION instead of requested revision $EXPECTED_TASK_DEFINITION"
@@ -363,6 +391,14 @@ jobs:
           if [[ "$PRIMARY_ROLLOUT_STATE" != "COMPLETED" ]]; then
             echo "::error::Primary rollout for $ECS_SERVICE is $PRIMARY_ROLLOUT_STATE, not COMPLETED"
             exit 1
+          fi
+          if [[ "$ENSURE_NONZERO_DESIRED_COUNT" == "true" ]]; then
+            if ! jq -e \
+                '.desiredCount | type == "number" and floor == . and . >= 1' \
+                <<< "$SERVICE_STATE" >/dev/null; then
+              echo "::error::$ECS_SERVICE stabilized with desired count $ACTIVE_DESIRED_COUNT"
+              exit 1
+            fi
           fi
 
       - name: Roll back failed ECS rollout

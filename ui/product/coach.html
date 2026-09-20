@@ -39,6 +39,9 @@
   .sess-item{padding:9px 11px;border-radius:8px;font-size:12.5px;color:var(--sub);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4}
   .sess-item:hover{background:var(--line2)}
   .sess-item.active{background:var(--r50);color:var(--r-d);font-weight:600}
+  .sess-item[aria-disabled="true"]{cursor:not-allowed;opacity:.62}
+  .sess-item[aria-disabled="true"]:hover{background:transparent}
+  .sess-item.active[aria-disabled="true"]:hover{background:var(--r50)}
   .sess-item .sess-date{font-size:10px;color:var(--faint);display:block;margin-top:2px}
 
   .rail .grow{flex:1;display:flex;flex-direction:column;min-height:0}
@@ -135,7 +138,6 @@
   .voice-fab:hover{border-color:var(--r);color:var(--r);background:var(--r50)}
   .voice-fab.live{background:var(--r);color:#fff;border-color:var(--r);animation:pulse 1.5s infinite}
   .voice-fab:disabled,.voice-fab:disabled:hover{cursor:not-allowed;opacity:.72;border-color:var(--line);background:var(--line2);color:var(--sub);box-shadow:none}
-  .voice-soon{padding:2px 7px;border-radius:999px;background:var(--r50);color:var(--r-d);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
   .hint{max-width:720px;margin:9px auto 0;text-align:center;font-size:11px;color:var(--faint)}
 
   /* drawers */
@@ -248,9 +250,9 @@
         <button class="cbtn send" id="send" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 11l5-5 5 5M12 6v14"/></svg></button>
       </div>
       <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px">
-        <button type="button" class="voice-fab" id="mic" disabled aria-disabled="true" title="Voice coaching is coming soon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4"/></svg> <span>Voice</span><span class="voice-soon">Coming soon</span></button>
+        <button type="button" class="voice-fab" id="mic" disabled aria-disabled="true" aria-pressed="false" title="Start voice coaching"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4"/></svg> <span>Voice</span></button>
       </div>
-      <div class="hint">Voice coaching is coming soon. Text coaching is available now.</div>
+      <div class="hint">Talk with your coach or continue by text.</div>
     </div>
   </div>
 </div>
@@ -394,9 +396,14 @@ async function responseJson(response,label){
   if(!response.ok) throw responseError(payload,label,response.status);
   return payload||{};
 }
-async function jpost(service,path,payload){
+async function jpost(service,path,payload,options){
   const client=service==="careerDna"?window.StarityAPI.careerDna:window.StarityAPI.brain;
-  return responseJson(await client(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload||{})}),"Request");
+  const requestOptions=Object.assign({},options||{});
+  requestOptions.method="POST";
+  requestOptions.headers=Object.assign({},requestOptions.headers||{},
+    {"content-type":"application/json"});
+  requestOptions.body=JSON.stringify(payload||{});
+  return responseJson(await client(path,requestOptions),"Request");
 }
 async function jget(path){return responseJson(await window.StarityAPI.brain(path),"Request");}
 async function careerDnaGet(path){
@@ -507,6 +514,7 @@ function renderEmpty(){ hasMsg=false;
 function bindStarters(){ document.querySelectorAll(".starter").forEach(b=>b.onclick=()=>{ $("#input").value=b.textContent; $("#input").dispatchEvent(new Event("input")); sendText(); }); }
 
 function startNewChat(){
+  if(sendInFlight||voiceOn||voiceTransitioning||sessionSwitching||logoutInFlight) return;
   abandonPendingSend();
   currentSessionId = newSessionId();
   if(isDiscoveryMode){
@@ -554,7 +562,11 @@ function renderSessionList(sessions){
       dateLabel.textContent=date.toLocaleDateString(undefined,{month:"short",day:"numeric"});
       d.appendChild(dateLabel);
     }
-    d.onclick = () => loadSession(s.session_id);
+    d.setAttribute("aria-disabled",voiceBlocksSessionChange()?"true":"false");
+    d.onclick = () => {
+      if(voiceBlocksSessionChange()) return;
+      void loadSession(s.session_id);
+    };
     el.appendChild(d);
   });
 }
@@ -566,8 +578,10 @@ function highlightSession(sid){
 }
 
 async function loadSession(sessionId){
-  if(sendInFlight) return;
+  if(sendInFlight||voiceOn||voiceTransitioning||sessionSwitching||logoutInFlight) return;
+  sessionSwitching=true;
   abandonPendingSend();
+  syncVoiceButtonState();
   currentSessionId = sessionId;
   highlightSession(sessionId);
   hasMsg = false;
@@ -584,6 +598,9 @@ async function loadSession(sessionId){
   } catch(e) {
     $("#connText").textContent = "offline";
     window.StarityAPI.showDataUnavailable("Your conversation is temporarily unavailable.");
+  } finally {
+    sessionSwitching=false;
+    syncVoiceButtonState();
   }
 }
 
@@ -1009,13 +1026,7 @@ function clearPendingSend(){
 
 function setSendBusy(busy){
   sendInFlight=busy;
-  const input=$("#input");
-  input.disabled=busy;
-  input.readOnly=!busy&&Boolean(pendingSend);
-  $("#send").disabled=busy||Boolean(pendingSend)||!input.value.trim();
-  ["newBtn","newBtnTop"].forEach(id=>{ const button=$("#"+id); if(button) button.disabled=busy; });
-  const voiceButton=$("#mic");
-  if(voiceButton) voiceButton.disabled=true;
+  syncVoiceButtonState();
 }
 
 function abandonPendingSend(){
@@ -1028,8 +1039,7 @@ function abandonPendingSend(){
   input.style.height="auto";
   input.readOnly=false;
   input.disabled=false;
-  const send=$("#send");
-  if(send) send.disabled=true;
+  syncVoiceButtonState();
 }
 
 /* Three states. "wasn't saved" is asserted only when a response body actually
@@ -1110,11 +1120,12 @@ function showSendRetry(attempt,isDiscovery,error){
 
 async function retryPendingSend(attempt){
   if(sendInFlight||pendingSendTerminal||pendingSend!==attempt) return;
+  if(voiceOn||voiceTransitioning||logoutInFlight) return;
   await performSend(attempt);
 }
 
 async function performSend(attempt){
-  if(sendInFlight) return;
+  if(sendInFlight||voiceOn||voiceTransitioning||logoutInFlight) return;
   if(attempt.retryTurn){ attempt.retryTurn.remove(); attempt.retryTurn=null; }
   if(pendingSend===attempt) clearPendingSend();
   const input=$("#input");
@@ -1150,7 +1161,7 @@ async function performSend(attempt){
 }
 
 async function sendText(){
-  if(sendInFlight) return;
+  if(sendInFlight||voiceOn||voiceTransitioning||logoutInFlight) return;
   // A locked composer still fires Enter; a terminal failure ends here rather
   // than starting a fresh attempt at the same refusal.
   if(pendingSend){
@@ -1170,7 +1181,7 @@ async function sendText(){
   await performSend(attempt);
 }
 $("#send").onclick=sendText;
-$("#input").addEventListener("input",e=>{ e.target.style.height="auto"; e.target.style.height=Math.min(e.target.scrollHeight,150)+"px"; $("#send").disabled=!e.target.value.trim()||Boolean(pendingSend); });
+$("#input").addEventListener("input",e=>{ e.target.style.height="auto"; e.target.style.height=Math.min(e.target.scrollHeight,150)+"px"; syncVoiceButtonState(); });
 $("#input").addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); sendText(); } });
 
 /* ── voice with centered reactive sphere ── */
@@ -1178,6 +1189,43 @@ let convo=null, voiceOn=false, ampRAF=null, voiceSessionToken=null, voiceSession
 let voicePersistenceSessionId=null, voiceBackendConversationStarted=false;
 let voicePendingUserTurn=null, voicePendingAssistantTurn=null;
 let voiceHasFirstMsg=false, voiceGeneration=0, voiceTeardownStarted=false;
+let voiceUiReady=false, voiceTransitioning=false, voiceTeardownPromise=null;
+let voiceStartPromise=null;
+let sessionSwitching=false, logoutInFlight=false;
+const VOICE_PROVIDER_END_TIMEOUT_MS=1000;
+const VOICE_PROVIDER_START_TIMEOUT_MS=30000;
+let voiceProviderStartCancel=null;
+const voiceFinalizationPromises=new Map();
+function voiceBlocksSessionChange(){
+  return sendInFlight||voiceOn||voiceTransitioning||sessionSwitching||logoutInFlight;
+}
+function syncVoiceButtonState(){
+  const button=$("#mic");
+  if(button){
+    const disabled=!voiceUiReady||sendInFlight||Boolean(pendingSend)||voiceTransitioning||sessionSwitching||logoutInFlight;
+    button.disabled=disabled;
+    button.setAttribute("aria-disabled",disabled?"true":"false");
+    button.setAttribute("aria-pressed",voiceOn?"true":"false");
+    button.title=voiceTransitioning
+      ?(voiceOn?"Ending voice coaching":"Connecting to voice coaching")
+      :(voiceOn?"End voice coaching":"Start voice coaching");
+  }
+  const conversationBlocked=voiceOn||voiceTransitioning||sessionSwitching||logoutInFlight;
+  const input=$("#input");
+  if(input){
+    input.disabled=sendInFlight||conversationBlocked;
+    input.readOnly=!input.disabled&&Boolean(pendingSend);
+  }
+  const send=$("#send");
+  if(send) send.disabled=sendInFlight||conversationBlocked||Boolean(pendingSend)||!input||!input.value.trim();
+  ["newBtn","newBtnTop"].forEach(id=>{
+    const newButton=$("#"+id);
+    if(newButton) newButton.disabled=voiceBlocksSessionChange();
+  });
+  document.querySelectorAll(".sess-item").forEach(item=>{
+    item.setAttribute("aria-disabled",voiceBlocksSessionChange()?"true":"false");
+  });
+}
 async function recordTurn(generation,role,text,requestIdOverride=null){
   if(generation!==voiceGeneration||voiceTeardownStarted) return;
   const sessionId=voicePersistenceSessionId||currentSessionId||newSessionId();
@@ -1251,6 +1299,8 @@ async function recoverVoiceTranscript(generation,error){
 }
 async function handleVoiceError(generation,error){
   if(generation!==voiceGeneration||voiceTeardownStarted) return;
+  voiceTransitioning=true;
+  syncVoiceButtonState();
   console.error("Voice error:",error);
   const state=await recoverVoiceTranscript(generation,error);
   if(generation!==voiceGeneration||voiceTeardownStarted) return;
@@ -1258,14 +1308,95 @@ async function handleVoiceError(generation,error){
   await teardownVoice(generation,true);
 }
 async function finalizeVoiceSession(token,personId){
-  for(let attempt=0;attempt<3;attempt++){
-    try{
-      await jpost("brain","/voice/session/end",{user_id:personId,session_token:token});
-      return;
-    }catch(error){
-      if((error.status&&error.status<500)||attempt===2){ console.error("Voice session finalization failed",error); return; }
-      await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+  if(!token||!personId) return;
+  if(voiceFinalizationPromises.has(token)){
+    await voiceFinalizationPromises.get(token);
+    return;
+  }
+  const finalization=(async()=>{
+    for(let attempt=0;attempt<3;attempt++){
+      try{
+        await jpost("brain","/voice/session/end",{
+          user_id:personId,session_token:token
+        },{keepalive:true});
+        return;
+      }catch(error){
+        if((error.status&&error.status<500)||attempt===2){ console.error("Voice session finalization failed",error); return; }
+        await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+      }
     }
+  })();
+  voiceFinalizationPromises.set(token,finalization);
+  await finalization;
+}
+async function endVoiceProvider(providerConversation){
+  if(!providerConversation||typeof providerConversation.endSession!=="function") return;
+  let timeoutId=null;
+  const providerEnd=Promise.resolve()
+    .then(()=>providerConversation.endSession())
+    .catch(error=>console.error("Voice provider shutdown failed",error));
+  await Promise.race([
+    providerEnd,
+    new Promise(resolve=>{
+      timeoutId=setTimeout(resolve,VOICE_PROVIDER_END_TIMEOUT_MS);
+    })
+  ]);
+  if(timeoutId!==null) clearTimeout(timeoutId);
+}
+function cancelVoiceProviderStart(generation){
+  const pending=voiceProviderStartCancel;
+  if(!pending||pending.generation!==generation) return;
+  voiceProviderStartCancel=null;
+  pending.cancel();
+}
+async function startVoiceProvider(generation,startProvider){
+  let abandoned=false;
+  let settledConversation=null;
+  let cleanupStarted=false;
+  const cleanupLateConversation=conversation=>{
+    if(!conversation||cleanupStarted) return;
+    cleanupStarted=true;
+    void endVoiceProvider(conversation);
+  };
+  let cancelStart;
+  const cancelled=new Promise(resolve=>{
+    cancelStart=()=>{
+      abandoned=true;
+      resolve({status:"cancelled"});
+    };
+  });
+  const cancellation={generation,cancel:cancelStart};
+  voiceProviderStartCancel=cancellation;
+  const providerStart=Promise.resolve()
+    .then(()=>startProvider(()=>abandoned));
+  providerStart.then(conversation=>{
+    settledConversation=conversation;
+    if(abandoned) cleanupLateConversation(conversation);
+  },()=>{});
+  let timeoutId=null;
+  const timedOut=new Promise(resolve=>{
+    timeoutId=setTimeout(()=>{
+      abandoned=true;
+      resolve({status:"timeout"});
+    },VOICE_PROVIDER_START_TIMEOUT_MS);
+  });
+  try{
+    const outcome=await Promise.race([
+      providerStart.then(
+        conversation=>({status:"connected",conversation}),
+        error=>({status:"failed",error})
+      ),
+      cancelled,
+      timedOut
+    ]);
+    if(outcome.status==="connected") return outcome.conversation;
+    if(settledConversation) cleanupLateConversation(settledConversation);
+    if(outcome.status==="failed") throw outcome.error;
+    if(outcome.status==="timeout") throw new Error("Voice provider took too long to connect");
+    return null;
+  }finally{
+    if(timeoutId!==null) clearTimeout(timeoutId);
+    if(voiceProviderStartCancel===cancellation) voiceProviderStartCancel=null;
   }
 }
 function setAmp(v){ document.documentElement.style.setProperty("--amp", Math.max(0,Math.min(1,v)).toFixed(3)); }
@@ -1284,15 +1415,23 @@ function resetVoiceUI(generation){
   voicePendingUserTurn=null;
   voicePendingAssistantTurn=null;
   $("#stage").classList.remove("show");
-  if($("#mic")){ $("#mic").classList.remove("live"); $("#mic").disabled=true; }
+  if($("#mic")) $("#mic").classList.remove("live");
+  syncVoiceButtonState();
   $("#connText").textContent="Ready";
   if(ampRAF){ cancelAnimationFrame(ampRAF); ampRAF=null; }
   setAmp(0);
   loadSessions();
 }
 async function teardownVoice(generation,endProvider){
-  if(generation!==voiceGeneration||voiceTeardownStarted) return;
+  if(generation!==voiceGeneration) return;
+  if(voiceTeardownStarted){
+    if(voiceTeardownPromise) await voiceTeardownPromise;
+    return;
+  }
   voiceTeardownStarted=true;
+  cancelVoiceProviderStart(generation);
+  voiceTransitioning=true;
+  syncVoiceButtonState();
   const providerConversation=convo;
   convo=null;
   const token=voiceSessionToken;
@@ -1303,14 +1442,19 @@ async function teardownVoice(generation,endProvider){
   resetVoiceUI(generation);
   const tasks=[];
   if(endProvider&&providerConversation&&typeof providerConversation.endSession==="function"){
-    tasks.push(Promise.resolve().then(()=>providerConversation.endSession()));
+    tasks.push(endVoiceProvider(providerConversation));
   }
   if(token&&personId) tasks.push(finalizeVoiceSession(token,personId));
-  await Promise.allSettled(tasks);
+  voiceTeardownPromise=(async()=>{
+    await Promise.allSettled(tasks);
+  })();
+  await voiceTeardownPromise;
+  if(generation!==voiceGeneration) return;
+  voiceTransitioning=false;
+  syncVoiceButtonState();
 }
 
-$("#mic").onclick=async()=>{
-  if(voiceOn){ void teardownVoice(voiceGeneration,true); return; }
+async function startVoiceConversation(){
   if(!currentSessionId) currentSessionId = newSessionId();
   const generation=++voiceGeneration;
   voiceTeardownStarted=false;
@@ -1321,12 +1465,18 @@ $("#mic").onclick=async()=>{
   voicePendingUserTurn=null;
   voicePendingAssistantTurn=null;
   convo=null;
-  $("#stage").classList.add("show"); $("#vstate").textContent="Connecting"; $("#vlive").textContent=""; $("#mic").disabled=true;
+  voiceTeardownPromise=null;
+  voiceTransitioning=true;
+  syncVoiceButtonState();
+  $("#stage").classList.add("show"); $("#vstate").textContent="Connecting"; $("#vlive").textContent="";
   try{
     const priorSessionId=currentSessionId;
     const s=await jpost("brain","/voice/session/start",{user_id:uid()});
-    if(generation!==voiceGeneration) return;
-    if(!s.connection_url){ $("#vlive").textContent=(s.voice_allowed===false)?(s.provider_note||"Voice is available on Premium & Pro."):("Voice not available: "+(s.provider_note||"—")); $("#mic").disabled=false; setTimeout(()=>void teardownVoice(generation,false),3000); return; }
+    if(generation!==voiceGeneration||voiceTeardownStarted){
+      if(s&&s.session_token) await finalizeVoiceSession(s.session_token,uid());
+      return;
+    }
+    if(!s.connection_url){ $("#vlive").textContent=(s.voice_allowed===false)?(s.provider_note||"Voice is available on Premium & Pro."):("Voice not available: "+(s.provider_note||"—")); setTimeout(()=>void teardownVoice(generation,false),3000); return; }
     if(!s.session_token) throw new Error("Voice session did not return a token");
     voiceSessionToken=s.session_token;
     voiceSessionPersonId=uid();
@@ -1343,51 +1493,95 @@ $("#mic").onclick=async()=>{
         }
       }catch(e){}
     }
-    const { Conversation } = await import("https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.15.0/+esm");
-    const providerConversation=await Conversation.startSession({
-      signedUrl:s.connection_url,
-      dynamicVariables:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:isDiscoveryMode?"discovery":"coaching"},
-      customLlmExtraBody:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:isDiscoveryMode?"discovery":"coaching"},
-      onModeChange:({mode})=>{ if(generation!==voiceGeneration||voiceTeardownStarted) return; const sp=mode==="speaking"; $("#vstate").textContent=sp?"Speaking":"Listening"; },
-      onMessage:({message,source})=>{
-        if(generation!==voiceGeneration||voiceTeardownStarted||!message) return;
-        const role=source==="user"?"user":"assistant";
-        addTurn(role,message,"voice");
-        if(role==="user"){
-          // Custom-LLM user turns and their replies are persisted by Brain's
-          // streaming endpoint (or by the bridge on its non-fast path).
-          voiceBackendConversationStarted=true;
-          voicePendingUserTurn=message;
-          voicePendingAssistantTurn=null;
-        }else if(!voiceBackendConversationStarted){
-          // Provider greetings happen entirely in the browser/provider and do
-          // not cross the Brain bridge, so they still need the explicit writer.
-          void recordTurn(generation,role,message);
-        }else{
-          voicePendingAssistantTurn=message;
-          if(!voiceHasFirstMsg){
-            voiceHasFirstMsg=true;
-            loadSessions();
+    if(generation!==voiceGeneration||voiceTeardownStarted) return;
+    const providerConversation=await startVoiceProvider(generation,async isCancelled=>{
+      const { Conversation } = await import("https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.15.0/+esm");
+      if(isCancelled()) return null;
+      return Conversation.startSession({
+        signedUrl:s.connection_url,
+        dynamicVariables:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:isDiscoveryMode?"discovery":"coaching"},
+        customLlmExtraBody:{session_token:s.session_token, career_dna_summary:s.career_dna_summary||"", conversation_context:voiceContext, mode:isDiscoveryMode?"discovery":"coaching"},
+        onModeChange:({mode})=>{ if(generation!==voiceGeneration||voiceTeardownStarted) return; const sp=mode==="speaking"; $("#vstate").textContent=sp?"Speaking":"Listening"; },
+        onMessage:({message,source})=>{
+          if(generation!==voiceGeneration||voiceTeardownStarted||!message) return;
+          const role=source==="user"?"user":"assistant";
+          addTurn(role,message,"voice");
+          if(role==="user"){
+            // Custom-LLM user turns and their replies are persisted by Brain's
+            // streaming endpoint (or by the bridge on its non-fast path).
+            voiceBackendConversationStarted=true;
+            voicePendingUserTurn=message;
+            voicePendingAssistantTurn=null;
+          }else if(!voiceBackendConversationStarted){
+            // Provider greetings happen entirely in the browser/provider and do
+            // not cross the Brain bridge, so they still need the explicit writer.
+            void recordTurn(generation,role,message);
+          }else{
+            voicePendingAssistantTurn=message;
+            if(!voiceHasFirstMsg){
+              voiceHasFirstMsg=true;
+              loadSessions();
+            }
           }
-        }
-      },
-      onError:error=>void handleVoiceError(generation,error),
-      onDisconnect:()=>void teardownVoice(generation,false),
+        },
+        onError:error=>void handleVoiceError(generation,error),
+        onDisconnect:()=>void teardownVoice(generation,false),
+      });
     });
+    if(!providerConversation) return;
     if(generation!==voiceGeneration||voiceTeardownStarted){
-      try{ await providerConversation.endSession(); }catch(error){}
+      await endVoiceProvider(providerConversation);
       return;
     }
     convo=providerConversation;
-    voiceOn=true; $("#mic").classList.add("live"); $("#mic").disabled=false; $("#vstate").textContent="Listening"; $("#connText").textContent="voice connected";
+    voiceOn=true;
+    voiceTransitioning=false;
+    $("#mic").classList.add("live");
+    syncVoiceButtonState();
+    $("#vstate").textContent="Listening"; $("#connText").textContent="voice connected";
     ampLoop();
   }catch(error){
-    if(generation!==voiceGeneration) return;
+    if(generation!==voiceGeneration||voiceTeardownStarted) return;
     toast("Could not start voice: "+(error&&error.message?error.message:error));
     await teardownVoice(generation,true);
   }
+}
+function beginVoiceStart(){
+  if(voiceStartPromise) return voiceStartPromise;
+  const start=startVoiceConversation();
+  voiceStartPromise=start;
+  start.then(()=>{
+    if(voiceStartPromise===start) voiceStartPromise=null;
+  },()=>{
+    if(voiceStartPromise===start) voiceStartPromise=null;
+  });
+  return start;
+}
+$("#mic").onclick=async()=>{
+  if(!voiceUiReady||sendInFlight||pendingSend||voiceTransitioning) return;
+  if(sessionSwitching||logoutInFlight) return;
+  if(voiceOn){ void teardownVoice(voiceGeneration,true); return; }
+  await beginVoiceStart();
 };
 $("#vend").onclick=()=>void teardownVoice(voiceGeneration,true);
+async function settleVoiceForExit(){
+  const pendingStart=voiceStartPromise;
+  if(voiceOn||voiceTransitioning||voiceSessionToken||convo||pendingStart){
+    await teardownVoice(voiceGeneration,true);
+  }
+  // A /session/start response that arrives after teardown owns the only copy
+  // of its token. Its stale-generation branch finalizes with keepalive before
+  // logout clears the authenticated session.
+  if(pendingStart) await pendingStart;
+  if(voiceTeardownPromise) await voiceTeardownPromise;
+}
+window.addEventListener("pagehide",()=>{
+  if(voiceOn||voiceTransitioning||voiceSessionToken||convo||voiceStartPromise){
+    // pagehide cannot hold the document open, but this starts teardown now;
+    // any late token still uses the keepalive finalizer in pendingStart.
+    void settleVoiceForExit();
+  }
+});
 
 /* ── drawers ── */
 function closeAll(){ ["roadAccDrawer"].forEach(id=>$("#"+id)&&$("#"+id).classList.remove("show")); $("#scrim").classList.remove("show"); }
@@ -1795,13 +1989,21 @@ if(IS_LOCAL_DEMO){
 
 $("#logout").onclick=async event=>{
   event.preventDefault();
+  if(logoutInFlight) return;
+  logoutInFlight=true;
+  syncVoiceButtonState();
   try{
+    await settleVoiceForExit();
     const response=await window.StarityAPI.logout();
     if(!response.ok) throw new Error("Sign-out could not be completed");
     window.StarityAPI.clearIdentity();
     window.StarityAPI.clearSession();
     window.location.assign("/product/signup.html");
-  }catch(error){ toast(error.message||"Sign-out could not be completed"); }
+  }catch(error){
+    logoutInFlight=false;
+    syncVoiceButtonState();
+    toast(error.message||"Sign-out could not be completed");
+  }
 };
 
 /* ── init: load most recent session or show empty ── */
@@ -1816,6 +2018,8 @@ $("#logout").onclick=async event=>{
     currentSessionId=newSessionId();
     renderEmpty();
     try{await ensureDiscoverySession();}catch(error){toast("Career discovery is temporarily unavailable");}
+    voiceUiReady=true;
+    syncVoiceButtonState();
     return;
   }
   try {
@@ -1832,6 +2036,8 @@ $("#logout").onclick=async event=>{
   } catch(e) {
     window.StarityAPI.showDataUnavailable("Your conversations are temporarily unavailable.");
   }
+  voiceUiReady=true;
+  syncVoiceButtonState();
 })();
 </script>
 <script src="starity-mobile-nav.js" data-starity-mobile-nav data-breakpoint="820"></script>

@@ -10,7 +10,7 @@ def _page(name: str) -> str:
     return (PRODUCT / name).read_text(encoding="utf-8")
 
 
-def test_voice_controls_are_clearly_unavailable_and_stay_disabled():
+def test_voice_controls_are_enabled_only_when_their_ui_is_ready():
     coach = _page("coach.html")
     signup = _page("signup.html")
 
@@ -18,23 +18,88 @@ def test_voice_controls_are_clearly_unavailable_and_stay_disabled():
         coach.index('<button type="button" class="voice-fab"'):
         coach.index("</button>", coach.index('<button type="button" class="voice-fab"'))
     ]
+    # The coach mic starts disabled only while identity and conversation state
+    # bootstrap. It is no longer a permanently disabled product teaser.
     assert "disabled" in coach_button
     assert 'aria-disabled="true"' in coach_button
-    assert "Coming soon" in coach_button
+    assert 'aria-pressed="false"' in coach_button
+    assert 'title="Start voice coaching"' in coach_button
+    assert "Coming soon" not in coach_button
+    assert "Voice coaching is coming soon" not in coach
 
     send_busy = coach[coach.index("function setSendBusy(busy)"):]
     send_busy = send_busy[:send_busy.index("function abandonPendingSend()")]
+    voice_state = coach[coach.index("function syncVoiceButtonState()") :]
+    voice_state = voice_state[:voice_state.index("async function recordTurn")]
     reset_voice = coach[coach.index("function resetVoiceUI(generation)"):]
     reset_voice = reset_voice[:reset_voice.index("async function teardownVoice")]
-    assert "voiceButton.disabled=true" in send_busy
-    assert '$("#mic").disabled=true' in reset_voice
-    assert '$("#mic").disabled=false' not in reset_voice
+    assert "syncVoiceButtonState();" in send_busy
+    assert (
+        "!voiceUiReady||sendInFlight||Boolean(pendingSend)||voiceTransitioning"
+        in voice_state
+    )
+    assert 'button.setAttribute("aria-disabled",disabled?"true":"false")' in voice_state
+    assert 'button.setAttribute("aria-pressed",voiceOn?"true":"false")' in voice_state
+    assert "syncVoiceButtonState();" in reset_voice
+    assert '$("#mic").disabled=' not in reset_voice
+    assert "if(!voiceUiReady||sendInFlight||pendingSend||voiceTransitioning) return" in coach
+    assert "voiceUiReady=true;\n    syncVoiceButtonState();" in coach
 
-    assert 'var INTERVIEW_VOICE_AVAILABLE = false;' in signup
+    assert 'var INTERVIEW_VOICE_AVAILABLE = true;' in signup
     assert "mode === 'voice' && INTERVIEW_VOICE_AVAILABLE" in signup
     assert "if (!INTERVIEW_VOICE_AVAILABLE) return;" in signup
-    assert 'aria-disabled="true" disabled title="Voice coaching is coming soon"' in signup
-    assert "!INTERVIEW_VOICE_AVAILABLE || !enabled || ivVoiceStarting" in signup
+    assert 'onclick="setMode(\'voice\')">Voice</button>' in signup
+    assert 'id="iv-mic" aria-label="Start voice conversation"' in signup
+    signup_mic = signup[
+        signup.index('<button type="button" class="iv-mic"'):
+        signup.index("</button>", signup.index('<button type="button" class="iv-mic"'))
+    ]
+    assert 'onclick="toggleMic()"' in signup_mic
+    assert "hidden" not in signup_mic
+    assert "disabled" not in signup_mic
+    assert "var ivVoiceTransitioning = false;" in signup
+    assert "var IV_PROVIDER_START_TIMEOUT_MS = 30000;" in signup
+    assert "var IV_PROVIDER_END_TIMEOUT_MS = 1500;" in signup
+    assert "ivInterviewInputEnabled && !ivVoiceTransitioning" in signup
+    assert "ivVoiceTransitioning\n  ) return;" in signup
+    assert "ivMode !== 'text'" in signup
+
+
+def test_signup_voice_teardown_is_bounded_and_finalizes_independently():
+    source = _page("signup.html")
+    provider_end = source[
+        source.index("async function _endInterviewVoiceProvider"):
+        source.index("async function stopInterviewVoice")
+    ]
+    teardown = source[
+        source.index("async function stopInterviewVoice"):
+        source.index("async function _retryVoiceDiscoveryTurn")
+    ]
+    provider_start = source[
+        source.index("async function _startInterviewVoiceProvider"):
+        source.index("async function stopInterviewVoice")
+    ]
+    mode_switch = source[
+        source.index("function setMode(mode)"):
+        source.index("async function _voiceBrainPost")
+    ]
+
+    assert "Promise.race([" in provider_end
+    assert "IV_PROVIDER_END_TIMEOUT_MS" in provider_end
+    assert "conversation.endSession()" in provider_end
+    assert "Promise.race([providerStart, cancellation])" in provider_start
+    assert "IV_PROVIDER_START_TIMEOUT_MS" in provider_start
+    assert "ivVoiceProviderStartCancel = cancel" in provider_start
+    assert "client.Conversation.startSession(options)" in provider_start
+    assert "_endInterviewVoiceProvider(conversation)" in provider_start
+    assert "if (!abandoned || !conversation) return;" in provider_start
+    assert "cancelProviderStart('Voice provider connection was stopped')" in teardown
+    assert "tasks.push(_endInterviewVoiceProvider(conversation));" in teardown
+    assert "tasks.push(_finalizeInterviewVoice(token, ownerId));" in teardown
+    assert "await Promise.allSettled(tasks);" in teardown
+    assert "ivVoiceTransitioning = true;" in mode_switch
+    assert "stopInterviewVoice(true)" in mode_switch
+    assert "pendingStart || Promise.resolve()" in mode_switch
 
 
 def test_signup_offers_google_and_email_password_with_one_landing():
@@ -47,7 +112,31 @@ def test_signup_offers_google_and_email_password_with_one_landing():
     # Google and the email form both land in the same continuation, so a
     # person is routed the same way whichever door they came through.
     assert source.count("await _finishSignIn(result);") == 2
-    assert "await _continueAfterAuthentication(authedId, result);" in source
+    assert "await _continueAfterAuthentication(authedId, result, true);" in source
+
+
+def test_signup_prepares_newly_authenticated_people_before_resume_upload():
+    source = _page("signup.html")
+    welcome = source[
+        source.index('id="page-welcome"'):
+        source.index('id="page-resume"')
+    ]
+    continuation = source[
+        source.index("async function _continueAfterAuthentication"):
+        source.index("function _postOnboardingDestination()")
+    ]
+
+    assert "Thank you for taking the first step toward advancing your career." in welcome
+    assert "conversation with your AI career coach" in welcome
+    assert "share your updated resume" in welcome
+    assert "approximately 15&ndash;20 minutes" in welcome
+    assert 'id="welcome-continue"' in welcome
+    assert 'onclick="continueToResumeUpload()"' in welcome
+    assert "if (showPreparation)" in continuation
+    assert "showWelcomeStep();" in continuation
+    assert "showResumeUploadStep();" in continuation
+    assert "document.getElementById('welcome-title').focus" in source
+    assert "document.getElementById('resume-title').focus" in source
 
 
 def test_signup_email_form_uses_the_server_session_and_keeps_no_password():
@@ -79,7 +168,7 @@ def test_signup_continuation_needs_one_round_trip_and_shows_progress():
     on, with nothing on screen saying anything was happening."""
     source = _page("signup.html")
     body = source[
-        source.index("async function _continueAfterAuthentication(id, hints)"):
+        source.index("async function _continueAfterAuthentication(id, hints, showPreparation)"):
         source.index("function _postOnboardingDestination()")
     ]
 

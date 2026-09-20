@@ -706,9 +706,9 @@ def test_signup_visible_controls_complete_career_dna_journey():
         ) == "true"
         voice_mode = page.locator(".iv-mode-btn").filter(has_text="Voice")
         assert voice_mode.get_attribute("aria-pressed") == "false"
-        assert voice_mode.get_attribute("aria-disabled") == "true"
-        assert voice_mode.is_disabled()
-        assert "coming soon" in voice_mode.inner_text().lower()
+        assert voice_mode.get_attribute("aria-disabled") is None
+        assert voice_mode.is_enabled()
+        assert voice_mode.inner_text() == "Voice"
         page.locator(".iv-msg.ai").filter(
             has_text="Hi Aditi, welcome."
         ).wait_for()
