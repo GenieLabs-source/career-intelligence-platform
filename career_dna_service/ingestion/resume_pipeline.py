@@ -18,6 +18,7 @@ from ai_gateway import (
     ProviderResponseError,
     extract_json,
     gateway,
+    was_truncated,
 )
 from memory import semantic as semantic_memory
 
@@ -396,19 +397,9 @@ def _resume_extraction_max_tokens(resume_text: str = "") -> int:
     return int(min(_RESUME_EXTRACTION_CAP, max(_RESUME_EXTRACTION_FLOOR, scaled)))
 
 
-def _extraction_was_truncated(response: Any) -> bool:
-    """True when the provider stopped because it ran out of output budget.
-
-    OpenAI-compatible providers report `finish_reason='length'`; the native
-    Anthropic adapter reports `stop_reason='max_tokens'`. Either means the JSON
-    is incomplete, which is a different failure from a malformed response and
-    needs a different message.
-    """
-    metadata = getattr(response, "metadata", None) or {}
-    return (
-        str(metadata.get("finish_reason") or "").lower() == "length"
-        or str(metadata.get("stop_reason") or "").lower() == "max_tokens"
-    )
+# A response cut off by its output budget holds incomplete JSON, which is a
+# different failure from a malformed response and needs a different message.
+_extraction_was_truncated = was_truncated
 
 
 # Reasons that mean "the AI vendor could not serve this request", as opposed to

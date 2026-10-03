@@ -21,6 +21,7 @@ from .types import (
     ProviderResponseError,
     UnknownProviderError,
     extract_json,
+    was_truncated,
 )
 
 __all__ = [
@@ -43,4 +44,5 @@ __all__ = [
     "gateway",
     "register_embedding_provider",
     "register_provider",
+    "was_truncated",
 ]

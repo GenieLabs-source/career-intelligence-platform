@@ -92,9 +92,12 @@ def normalize_token_usage(
 
     if missing_input:
         request_text = "\n".join(
-            [system, *(str(message.get("content", "")) for message in messages)]
+            [system, *(content_text(message.get("content", "")) for message in messages)]
         )
-        input_tokens = _estimate_text_tokens(request_text)
+        input_tokens = _estimate_text_tokens(request_text) + sum(
+            _ATTACHMENT_TOKEN_ESTIMATE * attachment_count(message.get("content"))
+            for message in messages
+        )
     if missing_output:
         output_tokens = _estimate_text_tokens(response_text)
 
@@ -152,6 +155,53 @@ def _validate_nonnegative_finite_number(value: Any, name: str) -> None:
 def _estimate_text_tokens(text: str) -> int:
     # Four characters per token is a deliberately simple, provider-neutral estimate.
     return max(1, (len(text) + 3) // 4)
+
+
+# A page image or a document page costs on the order of 1,600 input tokens on
+# the providers this gateway speaks to. Counting its base64 as text would bill
+# a one-page scan as if it were a novel.
+_ATTACHMENT_TOKEN_ESTIMATE = 1600
+
+
+def content_text(content: Any) -> str:
+    """The text of a message: the string itself, or its text parts joined.
+
+    A message's content is a string, or - when it carries an image or a
+    document - a list of OpenAI-style parts ({"type": "text", ...},
+    {"type": "image_url", ...}, {"type": "file", ...}).
+    """
+    if isinstance(content, list):
+        return "\n".join(
+            str(part.get("text", ""))
+            for part in content
+            if isinstance(part, Mapping) and part.get("type") == "text"
+        )
+    return "" if content is None else str(content)
+
+
+def attachment_count(content: Any) -> int:
+    """How many non-text parts (images, documents) a message carries."""
+    if not isinstance(content, list):
+        return 0
+    return sum(
+        1
+        for part in content
+        if isinstance(part, Mapping) and part.get("type") != "text"
+    )
+
+
+def was_truncated(response: Any) -> bool:
+    """True when the provider stopped because it ran out of output budget.
+
+    OpenAI-compatible providers report `finish_reason='length'`; the native
+    Anthropic adapter reports `stop_reason='max_tokens'`. Either means the
+    answer is incomplete, which is a different failure from a malformed one.
+    """
+    metadata = getattr(response, "metadata", None) or {}
+    return (
+        str(metadata.get("finish_reason") or "").lower() == "length"
+        or str(metadata.get("stop_reason") or "").lower() == "max_tokens"
+    )
 
 
 def extract_json(text: str) -> Any:

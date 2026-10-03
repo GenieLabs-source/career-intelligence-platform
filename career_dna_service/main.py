@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal, Optional
 from urllib.parse import quote, urlencode
@@ -57,14 +58,26 @@ from .ingestion.phase1_pipeline import ingest_phase1
 from .ingestion.file_parser import (
     ACCEPTED_FORMATS_LABEL,
     MAX_BYTES,
+    NeedsTranscription,
     detect_format,
     extract_text_from_bytes,
+    normalize_resume_text,
 )
 from .ingestion.resume_jobs import ReservationNotCurrent
 
 # Reading the file has to fit inside the request, which CloudFront caps
 # at 60s; 40s leaves room for the durable hand-off that follows.
 _RESUME_TEXT_EXTRACTION_SECONDS = 40
+# A scan or a photo is read by a model before the upload is accepted, inside
+# the same request: it gets whatever of the minute the file read left, less
+# room for the hand-off. Below the floor there is no time to read a page.
+_RESUME_UPLOAD_REQUEST_SECONDS = 55.0
+_RESUME_TRANSCRIPTION_MIN_SECONDS = 10.0
+_RESUME_TOO_SHORT_MESSAGE = (
+    "Extracted text is too short to be a valid resume. Check the "
+    "file, or export the original document as a PDF from Word or "
+    "Google Docs and upload that."
+)
 from .ingestion.outcome_pipeline import (
     record_outcome,
     get_application_tracker,
@@ -1345,10 +1358,12 @@ async def upload_resume_file(
     request: Request = None,
 ):
     """
-    Pipeline 1 (extension) — accept PDF, DOCX, or TXT resume file.
+    Pipeline 1 (extension) - accept a resume file in any format file_parser reads.
     Extracts text, then passes to the same ingest_resume pipeline as text paste.
     """
     from . import cache
+
+    request_started = time.monotonic()
     from memory.semantic import (
         PersonErasedError,
         PersonIdentitySupersededError,
@@ -1426,6 +1441,10 @@ async def upload_resume_file(
             asyncio.to_thread(extract_text_from_bytes, data, fmt),
             timeout=_RESUME_TEXT_EXTRACTION_SECONDS,
         )
+    except NeedsTranscription as needs:
+        resume_text = await _transcribe_upload(
+            data, needs, file.filename or "", request_started=request_started,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except asyncio.TimeoutError:
@@ -1446,13 +1465,17 @@ async def upload_resume_file(
             detail="This file could not be read. Export it again, then upload.",
         ) from exc
 
-    if len(resume_text.strip()) < 100:
-        raise HTTPException(
-            status_code=422,
-            detail="Extracted text is too short to be a valid resume. Check the "
-                   "file, or export the original document as a PDF from Word or "
-                   "Google Docs and upload that.",
+    if len(resume_text.strip()) < 100 and fmt == "pdf":
+        # A design tool can draw a page's words as shapes and store a stray
+        # label as text: a PDF that reads as a few characters is a picture.
+        resume_text = await _transcribe_upload(
+            data,
+            NeedsTranscription(_RESUME_TOO_SHORT_MESSAGE, media_type="application/pdf"),
+            file.filename or "",
+            request_started=request_started,
         )
+    if len(resume_text.strip()) < 100:
+        raise HTTPException(status_code=422, detail=_RESUME_TOO_SHORT_MESSAGE)
 
     resume_fingerprint = hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
     # The upload ends here. Everything past this point - an extraction, the
@@ -1667,6 +1690,40 @@ async def upload_resume_file(
             "poll": poll_path,
         },
     )
+
+
+async def _transcribe_upload(
+    data: bytes,
+    needs: NeedsTranscription,
+    filename: str,
+    *,
+    request_started: float,
+) -> str:
+    """Have a scanned or photographed resume read, or refuse it as before.
+
+    Every way this can fail - no provider that can see a page, no time left in
+    the request, an outage, a page the model cannot read - ends in the refusal
+    the upload always gave, so reading pictures can only add uploads that
+    succeed.
+    """
+    from .ingestion import transcription
+
+    budget = _RESUME_UPLOAD_REQUEST_SECONDS - (time.monotonic() - request_started)
+    if budget < _RESUME_TRANSCRIPTION_MIN_SECONDS or not transcription.can_transcribe():
+        raise HTTPException(status_code=422, detail=str(needs))
+    try:
+        text = await asyncio.wait_for(
+            transcription.transcribe_resume(data, needs.media_type, filename),
+            timeout=budget,
+        )
+    except Exception as exc:
+        logger.warning(
+            "resume_transcription_failed media_type=%s error_type=%s",
+            needs.media_type,
+            type(exc).__name__,
+        )
+        raise HTTPException(status_code=422, detail=str(needs)) from exc
+    return normalize_resume_text(text)
 
 
 def _resume_upload_poll_path(

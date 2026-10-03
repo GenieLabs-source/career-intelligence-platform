@@ -1030,10 +1030,12 @@
      file_parser.py), named once for every page that picks a file. The server
      still reads the bytes, so a file whose name lies is judged by what it is. */
   var RESUME_EXTENSIONS = Object.freeze([
-    '.pdf', '.docx', '.doc', '.odt', '.rtf', '.txt', '.md', '.htm', '.html'
+    '.pdf', '.docx', '.doc', '.odt', '.rtf', '.txt', '.md', '.htm', '.html',
+    '.jpg', '.jpeg', '.png', '.webp'
   ]);
   var RESUME_FORMATS_LABEL =
-    'PDF, Word (.docx or .doc), OpenDocument (.odt), RTF, HTML or text';
+    'PDF, Word (.docx or .doc), OpenDocument (.odt), RTF, HTML, text, ' +
+    'or a photo (JPG, PNG, WebP)';
 
   function isSupportedResumeFile(file) {
     var name = String((file && file.name) || '').toLowerCase();
