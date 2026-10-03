@@ -307,3 +307,61 @@ async def test_extraction_tells_the_model_not_to_spend_the_budget_thinking(
 
     assert type(stub).seen["reasoning"] is False
     assert type(stub).seen["temperature"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_cut_off_section_group_is_re_read_one_section_at_a_time(monkeypatch):
+    """The parallel read had no answer for truncation at all.
+
+    Production reads the three section groups at once. When one of them ran
+    out of room the upload failed as extraction_truncated - "try a shorter
+    resume" - although the other two groups had finished. Now only the group
+    that was cut off is read again, one section per call.
+    """
+    calls: list[dict] = []
+    replies = {
+        "work_history": [{"title_raw": "Platform Engineer"}],
+        "achievements": [{"description": "Cut costs by 30%"}],
+        "skills": [{"skill_raw": "Python"}],
+        "education": [{"institution_raw": "IIT"}],
+    }
+
+    class Parallel:
+        config = resume_pipeline.gateway.config
+
+        def is_configured(self):
+            return True
+
+        async def generate(self, **kwargs):
+            calls.append(kwargs)
+            user = kwargs["user"]
+            if '"work_history", "achievements"' in user:
+                return AIResponse(
+                    text=TRUNCATED_JSON, provider="openrouter", model="sonnet",
+                    input_tokens=100, output_tokens=64000,
+                    metadata={"finish_reason": "length", "estimated_cost_usd": 1.0},
+                )
+            body = {"contract_version": "resume_extraction.v2"}
+            body.update({
+                section: records for section, records in replies.items()
+                if f'"{section}"' in user
+            })
+            return AIResponse(
+                text=json.dumps(body), provider="openrouter", model="sonnet",
+                input_tokens=100, output_tokens=10,
+                metadata={"finish_reason": "stop", "estimated_cost_usd": 0.01},
+            )
+
+    monkeypatch.setenv("RESUME_EXTRACTION_PARALLEL", "true")
+    monkeypatch.setattr(resume_pipeline, "gateway", Parallel())
+
+    read = await resume_pipeline._read_resume(RESUME_TEXT)
+
+    # Three group reads, then the cut-off group as its two sections.
+    assert len(calls) == 5
+    assert read.truncated is False
+    for section, records in replies.items():
+        assert read.extraction[section] == records
+    # The cut-off read was billed too.
+    assert read.usage["estimated_cost_usd"] == pytest.approx(1.0 + 0.01 * 4)
+    assert read.usage["output_tokens"] == 64000 + 10 * 4

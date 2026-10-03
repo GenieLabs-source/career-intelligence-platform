@@ -320,11 +320,23 @@ async def _gather_or_cancel(coroutines: Any) -> list[Any]:
         raise
 
 
-async def _run_extraction_passes(
-    passes: tuple[tuple[str, tuple[str, ...] | None], ...],
+_ExtractionPass = tuple[str, tuple[str, ...] | None]
+
+
+@dataclass
+class _PassReading:
+    """One extraction call: what it was asked for and what it answered."""
+
+    extraction_pass: _ExtractionPass
+    response: Any
+    parsed: Any
+    truncated: bool
+
+
+async def _read_passes(
+    passes: tuple[_ExtractionPass, ...],
     resume_text: str,
-) -> _ExtractionRead:
-    """Run the given passes together and merge the sections each one owns."""
+) -> list[_PassReading]:
     responses = await _gather_or_cancel(
         _extraction_generate(
             task,
@@ -333,16 +345,30 @@ async def _run_extraction_passes(
         )
         for task, sections in passes
     )
-    usage = _combine_usages([_response_usage(r) for r in responses])
-    truncated = any(_extraction_was_truncated(r) for r in responses)
-    raws = [r.text.strip() for r in responses]
-    raw = "\n".join(raws)
-    merged: dict[str, Any] | None = None
-    for (_task, sections), text in zip(passes, raws):
+    readings: list[_PassReading] = []
+    for extraction_pass, response in zip(passes, responses):
         try:
-            parsed = extract_json(text)
+            parsed = extract_json(response.text.strip())
         except ProviderResponseError:
             parsed = None
+        readings.append(_PassReading(
+            extraction_pass, response, parsed, _extraction_was_truncated(response),
+        ))
+    return readings
+
+
+def _merge_readings(
+    readings: list[_PassReading],
+    billed: list[_PassReading] | None = None,
+) -> _ExtractionRead:
+    """Merge the sections each reading owns; bill every call that was made."""
+    usage = _combine_usages([_response_usage(r.response) for r in (billed or readings)])
+    truncated = any(reading.truncated for reading in readings)
+    raw = "\n".join(reading.response.text.strip() for reading in readings)
+    merged: dict[str, Any] | None = None
+    for reading in readings:
+        parsed = reading.parsed
+        sections = reading.extraction_pass[1]
         if not isinstance(parsed, dict):
             return _ExtractionRead(None, raw, usage, truncated)
         if sections is None:
@@ -354,6 +380,28 @@ async def _run_extraction_passes(
     return _ExtractionRead(merged, raw, usage, truncated)
 
 
+async def _run_extraction_passes(
+    passes: tuple[_ExtractionPass, ...],
+    resume_text: str,
+) -> _ExtractionRead:
+    """Run the given passes together and merge the sections each one owns."""
+    return _merge_readings(await _read_passes(passes, resume_text))
+
+
+def _finer_passes(extraction_pass: _ExtractionPass) -> tuple[_ExtractionPass, ...]:
+    """The next smaller reading of what one pass asked for, if there is one.
+
+    The whole schema reads as the section groups; a group reads one section
+    at a time; a single section has nothing smaller.
+    """
+    task, sections = extraction_pass
+    if sections is None:
+        return _EXTRACTION_GROUPS
+    if len(sections) > 1:
+        return tuple((task, (section,)) for section in sections)
+    return ()
+
+
 async def _read_resume(resume_text: str) -> _ExtractionRead:
     """Read the resume, splitting the reading when one answer cannot hold it.
 
@@ -362,39 +410,47 @@ async def _read_resume(resume_text: str) -> _ExtractionRead:
     contract quotes the document back inside every record, so the JSON is a
     multiple of the resume and one cut-off object voids all of it.
 
-    Asking for one section group at a time gives each answer the whole ceiling
-    for a fraction of the schema. That is the difference between a retry that
-    works and telling a candidate to shorten their CV. The split machinery is
-    the same one a separate reasoning model uses, so there is one way to read
-    a resume in parts, not two.
+    Asking for less at a time gives each answer the whole ceiling for a
+    fraction of the schema. That is the difference between a retry that works
+    and telling a candidate to shorten their CV. A whole-schema read that is
+    cut off is read again as its section groups; a group that is cut off - the
+    only way a parallel read could be cut off, and one that used to fail the
+    upload outright - is read again one section at a time, while every group
+    that finished keeps its answer. One level of splitting, so a model that
+    truncates everything costs one more round, not three.
     """
-    passes = _extraction_passes()
-    read = await _run_extraction_passes(passes, resume_text)
-    if not read.truncated or len(passes) > 1:
-        return read
+    readings = await _read_passes(_extraction_passes(), resume_text)
+    cut_off = [reading for reading in readings if reading.truncated]
+    finer = tuple(
+        smaller
+        for reading in cut_off
+        for smaller in _finer_passes(reading.extraction_pass)
+    )
+    if not finer:
+        return _merge_readings(readings)
 
+    first = _merge_readings(readings)
     logger.warning(
         "resume_extraction_truncated chars=%d ceiling=%d output_tokens=%s "
-        "model=%s action=split_by_section",
+        "model=%s action=split passes=%d",
         len(resume_text),
         _resume_extraction_max_tokens(resume_text),
-        read.usage["output_tokens"],
-        read.usage["model"],
+        first.usage["output_tokens"],
+        first.usage["model"],
+        len(finer),
     )
-    split = await _run_extraction_passes(_EXTRACTION_GROUPS, resume_text)
-    if split.truncated:
+    retried = await _read_passes(finer, resume_text)
+    kept = [reading for reading in readings if not reading.truncated] + retried
+    # Every reading was billed, the cut-off ones included, so all of them
+    # reach the spend log.
+    read = _merge_readings(kept, billed=readings + retried)
+    if read.truncated:
         logger.warning(
             "resume_extraction_truncated_after_split chars=%d ceiling=%d",
             len(resume_text),
             _resume_extraction_max_tokens(resume_text),
         )
-    return _ExtractionRead(
-        split.extraction,
-        split.raw,
-        # Both readings were billed, so both have to reach the spend log.
-        _combine_usages([read.usage, split.usage]),
-        split.truncated,
-    )
+    return read
 
 
 def _resume_extraction_max_tokens(resume_text: str = "") -> int:
