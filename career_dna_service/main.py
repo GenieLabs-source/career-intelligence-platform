@@ -1362,13 +1362,13 @@ async def upload_resume_file(
     Extracts text, then passes to the same ingest_resume pipeline as text paste.
     """
     from . import cache
-
-    request_started = time.monotonic()
     from memory.semantic import (
         PersonErasedError,
         PersonIdentitySupersededError,
         person_identity_epoch,
     )
+
+    request_started = time.monotonic()
 
     # Direct unit callers receive FastAPI's Form descriptor when they omit the
     # optional argument; HTTP callers receive a real bool after parsing.
@@ -2018,8 +2018,8 @@ async def _process_resume_upload(
             durable_claim_id=durable_claim_id,
             reason="resume_processing_timed_out",
             message=(
-                "Reading your resume took too long and was stopped. Your saved "
-                "resume data was not changed. Please upload it again."
+                "Reading your resume took too long and was stopped. "
+                "Please upload it again."
             ),
             error_type="TimeoutError",
         )
