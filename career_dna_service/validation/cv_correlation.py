@@ -1284,16 +1284,30 @@ def _material_value_supported(
     return _skill_tokens_grounded(str(value), source_text)
 
 
+# How a resume says a role has not ended. "Till Date" and "To Date" are how
+# most Indian resumes write it; reading only "Present" refused the current
+# role's end date and its is_current on exactly those resumes, so the profile
+# showed the person's present job as one they had left.
+_ONGOING_MARKERS = (
+    "present", "current", "currently", "now", "ongoing", "today",
+    "till date", "to date", "till now", "until now",
+)
+
+
+def _says_ongoing(quotes: list[str]) -> bool:
+    return any(
+        _find_source_excerpt(quote, marker) is not None
+        for quote in quotes
+        for marker in _ONGOING_MARKERS
+    )
+
+
 def _date_value_supported(value: str, quotes: list[str]) -> bool:
     text = value.strip()
     if any(_find_source_excerpt(quote, text) is not None for quote in quotes):
         return True
     if text.casefold() in {"present", "current", "now"}:
-        return any(
-            _find_source_excerpt(quote, marker) is not None
-            for quote in quotes
-            for marker in ("present", "current", "now")
-        )
+        return _says_ongoing(quotes)
     match = re.fullmatch(r"(\d{4})-(\d{2})", text)
     if match is None:
         return False
@@ -1521,11 +1535,7 @@ def _current_status_supported(
             "now",
         }:
             return _date_value_supported(end_date, quotes)
-        return any(
-            _find_source_excerpt(quote, marker) is not None
-            for quote in quotes
-            for marker in ("present", "current", "currently")
-        )
+        return _says_ongoing(quotes)
     if isinstance(end_date, str) and end_date.casefold() not in {
         "present",
         "current",
