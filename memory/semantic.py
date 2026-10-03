@@ -71,14 +71,25 @@ def person_erasure_lock_id(person_id: str) -> int:
     return int.from_bytes(digest, byteorder="big", signed=True)
 
 
+# Migrations 008 and 017 create these tables; the statements here only cover a
+# database that has not run them. They ran on every connection - and the
+# resume status poll opens one every few seconds for each person waiting on an
+# upload - so once they have succeeded in this process they are not repeated.
+_schema_ensured = False
+
+
 async def _conn() -> asyncpg.Connection:
+    global _schema_ensured
     connection = await asyncpg.connect(_DSN)
+    if _schema_ensured:
+        return connection
     try:
         await connection.execute(_CREATE_ERASURE_TOMBSTONES_SQL)
         await connection.execute(_CREATE_IDENTITY_EPOCHS_SQL)
     except BaseException:
         await connection.close()
         raise
+    _schema_ensured = True
     return connection
 
 
