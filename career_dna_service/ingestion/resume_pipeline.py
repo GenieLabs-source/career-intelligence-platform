@@ -551,7 +551,7 @@ async def _retry_dropped_sections(
                 _extraction_user_prompt(resume_text, (section,)),
                 resume_text,
             )
-            candidate = _normalize_extraction(extract_json(response.text))
+            candidate = _sanitized_reading(extract_json(response.text), resume_text)
         except Exception as exc:  # noqa: BLE001 - a failed retry is not a failed ingest
             logger.warning(
                 "section_retry_failed section=%s error_type=%s",
@@ -805,7 +805,7 @@ async def _structure_uncovered_lines(
             ),
             resume_text,
         )
-        candidate = _normalize_extraction(extract_json(response.text))
+        candidate = _sanitized_reading(extract_json(response.text), resume_text)
     except Exception as exc:  # noqa: BLE001 - a failed reading is not a failed ingest
         logger.warning(
             "uncovered_line_structuring_failed error_type=%s", type(exc).__name__,
@@ -1384,6 +1384,10 @@ async def ingest_resume(
         extraction,
         allow_legacy_import=False,
     )
+    if not contract_validation["passed"]:
+        extraction, contract_validation = _repair_extraction_contract(
+            extraction, contract_validation, resume_text,
+        )
     if not contract_validation["passed"]:
         validation = _runtime_validation(
             contract_validation,
@@ -4298,6 +4302,485 @@ def _value_type(value: Any) -> str:
     if isinstance(value, dict):
         return "object"
     return type(value).__name__
+
+
+# ── Contract repair ──────────────────────────────────────────────────────────
+#
+# The contract refused the whole resume for any value in the wrong shape: an
+# "internship" employment_type, an empty end_date, "2023-06-01", "Jun 2023",
+# an "associate" degree, a GPA written "3.8/4.0", 2017.0 for a year, a missing
+# certifications list. Every one of those is an optional field or a single
+# record, and a probe of twenty such answers saw nineteen rejected uploads
+# whose every other record was sound. The person was told the upload failed.
+#
+# Repair works at the level the error is at. A value with one unambiguous
+# reading is rewritten into the contract's form, which the provenance gate
+# then checks like any other; any other bad optional value is dropped; a
+# record without a required field is dropped; a section that is not a list
+# becomes one. The document is still refused for what only it can answer for:
+# its root and its contract_version. The original errors are kept beside the
+# repairs, so the diagnostics still show what the model returned.
+
+_CONTRACT_REPAIR_PASSES = 2
+
+_PRESENT_MARKERS = frozenset({
+    "present", "current", "currently", "now", "ongoing", "today",
+    "till date", "to date", "till now", "until now", "to present",
+    "till present", "current role",
+})
+
+_MONTH_NUMBERS = {
+    name: number
+    for number, names in enumerate(
+        (
+            ("jan", "january"), ("feb", "february"), ("mar", "march"),
+            ("apr", "april"), ("may",), ("jun", "june"), ("jul", "july"),
+            ("aug", "august"), ("sep", "sept", "september"),
+            ("oct", "october"), ("nov", "november"), ("dec", "december"),
+        ),
+        start=1,
+    )
+    for name in names
+}
+
+# Enum spellings a model writes for a value the contract names differently.
+# A value with no meaning in the enum ("internship" as an employment type) is
+# dropped, never mapped onto a meaning it does not have; degree_type alone has
+# a catch-all, "other", as additional_evidence.category does.
+_CONTRACT_ENUM_SYNONYMS: dict[tuple[str, str], dict[str, str]] = {
+    ("work_history", "employment_type"): {
+        "fulltime": "full_time", "permanent": "full_time", "regular": "full_time",
+        "parttime": "part_time",
+        "contractor": "contract", "contractual": "contract", "consultant": "contract",
+        "consulting": "contract", "contract_to_hire": "contract",
+        "freelancer": "freelance", "self_employed": "freelance",
+        "selfemployed": "freelance", "independent": "freelance",
+        "independent_contractor": "freelance",
+    },
+    ("work_history", "entry_kind"): {
+        "job": "employment", "position": "employment", "role": "employment",
+        "work": "employment", "work_experience": "employment",
+        "experience": "employment", "full_time": "employment",
+        "client": "engagement", "client_engagement": "engagement",
+        "consulting": "engagement", "assignment": "engagement",
+        "personal_project": "project", "side_project": "project",
+        "academic_project": "project", "projects": "project",
+    },
+    ("education", "degree_type"): {
+        **dict.fromkeys(
+            ("bachelors", "undergraduate", "btech", "be", "beng", "bsc", "bs", "ba",
+             "bcom", "bba", "bca", "barch", "bpharm", "llb", "mbbs", "ab"),
+            "bachelor",
+        ),
+        **dict.fromkeys(
+            ("masters", "postgraduate", "mtech", "me", "meng", "msc", "ms", "ma",
+             "mcom", "mba", "mca", "mphil", "llm"),
+            "master",
+        ),
+        **dict.fromkeys(
+            ("doctorate", "doctoral", "dphil", "ph_d", "doctor_of_philosophy"),
+            "phd",
+        ),
+        **dict.fromkeys(
+            ("pgdm", "pg_diploma", "postgraduate_diploma", "post_graduate_diploma",
+             "advanced_diploma", "polytechnic"),
+            "diploma",
+        ),
+        "certification": "certificate",
+        "cert": "certificate",
+    },
+    ("achievements", "metric_type"): {
+        **dict.fromkeys(("percent", "pct", "percentage_points"), "percentage"),
+        **dict.fromkeys(
+            ("currency", "money", "monetary", "revenue", "cost", "savings", "count",
+             "number", "numeric", "amount", "quantity", "absolute_value", "value",
+             "volume"),
+            "absolute",
+        ),
+        **dict.fromkeys(
+            ("duration", "days", "hours", "weeks", "months", "years", "minutes",
+             "seconds", "time_saved", "time_reduction"),
+            "time",
+        ),
+        **dict.fromkeys(("multiplier", "multiple", "times", "fold", "x"), "ratio"),
+    },
+}
+_CONTRACT_ENUM_FALLBACKS = {("education", "degree_type"): "other"}
+# Prose fields, where a list of strings is the same text written as bullets.
+_FREE_TEXT_FIELDS = frozenset({"context", "description", "text"})
+
+
+def _repair_extraction_contract(
+    extraction: dict[str, Any],
+    validation: dict[str, Any],
+    resume_text: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The extraction repaired to pass the contract, or both returned unchanged."""
+    repaired: dict[str, Any] = extraction
+    current = validation
+    repairs: list[dict[str, str]] = []
+    for _ in range(_CONTRACT_REPAIR_PASSES):
+        attempt = _repair_contract_errors(repaired, current.get("errors") or [], resume_text)
+        if attempt is None:
+            return extraction, validation
+        repaired, made = attempt
+        repairs.extend(made)
+        current = validate_extraction_contract(repaired, allow_legacy_import=False)
+        if current["passed"]:
+            actions: dict[str, int] = {}
+            for repair in repairs:
+                actions[repair["action"]] = actions.get(repair["action"], 0) + 1
+            logger.warning(
+                "resume_contract_repaired actions=%s paths=%s",
+                ",".join(f"{action}:{count}" for action, count in sorted(actions.items())),
+                ",".join(repair["path"] for repair in repairs[:12]),
+            )
+            return repaired, {
+                **current,
+                "repairs": repairs,
+                "repaired_errors": validation.get("errors") or [],
+            }
+    return extraction, validation
+
+
+def _contract_error_location(path: str) -> tuple[str, int | None, str | None] | None:
+    """("work_history", 2, "start_date") from "$.work_history[2].start_date".
+
+    None for a path outside the sections (the root, contract_version): those
+    are the document's, not a record's, to answer for.
+    """
+    if not path.startswith("$."):
+        return None
+    section, bracket, rest = path[2:].partition("[")
+    if section not in _CONTRACT_SECTION_FIELDS:
+        return None
+    if not bracket:
+        return section, None, None
+    index, closed, tail = rest.partition("]")
+    if not closed or not index.isdigit():
+        return None
+    if not tail:
+        return section, int(index), None
+    if not tail.startswith("."):
+        return None
+    field = tail[1:].partition(".")[0].partition("[")[0]
+    return (section, int(index), field) if field else None
+
+
+def _repair_contract_errors(
+    extraction: dict[str, Any],
+    errors: list[dict[str, Any]],
+    resume_text: str,
+) -> tuple[dict[str, Any], list[dict[str, str]]] | None:
+    sections_to_reset: set[str] = set()
+    records_to_drop: dict[str, set[int]] = {}
+    fields_to_fix: dict[tuple[str, int], set[str]] = {}
+    for error in errors:
+        location = _contract_error_location(str(error.get("path", "")))
+        if location is None:
+            return None
+        section, index, field = location
+        if index is None:
+            sections_to_reset.add(section)
+        elif field is None:
+            records_to_drop.setdefault(section, set()).add(index)
+        else:
+            fields_to_fix.setdefault((section, index), set()).add(field)
+
+    repaired = dict(extraction)
+    repairs: list[dict[str, str]] = []
+    for section in sorted(sections_to_reset):
+        value = repaired.get(section)
+        repaired[section] = [value] if isinstance(value, dict) else []
+        repairs.append({
+            "path": f"$.{section}",
+            "action": "wrapped_record" if isinstance(value, dict) else "emptied_section",
+        })
+
+    copies: dict[str, list[Any]] = {}
+    for (section, index), fields in sorted(fields_to_fix.items()):
+        items = repaired.get(section)
+        if section in sections_to_reset or not isinstance(items, list) or index >= len(items):
+            continue
+        if not isinstance(items[index], dict):
+            records_to_drop.setdefault(section, set()).add(index)
+            continue
+        record = dict(items[index])
+        for field in sorted(fields):
+            action = _repair_contract_field(section, record, field, resume_text)
+            repairs.append({"path": f"$.{section}[{index}].{field}", "action": action})
+            if action == "dropped_record":
+                records_to_drop.setdefault(section, set()).add(index)
+                break
+        else:
+            copies.setdefault(section, list(items))[index] = record
+    repaired.update(copies)
+
+    for section, positions in sorted(records_to_drop.items()):
+        if section in sections_to_reset:
+            continue
+        for index in sorted(positions):
+            path = f"$.{section}[{index}]"
+            if not any(repair["path"].startswith(path + ".") for repair in repairs):
+                repairs.append({"path": path, "action": "dropped_record"})
+        repaired = _without_records(repaired, section, positions)
+    return repaired, repairs
+
+
+def _repair_contract_field(
+    section: str,
+    record: dict[str, Any],
+    field: str,
+    resume_text: str,
+) -> str:
+    """Rewrite, drop, or give up on one field; return what was done."""
+    spec = _CONTRACT_SECTION_FIELDS[section].get(field)
+    if spec is None:
+        # Not a contract field, so its only possible error is a non-finite
+        # number somewhere inside it. It is preserved as evidence either way.
+        record[field] = _finite_only(record.get(field))
+        return "coerced"
+    coerced = _coerce_contract_value(section, field, record.get(field), spec)
+    if field == "source_evidence" and coerced is not _DROP:
+        coerced = [quote for quote in coerced if quote_found_in_source(resume_text, quote)]
+        coerced = coerced or _DROP
+    if coerced is not _DROP and _contract_value_valid(coerced, spec):
+        record[field] = coerced
+        return "coerced"
+    if field in _REQUIRED_V2_FIELDS[section]:
+        fallback = _required_field_fallback(section, field, record)
+        if fallback is _DROP:
+            return "dropped_record"
+        record[field] = fallback
+        return "coerced"
+    record.pop(field, None)
+    return "dropped_field"
+
+
+def _required_field_fallback(section: str, field: str, record: dict[str, Any]) -> Any:
+    """A required additional_evidence field that can be stated without inventing."""
+    if section != "additional_evidence":
+        return _DROP
+    if field == "details":
+        return {}
+    if field == "category":
+        return "other"
+    if field == "text":
+        quotes = record.get("source_evidence")
+        if isinstance(quotes, list) and quotes and isinstance(quotes[0], str):
+            return quotes[0]
+    return _DROP
+
+
+def _contract_value_valid(value: Any, spec: dict[str, Any]) -> bool:
+    errors: list[dict[str, Any]] = []
+    _validate_contract_value(errors, "$", value, spec)
+    _validate_json_values(value, "$", errors)
+    return not errors
+
+
+def _finite_only(value: Any) -> Any:
+    """The value with every non-finite number replaced by null."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _finite_only(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_finite_only(item) for item in value]
+    return value
+
+
+def _coerce_contract_value(section: str, field: str, value: Any, spec: dict[str, Any]) -> Any:
+    """The contract's form of a value, when the value has exactly one reading."""
+    if value is None:
+        return None if spec.get("nullable") else _DROP
+    kind = spec["kind"]
+    if kind == "date":
+        return _coerce_contract_date(value, allow_present=bool(spec.get("allow_present")))
+    if kind in {"integer", "positive_integer"}:
+        return _coerce_contract_integer(value)
+    if kind in {"number", "non_negative_number"}:
+        return _coerce_contract_number(value)
+    if kind == "confidence":
+        number = _coerce_contract_number(value)
+        # A confidence written as a whole percentage: 85 means 0.85. Anything
+        # else above 1 has no single reading and is left to fail validation.
+        if number is not _DROP and 1 < number <= 100 and float(number).is_integer():
+            return number / 100
+        return number
+    if kind == "boolean":
+        return _coerce_contract_boolean(value)
+    if kind == "enum":
+        return _coerce_contract_enum(section, field, value, spec["values"])
+    if kind == "string":
+        if isinstance(value, str):
+            return value
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            parts = [item.strip() for item in value if item.strip()]
+            if len(parts) == 1:
+                return parts[0]
+            if parts and field in _FREE_TEXT_FIELDS:
+                return "\n".join(parts)  # a description written as its bullets
+        return _DROP
+    if kind in {"string_list", "source_evidence"}:
+        items = [value] if isinstance(value, str) else value
+        if not isinstance(items, list):
+            return _DROP
+        items = [item for item in items if isinstance(item, str) and item.strip()]
+        return items if items or kind == "string_list" else _DROP
+    if kind == "object":
+        return _finite_only(value) if isinstance(value, dict) else _DROP
+    return _DROP
+
+
+def _words(text: str) -> list[str]:
+    """Lower-case alphanumeric words, split on everything else."""
+    return "".join(ch if ch.isalnum() else " " for ch in text.casefold()).split()
+
+
+def _mentions_present(words: list[str]) -> bool:
+    """Does this date say the role is ongoing ("Present", "Till Date")?"""
+    phrases = set(words) | {" ".join(pair) for pair in zip(words, words[1:])}
+    return bool(phrases & _PRESENT_MARKERS)
+
+
+def _calendar_year(word: str) -> int | None:
+    if len(word) == 4 and word.isdigit() and 1900 <= int(word) <= 2100:
+        return int(word)
+    return None
+
+
+def _coerce_contract_date(value: Any, *, allow_present: bool) -> Any:
+    if isinstance(value, bool):
+        return _DROP
+    if isinstance(value, int) or (isinstance(value, float) and value.is_integer()):
+        year = _calendar_year(str(int(value)))
+        return str(year) if year else _DROP
+    if not isinstance(value, str):
+        return _DROP
+    words = _words(value)
+    if _mentions_present(words):
+        # "present", or a range ending in it: an end date is ongoing, and a
+        # start date keeps the year it gives below.
+        if allow_present:
+            return "present"
+        if " ".join(words) in _PRESENT_MARKERS:
+            return _DROP
+    years = [year for year in map(_calendar_year, words) if year]
+    if len(years) != 1:
+        return _DROP
+    year = years[0]
+    named = [_MONTH_NUMBERS[word] for word in words if word in _MONTH_NUMBERS]
+    numeric = [
+        int(word) for word in words
+        if word.isdigit() and len(word) <= 2 and 1 <= int(word) <= 12
+    ]
+    if len(named) == 1:
+        return f"{year}-{named[0]:02d}"
+    if not named and len(numeric) == 1 and len(words) == 2:
+        return f"{year}-{numeric[0]:02d}"  # 2023/06, 06-2023
+    if not named and len(words) == 3 and _calendar_year(words[0]):
+        # 2023-06-01: year first is unambiguous. 01/06/2023 is not (day or
+        # month first?), and keeps only its year below.
+        month = words[1]
+        if month.isdigit() and 1 <= int(month) <= 12:
+            return f"{year}-{int(month):02d}"
+    return str(year)
+
+
+def _coerce_contract_integer(value: Any) -> Any:
+    if isinstance(value, bool):
+        return _DROP
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else _DROP
+    if not isinstance(value, str):
+        return _DROP
+    text = value.strip()
+    if text.isdigit():
+        return int(text)
+    years = [year for year in map(_calendar_year, _words(text)) if year]
+    return years[0] if len(years) == 1 else _DROP
+
+
+def _plain_number(text: str) -> float | None:
+    """A decimal written plainly: digits, one point, an optional minus sign."""
+    body = text[1:] if text.startswith("-") else text
+    if not body or body.count(".") > 1 or not all(ch.isdigit() or ch == "." for ch in body):
+        return None
+    if not any(ch.isdigit() for ch in body):
+        return None
+    return float(text)
+
+
+def _coerce_contract_number(value: Any) -> Any:
+    if isinstance(value, bool):
+        return _DROP
+    if isinstance(value, (int, float)):
+        return value if math.isfinite(value) else _DROP
+    if not isinstance(value, str):
+        return _DROP
+    text = value.strip().replace(",", "").removesuffix("%").removesuffix("+").strip()
+    # "3.8/4.0": the figure, out of its scale.
+    figure, slash, scale = text.partition("/")
+    if slash and _plain_number(scale.strip()) is None:
+        return _DROP
+    number = _plain_number(figure.strip())
+    return _DROP if number is None else number
+
+
+def _coerce_contract_boolean(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        folded = value.strip().casefold()
+        if folded in {"true", "yes", "y"}:
+            return True
+        if folded in {"false", "no", "n"}:
+            return False
+    return _DROP
+
+
+def _coerce_contract_enum(section: str, field: str, value: Any, values: frozenset | set) -> Any:
+    if not isinstance(value, str):
+        return _DROP
+    if value.strip() == "%":
+        key = "percent"
+    else:
+        key = "_".join(_words(value.replace("'", "").replace(".", "")))
+    if key in values:
+        return key
+    synonyms = _CONTRACT_ENUM_SYNONYMS.get((section, field), {})
+    mapped = synonyms.get(key) or synonyms.get(key.replace("_", ""))
+    if mapped:
+        return mapped
+    return _CONTRACT_ENUM_FALLBACKS.get((section, field), _DROP)
+
+
+def _sanitized_reading(parsed: Any, resume_text: str) -> dict[str, Any]:
+    """A re-reading's records, held to the same per-record contract as the first.
+
+    The first reading's contract check already established the document's
+    shape. A re-reading is asked for one section or a few lines, so the
+    version tag and the sections it was not asked for are not its to supply;
+    its records get the same normalisation and repair as the first reading's.
+    A reading that still cannot pass contributes nothing.
+    """
+    if not isinstance(parsed, dict):
+        return {}
+    reading: dict[str, Any] = {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        **{section: [] for section in _CONTRACT_SECTION_FIELDS},
+        **{key: value for key, value in parsed.items() if key in _CONTRACT_SECTION_FIELDS},
+    }
+    reading = _normalize_extraction(reading, resume_text)
+    validation = validate_extraction_contract(reading, allow_legacy_import=False)
+    if not validation["passed"]:
+        reading, validation = _repair_extraction_contract(reading, validation, resume_text)
+    return reading if validation["passed"] else {}
 
 
 def _collect_unmapped_extraction_fields(extraction: dict[str, Any]) -> list[dict[str, Any]]:
