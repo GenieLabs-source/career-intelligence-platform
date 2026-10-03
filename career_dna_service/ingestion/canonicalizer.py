@@ -18,6 +18,15 @@ LLM_FALLBACK_CONFIDENCE = 0.80  # LLM matches treated as 0.80
 REJECT_THRESHOLD = 0.80       # below this → flag for human review
 CANONICALIZATION_MAX_CONCURRENCY = 4
 
+# The whole taxonomy, as the model sees it. It used to be cut at 3,000
+# characters, mid-entry: twelve of the 101 skills could never be matched by
+# the model, and it was shown a fragment of JSON. The full map is 3.5k
+# characters and never changes while the process runs, so it is built once.
+_TAXONOMY_PROMPT = json.dumps(
+    {k: v["name"] for k, v in SKILL_TAXONOMY.items() if isinstance(v, dict)},
+    indent=None,
+)
+
 CanonicalizationResult = tuple[Optional[str], float]
 
 
@@ -74,10 +83,6 @@ async def _canonicalize_with_usage(
         return (best_id, FUZZY_CONFIDENCE), None, "fuzzy"
 
     # Layer 3: LLM
-    taxonomy_sample = json.dumps(
-        {k: v["name"] for k, v in SKILL_TAXONOMY.items() if isinstance(v, dict)},
-        indent=None,
-    )[:3000]
     response = None
     try:
         parsed, response = await gateway.generate_json(
@@ -92,7 +97,7 @@ async def _canonicalize_with_usage(
             user=(
                 f"Map this raw skill to the closest canonical skill ID from the taxonomy below.\n"
                 f"Raw skill: \"{raw_skill}\"\n\n"
-                f"Taxonomy (id: name):\n{taxonomy_sample}\n\n"
+                f"Taxonomy (id: name):\n{_TAXONOMY_PROMPT}\n\n"
                 f"Respond with JSON only: {{\"canonical_id\": \"skill:xxx\", \"confidence\": 0.0}}\n"
                 f"Set confidence 0.0 if there is no reasonable match.\n"
                 f"Use exactly the canonical_id strings from the taxonomy."

@@ -826,6 +826,7 @@ def test_resume_empty_state_reuploads_and_refreshes_current_server_profile():
         assert b"replacement.txt" in multipart
         assert b'name="upload_order"\r\n\r\n12' in multipart
         assert b'name="identity_epoch"\r\n\r\n4' in multipart
+        assert b'name="retry"\r\n\r\ntrue' in multipart
         assert "current resume" in page.locator("#save-status").inner_text()
         assert "processed successfully" in page.locator(
             "#page-message"

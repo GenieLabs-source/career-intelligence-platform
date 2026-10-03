@@ -163,3 +163,40 @@ async def test_live_postgres_replaces_resume_facts_without_leaving_old_skills(mo
             )
         finally:
             await connection.close()
+
+
+@pytest.mark.asyncio
+async def test_the_fallback_schema_statements_run_once_per_process(monkeypatch):
+    """The resume status poll opens a connection every few seconds per person
+    waiting; each used to repeat two CREATE TABLE IF NOT EXISTS first."""
+    executed: list[str] = []
+    closed: list[str] = []
+    fail_next = [True]
+
+    class Connection:
+        async def execute(self, sql, *_args):
+            if fail_next[0]:
+                fail_next[0] = False
+                raise OSError("connection reset during schema check")
+            executed.append(sql)
+
+        async def close(self):
+            closed.append("close")
+
+    async def connect(_dsn):
+        return Connection()
+
+    monkeypatch.setattr(semantic.asyncpg, "connect", connect)
+    monkeypatch.setattr(semantic, "_schema_ensured", False)
+
+    with pytest.raises(OSError):
+        await semantic._conn()
+    assert closed == ["close"]  # a failed check closes its connection...
+    await semantic._conn()  # ...and the next connection checks again
+    await semantic._conn()
+    await semantic._conn()
+
+    assert executed == [
+        semantic._CREATE_ERASURE_TOMBSTONES_SQL,
+        semantic._CREATE_IDENTITY_EPOCHS_SQL,
+    ]

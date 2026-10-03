@@ -1026,6 +1026,24 @@
     throw new Error('Your resume is still being read. Please try again in a minute.');
   }
 
+  /* The resume formats the server reads (career_dna_service/ingestion/
+     file_parser.py), named once for every page that picks a file. The server
+     still reads the bytes, so a file whose name lies is judged by what it is. */
+  var RESUME_EXTENSIONS = Object.freeze([
+    '.pdf', '.docx', '.doc', '.odt', '.rtf', '.txt', '.md', '.htm', '.html',
+    '.jpg', '.jpeg', '.png', '.webp'
+  ]);
+  var RESUME_FORMATS_LABEL =
+    'PDF, Word (.docx or .doc), OpenDocument (.odt), RTF, HTML, text, ' +
+    'or a photo (JPG, PNG, WebP)';
+
+  function isSupportedResumeFile(file) {
+    var name = String((file && file.name) || '').toLowerCase();
+    return RESUME_EXTENSIONS.some(function (suffix) {
+      return name.endsWith(suffix);
+    });
+  }
+
   /* What an upload attempt's failure should say. fetch's own errors read as
      "Failed to fetch" and "signal is aborted without reason". */
   function uploadFailureMessage(error, fallback) {
@@ -1119,6 +1137,8 @@
     applyPlanGate: applyPlanGate,
     planLockPill: planLockPill,
     awaitResumeIngest: awaitResumeIngest,
+    resumeFormatsLabel: RESUME_FORMATS_LABEL,
+    isSupportedResumeFile: isSupportedResumeFile,
     uploadFailureMessage: uploadFailureMessage,
     careerPositions: careerPositions,
     careerSpanYears: careerSpanYears,

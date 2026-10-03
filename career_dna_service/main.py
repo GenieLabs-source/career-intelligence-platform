@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Literal, Optional
 from urllib.parse import quote, urlencode
@@ -54,12 +55,29 @@ from .ingestion.discovery_pipeline import (
     redo_last_question,
 )
 from .ingestion.phase1_pipeline import ingest_phase1
-from .ingestion.file_parser import detect_format, extract_text_from_bytes, MAX_BYTES, SUPPORTED_MIME
+from .ingestion.file_parser import (
+    ACCEPTED_FORMATS_LABEL,
+    MAX_BYTES,
+    NeedsTranscription,
+    detect_format,
+    extract_text_from_bytes,
+    normalize_resume_text,
+)
 from .ingestion.resume_jobs import ReservationNotCurrent
 
 # Reading the file has to fit inside the request, which CloudFront caps
 # at 60s; 40s leaves room for the durable hand-off that follows.
 _RESUME_TEXT_EXTRACTION_SECONDS = 40
+# A scan or a photo is read by a model before the upload is accepted, inside
+# the same request: it gets whatever of the minute the file read left, less
+# room for the hand-off. Below the floor there is no time to read a page.
+_RESUME_UPLOAD_REQUEST_SECONDS = 55.0
+_RESUME_TRANSCRIPTION_MIN_SECONDS = 10.0
+_RESUME_TOO_SHORT_MESSAGE = (
+    "Extracted text is too short to be a valid resume. Check the "
+    "file, or export the original document as a PDF from Word or "
+    "Google Docs and upload that."
+)
 from .ingestion.outcome_pipeline import (
     record_outcome,
     get_application_tracker,
@@ -1340,7 +1358,7 @@ async def upload_resume_file(
     request: Request = None,
 ):
     """
-    Pipeline 1 (extension) — accept PDF, DOCX, or TXT resume file.
+    Pipeline 1 (extension) - accept a resume file in any format file_parser reads.
     Extracts text, then passes to the same ingest_resume pipeline as text paste.
     """
     from . import cache
@@ -1349,6 +1367,8 @@ async def upload_resume_file(
         PersonIdentitySupersededError,
         person_identity_epoch,
     )
+
+    request_started = time.monotonic()
 
     # Direct unit callers receive FastAPI's Form descriptor when they omit the
     # optional argument; HTTP callers receive a real bool after parsing.
@@ -1388,33 +1408,27 @@ async def upload_resume_file(
             detail="Resume ingestion is disabled because this identity was erased.",
         ) from exc
 
-    # Size guard
-    data = await file.read()
+    # Size guard. Read one byte past the limit and no further: the whole body
+    # used to be read into memory before the check, so one oversized upload
+    # could exhaust the task's 512 MB - and every ingest in flight on it -
+    # before it was refused.
+    data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(
             status_code=413,
             detail=f"File too large. Maximum size is {MAX_BYTES // (1024*1024)} MB.",
         )
 
-    # Format detection
+    # Format detection reads the bytes before trusting the name: a .doc renamed
+    # .docx, or a PDF saved with no extension, is still the document it is.
     content_type = file.content_type or ""
-    fmt = detect_format(file.filename or "", content_type)
+    fmt = detect_format(file.filename or "", content_type, data)
     if fmt is None:
         raise HTTPException(
             status_code=415,
-            detail=f"Unsupported file type '{content_type}'. Accepted: PDF, DOCX, TXT. "
-                   f"Supported MIME types: {list(SUPPORTED_MIME.keys())}",
-        )
-
-    # `detect_format` recognises legacy .doc, but no extractor handles it, so it
-    # used to reach extraction and surface as a 422 that read like the resume was
-    # unreadable. It is an unsupported container: say so, with the way out.
-    if fmt == "doc":
-        raise HTTPException(
-            status_code=415,
             detail=(
-                "Legacy .doc files are not supported. Open the file and save it "
-                "as .docx or PDF, then upload again."
+                f"Unsupported file type '{content_type or file.filename}'. "
+                f"Upload {ACCEPTED_FORMATS_LABEL}."
             ),
         )
 
@@ -1425,11 +1439,17 @@ async def upload_resume_file(
     # server, once unblocked, still queued the job - so the person re-uploaded
     # and paid for two extractions. Nothing a parser raises is the service's
     # fault, so nothing it raises may be a 500.
+    transcribed = False
     try:
         resume_text = await asyncio.wait_for(
             asyncio.to_thread(extract_text_from_bytes, data, fmt),
             timeout=_RESUME_TEXT_EXTRACTION_SECONDS,
         )
+    except NeedsTranscription as needs:
+        resume_text = await _transcribe_upload(
+            data, needs, file.filename or "", request_started=request_started,
+        )
+        transcribed = True
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except asyncio.TimeoutError:
@@ -1450,13 +1470,17 @@ async def upload_resume_file(
             detail="This file could not be read. Export it again, then upload.",
         ) from exc
 
-    if len(resume_text.strip()) < 100:
-        raise HTTPException(
-            status_code=422,
-            detail="Extracted text is too short to be a valid resume. Check the "
-                   "file, or export the original document as a PDF from Word or "
-                   "Google Docs and upload that.",
+    if len(resume_text.strip()) < 100 and fmt == "pdf" and not transcribed:
+        # A design tool can draw a page's words as shapes and store a stray
+        # label as text: a PDF that reads as a few characters is a picture.
+        resume_text = await _transcribe_upload(
+            data,
+            NeedsTranscription(_RESUME_TOO_SHORT_MESSAGE, media_type="application/pdf"),
+            file.filename or "",
+            request_started=request_started,
         )
+    if len(resume_text.strip()) < 100:
+        raise HTTPException(status_code=422, detail=_RESUME_TOO_SHORT_MESSAGE)
 
     resume_fingerprint = hashlib.sha256(resume_text.encode("utf-8")).hexdigest()
     # The upload ends here. Everything past this point - an extraction, the
@@ -1673,6 +1697,40 @@ async def upload_resume_file(
     )
 
 
+async def _transcribe_upload(
+    data: bytes,
+    needs: NeedsTranscription,
+    filename: str,
+    *,
+    request_started: float,
+) -> str:
+    """Have a scanned or photographed resume read, or refuse it as before.
+
+    Every way this can fail - no provider that can see a page, no time left in
+    the request, an outage, a page the model cannot read - ends in the refusal
+    the upload always gave, so reading pictures can only add uploads that
+    succeed.
+    """
+    from .ingestion import transcription
+
+    budget = _RESUME_UPLOAD_REQUEST_SECONDS - (time.monotonic() - request_started)
+    if budget < _RESUME_TRANSCRIPTION_MIN_SECONDS or not transcription.can_transcribe():
+        raise HTTPException(status_code=422, detail=str(needs))
+    try:
+        text = await asyncio.wait_for(
+            transcription.transcribe_resume(data, needs.media_type, filename),
+            timeout=budget,
+        )
+    except Exception as exc:
+        logger.warning(
+            "resume_transcription_failed media_type=%s error_type=%s",
+            needs.media_type,
+            type(exc).__name__,
+        )
+        raise HTTPException(status_code=422, detail=str(needs)) from exc
+    return normalize_resume_text(text)
+
+
 def _resume_upload_poll_path(
     person_id: str,
     *,
@@ -1725,6 +1783,13 @@ _RESUME_JOB_SUMMARY_FIELDS = frozenset({
 # Well below the two-minute Redis processing lease. A live worker keeps its
 # exact claim fresh; a dead process stops heartbeating and becomes reclaimable.
 _RESUME_JOB_HEARTBEAT_SECONDS = 30
+
+# The browser waits fifteen minutes for an accepted upload (awaitResumeIngest
+# in starity-api.js). A healthy ingest ends well inside that. One still running
+# at twelve is stuck - a provider connection held open by keep-alives, a stalled
+# graph write - and its own heartbeat kept the lease, so the upload stayed
+# "processing" past the page's patience and every retry re-attached to it.
+_RESUME_INGEST_DEADLINE_SECONDS = 12 * 60
 
 
 def _resume_memory_sync_summary(value: Any) -> dict[str, Any] | None:
@@ -1866,7 +1931,10 @@ async def _process_resume_upload(
         }
         if identity_epoch is not None:
             ingest_kwargs["expected_identity_epoch"] = identity_epoch
-        result = await ingest_resume(**ingest_kwargs)
+        result = await asyncio.wait_for(
+            ingest_resume(**ingest_kwargs),
+            timeout=_RESUME_INGEST_DEADLINE_SECONDS,
+        )
         if result.get("status") in {"error", "superseded"}:
             await _cancel_resume_job_heartbeat(heartbeat_task)
             heartbeat_task = None
@@ -1935,6 +2003,27 @@ async def _process_resume_upload(
             identity_epoch,
         )
         return
+    except TimeoutError:
+        logger.warning(
+            "resume_upload_processing_timed_out person_id=%s deadline_seconds=%s",
+            person_id,
+            _RESUME_INGEST_DEADLINE_SECONDS,
+        )
+        await _record_resume_processing_error(
+            person_id=person_id,
+            identity_epoch=identity_epoch,
+            trailer=trailer,
+            heartbeat_task=heartbeat_task,
+            durable_job_id=durable_job_id,
+            durable_claim_id=durable_claim_id,
+            reason="resume_processing_timed_out",
+            message=(
+                "Reading your resume took too long and was stopped. "
+                "Please upload it again."
+            ),
+            error_type="TimeoutError",
+        )
+        heartbeat_task = None
     except Exception as exc:  # noqa: BLE001 - the job is the only place to report
         # Provider/validation exceptions can contain source excerpts. Keep the
         # operational signal without putting resume text into CloudWatch.
@@ -1943,38 +2032,66 @@ async def _process_resume_upload(
             person_id,
             type(exc).__name__,
         )
-        try:
-            await _cancel_resume_job_heartbeat(heartbeat_task)
-            heartbeat_task = None
-            finished = {**trailer, "finished_at": _utc_now_iso()}
-            written = await cache.set_resume_job(
-                person_id,
-                _resume_job_record({
-                    "status": "error",
-                    "reason": "resume_processing_failed",
-                    "message": (
-                        "Your resume was uploaded but could not be processed. "
-                        "Please try uploading it again."
-                    ),
-                    "retryable": True,
-                    "error_type": type(exc).__name__,
-                }, finished),
-            )
-            await _complete_durable_resume_job(
-                written=written,
-                person_id=person_id,
-                durable_job_id=durable_job_id,
-                durable_claim_id=durable_claim_id,
-            )
-        except semantic_memory.PersonErasedError:
-            logger.info(
-                "resume_upload_error_not_recorded_stale_identity "
-                "person_id=%s identity_epoch=%s",
-                person_id,
-                identity_epoch,
-            )
+        await _record_resume_processing_error(
+            person_id=person_id,
+            identity_epoch=identity_epoch,
+            trailer=trailer,
+            heartbeat_task=heartbeat_task,
+            durable_job_id=durable_job_id,
+            durable_claim_id=durable_claim_id,
+            reason="resume_processing_failed",
+            message=(
+                "Your resume was uploaded but could not be processed. "
+                "Please try uploading it again."
+            ),
+            error_type=type(exc).__name__,
+        )
+        heartbeat_task = None
     finally:
         await _cancel_resume_job_heartbeat(heartbeat_task)
+
+
+async def _record_resume_processing_error(
+    *,
+    person_id: str,
+    identity_epoch: int,
+    trailer: dict[str, Any],
+    heartbeat_task: asyncio.Task[None] | None,
+    durable_job_id: str,
+    durable_claim_id: str,
+    reason: str,
+    message: str,
+    error_type: str,
+) -> None:
+    """End the job the page is polling with a retryable error it can show."""
+    from . import cache
+
+    try:
+        await _cancel_resume_job_heartbeat(heartbeat_task)
+        finished = {**trailer, "finished_at": _utc_now_iso()}
+        written = await cache.set_resume_job(
+            person_id,
+            _resume_job_record({
+                "status": "error",
+                "reason": reason,
+                "message": message,
+                "retryable": True,
+                "error_type": error_type,
+            }, finished),
+        )
+        await _complete_durable_resume_job(
+            written=written,
+            person_id=person_id,
+            durable_job_id=durable_job_id,
+            durable_claim_id=durable_claim_id,
+        )
+    except semantic_memory.PersonErasedError:
+        logger.info(
+            "resume_upload_error_not_recorded_stale_identity "
+            "person_id=%s identity_epoch=%s",
+            person_id,
+            identity_epoch,
+        )
 
 
 async def _resume_job_lease_heartbeat(

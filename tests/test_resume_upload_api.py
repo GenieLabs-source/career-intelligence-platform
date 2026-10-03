@@ -127,7 +127,7 @@ async def test_old_identity_reservation_is_rejected_before_file_read(monkeypatch
         filename = "old-resume.txt"
         content_type = "text/plain"
 
-        async def read(self):
+        async def read(self, size=-1):
             nonlocal read
             read = True
             return b"must not be read"
@@ -168,7 +168,7 @@ async def test_upload_requires_reservation_epoch_before_file_read(monkeypatch):
         filename = "resume.txt"
         content_type = "text/plain"
 
-        async def read(self):
+        async def read(self, size=-1):
             nonlocal read
             read = True
             return b"must not be read"
@@ -206,7 +206,7 @@ async def test_unreserved_upload_captures_epoch_before_file_read(monkeypatch):
         filename = "resume.txt"
         content_type = "text/plain"
 
-        async def read(self):
+        async def read(self, size=-1):
             events.append("file-read")
             return (
                 b"Platform Engineer with extensive experience building reliable "
@@ -725,9 +725,15 @@ def test_the_worker_reports_every_ending_to_the_job():
     import career_dna_service.main as career_main
 
     source = inspect.getsource(career_main._process_resume_upload)
+    recorder = inspect.getsource(career_main._record_resume_processing_error)
 
+    # The ingest's own error result and its success are written inline; an
+    # exception and the deadline both end through the shared recorder.
+    assert source.count("set_resume_job") >= 2
+    assert "except TimeoutError" in source
     assert "except Exception" in source
-    assert source.count("set_resume_job") >= 3
+    assert source.count("_record_resume_processing_error(") >= 2
+    assert "set_resume_job" in recorder
 
 
 def test_a_person_with_nothing_in_flight_is_told_so():

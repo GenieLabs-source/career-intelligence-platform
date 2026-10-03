@@ -18,8 +18,60 @@ from .types import (
 )
 
 
-Message = dict[str, str]
+# A message's content is text, or a list of OpenAI-style parts when it carries
+# an image ({"type": "image_url"}) or a document ({"type": "file"}). That is the
+# shape OpenRouter and OpenAI accept as-is; the Anthropic adapter translates it.
+Message = dict[str, Any]
 _MISSING = object()
+
+
+def _data_url_parts(url: str) -> tuple[str, str] | None:
+    """("image/png", base64) from "data:image/png;base64,....", else None."""
+    if not isinstance(url, str) or not url.startswith("data:"):
+        return None
+    header, separator, payload = url[5:].partition(",")
+    media_type, _, encoding = header.partition(";")
+    if not separator or encoding != "base64" or not media_type:
+        return None
+    return media_type, payload
+
+
+def _anthropic_content(content: Any) -> Any:
+    """Anthropic's block for each OpenAI-style part; text content unchanged."""
+    if not isinstance(content, list):
+        return content
+    blocks: list[dict[str, Any]] = []
+    for part in content:
+        kind = part.get("type") if isinstance(part, Mapping) else None
+        if kind == "image_url":
+            decoded = _data_url_parts((part.get("image_url") or {}).get("url", ""))
+            if decoded is None:
+                raise ProviderResponseError(
+                    "Only inline (data URL) images can be sent to this provider",
+                    retryable=False,
+                    billing_status="not_billed",
+                )
+            media_type, data = decoded
+            blocks.append({
+                "type": "image",
+                "source": {"type": "base64", "media_type": media_type, "data": data},
+            })
+        elif kind == "file":
+            decoded = _data_url_parts((part.get("file") or {}).get("file_data", ""))
+            if decoded is None:
+                raise ProviderResponseError(
+                    "Only inline (data URL) documents can be sent to this provider",
+                    retryable=False,
+                    billing_status="not_billed",
+                )
+            media_type, data = decoded
+            blocks.append({
+                "type": "document",
+                "source": {"type": "base64", "media_type": media_type, "data": data},
+            })
+        else:
+            blocks.append(dict(part) if isinstance(part, Mapping) else part)
+    return blocks
 
 
 def _configured_secret(value: str) -> bool:
@@ -255,7 +307,12 @@ class AnthropicProvider:
         request: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
-            "messages": list(messages),
+            "messages": [
+                {**message, "content": _anthropic_content(message.get("content"))}
+                if isinstance(message.get("content"), list)
+                else message
+                for message in messages
+            ],
         }
         if system:
             request["system"] = system

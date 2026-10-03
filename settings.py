@@ -321,6 +321,7 @@ class Settings:
     ai_model_discovery: str
     ai_model_behavioral: str
     ai_model_job_generation: str
+    ai_model_transcription: str
     embedding_provider: str
     embedding_api_key: str = field(repr=False)
     embedding_base_url: str = field(repr=False)
@@ -497,6 +498,9 @@ class Settings:
             ai_model_discovery=_read_env(source, "AI_MODEL_DISCOVERY", frontier_model),
             ai_model_behavioral=_read_env(source, "AI_MODEL_BEHAVIORAL", triage_model),
             ai_model_job_generation=_read_env(source, "AI_MODEL_JOB_GENERATION", triage_model),
+            # Reading a scanned or photographed resume page into text: the
+            # fast tier, because it runs inside the upload request.
+            ai_model_transcription=_read_env(source, "AI_MODEL_TRANSCRIPTION", triage_model),
             embedding_provider=embedding_provider,
             embedding_api_key=_provider_key(
                 source,
@@ -611,6 +615,7 @@ class Settings:
             "discovery": self.ai_model_discovery,
             "behavioral": self.ai_model_behavioral,
             "job_generation": self.ai_model_job_generation,
+            "transcription": self.ai_model_transcription,
         }
         return models.get(normalized, self.ai_model_default)
 

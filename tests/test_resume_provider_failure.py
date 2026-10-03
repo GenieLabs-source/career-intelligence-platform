@@ -359,11 +359,13 @@ async def test_text_ingest_maps_ingestion_failures_to_the_right_status(
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume(monkeypatch):
-    """`detect_format` recognises .doc but no extractor handles it.
+async def test_a_damaged_legacy_doc_is_refused_with_the_way_out(monkeypatch):
+    """A .doc is read now (tests/test_resume_file_formats.py), so a .doc that
+    will not open is a damaged file, refused like any other damaged file: a
+    422 that tells the person to save it again as .docx or PDF.
 
-    It used to pass the 415 check, reach extraction, and surface as a 422 that
-    read like the resume itself was unreadable. It is an unsupported container.
+    This used to assert a 415, when no .doc could be read at all and the
+    refusal was about the format rather than the file.
     """
     upload = UploadFile(
         file=BytesIO(b"\xd0\xcf\x11\xe0" + RESUME_TEXT.encode()),
@@ -379,9 +381,9 @@ async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume(monkeyp
         identity_epoch,
     )
 
-    # A format we cannot open is known before any work starts, so it still
-    # fails the upload itself. Only what happens after the file is accepted
-    # moves to the job.
+    # A file that cannot be opened is known before any work starts, so it
+    # still fails the upload itself. Only what happens after the file is
+    # accepted moves to the job.
     with pytest.raises(HTTPException) as failure:
         await career_main.upload_resume_file(
             BackgroundTasks(),
@@ -391,7 +393,7 @@ async def test_a_legacy_doc_file_is_refused_as_a_format_not_a_bad_resume(monkeyp
             identity_epoch=0,
         )
 
-    assert failure.value.status_code == 415
+    assert failure.value.status_code == 422
     assert ".docx" in failure.value.detail
 
 

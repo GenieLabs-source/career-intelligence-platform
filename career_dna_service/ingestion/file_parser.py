@@ -1,44 +1,186 @@
 from __future__ import annotations
 
 """
-File parser for resume uploads — supports PDF and DOCX.
+File parser for resume uploads.
+
 Returns clean plain text ready for Pipeline 1 (resume_pipeline.ingest_resume).
+A file that holds a picture of a resume rather than its text - a scan, a photo -
+raises NeedsTranscription, so the upload can have it read instead of refusing.
 """
 
 import io
-from typing import Literal
+import unicodedata
+import zipfile
+
+from .office_formats import read_doc, read_odt
+from .text_formats import read_html, read_rtf, read_txt
 
 SUPPORTED_MIME = {
     "application/pdf": "pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/msword": "doc",
+    "application/vnd.oasis.opendocument.text": "odt",
+    "application/rtf": "rtf",
+    "text/rtf": "rtf",
+    "text/html": "html",
     "text/plain": "txt",
+    "text/markdown": "txt",
+    "image/jpeg": "jpeg",
+    "image/png": "png",
+    "image/webp": "webp",
 }
 
 MAX_BYTES = 10 * 1024 * 1024  # 10 MB hard limit
 
+# What a person is told they may upload, in their words rather than MIME types.
+ACCEPTED_FORMATS_LABEL = (
+    "PDF, Word (.docx or .doc), OpenDocument (.odt), RTF, HTML, plain text, "
+    "or a photo of your resume (JPG, PNG, WebP)"
+)
 
-def detect_format(filename: str, content_type: str) -> Literal["pdf", "docx", "txt"] | None:
+_EXTENSIONS = {
+    "pdf": "pdf",
+    "docx": "docx",
+    "doc": "doc",
+    "odt": "odt",
+    "rtf": "rtf",
+    "htm": "html",
+    "html": "html",
+    "txt": "txt",
+    "text": "txt",
+    "md": "txt",
+    "jpg": "jpeg",
+    "jpeg": "jpeg",
+    "png": "png",
+    "webp": "webp",
+}
+
+# Formats a model reads by looking at them rather than from extracted text.
+IMAGE_MEDIA_TYPES = {
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+}
+
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_ODT_MIMETYPE = b"application/vnd.oasis.opendocument.text"
+
+_PHOTO_MESSAGE = (
+    "This is a photo or scan of a resume, and it could not be read. Export the "
+    "original document as a PDF from Word or Google Docs, then upload."
+)
+_SCAN_MESSAGE = (
+    "This PDF has no selectable text - it is a scan or a photo. Export "
+    "the original document as a PDF from Word or Google Docs, then upload."
+)
+
+
+class NeedsTranscription(ValueError):
+    """The file is a picture of a resume: its words are not stored as text.
+
+    A ValueError, so a caller that cannot have the picture read refuses it with
+    the same message it always did.
+    """
+
+    def __init__(self, message: str, *, media_type: str):
+        super().__init__(message)
+        self.media_type = media_type
+
+
+def detect_format(filename: str, content_type: str, data: bytes | None = None) -> str | None:
+    """The file's real format: its content first, then its name, then its MIME type.
+
+    Names lie. A .doc renamed .docx, a PDF downloaded as "resume" with no
+    extension, a Word file an HR portal labels application/octet-stream - each
+    failed as "damaged" while being a perfectly good document of another kind.
+    """
+    sniffed = _sniff(data) if data else None
+    if sniffed:
+        return sniffed
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if ext == "pdf" or content_type == "application/pdf":
-        return "pdf"
-    if ext in ("docx",) or "wordprocessingml" in content_type:
+    if ext in _EXTENSIONS:
+        return _EXTENSIONS[ext]
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type in SUPPORTED_MIME:
+        return SUPPORTED_MIME[media_type]
+    if "wordprocessingml" in media_type:
         return "docx"
-    if ext in ("doc",) or content_type == "application/msword":
-        return "doc"
-    if ext == "txt" or content_type.startswith("text/plain"):
-        return "txt"
     return None
 
 
-def extract_text_from_bytes(data: bytes, fmt: Literal["pdf", "docx", "txt", "doc"]) -> str:
-    if fmt == "pdf":
-        return _extract_pdf(data)
-    if fmt == "docx":
-        return _extract_docx(data)
-    if fmt == "txt":
-        return data.decode("utf-8", errors="replace").strip()
-    raise ValueError(f"Unsupported format: {fmt}. Upload PDF, DOCX, or TXT.")
+def _sniff(data: bytes) -> str | None:
+    head = data[:1024]
+    if b"%PDF-" in head:
+        return "pdf"
+    if head.startswith(_OLE_MAGIC):
+        return "doc"
+    if head.startswith(b"PK\x03\x04"):
+        return _sniff_zip(data)
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    text = head.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if text.startswith(b"{\\rtf"):
+        return "rtf"
+    lowered = text[:64].lower()
+    if lowered.startswith(b"<!doctype html") or lowered.startswith(b"<html"):
+        return "html"
+    return None
+
+
+def _sniff_zip(data: bytes) -> str | None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = set(archive.namelist())
+            if "word/document.xml" in names:
+                return "docx"
+            if "content.xml" in names and "mimetype" in names:
+                if archive.read("mimetype").strip() == _ODT_MIMETYPE:
+                    return "odt"
+    except (zipfile.BadZipFile, OSError, KeyError):
+        return None
+    return None
+
+
+def extract_text_from_bytes(data: bytes, fmt: str) -> str:
+    if fmt in IMAGE_MEDIA_TYPES:
+        raise NeedsTranscription(_PHOTO_MESSAGE, media_type=IMAGE_MEDIA_TYPES[fmt])
+    reader = _READERS.get(fmt)
+    if reader is None:
+        raise ValueError(f"Unsupported format: {fmt}. Upload {ACCEPTED_FORMATS_LABEL}.")
+    return normalize_resume_text(reader(data))
+
+
+# Characters a document carries that no reader of it ever sees: the soft
+# hyphen a PDF keeps inside "devel-opment", zero-width spaces, word joiners and
+# a stray byte-order mark. A model quoting the resume drops them, and the
+# provenance check then could not find its quote in the text it was given.
+_INVISIBLE = dict.fromkeys(map(ord, "­​⁠﻿"))
+_KEPT_CONTROLS = frozenset("\t\n")
+
+
+def normalize_resume_text(text: str) -> str:
+    """The text a model and the provenance gate should both see.
+
+    NFKC folds compatibility forms - the "ﬁ" ligature a PDF stores for "fi",
+    full-width digits, an ellipsis character - into what a model writes when it
+    copies them, so a verbatim quote of the resume is found in the resume.
+    Unpaired surrogates (an emoji split by RTF, a broken PDF font map) become
+    a replacement character: they cannot be encoded, and the upload's
+    fingerprint is computed by encoding the text.
+    """
+    repaired = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    unified = repaired.replace("\r\n", "\n").replace("\r", "\n")
+    folded = unicodedata.normalize("NFKC", unified).translate(_INVISIBLE)
+    cleaned = "".join(
+        character
+        for character in folded
+        if character in _KEPT_CONTROLS or unicodedata.category(character) != "Cc"
+    )
+    return cleaned.strip()
 
 
 def _extract_pdf(data: bytes) -> str:
@@ -78,10 +220,7 @@ def _extract_pdf(data: bytes) -> str:
         ) from exc
 
     if not pages:
-        raise ValueError(
-            "This PDF has no selectable text - it is a scan or a photo. Export "
-            "the original document as a PDF from Word or Google Docs, then upload."
-        )
+        raise NeedsTranscription(_SCAN_MESSAGE, media_type="application/pdf")
 
     return "\n\n".join(pages)
 
@@ -89,9 +228,72 @@ def _extract_pdf(data: bytes) -> str:
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 
+# Inside a paragraph, the elements whose text a reader sees, mapped the way
+# python-docx maps them: a line break is a newline, a page or column break is
+# nothing.
+_W_TEXT = f"{{{_W}}}t"
+_W_TABS = frozenset({f"{{{_W}}}tab", f"{{{_W}}}ptab"})
+_W_BREAK = f"{{{_W}}}br"
+_W_CARRIAGE_RETURN = f"{{{_W}}}cr"
+_W_NO_BREAK_HYPHEN = f"{{{_W}}}noBreakHyphen"
+_W_SDT = f"{{{_W}}}sdt"
+# Never paragraph text: properties, deleted or moved-away revisions, and text
+# boxes (read as blocks where they are anchored) with their VML fallback copy.
+_W_NOT_TEXT = frozenset({
+    f"{{{_W}}}pPr",
+    f"{{{_W}}}rPr",
+    f"{{{_W}}}sdtPr",
+    f"{{{_W}}}sdtEndPr",
+    f"{{{_W}}}del",
+    f"{{{_W}}}moveFrom",
+    f"{{{_W}}}txbxContent",
+    f"{{{_MC}}}Fallback",
+})
+
 
 def _local(tag: str) -> str:
     return tag.split("}", 1)[1] if "}" in tag else tag
+
+
+def _showing_placeholder(sdt) -> bool:
+    """An unfilled template field: its text is "Click here to enter text"."""
+    properties = sdt.find(f"{{{_W}}}sdtPr")
+    return properties is not None and properties.find(f"{{{_W}}}showingPlcHdr") is not None
+
+
+def _paragraph_text(paragraph) -> str:
+    """Every run's text, in order - including runs Word nests in containers.
+
+    python-docx reads a paragraph's direct runs and hyperlinks only. Word puts
+    runs inside more than that: a template's name and contact fields are inline
+    content controls, an address can be a smart tag, an accepted edit is an
+    insertion, a mailto link can be a simple field. Each of those vanished.
+    """
+    parts: list[str] = []
+
+    def walk(node) -> None:
+        for child in node.iterchildren():
+            tag = child.tag
+            if not isinstance(tag, str) or tag in _W_NOT_TEXT:
+                continue
+            if tag == _W_TEXT:
+                parts.append(child.text or "")
+            elif tag in _W_TABS:
+                parts.append("\t")
+            elif tag == _W_BREAK:
+                kind = child.get(f"{{{_W}}}type")
+                parts.append("\n" if kind in (None, "textWrapping") else "")
+            elif tag == _W_CARRIAGE_RETURN:
+                parts.append("\n")
+            elif tag == _W_NO_BREAK_HYPHEN:
+                parts.append("-")
+            elif tag == _W_SDT and _showing_placeholder(child):
+                continue
+            else:
+                walk(child)
+
+    walk(paragraph)
+    return "".join(parts)
 
 
 def _extract_docx(data: bytes) -> str:
@@ -108,7 +310,6 @@ def _extract_docx(data: bytes) -> str:
     """
     from docx import Document
     from docx.table import Table
-    from docx.text.paragraph import Paragraph
 
     # A file that is not a real .docx (a renamed .doc, a truncated download)
     # is the person's to fix, and must say so rather than surface as a 500.
@@ -130,9 +331,9 @@ def _extract_docx(data: bytes) -> str:
 
     def walk_blocks(container, out: list[str]) -> None:
         for child in container.iterchildren():
-            tag = _local(child.tag)
+            tag = _local(child.tag) if isinstance(child.tag, str) else ""
             if tag == "p":
-                text = Paragraph(child, doc).text.strip()
+                text = _paragraph_text(child).strip()
                 if text:
                     out.append(text)
                 # A floating text box anchored in this paragraph. Word writes
@@ -145,6 +346,8 @@ def _extract_docx(data: bytes) -> str:
             elif tag == "tbl":
                 walk_table(child, out)
             elif tag == "sdt":
+                if _showing_placeholder(child):
+                    continue
                 content = child.find(f"{{{_W}}}sdtContent")
                 if content is not None:
                     walk_blocks(content, out)
@@ -222,3 +425,14 @@ def _extract_docx(data: bytes) -> str:
         raise ValueError("DOCX file appears to be empty or has no readable text.")
 
     return "\n".join(paragraphs)
+
+
+_READERS = {
+    "pdf": _extract_pdf,
+    "docx": _extract_docx,
+    "doc": read_doc,
+    "odt": read_odt,
+    "rtf": read_rtf,
+    "html": read_html,
+    "txt": read_txt,
+}

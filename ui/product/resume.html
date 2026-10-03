@@ -268,7 +268,7 @@
           <button class="btn primary" id="btn-upload-resume" type="button" aria-label="Upload Resume">&#8593; Upload Resume</button>
           <span class="toolbar-status" id="save-status">Loading server profile...</span>
         </div>
-        <input id="resume-file" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden/>
+        <input id="resume-file" type="file" accept=".pdf,.docx,.txt,.doc,.odt,.rtf,.md,.htm,.html,.jpg,.jpeg,.png,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,application/vnd.oasis.opendocument.text,application/rtf,text/html,text/plain,image/jpeg,image/png,image/webp" hidden/>
         <input id="evidence-file" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg" multiple hidden/>
         <div class="notice" id="page-message" role="status" aria-live="polite" hidden></div>
         <div class="card ai-review" id="ai-review" aria-live="polite" hidden></div>
@@ -1985,12 +1985,11 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
       return;
     }
     var button = document.getElementById('btn-upload-resume');
-    var lowerName = String(file.name || '').toLowerCase();
-    var supported = ['.pdf', '.docx', '.txt'].some(function (suffix) {
-      return lowerName.endsWith(suffix);
-    });
-    if (!supported) {
-      setMessage('Choose a PDF, DOCX, or TXT resume.', 'error');
+    if (!window.StarityAPI.isSupportedResumeFile(file)) {
+      setMessage(
+        'Choose a ' + window.StarityAPI.resumeFormatsLabel + ' resume.',
+        'error'
+      );
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
@@ -2043,6 +2042,12 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
       form.append('file', file, file.name);
       form.append('upload_order', String(uploadOrder));
       form.append('identity_epoch', String(identityEpoch));
+      // Choosing a file is an explicit request to read it. Without this the
+      // server treats the upload as a replay: the same resume after a
+      // retryable failure coalesced onto the failed job and got its error
+      // back, for the hour that job is kept. A finished or running job is
+      // still attached to, never read twice.
+      form.append('retry', 'true');
       var uploadResponse = await window.StarityAPI.careerDna(
         '/career-dna/ingest/resume/upload',
         {

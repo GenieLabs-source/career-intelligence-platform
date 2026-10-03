@@ -18,6 +18,7 @@ from ai_gateway import (
     ProviderResponseError,
     extract_json,
     gateway,
+    was_truncated,
 )
 from memory import semantic as semantic_memory
 
@@ -27,6 +28,7 @@ from ..validation.cv_correlation import (
     RUNTIME_EXTRACTION_CONTRACT,
     correlate_extraction_to_cv,
     number_anchors,
+    one_gate_pass,
     quote_found_in_source,
     value_grounded_in_source,
 )
@@ -302,29 +304,87 @@ async def _extraction_generate(task: str, user: str, resume_text: str) -> Any:
     )
 
 
-async def _run_extraction_passes(
-    passes: tuple[tuple[str, tuple[str, ...] | None], ...],
+async def _off_loop(function: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run CPU-bound gate work in a worker thread, as one gate pass.
+
+    The gate only reads its arguments and returns new values, so a thread
+    changes nothing about its result - only that the event loop (status polls,
+    lease heartbeats, /health) keeps answering while it runs. One pass folds
+    the resume's typography once instead of once per search.
+    """
+    def run() -> Any:
+        with one_gate_pass():
+            return function(*args, **kwargs)
+
+    return await asyncio.to_thread(run)
+
+
+async def _gather_or_cancel(coroutines: Any) -> list[Any]:
+    """Await model calls together; on the first failure, stop the rest.
+
+    asyncio.gather leaves the other calls running when one raises, so a
+    provider error that failed one extraction pass still paid for the other
+    two to their end, for an answer nobody would read.
+    """
+    tasks = [asyncio.ensure_future(coroutine) for coroutine in coroutines]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
+_ExtractionPass = tuple[str, tuple[str, ...] | None]
+
+
+@dataclass
+class _PassReading:
+    """One extraction call: what it was asked for and what it answered."""
+
+    extraction_pass: _ExtractionPass
+    response: Any
+    parsed: Any
+    truncated: bool
+
+
+async def _read_passes(
+    passes: tuple[_ExtractionPass, ...],
     resume_text: str,
-) -> _ExtractionRead:
-    """Run the given passes together and merge the sections each one owns."""
-    responses = await asyncio.gather(*(
+) -> list[_PassReading]:
+    responses = await _gather_or_cancel(
         _extraction_generate(
             task,
             _extraction_user_prompt(resume_text, sections),
             resume_text,
         )
         for task, sections in passes
-    ))
-    usage = _combine_usages([_response_usage(r) for r in responses])
-    truncated = any(_extraction_was_truncated(r) for r in responses)
-    raws = [r.text.strip() for r in responses]
-    raw = "\n".join(raws)
-    merged: dict[str, Any] | None = None
-    for (_task, sections), text in zip(passes, raws):
+    )
+    readings: list[_PassReading] = []
+    for extraction_pass, response in zip(passes, responses):
         try:
-            parsed = extract_json(text)
+            parsed = extract_json(response.text.strip())
         except ProviderResponseError:
             parsed = None
+        readings.append(_PassReading(
+            extraction_pass, response, parsed, _extraction_was_truncated(response),
+        ))
+    return readings
+
+
+def _merge_readings(
+    readings: list[_PassReading],
+    billed: list[_PassReading] | None = None,
+) -> _ExtractionRead:
+    """Merge the sections each reading owns; bill every call that was made."""
+    usage = _combine_usages([_response_usage(r.response) for r in (billed or readings)])
+    truncated = any(reading.truncated for reading in readings)
+    raw = "\n".join(reading.response.text.strip() for reading in readings)
+    merged: dict[str, Any] | None = None
+    for reading in readings:
+        parsed = reading.parsed
+        sections = reading.extraction_pass[1]
         if not isinstance(parsed, dict):
             return _ExtractionRead(None, raw, usage, truncated)
         if sections is None:
@@ -336,6 +396,28 @@ async def _run_extraction_passes(
     return _ExtractionRead(merged, raw, usage, truncated)
 
 
+async def _run_extraction_passes(
+    passes: tuple[_ExtractionPass, ...],
+    resume_text: str,
+) -> _ExtractionRead:
+    """Run the given passes together and merge the sections each one owns."""
+    return _merge_readings(await _read_passes(passes, resume_text))
+
+
+def _finer_passes(extraction_pass: _ExtractionPass) -> tuple[_ExtractionPass, ...]:
+    """The next smaller reading of what one pass asked for, if there is one.
+
+    The whole schema reads as the section groups; a group reads one section
+    at a time; a single section has nothing smaller.
+    """
+    task, sections = extraction_pass
+    if sections is None:
+        return _EXTRACTION_GROUPS
+    if len(sections) > 1:
+        return tuple((task, (section,)) for section in sections)
+    return ()
+
+
 async def _read_resume(resume_text: str) -> _ExtractionRead:
     """Read the resume, splitting the reading when one answer cannot hold it.
 
@@ -344,39 +426,47 @@ async def _read_resume(resume_text: str) -> _ExtractionRead:
     contract quotes the document back inside every record, so the JSON is a
     multiple of the resume and one cut-off object voids all of it.
 
-    Asking for one section group at a time gives each answer the whole ceiling
-    for a fraction of the schema. That is the difference between a retry that
-    works and telling a candidate to shorten their CV. The split machinery is
-    the same one a separate reasoning model uses, so there is one way to read
-    a resume in parts, not two.
+    Asking for less at a time gives each answer the whole ceiling for a
+    fraction of the schema. That is the difference between a retry that works
+    and telling a candidate to shorten their CV. A whole-schema read that is
+    cut off is read again as its section groups; a group that is cut off - the
+    only way a parallel read could be cut off, and one that used to fail the
+    upload outright - is read again one section at a time, while every group
+    that finished keeps its answer. One level of splitting, so a model that
+    truncates everything costs one more round, not three.
     """
-    passes = _extraction_passes()
-    read = await _run_extraction_passes(passes, resume_text)
-    if not read.truncated or len(passes) > 1:
-        return read
+    readings = await _read_passes(_extraction_passes(), resume_text)
+    cut_off = [reading for reading in readings if reading.truncated]
+    finer = tuple(
+        smaller
+        for reading in cut_off
+        for smaller in _finer_passes(reading.extraction_pass)
+    )
+    if not finer:
+        return _merge_readings(readings)
 
+    first = _merge_readings(readings)
     logger.warning(
         "resume_extraction_truncated chars=%d ceiling=%d output_tokens=%s "
-        "model=%s action=split_by_section",
+        "model=%s action=split passes=%d",
         len(resume_text),
         _resume_extraction_max_tokens(resume_text),
-        read.usage["output_tokens"],
-        read.usage["model"],
+        first.usage["output_tokens"],
+        first.usage["model"],
+        len(finer),
     )
-    split = await _run_extraction_passes(_EXTRACTION_GROUPS, resume_text)
-    if split.truncated:
+    retried = await _read_passes(finer, resume_text)
+    kept = [reading for reading in readings if not reading.truncated] + retried
+    # Every reading was billed, the cut-off ones included, so all of them
+    # reach the spend log.
+    read = _merge_readings(kept, billed=readings + retried)
+    if read.truncated:
         logger.warning(
             "resume_extraction_truncated_after_split chars=%d ceiling=%d",
             len(resume_text),
             _resume_extraction_max_tokens(resume_text),
         )
-    return _ExtractionRead(
-        split.extraction,
-        split.raw,
-        # Both readings were billed, so both have to reach the spend log.
-        _combine_usages([read.usage, split.usage]),
-        split.truncated,
-    )
+    return read
 
 
 def _resume_extraction_max_tokens(resume_text: str = "") -> int:
@@ -396,19 +486,9 @@ def _resume_extraction_max_tokens(resume_text: str = "") -> int:
     return int(min(_RESUME_EXTRACTION_CAP, max(_RESUME_EXTRACTION_FLOOR, scaled)))
 
 
-def _extraction_was_truncated(response: Any) -> bool:
-    """True when the provider stopped because it ran out of output budget.
-
-    OpenAI-compatible providers report `finish_reason='length'`; the native
-    Anthropic adapter reports `stop_reason='max_tokens'`. Either means the JSON
-    is incomplete, which is a different failure from a malformed response and
-    needs a different message.
-    """
-    metadata = getattr(response, "metadata", None) or {}
-    return (
-        str(metadata.get("finish_reason") or "").lower() == "length"
-        or str(metadata.get("stop_reason") or "").lower() == "max_tokens"
-    )
+# A response cut off by its output budget holds incomplete JSON, which is a
+# different failure from a malformed response and needs a different message.
+_extraction_was_truncated = was_truncated
 
 
 # Reasons that mean "the AI vendor could not serve this request", as opposed to
@@ -551,35 +631,47 @@ async def _retry_dropped_sections(
     if not sections:
         return extraction, correlation, []
 
+    async def read_section(section: str) -> dict[str, Any]:
+        response = await _extraction_generate(
+            _task_for_section(section),
+            _extraction_user_prompt(resume_text, (section,)),
+            resume_text,
+        )
+        return await _off_loop(
+            _sanitized_reading, extract_json(response.text), resume_text,
+        )
+
+    # Each re-read asks for one section of the same resume, so the model calls
+    # do not depend on each other and run together; they took a minute or two
+    # each, one after the other. Each reading is still accepted in turn,
+    # against the extraction the one before it left, exactly as before.
+    readings = await asyncio.gather(
+        *(read_section(section) for section in sections),
+        return_exceptions=True,
+    )
     retried: list[str] = []
-    for section in sections:
+    for section, candidate in zip(sections, readings):
         before = len(extraction.get(section) or [])
-        try:
-            response = await _extraction_generate(
-                _task_for_section(section),
-                _extraction_user_prompt(resume_text, (section,)),
-                resume_text,
-            )
-            candidate = _normalize_extraction(extract_json(response.text))
-        except Exception as exc:  # noqa: BLE001 - a failed retry is not a failed ingest
+        if isinstance(candidate, BaseException):
+            if not isinstance(candidate, Exception):
+                raise candidate  # cancellation is not a failed retry
+            # A failed retry is not a failed ingest.
             logger.warning(
                 "section_retry_failed section=%s error_type=%s",
                 section,
-                type(exc).__name__,
+                type(candidate).__name__,
             )
             continue
         records = candidate.get(section) or []
         if not isinstance(records, list) or not records:
             continue
 
-        merged = dict(extraction)
-        merged[section] = records
-        checked = correlate_extraction_to_cv(
-            resume_text, merged, allow_legacy_import=False,
+        merged = (
+            _with_work_history(extraction, records)
+            if section == "work_history"
+            else {**extraction, section: records}
         )
-        survivor, rechecked, _dropped = _quarantine_unsupported_records(
-            resume_text, merged, checked,
-        )
+        survivor, rechecked = await _off_loop(_gate_merged, resume_text, merged)
         if len(survivor.get(section) or []) > before:
             extraction, correlation = survivor, rechecked
             retried.append(section)
@@ -632,6 +724,164 @@ def _merge_new_records(
     return merged
 
 
+# An achievement names its role by position: in_role_sequence N is the N-th
+# work_history record. Every step that removes or replaces roles - an
+# unverifiable quote, a quarantined record, a contract repair, a re-reading -
+# moves the roles after it, so each of those steps re-points the achievements
+# through these helpers. Removing a role used to leave its achievements on the
+# next role down, and that role's own on the one after: "Reduced build time by
+# 60%" landed on an employer the candidate never said it about.
+
+
+def _role_sequence(value: Any) -> int | None:
+    """An in_role_sequence as an integer, from the forms a model writes it in."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, float) and value.is_integer() and value >= 1:
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return number if number >= 1 else None
+    return None
+
+
+def _repoint_achievements(
+    achievements: Any,
+    sequence_map: dict[int, int | None],
+) -> Any:
+    """Move each achievement to its role's new position.
+
+    A role with no new position is gone, so its achievements lose their link
+    and are preserved unlinked rather than attached to whichever role now
+    holds the number.
+    """
+    if not isinstance(achievements, list):
+        return achievements
+    repointed: list[Any] = []
+    for item in achievements:
+        sequence = _role_sequence(item.get("in_role_sequence")) if isinstance(item, dict) else None
+        if sequence is None:
+            repointed.append(item)
+            continue
+        record = dict(item)
+        target = sequence_map.get(sequence)
+        if target is None:
+            record.pop("in_role_sequence", None)
+        else:
+            record["in_role_sequence"] = target
+        repointed.append(record)
+    return repointed
+
+
+def _settle_new_achievements(
+    achievements: Any,
+    reading_roles: Any,
+    merged_roles: Any,
+    existing: Any = None,
+) -> Any:
+    """Achievements from a partial re-reading, kept on roles both readings agree on.
+
+    The reading was asked for lines nothing covers, so an achievement whose
+    text is already extracted is a restatement and is left out. For the rest,
+    a model may number the role within its own short answer or within the
+    whole resume. Where those name different roles the link is dropped and the
+    achievement is preserved unlinked rather than attached to a guess. A
+    reading that returned no roles can only mean the resume's own numbering.
+    """
+    if not isinstance(achievements, list):
+        return achievements
+    known = {
+        " ".join(str(item.get("description") or "").split()).casefold()
+        for item in existing or []
+        if isinstance(item, dict)
+    }
+    achievements = [
+        item for item in achievements
+        if not isinstance(item, dict)
+        or " ".join(str(item.get("description") or "").split()).casefold() not in known
+    ]
+    if not isinstance(reading_roles, list) or not reading_roles:
+        return achievements
+    merged_positions: dict[tuple[str, ...], int] = {}
+    for position, role in enumerate(merged_roles or [], start=1):
+        merged_positions.setdefault(_record_identity("work_history", role), position)
+    sequence_map: dict[int, int | None] = {}
+    for sequence, role in enumerate(reading_roles, start=1):
+        agreed = merged_positions.get(_record_identity("work_history", role)) == sequence
+        sequence_map[sequence] = sequence if agreed else None
+    return _repoint_achievements(achievements, sequence_map)
+
+
+def _gate_merged(
+    resume_text: str,
+    merged: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Gate an extraction a re-reading was merged into: what survives, and why."""
+    checked = correlate_extraction_to_cv(resume_text, merged, allow_legacy_import=False)
+    survivor, rechecked, _dropped = _quarantine_unsupported_records(
+        resume_text, merged, checked,
+    )
+    return survivor, rechecked
+
+
+def _surviving_sequences(count: int, removed: set[int]) -> dict[int, int | None]:
+    """Each role's new sequence after removing the given 0-based positions."""
+    sequence_map: dict[int, int | None] = {}
+    next_sequence = 0
+    for index in range(count):
+        if index in removed:
+            continue
+        next_sequence += 1
+        sequence_map[index + 1] = next_sequence
+    return sequence_map
+
+
+def _without_records(
+    extraction: dict[str, Any],
+    section: str,
+    positions: set[int],
+) -> dict[str, Any]:
+    """The extraction without the records at these 0-based positions."""
+    items = extraction.get(section)
+    if not positions or not isinstance(items, list):
+        return extraction
+    kept = [item for index, item in enumerate(items) if index not in positions]
+    result = {**extraction, section: kept}
+    if section == "work_history":
+        result["achievements"] = _repoint_achievements(
+            extraction.get("achievements"),
+            _surviving_sequences(len(items), positions),
+        )
+    return result
+
+
+def _with_work_history(
+    extraction: dict[str, Any],
+    roles: list[Any],
+) -> dict[str, Any]:
+    """Swap in a re-read work_history, keeping each achievement on its role.
+
+    The re-reading may order its roles differently or add one the first
+    reading lost; a role is followed by its identity, not its position.
+    """
+    new_positions: dict[tuple[str, ...], int] = {}
+    for position, role in enumerate(roles, start=1):
+        new_positions.setdefault(_record_identity("work_history", role), position)
+    sequence_map = {
+        position: new_positions.get(_record_identity("work_history", role))
+        for position, role in enumerate(extraction.get("work_history") or [], start=1)
+    }
+    return {
+        **extraction,
+        "work_history": roles,
+        "achievements": _repoint_achievements(
+            extraction.get("achievements"), sequence_map,
+        ),
+    }
+
+
 async def _structure_uncovered_lines(
     resume_text: str,
     extraction: dict[str, Any],
@@ -665,7 +915,9 @@ async def _structure_uncovered_lines(
             ),
             resume_text,
         )
-        candidate = _normalize_extraction(extract_json(response.text))
+        candidate = await _off_loop(
+            _sanitized_reading, extract_json(response.text), resume_text,
+        )
     except Exception as exc:  # noqa: BLE001 - a failed reading is not a failed ingest
         logger.warning(
             "uncovered_line_structuring_failed error_type=%s", type(exc).__name__,
@@ -676,6 +928,15 @@ async def _structure_uncovered_lines(
     added: list[str] = []
     for section in SECTION_ALLOWED_KEYS:
         records = candidate.get(section)
+        if section == "achievements":
+            # work_history is merged first (SECTION_ALLOWED_KEYS order), so
+            # the roles these achievements may name are already in place.
+            records = _settle_new_achievements(
+                records,
+                candidate.get("work_history"),
+                merged.get("work_history"),
+                merged.get("achievements"),
+            )
         if isinstance(records, list) and records:
             before = list(merged.get(section) or [])
             after = _merge_new_records(section, before, records)
@@ -685,12 +946,7 @@ async def _structure_uncovered_lines(
     if not added:
         return extraction, None, []
 
-    checked = correlate_extraction_to_cv(
-        resume_text, merged, allow_legacy_import=False,
-    )
-    survivor, rechecked, _dropped = _quarantine_unsupported_records(
-        resume_text, merged, checked,
-    )
+    survivor, rechecked = await _off_loop(_gate_merged, resume_text, merged)
     gained = any(
         len(survivor.get(section) or []) > len(extraction.get(section) or [])
         for section in added
@@ -765,8 +1021,8 @@ async def _account_for_uncovered_source(
         correlation = restructured
         lines = _uncovered_source_lines(resume_text, correlation)
 
-    extraction, correlation, preserved = _preserve_uncovered_source(
-        resume_text, extraction, correlation, lines,
+    extraction, correlation, preserved = await _off_loop(
+        _preserve_uncovered_source, resume_text, extraction, correlation, lines,
     )
     return extraction, correlation, preserved, structured_sections
 
@@ -1032,12 +1288,7 @@ def _quarantine_once(
         items[index] = record
         survivor[section] = items
     for section, indexes in drops.items():
-        items = survivor.get(section)
-        if not isinstance(items, list):
-            continue
-        survivor[section] = [
-            item for position, item in enumerate(items) if position not in indexes
-        ]
+        survivor = _without_records(survivor, section, indexes)
 
     rechecked = correlate_extraction_to_cv(
         resume_text,
@@ -1234,12 +1485,23 @@ async def ingest_resume(
             }
         extraction = read.extraction
 
-    extraction = _normalize_extraction(extraction, resume_text)
-    extraction = _recover_named_resume_sections(extraction, resume_text)
+    # The gate below is pure CPU - thousands of excerpt searches over the
+    # resume - and ran on the event loop: on a 0.25 vCPU task a long resume
+    # held it for seconds per pass, and every status poll, lease heartbeat
+    # and /health on the task waited behind it. Each step runs in a worker
+    # thread; the functions only read their arguments and return new values.
+    extraction = await _off_loop(_normalize_extraction, extraction, resume_text)
+    extraction = await _off_loop(
+        _recover_named_resume_sections, extraction, resume_text,
+    )
     contract_validation = validate_extraction_contract(
         extraction,
         allow_legacy_import=False,
     )
+    if not contract_validation["passed"]:
+        extraction, contract_validation = await _off_loop(
+            _repair_extraction_contract, extraction, contract_validation, resume_text,
+        )
     if not contract_validation["passed"]:
         validation = _runtime_validation(
             contract_validation,
@@ -1262,7 +1524,8 @@ async def ingest_resume(
             validation=validation,
         )
 
-    correlation = correlate_extraction_to_cv(
+    correlation = await _off_loop(
+        correlate_extraction_to_cv,
         resume_text,
         extraction,
         allow_legacy_import=False,
@@ -1275,7 +1538,8 @@ async def ingest_resume(
     # Diagnostics must keep showing what the model returned, not what survived:
     # the dropped record is precisely what someone debugging needs to see.
     model_extraction = extraction
-    extraction, correlation, quarantined = _quarantine_unsupported_records(
+    extraction, correlation, quarantined = await _off_loop(
+        _quarantine_unsupported_records,
         resume_text,
         extraction,
         correlation,
@@ -1363,7 +1627,11 @@ async def ingest_resume(
 
     # ── Step 2: Work history ────────────────────────────────────────────────
     for i, role in enumerate(extraction.get("work_history", []), start=1):
-        if role.get("title_confidence", 0) < 0.5:
+        # Only a confidence the model actually stated can be low. A role the
+        # model gave no confidence for was read like any other; defaulting it
+        # to zero moved it out of the career history into Additional Details.
+        title_confidence = role.get("title_confidence")
+        if _is_finite_number(title_confidence) and title_confidence < 0.5:
             stats["skipped"] += 1
             review_item = {"type": "role", "reason": "low_title_confidence", "data": role.get("title_raw")}
             stats["review_queue"].append(review_item)
@@ -2637,7 +2905,8 @@ async def _reuse_resume_snapshot(
         allow_legacy_import=True,
     )
     correlation = (
-        correlate_extraction_to_cv(
+        await _off_loop(
+            correlate_extraction_to_cv,
             resume_text,
             extraction,
             allow_legacy_import=True,
@@ -2662,12 +2931,12 @@ async def _reuse_resume_snapshot(
     # a re-upload that changes nothing should be accepted, because nothing
     # about the resume changed.
     if correlation.get("passed") is False:
-        _survivor, correlation, _dropped = _quarantine_unsupported_records(
-            resume_text, extraction, correlation,
+        _survivor, correlation, _dropped = await _off_loop(
+            _quarantine_unsupported_records, resume_text, extraction, correlation,
         )
         if not correlation.get("passed"):
-            _survivor, correlation, _preserved = _preserve_uncovered_source(
-                resume_text, _survivor, correlation,
+            _survivor, correlation, _preserved = await _off_loop(
+                _preserve_uncovered_source, resume_text, _survivor, correlation,
             )
     validation = _runtime_validation(contract_validation, correlation)
     if not validation["passed"]:
@@ -3755,6 +4024,7 @@ def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
 
     normalized = dict(extraction)
     category_values = _CONTRACT_SECTION_FIELDS["additional_evidence"]["category"]["values"]
+    dropped_roles: set[int] = set()
 
     for section, field_schema in _CONTRACT_SECTION_FIELDS.items():
         items = normalized.get(section)
@@ -3762,7 +4032,7 @@ def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
             continue
         required = _REQUIRED_V2_FIELDS.get(section, set())
         rebuilt = []
-        for item in items:
+        for position, item in enumerate(items):
             if not isinstance(item, dict):
                 rebuilt.append(item)
                 continue
@@ -3802,10 +4072,17 @@ def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
                 if spec is not None and not spec.get("nullable", False):
                     del clean[key]
             if resume_text and not _drop_unverifiable_evidence(clean, resume_text):
+                if section == "work_history":
+                    dropped_roles.add(position)
                 continue
             rebuilt.append(clean)
         normalized[section] = rebuilt
 
+    if dropped_roles:
+        normalized["achievements"] = _repoint_achievements(
+            normalized.get("achievements"),
+            _surviving_sequences(len(extraction["work_history"]), dropped_roles),
+        )
     return normalized
 
 
@@ -4142,6 +4419,485 @@ def _value_type(value: Any) -> str:
     if isinstance(value, dict):
         return "object"
     return type(value).__name__
+
+
+# ── Contract repair ──────────────────────────────────────────────────────────
+#
+# The contract refused the whole resume for any value in the wrong shape: an
+# "internship" employment_type, an empty end_date, "2023-06-01", "Jun 2023",
+# an "associate" degree, a GPA written "3.8/4.0", 2017.0 for a year, a missing
+# certifications list. Every one of those is an optional field or a single
+# record, and a probe of twenty such answers saw nineteen rejected uploads
+# whose every other record was sound. The person was told the upload failed.
+#
+# Repair works at the level the error is at. A value with one unambiguous
+# reading is rewritten into the contract's form, which the provenance gate
+# then checks like any other; any other bad optional value is dropped; a
+# record without a required field is dropped; a section that is not a list
+# becomes one. The document is still refused for what only it can answer for:
+# its root and its contract_version. The original errors are kept beside the
+# repairs, so the diagnostics still show what the model returned.
+
+_CONTRACT_REPAIR_PASSES = 2
+
+_PRESENT_MARKERS = frozenset({
+    "present", "current", "currently", "now", "ongoing", "today",
+    "till date", "to date", "till now", "until now", "to present",
+    "till present", "current role",
+})
+
+_MONTH_NUMBERS = {
+    name: number
+    for number, names in enumerate(
+        (
+            ("jan", "january"), ("feb", "february"), ("mar", "march"),
+            ("apr", "april"), ("may",), ("jun", "june"), ("jul", "july"),
+            ("aug", "august"), ("sep", "sept", "september"),
+            ("oct", "october"), ("nov", "november"), ("dec", "december"),
+        ),
+        start=1,
+    )
+    for name in names
+}
+
+# Enum spellings a model writes for a value the contract names differently.
+# A value with no meaning in the enum ("internship" as an employment type) is
+# dropped, never mapped onto a meaning it does not have; degree_type alone has
+# a catch-all, "other", as additional_evidence.category does.
+_CONTRACT_ENUM_SYNONYMS: dict[tuple[str, str], dict[str, str]] = {
+    ("work_history", "employment_type"): {
+        "fulltime": "full_time", "permanent": "full_time", "regular": "full_time",
+        "parttime": "part_time",
+        "contractor": "contract", "contractual": "contract", "consultant": "contract",
+        "consulting": "contract", "contract_to_hire": "contract",
+        "freelancer": "freelance", "self_employed": "freelance",
+        "selfemployed": "freelance", "independent": "freelance",
+        "independent_contractor": "freelance",
+    },
+    ("work_history", "entry_kind"): {
+        "job": "employment", "position": "employment", "role": "employment",
+        "work": "employment", "work_experience": "employment",
+        "experience": "employment", "full_time": "employment",
+        "client": "engagement", "client_engagement": "engagement",
+        "consulting": "engagement", "assignment": "engagement",
+        "personal_project": "project", "side_project": "project",
+        "academic_project": "project", "projects": "project",
+    },
+    ("education", "degree_type"): {
+        **dict.fromkeys(
+            ("bachelors", "undergraduate", "btech", "be", "beng", "bsc", "bs", "ba",
+             "bcom", "bba", "bca", "barch", "bpharm", "llb", "mbbs", "ab"),
+            "bachelor",
+        ),
+        **dict.fromkeys(
+            ("masters", "postgraduate", "mtech", "me", "meng", "msc", "ms", "ma",
+             "mcom", "mba", "mca", "mphil", "llm"),
+            "master",
+        ),
+        **dict.fromkeys(
+            ("doctorate", "doctoral", "dphil", "ph_d", "doctor_of_philosophy"),
+            "phd",
+        ),
+        **dict.fromkeys(
+            ("pgdm", "pg_diploma", "postgraduate_diploma", "post_graduate_diploma",
+             "advanced_diploma", "polytechnic"),
+            "diploma",
+        ),
+        "certification": "certificate",
+        "cert": "certificate",
+    },
+    ("achievements", "metric_type"): {
+        **dict.fromkeys(("percent", "pct", "percentage_points"), "percentage"),
+        **dict.fromkeys(
+            ("currency", "money", "monetary", "revenue", "cost", "savings", "count",
+             "number", "numeric", "amount", "quantity", "absolute_value", "value",
+             "volume"),
+            "absolute",
+        ),
+        **dict.fromkeys(
+            ("duration", "days", "hours", "weeks", "months", "years", "minutes",
+             "seconds", "time_saved", "time_reduction"),
+            "time",
+        ),
+        **dict.fromkeys(("multiplier", "multiple", "times", "fold", "x"), "ratio"),
+    },
+}
+_CONTRACT_ENUM_FALLBACKS = {("education", "degree_type"): "other"}
+# Prose fields, where a list of strings is the same text written as bullets.
+_FREE_TEXT_FIELDS = frozenset({"context", "description", "text"})
+
+
+def _repair_extraction_contract(
+    extraction: dict[str, Any],
+    validation: dict[str, Any],
+    resume_text: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The extraction repaired to pass the contract, or both returned unchanged."""
+    repaired: dict[str, Any] = extraction
+    current = validation
+    repairs: list[dict[str, str]] = []
+    for _ in range(_CONTRACT_REPAIR_PASSES):
+        attempt = _repair_contract_errors(repaired, current.get("errors") or [], resume_text)
+        if attempt is None:
+            return extraction, validation
+        repaired, made = attempt
+        repairs.extend(made)
+        current = validate_extraction_contract(repaired, allow_legacy_import=False)
+        if current["passed"]:
+            actions: dict[str, int] = {}
+            for repair in repairs:
+                actions[repair["action"]] = actions.get(repair["action"], 0) + 1
+            logger.warning(
+                "resume_contract_repaired actions=%s paths=%s",
+                ",".join(f"{action}:{count}" for action, count in sorted(actions.items())),
+                ",".join(repair["path"] for repair in repairs[:12]),
+            )
+            return repaired, {
+                **current,
+                "repairs": repairs,
+                "repaired_errors": validation.get("errors") or [],
+            }
+    return extraction, validation
+
+
+def _contract_error_location(path: str) -> tuple[str, int | None, str | None] | None:
+    """("work_history", 2, "start_date") from "$.work_history[2].start_date".
+
+    None for a path outside the sections (the root, contract_version): those
+    are the document's, not a record's, to answer for.
+    """
+    if not path.startswith("$."):
+        return None
+    section, bracket, rest = path[2:].partition("[")
+    if section not in _CONTRACT_SECTION_FIELDS:
+        return None
+    if not bracket:
+        return section, None, None
+    index, closed, tail = rest.partition("]")
+    if not closed or not index.isdigit():
+        return None
+    if not tail:
+        return section, int(index), None
+    if not tail.startswith("."):
+        return None
+    field = tail[1:].partition(".")[0].partition("[")[0]
+    return (section, int(index), field) if field else None
+
+
+def _repair_contract_errors(
+    extraction: dict[str, Any],
+    errors: list[dict[str, Any]],
+    resume_text: str,
+) -> tuple[dict[str, Any], list[dict[str, str]]] | None:
+    sections_to_reset: set[str] = set()
+    records_to_drop: dict[str, set[int]] = {}
+    fields_to_fix: dict[tuple[str, int], set[str]] = {}
+    for error in errors:
+        location = _contract_error_location(str(error.get("path", "")))
+        if location is None:
+            return None
+        section, index, field = location
+        if index is None:
+            sections_to_reset.add(section)
+        elif field is None:
+            records_to_drop.setdefault(section, set()).add(index)
+        else:
+            fields_to_fix.setdefault((section, index), set()).add(field)
+
+    repaired = dict(extraction)
+    repairs: list[dict[str, str]] = []
+    for section in sorted(sections_to_reset):
+        value = repaired.get(section)
+        repaired[section] = [value] if isinstance(value, dict) else []
+        repairs.append({
+            "path": f"$.{section}",
+            "action": "wrapped_record" if isinstance(value, dict) else "emptied_section",
+        })
+
+    copies: dict[str, list[Any]] = {}
+    for (section, index), fields in sorted(fields_to_fix.items()):
+        items = repaired.get(section)
+        if section in sections_to_reset or not isinstance(items, list) or index >= len(items):
+            continue
+        if not isinstance(items[index], dict):
+            records_to_drop.setdefault(section, set()).add(index)
+            continue
+        record = dict(items[index])
+        for field in sorted(fields):
+            action = _repair_contract_field(section, record, field, resume_text)
+            repairs.append({"path": f"$.{section}[{index}].{field}", "action": action})
+            if action == "dropped_record":
+                records_to_drop.setdefault(section, set()).add(index)
+                break
+        else:
+            copies.setdefault(section, list(items))[index] = record
+    repaired.update(copies)
+
+    for section, positions in sorted(records_to_drop.items()):
+        if section in sections_to_reset:
+            continue
+        for index in sorted(positions):
+            path = f"$.{section}[{index}]"
+            if not any(repair["path"].startswith(path + ".") for repair in repairs):
+                repairs.append({"path": path, "action": "dropped_record"})
+        repaired = _without_records(repaired, section, positions)
+    return repaired, repairs
+
+
+def _repair_contract_field(
+    section: str,
+    record: dict[str, Any],
+    field: str,
+    resume_text: str,
+) -> str:
+    """Rewrite, drop, or give up on one field; return what was done."""
+    spec = _CONTRACT_SECTION_FIELDS[section].get(field)
+    if spec is None:
+        # Not a contract field, so its only possible error is a non-finite
+        # number somewhere inside it. It is preserved as evidence either way.
+        record[field] = _finite_only(record.get(field))
+        return "coerced"
+    coerced = _coerce_contract_value(section, field, record.get(field), spec)
+    if field == "source_evidence" and coerced is not _DROP:
+        coerced = [quote for quote in coerced if quote_found_in_source(resume_text, quote)]
+        coerced = coerced or _DROP
+    if coerced is not _DROP and _contract_value_valid(coerced, spec):
+        record[field] = coerced
+        return "coerced"
+    if field in _REQUIRED_V2_FIELDS[section]:
+        fallback = _required_field_fallback(section, field, record)
+        if fallback is _DROP:
+            return "dropped_record"
+        record[field] = fallback
+        return "coerced"
+    record.pop(field, None)
+    return "dropped_field"
+
+
+def _required_field_fallback(section: str, field: str, record: dict[str, Any]) -> Any:
+    """A required additional_evidence field that can be stated without inventing."""
+    if section != "additional_evidence":
+        return _DROP
+    if field == "details":
+        return {}
+    if field == "category":
+        return "other"
+    if field == "text":
+        quotes = record.get("source_evidence")
+        if isinstance(quotes, list) and quotes and isinstance(quotes[0], str):
+            return quotes[0]
+    return _DROP
+
+
+def _contract_value_valid(value: Any, spec: dict[str, Any]) -> bool:
+    errors: list[dict[str, Any]] = []
+    _validate_contract_value(errors, "$", value, spec)
+    _validate_json_values(value, "$", errors)
+    return not errors
+
+
+def _finite_only(value: Any) -> Any:
+    """The value with every non-finite number replaced by null."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _finite_only(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_finite_only(item) for item in value]
+    return value
+
+
+def _coerce_contract_value(section: str, field: str, value: Any, spec: dict[str, Any]) -> Any:
+    """The contract's form of a value, when the value has exactly one reading."""
+    if value is None:
+        return None if spec.get("nullable") else _DROP
+    kind = spec["kind"]
+    if kind == "date":
+        return _coerce_contract_date(value, allow_present=bool(spec.get("allow_present")))
+    if kind in {"integer", "positive_integer"}:
+        return _coerce_contract_integer(value)
+    if kind in {"number", "non_negative_number"}:
+        return _coerce_contract_number(value)
+    if kind == "confidence":
+        number = _coerce_contract_number(value)
+        # A confidence written as a whole percentage: 85 means 0.85. Anything
+        # else above 1 has no single reading and is left to fail validation.
+        if number is not _DROP and 1 < number <= 100 and float(number).is_integer():
+            return number / 100
+        return number
+    if kind == "boolean":
+        return _coerce_contract_boolean(value)
+    if kind == "enum":
+        return _coerce_contract_enum(section, field, value, spec["values"])
+    if kind == "string":
+        if isinstance(value, str):
+            return value
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            parts = [item.strip() for item in value if item.strip()]
+            if len(parts) == 1:
+                return parts[0]
+            if parts and field in _FREE_TEXT_FIELDS:
+                return "\n".join(parts)  # a description written as its bullets
+        return _DROP
+    if kind in {"string_list", "source_evidence"}:
+        items = [value] if isinstance(value, str) else value
+        if not isinstance(items, list):
+            return _DROP
+        items = [item for item in items if isinstance(item, str) and item.strip()]
+        return items if items or kind == "string_list" else _DROP
+    if kind == "object":
+        return _finite_only(value) if isinstance(value, dict) else _DROP
+    return _DROP
+
+
+def _words(text: str) -> list[str]:
+    """Lower-case alphanumeric words, split on everything else."""
+    return "".join(ch if ch.isalnum() else " " for ch in text.casefold()).split()
+
+
+def _mentions_present(words: list[str]) -> bool:
+    """Does this date say the role is ongoing ("Present", "Till Date")?"""
+    phrases = set(words) | {" ".join(pair) for pair in zip(words, words[1:])}
+    return bool(phrases & _PRESENT_MARKERS)
+
+
+def _calendar_year(word: str) -> int | None:
+    if len(word) == 4 and word.isdigit() and 1900 <= int(word) <= 2100:
+        return int(word)
+    return None
+
+
+def _coerce_contract_date(value: Any, *, allow_present: bool) -> Any:
+    if isinstance(value, bool):
+        return _DROP
+    if isinstance(value, int) or (isinstance(value, float) and value.is_integer()):
+        year = _calendar_year(str(int(value)))
+        return str(year) if year else _DROP
+    if not isinstance(value, str):
+        return _DROP
+    words = _words(value)
+    if _mentions_present(words):
+        # "present", or a range ending in it: an end date is ongoing, and a
+        # start date keeps the year it gives below.
+        if allow_present:
+            return "present"
+        if " ".join(words) in _PRESENT_MARKERS:
+            return _DROP
+    years = [year for year in map(_calendar_year, words) if year]
+    if len(years) != 1:
+        return _DROP
+    year = years[0]
+    named = [_MONTH_NUMBERS[word] for word in words if word in _MONTH_NUMBERS]
+    numeric = [
+        int(word) for word in words
+        if word.isdigit() and len(word) <= 2 and 1 <= int(word) <= 12
+    ]
+    if len(named) == 1:
+        return f"{year}-{named[0]:02d}"
+    if not named and len(numeric) == 1 and len(words) == 2:
+        return f"{year}-{numeric[0]:02d}"  # 2023/06, 06-2023
+    if not named and len(words) == 3 and _calendar_year(words[0]):
+        # 2023-06-01: year first is unambiguous. 01/06/2023 is not (day or
+        # month first?), and keeps only its year below.
+        month = words[1]
+        if month.isdigit() and 1 <= int(month) <= 12:
+            return f"{year}-{int(month):02d}"
+    return str(year)
+
+
+def _coerce_contract_integer(value: Any) -> Any:
+    if isinstance(value, bool):
+        return _DROP
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else _DROP
+    if not isinstance(value, str):
+        return _DROP
+    text = value.strip()
+    if text.isdigit():
+        return int(text)
+    years = [year for year in map(_calendar_year, _words(text)) if year]
+    return years[0] if len(years) == 1 else _DROP
+
+
+def _plain_number(text: str) -> float | None:
+    """A decimal written plainly: digits, one point, an optional minus sign."""
+    body = text[1:] if text.startswith("-") else text
+    if not body or body.count(".") > 1 or not all(ch.isdigit() or ch == "." for ch in body):
+        return None
+    if not any(ch.isdigit() for ch in body):
+        return None
+    return float(text)
+
+
+def _coerce_contract_number(value: Any) -> Any:
+    if isinstance(value, bool):
+        return _DROP
+    if isinstance(value, (int, float)):
+        return value if math.isfinite(value) else _DROP
+    if not isinstance(value, str):
+        return _DROP
+    text = value.strip().replace(",", "").removesuffix("%").removesuffix("+").strip()
+    # "3.8/4.0": the figure, out of its scale.
+    figure, slash, scale = text.partition("/")
+    if slash and _plain_number(scale.strip()) is None:
+        return _DROP
+    number = _plain_number(figure.strip())
+    return _DROP if number is None else number
+
+
+def _coerce_contract_boolean(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        folded = value.strip().casefold()
+        if folded in {"true", "yes", "y"}:
+            return True
+        if folded in {"false", "no", "n"}:
+            return False
+    return _DROP
+
+
+def _coerce_contract_enum(section: str, field: str, value: Any, values: frozenset | set) -> Any:
+    if not isinstance(value, str):
+        return _DROP
+    if value.strip() == "%":
+        key = "percent"
+    else:
+        key = "_".join(_words(value.replace("'", "").replace(".", "")))
+    if key in values:
+        return key
+    synonyms = _CONTRACT_ENUM_SYNONYMS.get((section, field), {})
+    mapped = synonyms.get(key) or synonyms.get(key.replace("_", ""))
+    if mapped:
+        return mapped
+    return _CONTRACT_ENUM_FALLBACKS.get((section, field), _DROP)
+
+
+def _sanitized_reading(parsed: Any, resume_text: str) -> dict[str, Any]:
+    """A re-reading's records, held to the same per-record contract as the first.
+
+    The first reading's contract check already established the document's
+    shape. A re-reading is asked for one section or a few lines, so the
+    version tag and the sections it was not asked for are not its to supply;
+    its records get the same normalisation and repair as the first reading's.
+    A reading that still cannot pass contributes nothing.
+    """
+    if not isinstance(parsed, dict):
+        return {}
+    reading: dict[str, Any] = {
+        "contract_version": RUNTIME_EXTRACTION_CONTRACT,
+        **{section: [] for section in _CONTRACT_SECTION_FIELDS},
+        **{key: value for key, value in parsed.items() if key in _CONTRACT_SECTION_FIELDS},
+    }
+    reading = _normalize_extraction(reading, resume_text)
+    validation = validate_extraction_contract(reading, allow_legacy_import=False)
+    if not validation["passed"]:
+        reading, validation = _repair_extraction_contract(reading, validation, resume_text)
+    return reading if validation["passed"] else {}
 
 
 def _collect_unmapped_extraction_fields(extraction: dict[str, Any]) -> list[dict[str, Any]]:

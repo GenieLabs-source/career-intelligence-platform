@@ -584,11 +584,13 @@ def test_signup_visible_controls_complete_career_dna_journey():
             page.locator("#dropzone").focus()
             page.locator("#dropzone").press("Enter")
         page.once("dialog", lambda dialog: dialog.accept())
+        # A text resume is readable now (StarityAPI.isSupportedResumeFile), so
+        # the file refused here is one no resume reader accepts.
         invalid_chooser_info.value.set_files(
             {
-                "name": "not-a-resume.txt",
-                "mimeType": "text/plain",
-                "buffer": b"not a supported resume",
+                "name": "not-a-resume.zip",
+                "mimeType": "application/zip",
+                "buffer": b"PK\x03\x04not a supported resume",
             }
         )
         assert page.locator("#resume-continue").is_disabled()
