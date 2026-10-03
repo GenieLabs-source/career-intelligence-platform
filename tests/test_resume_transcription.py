@@ -370,3 +370,16 @@ async def test_a_transcription_too_short_to_be_a_resume_is_refused(monkeypatch):
 
     assert refusal.value.status_code == 422
     assert "too short" in refusal.value.detail
+
+
+@pytest.mark.asyncio
+async def test_a_short_transcription_of_a_scan_is_not_paid_for_twice(monkeypatch):
+    _install_upload(monkeypatch)
+    seen = _install_transcriber(monkeypatch, result="Asha Rao")
+
+    with pytest.raises(HTTPException) as refusal:
+        await _upload("scan.pdf", "application/pdf", _blank_pdf())
+
+    assert refusal.value.status_code == 422
+    assert "too short" in refusal.value.detail
+    assert len(seen) == 1

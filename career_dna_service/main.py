@@ -1439,6 +1439,7 @@ async def upload_resume_file(
     # server, once unblocked, still queued the job - so the person re-uploaded
     # and paid for two extractions. Nothing a parser raises is the service's
     # fault, so nothing it raises may be a 500.
+    transcribed = False
     try:
         resume_text = await asyncio.wait_for(
             asyncio.to_thread(extract_text_from_bytes, data, fmt),
@@ -1448,6 +1449,7 @@ async def upload_resume_file(
         resume_text = await _transcribe_upload(
             data, needs, file.filename or "", request_started=request_started,
         )
+        transcribed = True
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except asyncio.TimeoutError:
@@ -1468,7 +1470,7 @@ async def upload_resume_file(
             detail="This file could not be read. Export it again, then upload.",
         ) from exc
 
-    if len(resume_text.strip()) < 100 and fmt == "pdf":
+    if len(resume_text.strip()) < 100 and fmt == "pdf" and not transcribed:
         # A design tool can draw a page's words as shapes and store a stray
         # label as text: a PDF that reads as a few characters is a picture.
         resume_text = await _transcribe_upload(
