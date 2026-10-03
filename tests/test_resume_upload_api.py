@@ -127,7 +127,7 @@ async def test_old_identity_reservation_is_rejected_before_file_read(monkeypatch
         filename = "old-resume.txt"
         content_type = "text/plain"
 
-        async def read(self):
+        async def read(self, size=-1):
             nonlocal read
             read = True
             return b"must not be read"
@@ -168,7 +168,7 @@ async def test_upload_requires_reservation_epoch_before_file_read(monkeypatch):
         filename = "resume.txt"
         content_type = "text/plain"
 
-        async def read(self):
+        async def read(self, size=-1):
             nonlocal read
             read = True
             return b"must not be read"
@@ -206,7 +206,7 @@ async def test_unreserved_upload_captures_epoch_before_file_read(monkeypatch):
         filename = "resume.txt"
         content_type = "text/plain"
 
-        async def read(self):
+        async def read(self, size=-1):
             events.append("file-read")
             return (
                 b"Platform Engineer with extensive experience building reliable "

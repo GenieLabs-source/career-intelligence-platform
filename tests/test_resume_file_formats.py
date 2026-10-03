@@ -376,3 +376,35 @@ async def test_an_unknown_format_names_what_can_be_uploaded(monkeypatch):
 
     assert refusal.value.status_code == 415
     assert "Word (.docx or .doc)" in refusal.value.detail
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_upload_is_refused_without_reading_it_whole(monkeypatch):
+    from career_dna_service.ingestion.file_parser import MAX_BYTES
+
+    requested: list[int] = []
+
+    class HugeUpload:
+        filename = "resume.pdf"
+        content_type = "application/pdf"
+
+        async def read(self, size=-1):
+            requested.append(size)
+            return b"x" * (MAX_BYTES + 1 if size < 0 else size)
+
+    async def identity_epoch(_person_id):
+        return 0
+
+    monkeypatch.setattr("memory.semantic.person_identity_epoch", identity_epoch)
+
+    with pytest.raises(HTTPException) as refusal:
+        await career_main.upload_resume_file(
+            BackgroundTasks(),
+            person_id="format-person",
+            file=HugeUpload(),
+            upload_order=1,
+            identity_epoch=0,
+        )
+
+    assert refusal.value.status_code == 413
+    assert requested == [MAX_BYTES + 1]

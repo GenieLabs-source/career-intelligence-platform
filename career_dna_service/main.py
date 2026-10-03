@@ -1408,8 +1408,11 @@ async def upload_resume_file(
             detail="Resume ingestion is disabled because this identity was erased.",
         ) from exc
 
-    # Size guard
-    data = await file.read()
+    # Size guard. Read one byte past the limit and no further: the whole body
+    # used to be read into memory before the check, so one oversized upload
+    # could exhaust the task's 512 MB - and every ingest in flight on it -
+    # before it was refused.
+    data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(
             status_code=413,
