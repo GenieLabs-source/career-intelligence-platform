@@ -453,8 +453,14 @@ def test_signup_questions_match_the_required_multiselect_contract():
     assert '<button type="button" class="dropzone"' in resume
     assert 'aria-label="Remove selected resume"' in resume
     assert "if (!currentFile) {" in page
-    assert "fileName.endsWith('.pdf')" in page
-    assert "fileName.endsWith('.docx')" in page
+    # The type check is shared with the resume page, so the two cannot drift
+    # apart about what a resume may be.
+    assert "window.StarityAPI.isSupportedResumeFile(file)" in page
+    client = (ROOT / "ui" / "starity-api.js").read_text(encoding="utf-8")
+    extensions = client[client.index("var RESUME_EXTENSIONS"):]
+    extensions = extensions[:extensions.index("]);")]
+    assert "'.pdf'" in extensions
+    assert "'.docx'" in extensions
 
     career_stage = page[
         page.index("title: 'Where are you in your career?'"):

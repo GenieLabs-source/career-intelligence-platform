@@ -54,7 +54,12 @@ from .ingestion.discovery_pipeline import (
     redo_last_question,
 )
 from .ingestion.phase1_pipeline import ingest_phase1
-from .ingestion.file_parser import detect_format, extract_text_from_bytes, MAX_BYTES, SUPPORTED_MIME
+from .ingestion.file_parser import (
+    ACCEPTED_FORMATS_LABEL,
+    MAX_BYTES,
+    detect_format,
+    extract_text_from_bytes,
+)
 from .ingestion.resume_jobs import ReservationNotCurrent
 
 # Reading the file has to fit inside the request, which CloudFront caps
@@ -1396,25 +1401,16 @@ async def upload_resume_file(
             detail=f"File too large. Maximum size is {MAX_BYTES // (1024*1024)} MB.",
         )
 
-    # Format detection
+    # Format detection reads the bytes before trusting the name: a .doc renamed
+    # .docx, or a PDF saved with no extension, is still the document it is.
     content_type = file.content_type or ""
-    fmt = detect_format(file.filename or "", content_type)
+    fmt = detect_format(file.filename or "", content_type, data)
     if fmt is None:
         raise HTTPException(
             status_code=415,
-            detail=f"Unsupported file type '{content_type}'. Accepted: PDF, DOCX, TXT. "
-                   f"Supported MIME types: {list(SUPPORTED_MIME.keys())}",
-        )
-
-    # `detect_format` recognises legacy .doc, but no extractor handles it, so it
-    # used to reach extraction and surface as a 422 that read like the resume was
-    # unreadable. It is an unsupported container: say so, with the way out.
-    if fmt == "doc":
-        raise HTTPException(
-            status_code=415,
             detail=(
-                "Legacy .doc files are not supported. Open the file and save it "
-                "as .docx or PDF, then upload again."
+                f"Unsupported file type '{content_type or file.filename}'. "
+                f"Upload {ACCEPTED_FORMATS_LABEL}."
             ),
         )
 
