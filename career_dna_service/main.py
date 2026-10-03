@@ -1779,6 +1779,13 @@ _RESUME_JOB_SUMMARY_FIELDS = frozenset({
 # exact claim fresh; a dead process stops heartbeating and becomes reclaimable.
 _RESUME_JOB_HEARTBEAT_SECONDS = 30
 
+# The browser waits fifteen minutes for an accepted upload (awaitResumeIngest
+# in starity-api.js). A healthy ingest ends well inside that. One still running
+# at twelve is stuck - a provider connection held open by keep-alives, a stalled
+# graph write - and its own heartbeat kept the lease, so the upload stayed
+# "processing" past the page's patience and every retry re-attached to it.
+_RESUME_INGEST_DEADLINE_SECONDS = 12 * 60
+
 
 def _resume_memory_sync_summary(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
@@ -1919,7 +1926,10 @@ async def _process_resume_upload(
         }
         if identity_epoch is not None:
             ingest_kwargs["expected_identity_epoch"] = identity_epoch
-        result = await ingest_resume(**ingest_kwargs)
+        result = await asyncio.wait_for(
+            ingest_resume(**ingest_kwargs),
+            timeout=_RESUME_INGEST_DEADLINE_SECONDS,
+        )
         if result.get("status") in {"error", "superseded"}:
             await _cancel_resume_job_heartbeat(heartbeat_task)
             heartbeat_task = None
@@ -1988,6 +1998,27 @@ async def _process_resume_upload(
             identity_epoch,
         )
         return
+    except TimeoutError:
+        logger.warning(
+            "resume_upload_processing_timed_out person_id=%s deadline_seconds=%s",
+            person_id,
+            _RESUME_INGEST_DEADLINE_SECONDS,
+        )
+        await _record_resume_processing_error(
+            person_id=person_id,
+            identity_epoch=identity_epoch,
+            trailer=trailer,
+            heartbeat_task=heartbeat_task,
+            durable_job_id=durable_job_id,
+            durable_claim_id=durable_claim_id,
+            reason="resume_processing_timed_out",
+            message=(
+                "Reading your resume took too long and was stopped. Your saved "
+                "resume data was not changed. Please upload it again."
+            ),
+            error_type="TimeoutError",
+        )
+        heartbeat_task = None
     except Exception as exc:  # noqa: BLE001 - the job is the only place to report
         # Provider/validation exceptions can contain source excerpts. Keep the
         # operational signal without putting resume text into CloudWatch.
@@ -1996,38 +2027,66 @@ async def _process_resume_upload(
             person_id,
             type(exc).__name__,
         )
-        try:
-            await _cancel_resume_job_heartbeat(heartbeat_task)
-            heartbeat_task = None
-            finished = {**trailer, "finished_at": _utc_now_iso()}
-            written = await cache.set_resume_job(
-                person_id,
-                _resume_job_record({
-                    "status": "error",
-                    "reason": "resume_processing_failed",
-                    "message": (
-                        "Your resume was uploaded but could not be processed. "
-                        "Please try uploading it again."
-                    ),
-                    "retryable": True,
-                    "error_type": type(exc).__name__,
-                }, finished),
-            )
-            await _complete_durable_resume_job(
-                written=written,
-                person_id=person_id,
-                durable_job_id=durable_job_id,
-                durable_claim_id=durable_claim_id,
-            )
-        except semantic_memory.PersonErasedError:
-            logger.info(
-                "resume_upload_error_not_recorded_stale_identity "
-                "person_id=%s identity_epoch=%s",
-                person_id,
-                identity_epoch,
-            )
+        await _record_resume_processing_error(
+            person_id=person_id,
+            identity_epoch=identity_epoch,
+            trailer=trailer,
+            heartbeat_task=heartbeat_task,
+            durable_job_id=durable_job_id,
+            durable_claim_id=durable_claim_id,
+            reason="resume_processing_failed",
+            message=(
+                "Your resume was uploaded but could not be processed. "
+                "Please try uploading it again."
+            ),
+            error_type=type(exc).__name__,
+        )
+        heartbeat_task = None
     finally:
         await _cancel_resume_job_heartbeat(heartbeat_task)
+
+
+async def _record_resume_processing_error(
+    *,
+    person_id: str,
+    identity_epoch: int,
+    trailer: dict[str, Any],
+    heartbeat_task: asyncio.Task[None] | None,
+    durable_job_id: str,
+    durable_claim_id: str,
+    reason: str,
+    message: str,
+    error_type: str,
+) -> None:
+    """End the job the page is polling with a retryable error it can show."""
+    from . import cache
+
+    try:
+        await _cancel_resume_job_heartbeat(heartbeat_task)
+        finished = {**trailer, "finished_at": _utc_now_iso()}
+        written = await cache.set_resume_job(
+            person_id,
+            _resume_job_record({
+                "status": "error",
+                "reason": reason,
+                "message": message,
+                "retryable": True,
+                "error_type": error_type,
+            }, finished),
+        )
+        await _complete_durable_resume_job(
+            written=written,
+            person_id=person_id,
+            durable_job_id=durable_job_id,
+            durable_claim_id=durable_claim_id,
+        )
+    except semantic_memory.PersonErasedError:
+        logger.info(
+            "resume_upload_error_not_recorded_stale_identity "
+            "person_id=%s identity_epoch=%s",
+            person_id,
+            identity_epoch,
+        )
 
 
 async def _resume_job_lease_heartbeat(

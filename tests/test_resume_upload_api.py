@@ -725,9 +725,15 @@ def test_the_worker_reports_every_ending_to_the_job():
     import career_dna_service.main as career_main
 
     source = inspect.getsource(career_main._process_resume_upload)
+    recorder = inspect.getsource(career_main._record_resume_processing_error)
 
+    # The ingest's own error result and its success are written inline; an
+    # exception and the deadline both end through the shared recorder.
+    assert source.count("set_resume_job") >= 2
+    assert "except TimeoutError" in source
     assert "except Exception" in source
-    assert source.count("set_resume_job") >= 3
+    assert source.count("_record_resume_processing_error(") >= 2
+    assert "set_resume_job" in recorder
 
 
 def test_a_person_with_nothing_in_flight_is_told_so():

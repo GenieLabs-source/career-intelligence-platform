@@ -303,19 +303,36 @@ async def _extraction_generate(task: str, user: str, resume_text: str) -> Any:
     )
 
 
+async def _gather_or_cancel(coroutines: Any) -> list[Any]:
+    """Await model calls together; on the first failure, stop the rest.
+
+    asyncio.gather leaves the other calls running when one raises, so a
+    provider error that failed one extraction pass still paid for the other
+    two to their end, for an answer nobody would read.
+    """
+    tasks = [asyncio.ensure_future(coroutine) for coroutine in coroutines]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
 async def _run_extraction_passes(
     passes: tuple[tuple[str, tuple[str, ...] | None], ...],
     resume_text: str,
 ) -> _ExtractionRead:
     """Run the given passes together and merge the sections each one owns."""
-    responses = await asyncio.gather(*(
+    responses = await _gather_or_cancel(
         _extraction_generate(
             task,
             _extraction_user_prompt(resume_text, sections),
             resume_text,
         )
         for task, sections in passes
-    ))
+    )
     usage = _combine_usages([_response_usage(r) for r in responses])
     truncated = any(_extraction_was_truncated(r) for r in responses)
     raws = [r.text.strip() for r in responses]
