@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextvars
+import functools
 import hashlib
 import json
 import math
 import re
 from collections import Counter
+from contextlib import contextmanager
 from typing import Any
 
 
@@ -302,6 +305,38 @@ RESUME_STRUCTURAL_HEADINGS = frozenset({
 })
 
 
+# A gate pass searches the same resume for every claim it checks - thousands
+# of searches - and each search folded the whole document's typography again.
+# That was four fifths of the gate's CPU. Inside one pass each searched text is
+# folded once. The memo lives only as long as the pass that made it, so no
+# resume text outlives the work it was folded for.
+_PASS_FOLDS: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "cv_correlation_pass_folds", default=None,
+)
+
+
+@contextmanager
+def one_gate_pass():
+    """Fold each searched text once for the rest of this block."""
+    if _PASS_FOLDS.get() is not None:
+        yield
+        return
+    token = _PASS_FOLDS.set({})
+    try:
+        yield
+    finally:
+        _PASS_FOLDS.reset(token)
+
+
+def _in_one_gate_pass(function):
+    @functools.wraps(function)
+    def within_pass(*args, **kwargs):
+        with one_gate_pass():
+            return function(*args, **kwargs)
+    return within_pass
+
+
+@_in_one_gate_pass
 def correlate_extraction_to_cv(
     resume_text: str,
     extraction: dict[str, Any],
@@ -1601,6 +1636,16 @@ def _fold_typography(text: str) -> str:
     return text.translate(_TYPOGRAPHIC_FOLD)
 
 
+def _folded_haystack(text: str) -> str:
+    folds = _PASS_FOLDS.get()
+    if folds is None:
+        return _fold_typography(text)
+    folded = folds.get(text)
+    if folded is None:
+        folded = folds[text] = _fold_typography(text)
+    return folded
+
+
 def _find_source_excerpt(resume_text: str, quote: str) -> tuple[int, int] | None:
     """Locate an excerpt exactly, allowing only whitespace/case/typographic normalization."""
 
@@ -1610,7 +1655,7 @@ def _find_source_excerpt(resume_text: str, quote: str) -> tuple[int, int] | None
     parts = re.split(r"\s+", stripped)
     pattern = r"\s+".join(re.escape(part) for part in parts)
     pattern = _with_token_boundaries(pattern, parts[0], parts[-1])
-    match = re.search(pattern, _fold_typography(resume_text), flags=re.IGNORECASE)
+    match = re.search(pattern, _folded_haystack(resume_text), flags=re.IGNORECASE)
     if match is None:
         return None
     return match.start(), match.end()

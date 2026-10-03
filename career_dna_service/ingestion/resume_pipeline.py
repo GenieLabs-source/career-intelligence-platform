@@ -28,6 +28,7 @@ from ..validation.cv_correlation import (
     RUNTIME_EXTRACTION_CONTRACT,
     correlate_extraction_to_cv,
     number_anchors,
+    one_gate_pass,
     quote_found_in_source,
     value_grounded_in_source,
 )
@@ -301,6 +302,21 @@ async def _extraction_generate(task: str, user: str, resume_text: str) -> Any:
         # resumes off mid-object while the ceiling still looked generous.
         reasoning=False,
     )
+
+
+async def _off_loop(function: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run CPU-bound gate work in a worker thread, as one gate pass.
+
+    The gate only reads its arguments and returns new values, so a thread
+    changes nothing about its result - only that the event loop (status polls,
+    lease heartbeats, /health) keeps answering while it runs. One pass folds
+    the resume's typography once instead of once per search.
+    """
+    def run() -> Any:
+        with one_gate_pass():
+            return function(*args, **kwargs)
+
+    return await asyncio.to_thread(run)
 
 
 async def _gather_or_cancel(coroutines: Any) -> list[Any]:
@@ -621,7 +637,7 @@ async def _retry_dropped_sections(
             _extraction_user_prompt(resume_text, (section,)),
             resume_text,
         )
-        return await asyncio.to_thread(
+        return await _off_loop(
             _sanitized_reading, extract_json(response.text), resume_text,
         )
 
@@ -655,7 +671,7 @@ async def _retry_dropped_sections(
             if section == "work_history"
             else {**extraction, section: records}
         )
-        survivor, rechecked = await asyncio.to_thread(_gate_merged, resume_text, merged)
+        survivor, rechecked = await _off_loop(_gate_merged, resume_text, merged)
         if len(survivor.get(section) or []) > before:
             extraction, correlation = survivor, rechecked
             retried.append(section)
@@ -899,7 +915,7 @@ async def _structure_uncovered_lines(
             ),
             resume_text,
         )
-        candidate = await asyncio.to_thread(
+        candidate = await _off_loop(
             _sanitized_reading, extract_json(response.text), resume_text,
         )
     except Exception as exc:  # noqa: BLE001 - a failed reading is not a failed ingest
@@ -930,7 +946,7 @@ async def _structure_uncovered_lines(
     if not added:
         return extraction, None, []
 
-    survivor, rechecked = await asyncio.to_thread(_gate_merged, resume_text, merged)
+    survivor, rechecked = await _off_loop(_gate_merged, resume_text, merged)
     gained = any(
         len(survivor.get(section) or []) > len(extraction.get(section) or [])
         for section in added
@@ -1005,7 +1021,7 @@ async def _account_for_uncovered_source(
         correlation = restructured
         lines = _uncovered_source_lines(resume_text, correlation)
 
-    extraction, correlation, preserved = await asyncio.to_thread(
+    extraction, correlation, preserved = await _off_loop(
         _preserve_uncovered_source, resume_text, extraction, correlation, lines,
     )
     return extraction, correlation, preserved, structured_sections
@@ -1474,8 +1490,8 @@ async def ingest_resume(
     # held it for seconds per pass, and every status poll, lease heartbeat
     # and /health on the task waited behind it. Each step runs in a worker
     # thread; the functions only read their arguments and return new values.
-    extraction = await asyncio.to_thread(_normalize_extraction, extraction, resume_text)
-    extraction = await asyncio.to_thread(
+    extraction = await _off_loop(_normalize_extraction, extraction, resume_text)
+    extraction = await _off_loop(
         _recover_named_resume_sections, extraction, resume_text,
     )
     contract_validation = validate_extraction_contract(
@@ -1483,7 +1499,7 @@ async def ingest_resume(
         allow_legacy_import=False,
     )
     if not contract_validation["passed"]:
-        extraction, contract_validation = await asyncio.to_thread(
+        extraction, contract_validation = await _off_loop(
             _repair_extraction_contract, extraction, contract_validation, resume_text,
         )
     if not contract_validation["passed"]:
@@ -1508,7 +1524,7 @@ async def ingest_resume(
             validation=validation,
         )
 
-    correlation = await asyncio.to_thread(
+    correlation = await _off_loop(
         correlate_extraction_to_cv,
         resume_text,
         extraction,
@@ -1522,7 +1538,7 @@ async def ingest_resume(
     # Diagnostics must keep showing what the model returned, not what survived:
     # the dropped record is precisely what someone debugging needs to see.
     model_extraction = extraction
-    extraction, correlation, quarantined = await asyncio.to_thread(
+    extraction, correlation, quarantined = await _off_loop(
         _quarantine_unsupported_records,
         resume_text,
         extraction,
@@ -2889,7 +2905,7 @@ async def _reuse_resume_snapshot(
         allow_legacy_import=True,
     )
     correlation = (
-        await asyncio.to_thread(
+        await _off_loop(
             correlate_extraction_to_cv,
             resume_text,
             extraction,
@@ -2915,11 +2931,11 @@ async def _reuse_resume_snapshot(
     # a re-upload that changes nothing should be accepted, because nothing
     # about the resume changed.
     if correlation.get("passed") is False:
-        _survivor, correlation, _dropped = await asyncio.to_thread(
+        _survivor, correlation, _dropped = await _off_loop(
             _quarantine_unsupported_records, resume_text, extraction, correlation,
         )
         if not correlation.get("passed"):
-            _survivor, correlation, _preserved = await asyncio.to_thread(
+            _survivor, correlation, _preserved = await _off_loop(
                 _preserve_uncovered_source, resume_text, _survivor, correlation,
             )
     validation = _runtime_validation(contract_validation, correlation)
