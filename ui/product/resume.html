@@ -2042,6 +2042,12 @@ window.StarityAPI.withLoading('Loading your resume...', async function () {
       form.append('file', file, file.name);
       form.append('upload_order', String(uploadOrder));
       form.append('identity_epoch', String(identityEpoch));
+      // Choosing a file is an explicit request to read it. Without this the
+      // server treats the upload as a replay: the same resume after a
+      // retryable failure coalesced onto the failed job and got its error
+      // back, for the hour that job is kept. A finished or running job is
+      // still attached to, never read twice.
+      form.append('retry', 'true');
       var uploadResponse = await window.StarityAPI.careerDna(
         '/career-dna/ingest/resume/upload',
         {

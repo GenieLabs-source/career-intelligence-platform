@@ -333,6 +333,19 @@ def test_primary_product_navigation_links_to_feedback():
     assert 'href="feedback.html" aria-current="page">Feedback</a>' in feedback
 
 
+def test_resume_page_upload_asks_to_retry_a_failed_job():
+    """Re-uploading after a retryable failure must read the file again.
+
+    Without the flag the server treats the upload as a replay, and the same
+    resume coalesced onto its failed job and got that job's error back.
+    """
+    source = _page("resume.html")
+    upload = source[source.index("async function uploadResume(file)"):]
+    upload = upload[:upload.index("async function uploadEvidence(")]
+
+    assert "form.append('retry', 'true')" in upload
+
+
 def test_resume_page_uses_current_server_sources_and_real_actions():
     source = _page("resume.html")
 
