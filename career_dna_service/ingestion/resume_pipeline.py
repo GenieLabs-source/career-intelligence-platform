@@ -568,7 +568,9 @@ async def _retry_dropped_sections(
                 _extraction_user_prompt(resume_text, (section,)),
                 resume_text,
             )
-            candidate = _sanitized_reading(extract_json(response.text), resume_text)
+            candidate = await asyncio.to_thread(
+                _sanitized_reading, extract_json(response.text), resume_text,
+            )
         except Exception as exc:  # noqa: BLE001 - a failed retry is not a failed ingest
             logger.warning(
                 "section_retry_failed section=%s error_type=%s",
@@ -585,12 +587,7 @@ async def _retry_dropped_sections(
             if section == "work_history"
             else {**extraction, section: records}
         )
-        checked = correlate_extraction_to_cv(
-            resume_text, merged, allow_legacy_import=False,
-        )
-        survivor, rechecked, _dropped = _quarantine_unsupported_records(
-            resume_text, merged, checked,
-        )
+        survivor, rechecked = await asyncio.to_thread(_gate_merged, resume_text, merged)
         if len(survivor.get(section) or []) > before:
             extraction, correlation = survivor, rechecked
             retried.append(section)
@@ -733,6 +730,18 @@ def _settle_new_achievements(
     return _repoint_achievements(achievements, sequence_map)
 
 
+def _gate_merged(
+    resume_text: str,
+    merged: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Gate an extraction a re-reading was merged into: what survives, and why."""
+    checked = correlate_extraction_to_cv(resume_text, merged, allow_legacy_import=False)
+    survivor, rechecked, _dropped = _quarantine_unsupported_records(
+        resume_text, merged, checked,
+    )
+    return survivor, rechecked
+
+
 def _surviving_sequences(count: int, removed: set[int]) -> dict[int, int | None]:
     """Each role's new sequence after removing the given 0-based positions."""
     sequence_map: dict[int, int | None] = {}
@@ -822,7 +831,9 @@ async def _structure_uncovered_lines(
             ),
             resume_text,
         )
-        candidate = _sanitized_reading(extract_json(response.text), resume_text)
+        candidate = await asyncio.to_thread(
+            _sanitized_reading, extract_json(response.text), resume_text,
+        )
     except Exception as exc:  # noqa: BLE001 - a failed reading is not a failed ingest
         logger.warning(
             "uncovered_line_structuring_failed error_type=%s", type(exc).__name__,
@@ -851,12 +862,7 @@ async def _structure_uncovered_lines(
     if not added:
         return extraction, None, []
 
-    checked = correlate_extraction_to_cv(
-        resume_text, merged, allow_legacy_import=False,
-    )
-    survivor, rechecked, _dropped = _quarantine_unsupported_records(
-        resume_text, merged, checked,
-    )
+    survivor, rechecked = await asyncio.to_thread(_gate_merged, resume_text, merged)
     gained = any(
         len(survivor.get(section) or []) > len(extraction.get(section) or [])
         for section in added
@@ -931,8 +937,8 @@ async def _account_for_uncovered_source(
         correlation = restructured
         lines = _uncovered_source_lines(resume_text, correlation)
 
-    extraction, correlation, preserved = _preserve_uncovered_source(
-        resume_text, extraction, correlation, lines,
+    extraction, correlation, preserved = await asyncio.to_thread(
+        _preserve_uncovered_source, resume_text, extraction, correlation, lines,
     )
     return extraction, correlation, preserved, structured_sections
 
@@ -1395,15 +1401,22 @@ async def ingest_resume(
             }
         extraction = read.extraction
 
-    extraction = _normalize_extraction(extraction, resume_text)
-    extraction = _recover_named_resume_sections(extraction, resume_text)
+    # The gate below is pure CPU - thousands of excerpt searches over the
+    # resume - and ran on the event loop: on a 0.25 vCPU task a long resume
+    # held it for seconds per pass, and every status poll, lease heartbeat
+    # and /health on the task waited behind it. Each step runs in a worker
+    # thread; the functions only read their arguments and return new values.
+    extraction = await asyncio.to_thread(_normalize_extraction, extraction, resume_text)
+    extraction = await asyncio.to_thread(
+        _recover_named_resume_sections, extraction, resume_text,
+    )
     contract_validation = validate_extraction_contract(
         extraction,
         allow_legacy_import=False,
     )
     if not contract_validation["passed"]:
-        extraction, contract_validation = _repair_extraction_contract(
-            extraction, contract_validation, resume_text,
+        extraction, contract_validation = await asyncio.to_thread(
+            _repair_extraction_contract, extraction, contract_validation, resume_text,
         )
     if not contract_validation["passed"]:
         validation = _runtime_validation(
@@ -1427,7 +1440,8 @@ async def ingest_resume(
             validation=validation,
         )
 
-    correlation = correlate_extraction_to_cv(
+    correlation = await asyncio.to_thread(
+        correlate_extraction_to_cv,
         resume_text,
         extraction,
         allow_legacy_import=False,
@@ -1440,7 +1454,8 @@ async def ingest_resume(
     # Diagnostics must keep showing what the model returned, not what survived:
     # the dropped record is precisely what someone debugging needs to see.
     model_extraction = extraction
-    extraction, correlation, quarantined = _quarantine_unsupported_records(
+    extraction, correlation, quarantined = await asyncio.to_thread(
+        _quarantine_unsupported_records,
         resume_text,
         extraction,
         correlation,
@@ -2806,7 +2821,8 @@ async def _reuse_resume_snapshot(
         allow_legacy_import=True,
     )
     correlation = (
-        correlate_extraction_to_cv(
+        await asyncio.to_thread(
+            correlate_extraction_to_cv,
             resume_text,
             extraction,
             allow_legacy_import=True,
@@ -2831,12 +2847,12 @@ async def _reuse_resume_snapshot(
     # a re-upload that changes nothing should be accepted, because nothing
     # about the resume changed.
     if correlation.get("passed") is False:
-        _survivor, correlation, _dropped = _quarantine_unsupported_records(
-            resume_text, extraction, correlation,
+        _survivor, correlation, _dropped = await asyncio.to_thread(
+            _quarantine_unsupported_records, resume_text, extraction, correlation,
         )
         if not correlation.get("passed"):
-            _survivor, correlation, _preserved = _preserve_uncovered_source(
-                resume_text, _survivor, correlation,
+            _survivor, correlation, _preserved = await asyncio.to_thread(
+                _preserve_uncovered_source, resume_text, _survivor, correlation,
             )
     validation = _runtime_validation(contract_validation, correlation)
     if not validation["passed"]:
