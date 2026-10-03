@@ -559,23 +559,35 @@ async def _retry_dropped_sections(
     if not sections:
         return extraction, correlation, []
 
+    async def read_section(section: str) -> dict[str, Any]:
+        response = await _extraction_generate(
+            _task_for_section(section),
+            _extraction_user_prompt(resume_text, (section,)),
+            resume_text,
+        )
+        return await asyncio.to_thread(
+            _sanitized_reading, extract_json(response.text), resume_text,
+        )
+
+    # Each re-read asks for one section of the same resume, so the model calls
+    # do not depend on each other and run together; they took a minute or two
+    # each, one after the other. Each reading is still accepted in turn,
+    # against the extraction the one before it left, exactly as before.
+    readings = await asyncio.gather(
+        *(read_section(section) for section in sections),
+        return_exceptions=True,
+    )
     retried: list[str] = []
-    for section in sections:
+    for section, candidate in zip(sections, readings):
         before = len(extraction.get(section) or [])
-        try:
-            response = await _extraction_generate(
-                _task_for_section(section),
-                _extraction_user_prompt(resume_text, (section,)),
-                resume_text,
-            )
-            candidate = await asyncio.to_thread(
-                _sanitized_reading, extract_json(response.text), resume_text,
-            )
-        except Exception as exc:  # noqa: BLE001 - a failed retry is not a failed ingest
+        if isinstance(candidate, BaseException):
+            if not isinstance(candidate, Exception):
+                raise candidate  # cancellation is not a failed retry
+            # A failed retry is not a failed ingest.
             logger.warning(
                 "section_retry_failed section=%s error_type=%s",
                 section,
-                type(exc).__name__,
+                type(candidate).__name__,
             )
             continue
         records = candidate.get(section) or []
