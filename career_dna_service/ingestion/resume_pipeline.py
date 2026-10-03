@@ -563,8 +563,11 @@ async def _retry_dropped_sections(
         if not isinstance(records, list) or not records:
             continue
 
-        merged = dict(extraction)
-        merged[section] = records
+        merged = (
+            _with_work_history(extraction, records)
+            if section == "work_history"
+            else {**extraction, section: records}
+        )
         checked = correlate_extraction_to_cv(
             resume_text, merged, allow_legacy_import=False,
         )
@@ -623,6 +626,152 @@ def _merge_new_records(
     return merged
 
 
+# An achievement names its role by position: in_role_sequence N is the N-th
+# work_history record. Every step that removes or replaces roles - an
+# unverifiable quote, a quarantined record, a contract repair, a re-reading -
+# moves the roles after it, so each of those steps re-points the achievements
+# through these helpers. Removing a role used to leave its achievements on the
+# next role down, and that role's own on the one after: "Reduced build time by
+# 60%" landed on an employer the candidate never said it about.
+
+
+def _role_sequence(value: Any) -> int | None:
+    """An in_role_sequence as an integer, from the forms a model writes it in."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, float) and value.is_integer() and value >= 1:
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return number if number >= 1 else None
+    return None
+
+
+def _repoint_achievements(
+    achievements: Any,
+    sequence_map: dict[int, int | None],
+) -> Any:
+    """Move each achievement to its role's new position.
+
+    A role with no new position is gone, so its achievements lose their link
+    and are preserved unlinked rather than attached to whichever role now
+    holds the number.
+    """
+    if not isinstance(achievements, list):
+        return achievements
+    repointed: list[Any] = []
+    for item in achievements:
+        sequence = _role_sequence(item.get("in_role_sequence")) if isinstance(item, dict) else None
+        if sequence is None:
+            repointed.append(item)
+            continue
+        record = dict(item)
+        target = sequence_map.get(sequence)
+        if target is None:
+            record.pop("in_role_sequence", None)
+        else:
+            record["in_role_sequence"] = target
+        repointed.append(record)
+    return repointed
+
+
+def _settle_new_achievements(
+    achievements: Any,
+    reading_roles: Any,
+    merged_roles: Any,
+    existing: Any = None,
+) -> Any:
+    """Achievements from a partial re-reading, kept on roles both readings agree on.
+
+    The reading was asked for lines nothing covers, so an achievement whose
+    text is already extracted is a restatement and is left out. For the rest,
+    a model may number the role within its own short answer or within the
+    whole resume. Where those name different roles the link is dropped and the
+    achievement is preserved unlinked rather than attached to a guess. A
+    reading that returned no roles can only mean the resume's own numbering.
+    """
+    if not isinstance(achievements, list):
+        return achievements
+    known = {
+        " ".join(str(item.get("description") or "").split()).casefold()
+        for item in existing or []
+        if isinstance(item, dict)
+    }
+    achievements = [
+        item for item in achievements
+        if not isinstance(item, dict)
+        or " ".join(str(item.get("description") or "").split()).casefold() not in known
+    ]
+    if not isinstance(reading_roles, list) or not reading_roles:
+        return achievements
+    merged_positions: dict[tuple[str, ...], int] = {}
+    for position, role in enumerate(merged_roles or [], start=1):
+        merged_positions.setdefault(_record_identity("work_history", role), position)
+    sequence_map: dict[int, int | None] = {}
+    for sequence, role in enumerate(reading_roles, start=1):
+        agreed = merged_positions.get(_record_identity("work_history", role)) == sequence
+        sequence_map[sequence] = sequence if agreed else None
+    return _repoint_achievements(achievements, sequence_map)
+
+
+def _surviving_sequences(count: int, removed: set[int]) -> dict[int, int | None]:
+    """Each role's new sequence after removing the given 0-based positions."""
+    sequence_map: dict[int, int | None] = {}
+    next_sequence = 0
+    for index in range(count):
+        if index in removed:
+            continue
+        next_sequence += 1
+        sequence_map[index + 1] = next_sequence
+    return sequence_map
+
+
+def _without_records(
+    extraction: dict[str, Any],
+    section: str,
+    positions: set[int],
+) -> dict[str, Any]:
+    """The extraction without the records at these 0-based positions."""
+    items = extraction.get(section)
+    if not positions or not isinstance(items, list):
+        return extraction
+    kept = [item for index, item in enumerate(items) if index not in positions]
+    result = {**extraction, section: kept}
+    if section == "work_history":
+        result["achievements"] = _repoint_achievements(
+            extraction.get("achievements"),
+            _surviving_sequences(len(items), positions),
+        )
+    return result
+
+
+def _with_work_history(
+    extraction: dict[str, Any],
+    roles: list[Any],
+) -> dict[str, Any]:
+    """Swap in a re-read work_history, keeping each achievement on its role.
+
+    The re-reading may order its roles differently or add one the first
+    reading lost; a role is followed by its identity, not its position.
+    """
+    new_positions: dict[tuple[str, ...], int] = {}
+    for position, role in enumerate(roles, start=1):
+        new_positions.setdefault(_record_identity("work_history", role), position)
+    sequence_map = {
+        position: new_positions.get(_record_identity("work_history", role))
+        for position, role in enumerate(extraction.get("work_history") or [], start=1)
+    }
+    return {
+        **extraction,
+        "work_history": roles,
+        "achievements": _repoint_achievements(
+            extraction.get("achievements"), sequence_map,
+        ),
+    }
+
+
 async def _structure_uncovered_lines(
     resume_text: str,
     extraction: dict[str, Any],
@@ -667,6 +816,15 @@ async def _structure_uncovered_lines(
     added: list[str] = []
     for section in SECTION_ALLOWED_KEYS:
         records = candidate.get(section)
+        if section == "achievements":
+            # work_history is merged first (SECTION_ALLOWED_KEYS order), so
+            # the roles these achievements may name are already in place.
+            records = _settle_new_achievements(
+                records,
+                candidate.get("work_history"),
+                merged.get("work_history"),
+                merged.get("achievements"),
+            )
         if isinstance(records, list) and records:
             before = list(merged.get(section) or [])
             after = _merge_new_records(section, before, records)
@@ -1023,12 +1181,7 @@ def _quarantine_once(
         items[index] = record
         survivor[section] = items
     for section, indexes in drops.items():
-        items = survivor.get(section)
-        if not isinstance(items, list):
-            continue
-        survivor[section] = [
-            item for position, item in enumerate(items) if position not in indexes
-        ]
+        survivor = _without_records(survivor, section, indexes)
 
     rechecked = correlate_extraction_to_cv(
         resume_text,
@@ -1354,7 +1507,11 @@ async def ingest_resume(
 
     # ── Step 2: Work history ────────────────────────────────────────────────
     for i, role in enumerate(extraction.get("work_history", []), start=1):
-        if role.get("title_confidence", 0) < 0.5:
+        # Only a confidence the model actually stated can be low. A role the
+        # model gave no confidence for was read like any other; defaulting it
+        # to zero moved it out of the career history into Additional Details.
+        title_confidence = role.get("title_confidence")
+        if _is_finite_number(title_confidence) and title_confidence < 0.5:
             stats["skipped"] += 1
             review_item = {"type": "role", "reason": "low_title_confidence", "data": role.get("title_raw")}
             stats["review_queue"].append(review_item)
@@ -3746,6 +3903,7 @@ def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
 
     normalized = dict(extraction)
     category_values = _CONTRACT_SECTION_FIELDS["additional_evidence"]["category"]["values"]
+    dropped_roles: set[int] = set()
 
     for section, field_schema in _CONTRACT_SECTION_FIELDS.items():
         items = normalized.get(section)
@@ -3753,7 +3911,7 @@ def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
             continue
         required = _REQUIRED_V2_FIELDS.get(section, set())
         rebuilt = []
-        for item in items:
+        for position, item in enumerate(items):
             if not isinstance(item, dict):
                 rebuilt.append(item)
                 continue
@@ -3793,10 +3951,17 @@ def _normalize_extraction(extraction: Any, resume_text: str = "") -> Any:
                 if spec is not None and not spec.get("nullable", False):
                     del clean[key]
             if resume_text and not _drop_unverifiable_evidence(clean, resume_text):
+                if section == "work_history":
+                    dropped_roles.add(position)
                 continue
             rebuilt.append(clean)
         normalized[section] = rebuilt
 
+    if dropped_roles:
+        normalized["achievements"] = _repoint_achievements(
+            normalized.get("achievements"),
+            _surviving_sequences(len(extraction["work_history"]), dropped_roles),
+        )
     return normalized
 
 
